@@ -138,6 +138,7 @@ from ge_api.services.temporal_control import (
     configure_runner_publications,
 )
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
+from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_core.adapters.factory import build_object_storage, build_services
@@ -150,6 +151,12 @@ logger = logging.getLogger(__name__)
 # WARNING keeps today's volume (Python's last-resort handler level) and adds the level
 # token the production alerts match; uvicorn's own loggers keep their handlers.
 configure_process_logging(logging.WARNING)
+
+
+def _receive_live_change(connection: Any, pid: int, channel: str, payload: str) -> None:
+    """Deliver page and private worker subjects from the shared listener."""
+    live_wakes.receive(connection, pid, channel, payload)
+    worker_wakes.receive(connection, pid, channel, payload)
 
 
 def _build_restless_client(settings: ApiSettings | None = None) -> restless.Restless:
@@ -283,14 +290,17 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
                 COMMAND_CHANNEL: command_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
-                LIVE_CHANNEL: live_wakes.receive,
+                LIVE_CHANNEL: _receive_live_change,
+                QUEUE_CHANNEL: worker_wakes.receive,
             },
-            on_reconnect=(live_wakes.resync, command_wakes.resync),
-            on_disconnect=(command_wakes.resync,),
+            on_reconnect=(live_wakes.resync, command_wakes.resync, worker_wakes.resync),
+            on_disconnect=(command_wakes.resync, worker_wakes.disconnect),
         )
         app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
+        if listener.connected:
+            worker_wakes.resync()
         # Review (PR 1415): a notice sent while LISTEN reconnects is lost. Accepted:
         # the count may lag until the next catalog change or API start (every deploy).
         site_counts.start()

@@ -37,6 +37,7 @@ from ge_api.services.endpoints import (
     routing_snapshot,
 )
 from ge_api.services.live_changes import LIVE_CHANNEL
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.adapters.self_hosted_probe import (
     EndpointTransport,
@@ -88,7 +89,7 @@ _UNSCRUBBABLE = "the server's error was too long to show with this many argument
 #: Terminal jobs beyond this many are evicted, oldest first.
 _MAX_JOBS = 256
 _SETTINGS_WAIT_SECONDS = 900
-_SETTINGS_POLL_SECONDS = 2
+_STUDIO_IN_USE_JOBS = "studio-in-use:jobs"
 _SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
 #: How long an adopted load is followed: the lease a load started here gets.
 _ADOPTED_LEASE = timedelta(seconds=_SETTINGS_LEASE_SECONDS)
@@ -521,21 +522,32 @@ async def _wait_for_endpoint(
     job: StudioLoadJob,
 ) -> None:
     """Wait for running trials before changing the model they are using."""
-    deadline = asyncio.get_running_loop().time() + _SETTINGS_WAIT_SECONDS
-    while True:
-        async with sessionmaker() as session:
-            busy = await _endpoint_in_use(session, endpoint_id)
-        if not busy:
-            job.phase = None
-            return
-        if asyncio.get_running_loop().time() >= deadline:
-            raise StudioControlError(
-                409,
-                "Settings were saved but the server is still serving running trials. "
-                "Try again when they finish.",
-            )
-        job.phase = "waiting for running trials before applying settings"
-        await asyncio.sleep(_SETTINGS_POLL_SECONDS)
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + _SETTINGS_WAIT_SECONDS
+    with worker_wakes.subscription(
+        [_STUDIO_IN_USE_JOBS, f"studio-in-use:{endpoint_id}"]
+    ) as changed:
+        while True:
+            changed.clear()
+            async with sessionmaker() as session:
+                busy = await _endpoint_in_use(session, endpoint_id)
+            if not busy:
+                job.phase = None
+                return
+            worker_wakes.require_available()
+            remaining = deadline - loop.time()
+            if remaining <= 0:
+                raise StudioControlError(
+                    409,
+                    "Settings were saved but the server is still serving "
+                    "running trials. Try again when they finish.",
+                )
+            job.phase = "waiting for running trials before applying settings"
+            try:
+                await asyncio.wait_for(changed.wait(), timeout=remaining)
+            except TimeoutError:
+                # The release may have committed before its notice was delivered.
+                continue
 
 
 async def begin_load(

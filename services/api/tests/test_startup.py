@@ -27,9 +27,11 @@ GCS_BUCKET = "ticket-119-cas"
 
 @pytest.fixture(autouse=True)
 def _a_named_database(monkeypatch) -> None:
-    """These tests start the app, which now refuses without a database URL; they
-    used to land on the old local default without saying so."""
+    """Use the isolated database and suppress unrelated background probes."""
     monkeypatch.setenv("GE_API_DATABASE_URL", test_database_url())
+    monkeypatch.setattr(main_module, "schedule_platform_catalog_warm", lambda *_: [])
+    monkeypatch.setattr(main_module, "schedule_live_report", lambda *_: [])
+    monkeypatch.setattr(main_module.SiteCountsPublisher, "start", lambda *_: None)
 
 
 GCS_KWARGS: dict[str, object] = {
@@ -141,6 +143,8 @@ async def test_lifespan_disposes_engine_when_listener_close_fails(monkeypatch) -
     events: list[str] = []
 
     class FailingListener:
+        connected = False
+
         def __init__(self, *_args, **_kwargs) -> None:
             return None
 
@@ -171,6 +175,8 @@ async def test_lifespan_disposes_engine_when_artifact_storage_close_fails(
     events: list[str] = []
 
     class Listener:
+        connected = False
+
         def __init__(self, *_args, **_kwargs) -> None:
             return None
 
@@ -456,6 +462,8 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
             type(self).closed = True
 
     class Listener:
+        connected = False
+
         def __init__(self, *_args, **_kwargs) -> None:
             return None
 
@@ -482,15 +490,19 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
 
 
 async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
-    """Unwired streams still work on the shared timer, so only this catches it."""
+    """Register live and worker channels with their connection lifecycle."""
     from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
     from ge_api.services.site_counts import SITE_COUNTS_CHANNEL, SiteCountsPublisher
+    from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
     from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
+    from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 
     seen: dict[str, Any] = {}
 
     class Listener:
         """Record what lifespan passes, connecting to nothing."""
+
+        connected = True
 
         def __init__(self, *_args, **kwargs) -> None:
             """Keep the keyword arguments for the assertion."""
@@ -501,8 +513,9 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
             return None
 
         async def close(self) -> None:
-            """Close nothing."""
-            return None
+            """Apply the same disconnect callbacks as the real listener."""
+            for callback in seen["on_disconnect"]:
+                callback()
 
     async def dispose_engine() -> None:
         """Dispose of nothing."""
@@ -510,16 +523,38 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
 
     monkeypatch.setattr(main_module, "TaskShareAuthorizationListener", Listener)
     monkeypatch.setattr(main_module, "dispose_engine", dispose_engine)
+    worker_wakes.disconnect()
 
     async with lifespan(create_app(ApiSettings())):
-        pass
+        channels = seen["channels"]
+        assert worker_wakes.available
+        with worker_wakes.subscription(["queue:test"]) as changed:
+            channels[QUEUE_CHANNEL](None, 0, QUEUE_CHANNEL, "queue:test")
+            assert changed.is_set()
+        worker_wakes.disconnect()
+        assert not worker_wakes.available
+        for callback in seen["on_reconnect"]:
+            callback()
+        assert worker_wakes.available
 
-    channels = seen["channels"]
-    assert set(channels) == {TASK_QA_EVENT_CHANNEL, SITE_COUNTS_CHANNEL, LIVE_CHANNEL}
+    assert not worker_wakes.available
+    assert set(channels) == {
+        TASK_QA_EVENT_CHANNEL,
+        COMMAND_CHANNEL,
+        SITE_COUNTS_CHANNEL,
+        LIVE_CHANNEL,
+        QUEUE_CHANNEL,
+    }
     assert channels[TASK_QA_EVENT_CHANNEL] == task_qa_wakes.receive
-    # Pages wait on live changes; a reconnect resyncs them, since notices were lost.
-    assert channels[LIVE_CHANNEL] == live_wakes.receive
-    assert seen["on_reconnect"] == (live_wakes.resync,)
+    assert channels[COMMAND_CHANNEL] == command_wakes.receive
+    assert channels[LIVE_CHANNEL] == main_module._receive_live_change
+    assert channels[QUEUE_CHANNEL] == worker_wakes.receive
+    assert seen["on_reconnect"] == (
+        live_wakes.resync,
+        command_wakes.resync,
+        worker_wakes.resync,
+    )
+    assert seen["on_disconnect"] == (command_wakes.resync, worker_wakes.disconnect)
     # The landing's counts recount on catalog notifications through the same connection.
     assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive
 
@@ -531,6 +566,8 @@ async def test_lifespan_counts_only_while_listening(monkeypatch, tmp_path):
 
     class Listener:
         """Record when lifespan listens and stops listening."""
+
+        connected = False
 
         def __init__(self, *_args, **_kwargs) -> None:
             """Connect to nothing."""
