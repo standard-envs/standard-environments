@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
@@ -40,13 +40,32 @@ it("traps keyboard focus and restores the trigger after Escape on narrow screens
   fireEvent.click(trigger);
   const dialog = screen.getByRole("dialog", { name: "Documentation" });
   const close = screen.getByRole("button", { name: "Close documentation" });
-  close.focus();
-  fireEvent.keyDown(close, { key: "Tab", shiftKey: true });
+  const follow = screen.getByRole("checkbox", { name: "Scroll to selection" });
+  follow.focus();
+  fireEvent.keyDown(follow, { key: "Tab", shiftKey: true });
   expect(close).toHaveFocus();
   fireEvent.keyDown(close, { key: "Tab" });
-  expect(close).toHaveFocus();
+  expect(follow).toHaveFocus();
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(trigger).toHaveFocus();
+  vi.unstubAllGlobals();
+});
+
+
+it("keeps pending reveal guidance visible after widening a closed dock", /** Keep the next step visible across viewport changes. */ () => {
+  let narrow = true;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", vi.fn(/** Model a changing modal breakpoint. */ () => ({ get matches() { return narrow; }, addEventListener: /** Register breakpoint changes. */ (_: string, listener: () => void) => listeners.add(listener), removeEventListener: /** Remove breakpoint changes. */ (_: string, listener: () => void) => listeners.delete(listener) })));
+  /** Trigger an unavailable contextual target. */
+  function NoticeWorkspace() {
+    const docs = useDocs();
+    return <><button onClick={/** Open the reader. */ () => docs.setOpen(true)}>Open</button><button onClick={/** Reveal run setup. */ () => docs.showInApp("run-agent")}>Show setup</button><DocsDock><p>Workspace</p></DocsDock></>;
+  }
+  render(<DocsProvider><NoticeWorkspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Open")); fireEvent.click(screen.getByText("Show setup"));
+  expect(screen.getByText(/Choose a task and open its run setup/)).toBeVisible();
+  act(/** Notify subscribers that the viewport widened. */ () => { narrow = false; listeners.forEach(/** Invoke each breakpoint listener. */ (listener) => listener()); });
+  expect(screen.getByText(/Choose a task and open its run setup/)).toBeVisible();
   vi.unstubAllGlobals();
 });

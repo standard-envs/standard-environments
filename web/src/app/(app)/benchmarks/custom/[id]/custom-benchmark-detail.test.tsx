@@ -1147,6 +1147,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
   const user = userEvent.setup();
   renderDetail(view);
   const open = await screen.findByRole("tab", { name: "Task QA" });
+  expect(open).toHaveAttribute("data-docs-follow-target", "task-qa");
   expect(customBenchmarksApi.fetchCustomBenchmarkMembers).not.toHaveBeenCalled();
 
   await user.click(open);

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-navigation-review"
+  at: "2026-11-05T23:08:08Z"
+  kind: reread
+  status: pass
+  method: "Read the mobile guidance sentence against the dock and its pending QA reveal regression. Other note sections were not reread. Applied ce-noslop to the revised sentence."

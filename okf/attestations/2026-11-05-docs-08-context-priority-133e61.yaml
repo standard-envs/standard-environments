@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-context-review"
+  at: "2026-11-05T23:12:49Z"
+  kind: reread
+  status: pass
+  method: "Read the context-following section against visible target selection and its QA, run setup, explicit guide and hidden control regressions. Other sections were not reread. Applied ce-noslop to added prose."
