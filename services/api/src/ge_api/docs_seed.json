@@ -132,12 +132,7 @@
         "children": []
       }
     ],
-    "targets": [
-      {
-        "key": "registry",
-        "block_id": "getting-started-section-0"
-      }
-    ],
+    "targets": [],
     "source_refs": [
       "okf/architectures/run-submission.md",
       "okf/architectures/task-qa.md"

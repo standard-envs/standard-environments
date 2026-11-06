@@ -29,6 +29,15 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
         slug: page_id
         for slug, page_id in await session.execute(current.union(published))
     }
+    owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
+    if len(owners) != len(set(owners)):
+        raise HTTPException(409, "one page matches multiple starter guide slugs")
+    target_rows = await session.scalars(
+        sa.select(DocRevision.targets).join(
+            DocPage, DocPage.revision_id == DocRevision.id
+        )
+    )
+    occupied = {target["key"] for row in target_rows for target in json.loads(row)}
     created = []
     existing = []
     for entry in source:
@@ -40,6 +49,12 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
             if entry["parent_slug"] not in known:
                 raise HTTPException(422, "seed parents must precede child guides")
             values["parent_id"] = known[entry["parent_slug"]]
+        values["targets"] = [
+            target
+            for target in values.get("targets", [])
+            if target["key"] not in occupied
+        ]
+        occupied.update(target["key"] for target in values["targets"])
         body = docs_content.PageIn.model_validate(values)
         page = DocPage()
         session.add(page)

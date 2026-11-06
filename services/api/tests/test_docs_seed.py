@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 
 import pytest
-from test_docs_pages import ADMIN, READER, block, edit, publish
+from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
 
 @pytest.fixture(autouse=True)
@@ -191,3 +191,45 @@ async def test_import_resolves_renamed_parent_for_new_child(client, users, monke
     assert result.status_code == 200, result.text
     assert result.json()["existing"] == [parent["id"]]
     assert result.json()["created"][0]["parent_id"] == parent["id"]
+
+
+async def test_import_keeps_existing_context_bindings(client, users):
+    """Import missing guides without taking contextual keys from existing drafts."""
+    original = await create(
+        client, slug="custom", targets=[{"key": "settings", "block_id": "intro"}]
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    assert len(result.json()["created"]) == 7
+    credentials = next(
+        page for page in result.json()["created"] if page["slug"] == "credentials"
+    )
+    assert all(target["key"] != "settings" for target in credentials["targets"])
+    current = await client.get(
+        f"/docs/pages/by-id/{original['id']}?view=draft", headers=ADMIN
+    )
+    assert current.json()["targets"] == original["targets"]
+
+
+async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
+    """Report ambiguous historical aliases without creating or changing guides."""
+    original = await create(client, slug="getting-started")
+    await publish(client, original)
+    renamed = await edit(client, original, slug="benchmarks")
+    await publish(client, renamed)
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 409, result.text
+    assert "multiple starter guide" in result.json()["detail"]
+    pages = await client.get("/docs/pages?view=draft", headers=ADMIN)
+    assert pages.json()["total"] == 1
+
+
+async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users):
+    """Registry has no default binding until its own guidance is available."""
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    assert all(
+        target["key"] != "registry"
+        for page in result.json()["created"]
+        for target in page["targets"]
+    )

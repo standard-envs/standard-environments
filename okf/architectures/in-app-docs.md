@@ -273,4 +273,7 @@ its starting revision and requires explicit review before using a newer revision
 
 Operators can import seven checked-in guides as private drafts. The transaction
 serializes imports, preserves existing pages and published slug aliases, and never
-publishes automatically. Its response identifies created and existing pages.
+publishes automatically. Existing contextual bindings remain with their owners;
+conflicting preset bindings are omitted. One page matching multiple starter slugs
+causes a conflict response before any guide is created. Its response identifies
+created and existing pages.
