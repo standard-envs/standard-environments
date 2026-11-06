@@ -73,11 +73,11 @@ async def test_proposal_pages_bound_serialized_content(client, users, session, t
 
 
 async def test_new_page_proposals_reject_current_private_draft_slugs(client, users):
-    """A private draft owns its active slug before its first publication."""
+    """Operators can check their private draft slugs before first publication."""
     await create(client, slug="already-owned")
     response = await client.post(
         "/docs/proposals",
-        headers=READER,
+        headers=ADMIN,
         json={
             "kind": "new_page",
             "title": "Suggestion",
@@ -87,6 +87,44 @@ async def test_new_page_proposals_reject_current_private_draft_slugs(client, use
     )
     assert response.status_code == 409, response.text
     assert (await client.get("/docs/proposals", headers=ADMIN)).json()["total"] == 0
+
+
+async def test_private_slug_admission_does_not_expose_draft_existence(client, users):
+    """Public validation cannot reveal private slug ownership before an image error."""
+    await create(client, slug="private-owned", title="Hidden draft title")
+    for slug in ("private-owned", "unused-slug"):
+        response = await client.post(
+            "/docs/proposals",
+            headers=READER,
+            json={
+                "kind": "new_page",
+                "title": "Suggestion",
+                "slug": slug,
+                "blocks": [image_block("f" * 64)],
+            },
+        )
+        assert response.status_code == 422, response.text
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Suggestion",
+            "slug": "private-owned",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 200, response.text
+    assert "Hidden draft title" not in response.text
+    decision = await client.post(
+        f"/docs/proposals/{response.json()['id']}/accept",
+        headers=ADMIN,
+        json={},
+    )
+    assert decision.status_code == 409, decision.text
+    assert (
+        await client.get("/docs/pages/private-owned?view=draft", headers=ADMIN)
+    ).json()["title"] == "Hidden draft title"
 
 
 async def test_operator_proposals_on_unpublished_pages_remain_private(
