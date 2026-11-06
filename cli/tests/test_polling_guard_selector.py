@@ -49,6 +49,7 @@ def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
         ("scripts/polling_guard/python.py", ["scripts.polling_guard.python"]),
         ("scripts/polling_guard/common.py", ["scripts.polling_guard.common"]),
         ("scripts/polling_guard/__init__.py", ["scripts.polling_guard"]),
+        ("packages/x/src/pkg/scripts/run.py", ["pkg.scripts.run"]),
     ],
 )
 def test_nested_scripts_have_canonical_import_names(path, expected):
@@ -151,8 +152,10 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
         "scripts/lanes/rss_budget.py": "VALUE = 1\n",
         "scripts/lanes/coverage_calls.py": "VALUE = 1\n",
         "scripts/lanes/runner.py": 'args = ["-p", "rss_budget"]\n',
+        "packages/x/src/pkg/scripts/run.py": "VALUE = 1\n",
         "cli/tests/test_runner.py": "from scripts.lanes.runner import args\n",
         "cli/tests/test_plugin.py": 'args = ["-p", "coverage_calls"]\n',
+        "cli/tests/test_package.py": "from pkg.scripts.run import VALUE\n",
         "cli/tests/test_unrelated.py": 'value = "rss_budget"\n',
     }
     for name, content in files.items():
@@ -166,6 +169,9 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     ]
     assert gate.import_readers("scripts/lanes/coverage_calls.py") == [
         "cli/tests/test_plugin.py"
+    ]
+    assert gate.import_readers("packages/x/src/pkg/scripts/run.py") == [
+        "cli/tests/test_package.py"
     ]
     monkeypatch.setattr(gate, "coverage_map", lambda: None)
     assert (

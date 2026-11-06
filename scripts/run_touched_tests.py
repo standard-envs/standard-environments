@@ -480,13 +480,15 @@ def _dotted_names(path: str) -> list[str]:
     """Resolve src modules and scripts packages; only direct scripts have bare names."""
     parts = Path(path).with_suffix("").parts
     script = len(parts) >= 2 and parts[0] == "scripts"
-    direct_script = len(parts) >= 2 and parts[-2] == "scripts"
+    direct_script = (
+        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
+    )
     if script:
         dotted = parts
-    elif direct_script:
-        dotted = parts[-2:]
     elif "src" in parts[:-1]:
         dotted = parts[parts.index("src") + 1 :]
+    elif direct_script:
+        dotted = parts[-2:]
     else:
         return []
     dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted

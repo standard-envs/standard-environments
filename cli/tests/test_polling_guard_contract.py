@@ -1,6 +1,7 @@
 """Verify reviewed Python inventory and explicit partial scope."""
 
 import json
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -238,6 +239,37 @@ def test_python_inventory_cli_requires_explicit_scope():
     )
     assert unsupported.returncode != 0
     assert "invalid choice" in unsupported.stderr
+
+
+def test_python_inventory_cli_check_exit_status(tmp_path):
+    """The documented check accepts a matching ledger and rejects new waits."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    for name in (
+        "scripts/polling_policy.py",
+        "scripts/polling_guard/__init__.py",
+        "scripts/polling_guard/common.py",
+        "scripts/polling_guard/python.py",
+    ):
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(policy.ROOT / name, target)
+    (tmp_path / "scripts/polling_policy.json").write_text('{"version": 1, "sites": []}')
+    source = tmp_path / "services/demo/src/app.py"
+    source.parent.mkdir(parents=True)
+    source.write_text("pass\n")
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    command = [
+        sys.executable,
+        str(tmp_path / "scripts/polling_policy.py"),
+        "--language",
+        "python",
+    ]
+    good = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert good.returncode == 0
+    source.write_text("while True:\n time.sleep(1)\n")
+    bad = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
+    assert bad.returncode == 1
+    assert "services/demo/src/app.py" in bad.stdout
 
 
 def test_python_inventory_matches_reviewed_rows():

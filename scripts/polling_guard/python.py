@@ -126,6 +126,45 @@ def directly_recursive(
     return visitor.found
 
 
+class ScopeImports(ast.NodeVisitor):
+    """Collect scope bindings through blocks, excluding nested declarations."""
+
+    def __init__(self, aliases: dict[str, str]) -> None:
+        """Update the supplied alias map in source order."""
+        self.aliases = aliases
+
+    def visit_Import(self, value: ast.Import) -> None:
+        """Record imported module names."""
+        for alias in value.names:
+            self.aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+
+    def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+        """Record imported values."""
+        for alias in value.names:
+            self.aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
+
+    def visit_Assign(self, value: ast.Assign) -> None:
+        """Discard imports replaced by assignments."""
+        for target in value.targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    self.aliases.pop(name.id, None)
+
+    def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
+        """Discard an import replaced by an annotated assignment."""
+        if value.value is not None and isinstance(value.target, ast.Name):
+            self.aliases.pop(value.target.id, None)
+
+    def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+        """Do not collect nested function bindings."""
+
+    def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+        """Do not collect nested async function bindings."""
+
+    def visit_ClassDef(self, value: ast.ClassDef) -> None:
+        """Do not collect class-local bindings."""
+
+
 class PythonSites(ast.NodeVisitor):
     """Find Python wait candidates and retain embedded string literals."""
 
@@ -140,49 +179,13 @@ class PythonSites(ast.NodeVisitor):
         self.shadowed: set[str] = set()
         self.comprehension_targets: set[str] = set()
         self.owner_classes: list[bool] = []
-        self.class_outer_aliases: list[dict[str, str]] = []
+        self.lexical_aliases: list[dict[str, str]] = []
         self.docstrings: set[ast.Constant] = set()
         self.shell_literals: list[tuple[str, str]] = []
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
-        aliases = self.module_aliases
-
-        class ModuleBindings(ast.NodeVisitor):
-            """Collect module bindings through blocks, never declaration bodies."""
-
-            def visit_Import(self, value: ast.Import) -> None:
-                """Record imported module names."""
-                for alias in value.names:
-                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name
-
-            def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
-                """Record imported values."""
-                for alias in value.names:
-                    aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
-
-            def visit_Assign(self, value: ast.Assign) -> None:
-                """Discard imports replaced by module assignments."""
-                for target in value.targets:
-                    for name in ast.walk(target):
-                        if isinstance(name, ast.Name):
-                            aliases.pop(name.id, None)
-
-            def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
-                """Discard an import replaced by an annotated assignment."""
-                if value.value is not None and isinstance(value.target, ast.Name):
-                    aliases.pop(value.target.id, None)
-
-            def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-                """Do not collect declarations nested in a function."""
-
-            def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-                """Do not collect async function bindings."""
-
-            def visit_ClassDef(self, value: ast.ClassDef) -> None:
-                """Do not collect class-local bindings."""
-
-        bindings = ModuleBindings()
+        bindings = ScopeImports(self.module_aliases)
         for statement in node.body:
             bindings.visit(statement)
         for declaration in ast.walk(node):
@@ -230,20 +233,14 @@ class PythonSites(ast.NodeVisitor):
         old_aliases = self.aliases
         old_shadowed = self.shadowed
         is_class = isinstance(node, ast.ClassDef)
+        inherited = self.lexical_aliases[-1] if self.lexical_aliases else {}
         if is_class:
-            self.class_outer_aliases.append(self.aliases)
             self.aliases = self.aliases.copy()
+            future = inherited.copy()
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             method = bool(self.owner_classes and self.owner_classes[-1])
             self.loops = int(directly_recursive(node, method=method))
             local, global_names = function_bindings(node)
-            inherited = (
-                self.class_outer_aliases[-1]
-                if self.owner_classes and self.owner_classes[-1]
-                else self.aliases
-            )
-            if not self.owners or (len(self.owners) == 1 and self.owner_classes[-1]):
-                inherited = {}
             self.aliases = {
                 name: target
                 for name, target in self.module_aliases.items()
@@ -255,8 +252,15 @@ class PythonSites(ast.NodeVisitor):
                 if name in self.module_aliases:
                     self.aliases[name] = self.module_aliases[name]
             self.shadowed = (self.shadowed | local) - global_names
+            future = self.aliases.copy()
+            bindings = ScopeImports(future)
+            for statement in node.body:
+                bindings.visit(statement)
+        else:
+            future = inherited.copy()
         self.owners.append(node.name)
         self.owner_classes.append(is_class)
+        self.lexical_aliases.append(future)
         if is_class:
             self.generic_visit(node)
         else:
@@ -264,8 +268,7 @@ class PythonSites(ast.NodeVisitor):
                 self.visit(statement)
         self.owners.pop()
         self.owner_classes.pop()
-        if is_class:
-            self.class_outer_aliases.pop()
+        self.lexical_aliases.pop()
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
@@ -375,10 +378,39 @@ class PythonSites(ast.NodeVisitor):
             )
             or (
                 tail == "wait"
-                and timed_argument(node, 0 if name != "asyncio.wait" else None)
+                and timed_argument(
+                    node,
+                    None
+                    if name == "asyncio.wait"
+                    else 1
+                    if name == "concurrent.futures.wait"
+                    else 0,
+                )
             )
         ):
             self.add("loop-timeout")
+        if name == "signal.setitimer":
+            interval = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "interval"
+                ),
+                node.args[2] if len(node.args) > 2 else None,
+            )
+            seconds = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "seconds"
+                ),
+                node.args[1] if len(node.args) > 1 else None,
+            )
+            if interval is not None and not any(
+                isinstance(value, ast.Constant) and value.value == 0
+                for value in (interval, seconds)
+            ):
+                self.add("scheduled-callback")
         if tail in {"call_later", "call_at", "Timer", "TimerHandle"}:
             callback = (
                 node.args[1]

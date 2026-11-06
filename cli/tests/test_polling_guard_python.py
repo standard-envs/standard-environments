@@ -118,6 +118,54 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+def test_nested_function_sees_later_enclosing_import():
+    """A deferred closure resolves its enclosing import when called."""
+    source = (
+        "def outer():\n"
+        " def poll():\n  while True:\n   pause(1)\n"
+        " from time import sleep as pause\n return poll\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_nested_class_method_ignores_all_class_aliases():
+    """Methods do not capture names from either enclosing class body."""
+    source = (
+        "from time import sleep as pause\n"
+        "class Outer:\n from builtins import print as pause\n"
+        " class Inner:\n  def poll(self):\n   while True:\n    pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "args,count", [("pending", 0), ("pending, 5", 1), ("pending, timeout=5", 1)]
+)
+def test_futures_wait_timeout_position(args, count):
+    """The futures collection is not itself a timeout."""
+    source = (
+        "from concurrent.futures import wait as until\n"
+        f"def poll():\n while True:\n  until({args})\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "args,count",
+    [
+        ("signal.ITIMER_REAL, 5", 0),
+        ("signal.ITIMER_REAL, 5, 2", 1),
+        ("signal.ITIMER_REAL, 5, 0", 0),
+        ("signal.ITIMER_REAL, 0, 2", 0),
+        ("signal.ITIMER_REAL, 5, interval=delay", 1),
+    ],
+)
+def test_setitimer_only_counts_recurring_armed_timers(args, count):
+    """A nonzero recurring interval matters only for an armed timer."""
+    source = f"import signal\nsignal.setitimer({args})\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == count
+
+
 def test_python_docstrings_are_not_embedded_commands():
     """Usage text in module, class and function docstrings is not shell execution."""
     source = (
