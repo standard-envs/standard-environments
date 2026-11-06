@@ -3,7 +3,7 @@ reader asks, a workflow runs it once per owner, and no commit rebuilds."""
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from functools import partial
 from uuid import UUID
 
@@ -13,16 +13,19 @@ from ge_api.db.background import run_beside
 
 #: Where a session keeps the owners whose rebuild its commit asks for.
 REBUILD_KEY = "ge_analyze_rebuilds"
+RUN_FINISHED_KEY = "ge_analyze_rebuilds_run_finished"
 Owner = tuple[str, UUID]
 #: One burst's changes for an owner: (task org, task name, evaluation-config digests).
 Changes = list[tuple[str, str, list[str]]]
-_starter: Callable[[str, UUID], Awaitable[None]] | None = None
+_starter: Callable[[str, UUID, bool], Awaitable[None]] | None = None
 #: Where a session keeps the changes its commit signals to each owner's follow.
 FOLLOW_KEY = "ge_analyze_follows"
 _follow_starter: Callable[[str, UUID, Changes], Awaitable[None]] | None = None
 
 
-def set_rebuild_starter(starter: Callable[[str, UUID], Awaitable[None]] | None) -> None:
+def set_rebuild_starter(
+    starter: Callable[[str, UUID, bool], Awaitable[None]] | None,
+) -> None:
     """The process's start of an owner's rebuild workflow; None turns it off."""
     global _starter
     _starter = starter
@@ -61,19 +64,28 @@ def start_follows(follows: dict[Owner, Changes]) -> None:
         )
 
 
-def request_rebuilds(session: AsyncSession, owners: Iterable[Owner]) -> None:
-    """Ask for these owners' rebuilds once this session's outermost commit succeeds."""
-    session.sync_session.info.setdefault(REBUILD_KEY, set()).update(owners)
+def request_rebuilds(
+    session: AsyncSession, owners: Iterable[Owner], *, run_finished: bool = False
+) -> None:
+    """Ask for these owners' rebuilds once this session's outermost commit succeeds;
+    *run_finished* says a run ended with this commit, so the pass skips the gap."""
+    asked = set(owners)
+    info = session.sync_session.info
+    info.setdefault(REBUILD_KEY, set()).update(asked)
+    if run_finished:
+        info.setdefault(RUN_FINISHED_KEY, set()).update(asked)
 
 
-def start_rebuilds(owners: Iterable[Owner]) -> None:
-    """Start each owner's rebuild in the background; a failed start is logged, never
-    raised, and the owner's marks stay for the next read or permission pass."""
+def start_rebuilds(
+    owners: Iterable[Owner], run_finished: Collection[Owner] = ()
+) -> None:
+    """Start each owner's rebuild, those in *run_finished* past the gap; a failed start
+    is logged, never raised, and its marks stay for the next read or permission pass."""
     if _starter is None:
         return
     for kind, owner_id in sorted(set(owners)):
         run_beside(
-            partial(_starter, kind, owner_id),
+            partial(_starter, kind, owner_id, (kind, owner_id) in run_finished),
             f"analyze rebuild start kind={kind} owner={owner_id}",
         )
 

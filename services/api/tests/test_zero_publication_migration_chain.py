@@ -56,8 +56,8 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 / "20261106_zero_publication_revision.py"
             ).resolve()
         )
-        assert revision.down_revision == "a6d8f2c19e43"
-        command.upgrade(config, "a6d8f2c19e43")
+        assert revision.down_revision == "d4f7a1c93e2b"
+        command.upgrade(config, "d4f7a1c93e2b")
 
         def snapshot():
             """Read the existing docs columns and named wake triggers."""
@@ -81,9 +81,22 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                         )
                     ).tuples()
                 )
-                return columns, triggers
+                dataset_columns = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("analyze_dataset_stats")
+                }
+                indexes = {index["name"] for index in sa.inspect(connection).get_indexes("analyze_dataset_stats")}
+                functions = dict(connection.execute(sa.text(
+                    "SELECT proname, pg_get_functiondef(oid) FROM pg_proc "
+                    "WHERE proname IN ('refresh_stored_page_flags', 'refresh_stored_page_mark_flag')"
+                )).tuples())
+                return columns, triggers, dataset_columns, indexes, functions
 
         before = snapshot()
+        assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[2]
+        assert "ix_analyze_dataset_stats_page_id" in before[3]
+        assert set(before[4]) == {"refresh_stored_page_flags", "refresh_stored_page_mark_flag"}
+        assert all("analyze_dataset_stats" in definition for definition in before[4].values())
         assert {"decided_by", "decided_by_name", "decided_at"} <= before[0]
         assert ("users", "live_change_update") in before[1]
         assert sum(name.startswith("live_user_runs_") for _, name in before[1]) == 4
@@ -109,7 +122,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 assert connection.scalar(
                     sa.text("SELECT to_regclass('public.zero_publication_revisions')")
                 ) is None
-                assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "a6d8f2c19e43"
+                assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "d4f7a1c93e2b"
             return
         command.upgrade(config, "head")
         assert snapshot() == before
