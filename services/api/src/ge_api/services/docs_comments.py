@@ -11,6 +11,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.docs import DocComment, DocPage, DocPublication, DocRevision
+from ge_api.services.docs_collections import bounded_ids, json_text_bytes
 from ge_api.services.docs_content import CommentIn, ResolveIn, View, block_map
 from ge_api.services.docs_pages import (
     check_view,
@@ -119,12 +120,33 @@ async def comments(
         )
         or 0
     )
-    rows = await session.execute(
-        statement.order_by(DocComment.created_at, DocComment.id)
+    order = (DocComment.created_at, DocComment.id)
+    candidates = await session.execute(
+        statement.with_only_columns(
+            DocComment.id,
+            json_text_bytes(
+                DocComment.original_text,
+                DocComment.quote,
+                DocComment.body,
+                DocComment.block_id,
+                DocComment.author_id,
+                DocComment.author_name,
+            ),
+        )
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )
-    entries = rows.all()
+    ids = bounded_ids(candidates.tuples())
+    entries = (
+        (
+            await session.execute(
+                statement.where(DocComment.id.in_(ids)).order_by(*order)
+            )
+        ).all()
+        if ids
+        else []
+    )
     revision_ids = {revision_id for _, revision_id in entries}
     revision_ids.update(
         comment.revision_id for comment, _ in entries if comment.block_id is not None
@@ -179,6 +201,19 @@ async def revision_for_collaboration(
     return page, revision
 
 
+async def thread_revision(
+    session: AsyncSession, page: DocPage, revision: DocRevision, public: bool
+) -> DocRevision:
+    """Match a thread against the current revision for its audience."""
+    if (
+        public
+        and page.published_revision_id
+        and revision.id != page.published_revision_id
+    ):
+        _, revision = await page_revision(session, page.id, "published")
+    return revision
+
+
 async def add_comment(
     session: AsyncSession, principal: Principal, page_id: UUID, body: CommentIn
 ) -> dict[str, Any]:
@@ -195,11 +230,7 @@ async def add_comment(
             raise HTTPException(422, "reply must belong to a root thread on this page")
         if not principal.is_admin and not parent.public:
             raise HTTPException(404, "documentation thread not found")
-        if parent.public and page.published_revision_id:
-            public_revision = await session.get(DocRevision, page.published_revision_id)
-            if public_revision is None:
-                raise HTTPException(404, "documentation revision not found")
-            current = public_revision
+        current = await thread_revision(session, page, current, parent.public)
         revision = await session.get(DocRevision, parent.revision_id)
         if revision is None:
             raise HTTPException(404, "documentation revision not found")
@@ -281,7 +312,8 @@ async def resolve_comment(
         .where(sa.or_(DocComment.id == comment.id, DocComment.parent_id == comment.id))
         .values(resolved=body.resolved)
     )
-    _, revision = await page_revision(session, comment.page_id, "draft")
+    page, revision = await page_revision(session, comment.page_id, "draft")
+    revision = await thread_revision(session, page, revision, comment.public)
     original = (
         await session.get(DocRevision, comment.revision_id)
         if comment.block_id is not None and comment.revision_id != revision.id
