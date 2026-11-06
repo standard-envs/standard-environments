@@ -338,8 +338,8 @@ is made mode 777 so a non-root agent can write it, retried after a failed mkdir.
 ## 2026-11-05 pin move for agy and Grok on tasks that change their own container
 
 The pin moved from `1ce49a2d` to `1924151c`, the head of `patched/v0.24.0` after harbor-patches PR
-78 merged. WildAWM failed every agy and Grok trial for three independent reasons, while codex
-passed. All three fixes are in Harbor, and the task is unchanged.
+78 merged. The WildAWM fork `844f1c-d9-m1` failed all ten of its agy and Grok trials for three
+independent reasons, while codex passed. All three fixes are in Harbor, and the task is unchanged.
 
 `agy-cli-adapter`: WildAWM maps `github.com` to a local site, so the pinned agy download inside the
 container got a clean 404 from a fake GitHub. Harbor now probes the container's platform, downloads

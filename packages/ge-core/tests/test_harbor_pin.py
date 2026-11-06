@@ -584,7 +584,9 @@ async def test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output() -
         await Verifier._hold_judge_cli_to_minimum(verifier, None)
 
 
-def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay() -> None:
+def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay(
+    tmp_path: Path,
+) -> None:
     """agy waits on a GET a buffering MCP server never answers, so WildAWM trials hung
     with no error; fail on the pin move instead of as a stuck trial."""
     from harbor.agents.installed import antigravity_cli
@@ -593,10 +595,15 @@ def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay() -> None:
     url = "http://localhost:18080/email/mcp"
     server = MCPServerConfig(name="email", transport="streamable-http", url=url)
 
-    entry = antigravity_cli.AntigravityCli._mcp_relay_entry(server)
+    agent = antigravity_cli.AntigravityCli(logs_dir=tmp_path, mcp_servers=[server])
+    agent._mcp_relay_ready = True
 
-    assert entry["command"] == "python3"
-    assert entry["args"][-1] == url
+    for entry in (
+        agent._build_mcp_config()["mcpServers"]["email"],
+        agent._build_settings_config()["mcpServers"]["email"],
+    ):
+        assert entry["command"] == "python3"
+        assert entry["args"][-1] == url
     assert Path(antigravity_cli.__file__).with_name("agy_mcp_relay.py").is_file()
 
 
