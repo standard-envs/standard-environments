@@ -33,11 +33,11 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "instruction_sha256 ~ '^[0-9a-f]{64}$'",
-            name="ck_task_metadata_documents_instruction_sha256_format",
+            name="instruction_sha256_format",
         ),
         sa.CheckConstraint(
             "digest IS NULL OR digest ~ '^sha256:[a-f0-9]{64}$'",
-            name="ck_task_metadata_documents_digest_format",
+            name="digest_format",
         ),
         sa.ForeignKeyConstraint(
             ["task_id", "digest"],

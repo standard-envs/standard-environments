@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from harbor_dataset_test_support import session_scope_for
 
 from ge_api import cli
 from ge_api.db.tables import (
@@ -123,7 +124,7 @@ async def _published_task(
 
 
 def _record(root: str, task: str, sha: str, **extra) -> dict:
-    """One plugin record for *root*/*task* written from an instruction hashing to *sha*."""
+    """One plugin record for *root*/*task* whose instruction hashes to *sha*."""
     return {
         "schema": 1,
         "extractor": "0.1.0",
@@ -152,8 +153,9 @@ async def _run(session, storage, path: Path, **kwargs):
 
 async def _document(session, task: Task) -> TaskMetadataDocument | None:
     """The stored document for *task*, read fresh from the database."""
+    task_id = task.task_id
     session.expire_all()
-    return await session.get(TaskMetadataDocument, task.task_id)
+    return await session.get(TaskMetadataDocument, task_id)
 
 
 async def test_a_record_resolves_through_folder_publication_and_path(
@@ -164,17 +166,21 @@ async def test_a_record_resolves_through_folder_publication_and_path(
         session, bundle_storage, tmp_path, root="bench-a", source_task_id="t1"
     )
     path = _write(tmp_path / "m.jsonl", _record("bench-a", "t1", sha))
+    digest = task.digest
 
     report = await _run(session, bundle_storage, path, apply=True)
 
     assert report.as_json()["written"] == 1
     stored = await _document(session, task)
     assert stored is not None
-    assert (stored.digest, stored.instruction_sha256) == (task.digest, sha)
+    assert (stored.digest, stored.instruction_sha256) == (digest, sha)
     assert stored.generator == GENERATOR
     assert stored.document["judgment"]["summary"] == "Fix the bug."
     assert "generator" not in stored.document
-    assert task.summary is None
+    summary = await session.scalar(
+        sa.select(Task.summary).where(Task.task_id == stored.task_id)
+    )
+    assert summary is None
 
 
 async def test_unknown_dataset_and_unknown_task_are_reported(
@@ -284,9 +290,9 @@ async def test_the_command_prints_and_writes_the_report(
     task, sha = await _published_task(
         session, bundle_storage, tmp_path, root="bench-g", source_task_id="t1"
     )
-    await session.commit()
     path = _write(tmp_path / "m.jsonl", _record("bench-g", "t1", sha))
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: bundle_storage)
+    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
     out = tmp_path / "report.json"
 
     code = await cli._run_task_metadata_import(
