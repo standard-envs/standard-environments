@@ -355,8 +355,10 @@ class PythonSites(ast.NodeVisitor):
                 )
             )
             owner = self.owners[-1] if self.owners else ""
-            recursive = (
-                callback is not None and dotted(callback).rsplit(".", 1)[-1] == owner
+            recursive = bool(
+                owner
+                and callback is not None
+                and dotted(callback).rsplit(".", 1)[-1] == owner
             )
             if self.loops or recursive:
                 self.add("scheduled-callback")

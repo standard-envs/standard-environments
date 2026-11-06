@@ -1453,6 +1453,7 @@ def test_compose_healthcheck_multiline_and_disabled_forms(test_value, disabled, 
     "source,count",
     [
         ("loop.call_later(5, finish)\n", 0),
+        ("loop.call_later(5, lambda: finish())\n", 0),
         ("threading.Timer(5, finish).start()\n", 0),
         ("while running:\n loop.call_later(5, finish)\n", 1),
         ("def tick():\n loop.call_later(5, tick)\n", 1),
