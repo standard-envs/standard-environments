@@ -7329,6 +7329,63 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "CredentialUsageRead": {
+        "description": "One credential's allowance. No field is a secret, token, or auth file.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "spent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UsageStatus"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/UsageWindowRead"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credential_id",
+          "status",
+          "detail",
+          "checked_at"
+        ],
+        "title": "CredentialUsageRead",
+        "type": "object"
+      },
       "CustomBenchmarkCreate": {
         "additionalProperties": false,
         "description": "A new benchmark's identity, and the caller's own versions it starts with.",
@@ -32404,6 +32461,76 @@
         "title": "UploadTargetRead",
         "type": "object"
       },
+      "UsageBalanceRead": {
+        "description": "Money still available on the credential, as a decimal string.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "label"
+        ],
+        "title": "UsageBalanceRead",
+        "type": "object"
+      },
+      "UsageStatus": {
+        "description": "Whether a click learned an allowance, or why it did not.",
+        "enum": [
+          "ok",
+          "unavailable",
+          "unsupported"
+        ],
+        "title": "UsageStatus",
+        "type": "string"
+      },
+      "UsageWindowRead": {
+        "description": "One plan window. `used_percent` is consumed; `remaining_percent` is left.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "remaining_percent": {
+            "title": "Remaining Percent",
+            "type": "number"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "used_percent": {
+            "title": "Used Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "used_percent",
+          "remaining_percent"
+        ],
+        "title": "UsageWindowRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -51005,6 +51132,32 @@
           }
         },
         "summary": "Refresh a live provider model catalog now, ahead of its TTL",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/usage": {
+      "post": {
+        "description": "One click for every live credential. Nothing is stored and no secret returns.",
+        "operationId": "checkUserCredentialUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialUsageRead"
+                  },
+                  "title": "Response Checkusercredentialusage",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check allowance on your own live credentials",
         "tags": [
           "settings"
         ]
