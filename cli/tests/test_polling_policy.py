@@ -1421,3 +1421,49 @@ def test_path_qualified_shell_sleep_at_command_position(source, count):
 def test_lambda_parameters_shadow_timing_aliases_but_defaults_do_not(source, count):
     """Parameters shadow imports only in the lambda body, not its defaults."""
     assert sum(policy.scan_source("services/example.py", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "test_value,disabled,count",
+    [
+        ("\n        - CMD\n        - curl\n        - /ready", "", 1),
+        ('["NONE"]', "", 0),
+        ("\n        - 'NONE'", "", 0),
+        ("[CMD, curl, /ready]", "      disable: true # intentionally off\n", 0),
+    ],
+)
+def test_compose_healthcheck_multiline_and_disabled_forms(test_value, disabled, count):
+    """Track actual probes, including multiline lists, and ignore disabled checks."""
+    source = (
+        "services:\n  web:\n    healthcheck:\n"
+        f"      test: {test_value}\n{disabled}      interval: 30s\n"
+    )
+    sites = policy.scan_source("infra/compose.yaml", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "healthcheck")
+        == count
+    )
+    if count:
+        assert sites != policy.scan_source(
+            "infra/compose.yaml", source.replace("/ready", "/other")
+        )
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("loop.call_later(5, finish)\n", 0),
+        ("threading.Timer(5, finish).start()\n", 0),
+        ("while running:\n loop.call_later(5, finish)\n", 1),
+        ("def tick():\n loop.call_later(5, tick)\n", 1),
+        ("class Watch:\n def tick(self):\n  loop.call_later(5, self.tick)\n", 1),
+        ("while running:\n def once():\n  loop.call_later(5, finish)\n", 0),
+    ],
+)
+def test_python_scheduled_callbacks_require_recurrence(source, count):
+    """Count loop and self-rescheduled callbacks, leaving one-shot deadlines alone."""
+    sites = policy.scan_source("services/example.py", source)
+    assert (
+        sum(value for site, value in sites.items() if site.kind == "scheduled-callback")
+        == count
+    )

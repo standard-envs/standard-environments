@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-health-callbacks"
+  at: "2026-11-06T08:15:46Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard guidance against health probe, callback and inventory controls; other runbook sections and deployment were not reverified."
+  details: "One-shot callbacks are excluded, loop and direct self-rescheduling callbacks remain candidates; indirect callback cycles need manual review."

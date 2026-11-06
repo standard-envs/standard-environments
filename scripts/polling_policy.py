@@ -342,7 +342,24 @@ class PythonSites(ast.NodeVisitor):
         ):
             self.add("loop-timeout")
         if tail in {"call_later", "call_at", "Timer", "TimerHandle"}:
-            self.add("scheduled-callback")
+            callback = (
+                node.args[1]
+                if len(node.args) > 1
+                else next(
+                    (
+                        arg.value
+                        for arg in node.keywords
+                        if arg.arg in {"callback", "function"}
+                    ),
+                    None,
+                )
+            )
+            owner = self.owners[-1] if self.owners else ""
+            recursive = (
+                callback is not None and dotted(callback).rsplit(".", 1)[-1] == owner
+            )
+            if self.loops or recursive:
+                self.add("scheduled-callback")
         if tail in {
             "Sweep",
             "ScheduleIntervalSpec",
@@ -872,12 +889,27 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
                 break
             body.append(item)
         fields = {}
-        for item in body:
+        for offset, item in enumerate(body):
             field = re.fullmatch(r"\s*(test|interval|disable):\s*(.*?)\s*", item)
             if field:
                 fields[field[1]] = field[2]
+                if field[1] == "test" and not field[2]:
+                    entries = []
+                    field_indent = len(item) - len(item.lstrip())
+                    for following in body[offset + 1 :]:
+                        entry = re.fullmatch(r"\s*-\s+(.+?)\s*", following)
+                        if (
+                            not entry
+                            or len(following) - len(following.lstrip()) < field_indent
+                        ):
+                            break
+                        entries.append(entry[1])
+                    if entries:
+                        fields["test"] = "[" + ", ".join(entries) + "]"
         test = fields.get("test", "")
-        if test and fields.get("disable", "").lower() != "true" and test != "[NONE]":
+        disabled = re.fullmatch(r"true(?:\s*#.*)?", fields.get("disable", ""), re.I)
+        none = re.fullmatch(r"\[\s*(['\"]?)NONE\1\s*\](?:\s*#.*)?", test, re.I)
+        if test and not disabled and not none:
             symbol = f"healthcheck[{fields.get('interval', '30s')};{test}]"
             sites[Site(path, symbol, "healthcheck")] += 1
     return sites

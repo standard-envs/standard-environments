@@ -114,6 +114,8 @@ The polling guard shares its runtime input classifier with the gate, so runtime 
 deployment inputs select the guard without treating example paths as source readers.
 Systemd repeating timers and Compose health probes retain their cadence in the
 inventory; timer-driven state reads remain removal debt, while liveness probes are sampling.
+Python callback timers are candidates in loops or direct self-rescheduling callbacks;
+indirect callback cycles need manual review.
 
 Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
