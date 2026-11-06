@@ -40,3 +40,31 @@
   status: unknown
   method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; only its source metadata cites live-events. Did not verify the in-app docs implementation."
   details: "The lexical guard note does not change the in-app documentation contract."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T21:03:22Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section against javascript.py and its direct controls; other architecture sections were not reverified."
+  details: "Record bounded syntax that requires manual review and self-closing JSX handling."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T21:03:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; only its source metadata cites live-events. Did not verify the in-app docs implementation."
+  details: "The lexical guard note does not change the in-app documentation contract."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T21:05:40Z"
+  kind: reread
+  status: pass
+  method: "Read polling guard section against javascript.py and its direct controls; other architecture sections were not reverified."
+  details: "Record simple catch scope, masked owner input and remaining syntax requiring manual review."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-lexical-focus"
+  at: "2026-11-06T21:05:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; only its source metadata cites live-events. Did not verify the in-app docs implementation."
+  details: "The lexical guard note does not change the in-app documentation contract."

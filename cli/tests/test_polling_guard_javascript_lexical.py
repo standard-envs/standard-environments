@@ -46,6 +46,19 @@ def test_property_arrow_has_owner(source: str) -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "source",
+    ["class Client { poll() { run() } }", "const client = { poll() { run() } };"],
+)
+def test_method_has_owner(source: str) -> None:
+    """Class and object methods own their executable bodies."""
+    offset = source.index("run()")
+    assert any(
+        owner.symbol == "poll" and owner.start <= offset < owner.end
+        for owner in javascript_owners(source)
+    )
+
+
 def test_jsx_strings_and_comments_keep_expression_boundaries() -> None:
     """A brace in a string or comment cannot end a JSX expression."""
     source = '<div>{check("}") && /* } */ setInterval(real, 1)}</div>'
@@ -61,6 +74,26 @@ def test_jsx_closing_tag_does_not_mask_code_between_elements() -> None:
         "const a = <div>{value}</div>; setInterval(real, 1); const b = <div>text</div>;"
     )
     assert "setInterval(real, 1)" in mask_javascript(source)
+
+
+@pytest.mark.parametrize(
+    "attributes",
+    ["", ' title="/"', " value={size / divisor}", " run={setTimeout(attr, 1)}"],
+)
+def test_self_closing_jsx_does_not_pair_with_later_element(attributes: str) -> None:
+    """Self-closing tags leave intervening code and later paired text in place."""
+    source = (
+        f"const a = <Widget{attributes} />; setInterval(real, 1); "
+        "const b = <Widget>setInterval(fake, 1)</Widget>;"
+    )
+    masked = mask_javascript(source)
+    assert masked.index("setInterval(real, 1)") == source.index("setInterval(real, 1)")
+    assert "setInterval(fake, 1)" not in masked
+    if "setTimeout(attr, 1)" in source:
+        assert masked.index("setTimeout(attr, 1)") == source.index(
+            "setTimeout(attr, 1)"
+        )
+    assert len(masked) == len(source)
 
 
 def test_nested_templates_keep_interpolations_and_offsets() -> None:
@@ -79,14 +112,32 @@ def test_shadow_lookup_respects_block_scope() -> None:
     assert not shadowed_name(source, owner, "poll", source.index("setTimeout"))
 
 
+@pytest.mark.parametrize(
+    "body, shadowed",
+    [
+        ("try {} catch (poll) { setTimeout(poll, 1); }", True),
+        ("try {} catch (poll) { { setTimeout(poll, 1); } }", True),
+        ("try {} catch (other) { setTimeout(poll, 1); }", False),
+        ("try {} catch (poll) {} setTimeout(poll, 1);", False),
+    ],
+)
+def test_catch_binding_shadows_only_its_block(body: str, shadowed: bool) -> None:
+    """A simple catch binding shadows its name only inside the catch block."""
+    source = f"function poll() {{ {body} }}"
+    code = mask_javascript(source)
+    owner = next(owner for owner in javascript_owners(code) if owner.symbol == "poll")
+    assert shadowed_name(code, owner, "poll", code.index("setTimeout")) is shadowed
+
+
 def test_astro_selects_executable_blocks() -> None:
     """Frontmatter and executable scripts retain their source positions."""
     source = (
         '---\nconst a = 1;\n---\n<script type="application/json">hidden</script>\n'
-        "<script>run()</script>"
+        '<script>run()</script>\n<script type="module">moduleRun()</script>'
     )
     code = astro_code(source)
     assert "const a = 1" in code and "run()" in code and "hidden" not in code
+    assert code.index("moduleRun()") == source.index("moduleRun()")
     assert len(code) == len(source)
 
 

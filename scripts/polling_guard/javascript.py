@@ -1,4 +1,5 @@
-"""Find recurring wait candidates in JavaScript, TypeScript and Astro code."""
+"""Bounded JS/TS/Astro helpers; nested/default params and unrecognized operators
+or regex keywords, typed arrows and generic/implements classes need manual review."""
 
 from __future__ import annotations
 
@@ -7,8 +8,8 @@ from typing import NamedTuple
 
 from scripts.polling_guard.common import CONFIG_NAMES, closing
 
-JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
-
+# TS field modifiers, generator assignments, return annotations, nested JSX and
+# regex across newlines also need manual review; see the live-events note.
 
 JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{(?:[^{};]|\{[^{};]*\})*\})*\)"
 
@@ -17,7 +18,7 @@ JAVASCRIPT_MASK_PATTERN = (
     r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
     r'"(?:\\.|[^"\\\n])*"|'
     r"(?:(?<=[=(:,\[!&|?{};*%^~])|(?<!\+\+)(?<=\+)|(?<!\-\-)(?<=-)"
-    r"|(?<=\breturn)|(?<=\btypeof)|(?<==>))[ \t]*/(?![/*])"
+    r"|(?<=\breturn)|(?<=\btypeof)|(?<==>))[ \t]*/(?![/*>])"
     r"(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
 )
 
@@ -142,6 +143,8 @@ def mask_jsx_text(source: str) -> str:
                 offset += 1
             else:
                 continue
+            if view[match.end() : offset - 1].rstrip().endswith("/"):
+                continue
         closing_tag = rf"</{re.escape(match[1])}\s*>" if match[1] else r"</>"
         end = re.search(closing_tag, view[offset:])
         if end is None:
@@ -182,7 +185,7 @@ def mask_types(source: str, code: str) -> str:
 
 
 def javascript_owners(source: str) -> list[JavaScriptOwner]:
-    """Locate named functions, block arrows and methods for stable site ownership."""
+    """Locate named owners in source already masked by mask_javascript."""
     parameters = JAVASCRIPT_PARAMETERS
     patterns = (
         r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?function(?:\s+([\w$]+))?\s*"
@@ -333,18 +336,25 @@ def shadowed_name(source: str, span: JavaScriptOwner, name: str, end: int) -> bo
         finish = closing(source, start, "{", "}")
         if finish < end:
             closed_functions.append(JavaScriptOwner(start, finish, "", ()))
-    pattern = rf"\b(var|let|const)\s+{re.escape(name)}\b|[{{}}]"
+    pattern = (
+        rf"\b(var|let|const)\s+{re.escape(name)}\b|"
+        rf"\b(catch)\s*\(\s*{re.escape(name)}\s*\)\s*(?=\{{)|[{{}}]"
+    )
+    pending_catch = False
     for match in re.finditer(pattern, source[span.start + 1 : end]):
         offset = span.start + 1 + match.start()
         if any(nested.start <= offset <= nested.end for nested in closed_functions):
             continue
         if match[0] == "{":
-            scopes.append(False)
+            scopes.append(pending_catch)
+            pending_catch = False
         elif match[0] == "}":
             if len(scopes) > 1:
                 scopes.pop()
         elif match[1] == "var":
             variable = True
+        elif match[2]:
+            pending_catch = True
         else:
             scopes[-1] = True
     return variable or any(scopes)

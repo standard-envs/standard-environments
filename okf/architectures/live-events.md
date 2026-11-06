@@ -415,11 +415,15 @@ does not scan inputs or enforce the polling rule on its own.
 JSX elements and fragments, preserving offsets and executable brace expressions.
 It finds named function and arrow owners, direct class and object property arrows,
 simple lexical shadows, TypeScript type bodies and executable Astro script blocks.
-JSX attribute expressions and template interpolations retain their offsets, and
-closed anonymous callback scopes do not shadow a later outer call.
+JSX attribute expressions and template interpolations retain their offsets; simple
+catch bindings and closed anonymous callback scopes follow their block boundaries.
 These helpers recognize bounded syntax patterns rather than parsing all JavaScript;
-loop-header `let` and `const` lifetimes require manual review. They do not identify
-polling sites, enforce a ledger or prove the absence of polling.
+loop-header `let` and `const` lifetimes, nested/default parameter expressions,
+unrecognized continuation operators and regex keyword or newline positions, typed
+variable arrows and return annotations, class-field access modifiers, generator
+assignments, generic or `implements` class containers and nested JSX require manual
+review. Pass masked source to owner lookup. The helpers do not identify polling
+sites, enforce a ledger or prove the absence of polling.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
