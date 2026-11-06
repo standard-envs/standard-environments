@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver, useQuery, type QueryKey } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { Activity, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -10,6 +10,12 @@ import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjec
 
 /** Wait one microtask, the tick in which `LiveEvents` reopens its stream. */
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
+
+/** Wait until every finished read has handed over to whatever waits on it. */
+const settled = () => new Promise<void>((resolve) => setTimeout(resolve));
+
+/** The options of every live re-read: a running read is never restarted. */
+const reread = { cancelRefetch: false };
 
 describe("LiveEvents", () => {
   let client: QueryClient;
@@ -30,7 +36,7 @@ describe("LiveEvents", () => {
     expect(FakeSource.instances[0].url).toBe("/live?s=job%3Aa&s=job%3Ab&s=user%3Ame");
     FakeSource.instances[0].changed(["job:b"]);
     expect(invalidate).toHaveBeenCalledTimes(1);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
   });
 
   it("re-reads everything once after a dropped stream comes back, and on resync", async () => {
@@ -41,9 +47,11 @@ describe("LiveEvents", () => {
     const stream = FakeSource.instances[0];
     stream.emit("ready");
     expect(invalidate).toHaveBeenCalledTimes(2);
+    await settled();
     stream.onerror?.();
     stream.emit("ready");
     expect(invalidate).toHaveBeenCalledTimes(4);
+    await settled();
     stream.emit("ready");
     expect(invalidate).toHaveBeenCalledTimes(4);
     stream.emit("resync");
@@ -64,7 +72,7 @@ describe("LiveEvents", () => {
     for (const id of ["a", "b", "c", "d", "e"]) live.add([`job:${id}`], ["job", id]);
     await tick();
     FakeSource.instances[0].emit("heartbeat");
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "d"] }], [{ queryKey: ["job", "e"] }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
   });
 
   it("re-reads a subject the server first refused once a later stream accepts it", async () => {
@@ -76,7 +84,7 @@ describe("LiveEvents", () => {
     live.add(["job:b"], ["job", "b"]);
     await tick();
     FakeSource.instances[1].emit("ready", JSON.stringify(["job:a", "job:b"]));
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }], [{ queryKey: ["job", "b"] }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "b"] }, reread]]);
   });
 
   it("keeps the old stream until the new subject set is ready, then closes every older one", async () => {
@@ -90,7 +98,7 @@ describe("LiveEvents", () => {
     const [first, second, third] = FakeSource.instances;
     expect(first.closed || second.closed).toBe(false);
     second.changed(["job:b"]);
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
     third.emit("ready");
     expect(first.closed && second.closed && !third.closed).toBe(true);
     expect(third.url).toBe("/live?s=job%3Ab");
@@ -110,7 +118,7 @@ describe("LiveEvents", () => {
     await tick();
     FakeSource.instances[1].emit("ready");
     expect(invalidate).toHaveBeenCalledTimes(2);
-    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["job", "c"] });
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: ["job", "c"] }, reread);
   });
 
   it("re-reads a subject that left the stream and came back, whichever stream was open meanwhile", async () => {
@@ -127,9 +135,10 @@ describe("LiveEvents", () => {
       removeB();
       await tick();
       FakeSource.instances[0].changed(["job:b"]);
+      await settled();
       invalidate.mockClear();
       removeB = live.add(["job:b"], ["job", "b"]);
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "b"] }, reread);
       // Back after it: nothing heard job:c meanwhile, so its new stream's ready re-reads it.
       const removeC = live.add(["job:c"], ["job", "c"]);
       await tick();
@@ -142,7 +151,7 @@ describe("LiveEvents", () => {
       live.add(["job:c"], ["job", "c"]);
       await tick();
       FakeSource.instances.at(-1)!.emit("ready");
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "c"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["job", "c"] }, reread);
     } finally {
       vi.useRealTimers();
     }
@@ -168,7 +177,7 @@ describe("LiveEvents", () => {
       const read = vi.fn();
       live.add(["job:a"], read, 1_500);
       expect(invalidate).toHaveBeenCalledTimes(1);
-      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["early"] });
+      expect(invalidate).toHaveBeenCalledWith({ queryKey: ["early"] }, reread);
       expect(read).toHaveBeenCalledOnce();
     } finally {
       vi.useRealTimers();
@@ -203,12 +212,14 @@ describe("LiveEvents", () => {
     await tick();
     const stream = FakeSource.instances[0];
     stream.emit("ready");
+    await settled();
     invalidate.mockClear();
     stream.readyState = 0;
     stream.onerror?.();
     stream.readyState = 1;
     stream.emit("ready");
     expect(invalidate).toHaveBeenCalledTimes(1);
+    await settled();
     stream.changed(["docs_drafts"]);
     expect(invalidate).toHaveBeenCalledTimes(2);
   });
@@ -248,6 +259,7 @@ describe("LiveEvents", () => {
     live.add(["job:a"], ["job", "a"]);
     await tick();
     FakeSource.instances[0].emit("ready");
+    await settled();
     invalidate.mockClear();
     live.setHidden(true);
     expect(FakeSource.instances[0].closed).toBe(true);
@@ -269,6 +281,110 @@ describe("LiveEvents", () => {
     await tick();
     expect(FakeSource.instances[0].closed).toBe(true);
     expect(FakeSource.instances).toHaveLength(1);
+  });
+});
+
+describe("LiveEvents reads", () => {
+  type Read = { readonly signal: AbortSignal; readonly finish: () => void };
+  let client: QueryClient;
+  let stops: (() => void)[];
+  beforeEach(() => {
+    installFakeEventSource();
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    stops = [];
+  });
+  afterEach(() => {
+    for (const stop of stops) stop();
+    vi.unstubAllGlobals();
+  });
+
+  /** Mount a query whose reads stay open until the test finishes them, and record each one. */
+  function heldQuery(queryKey: QueryKey): Read[] {
+    const reads: Read[] = [];
+    const observer = new QueryObserver(client, {
+      queryKey,
+      queryFn: ({ signal }) => new Promise<number>((resolve) => reads.push({ signal, finish: () => resolve(reads.length) })),
+    });
+    stops.push(observer.subscribe(() => undefined));
+    return reads;
+  }
+
+  /** Mount a held query, land its first read, and open a stream listening on `job:a`. */
+  async function listening(): Promise<Read[]> {
+    const reads = heldQuery(["runs"]);
+    reads[0].finish();
+    await settled();
+    new LiveEvents(client, "/live").add(["job:a"], ["runs"]);
+    await tick();
+    return reads;
+  }
+
+  it("starts one read for a frame with no read running", async () => {
+    const reads = await listening();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    expect(reads).toHaveLength(2);
+  });
+
+  it("holds three frames during a read, aborts nothing, and reads exactly once after it", async () => {
+    const reads = await listening();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    for (let frame = 0; frame < 3; frame += 1) FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    expect(reads[1].signal.aborted).toBe(false);
+    expect(reads).toHaveLength(2);
+    reads[1].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+  });
+
+  it("reads once more for a frame during the follow-up read, and then stops", async () => {
+    const reads = await listening();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[1].finish();
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(4);
+    reads[3].finish();
+    await settled();
+    expect(reads).toHaveLength(4);
+  });
+
+  it("reads after a read the stream did not start, because it began before the change", async () => {
+    const reads = await listening();
+    void client.refetchQueries({ queryKey: ["runs"] });
+    await settled();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    expect(reads[1].signal.aborted).toBe(false);
+    expect(reads).toHaveLength(2);
+    reads[1].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+  });
+
+  it("reads a key once when two subscribers hear one frame", async () => {
+    const reads = heldQuery(["runs"]);
+    reads[0].finish();
+    await settled();
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["runs"]);
+    live.add(["job:a", "job:b"], ["runs"]);
+    await tick();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    expect(reads).toHaveLength(2);
+    reads[1].finish();
+    await settled();
+    expect(reads).toHaveLength(2);
   });
 });
 
