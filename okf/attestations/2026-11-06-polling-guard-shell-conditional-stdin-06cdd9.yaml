@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-shell"
+  at: "2026-11-06T17:47:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Shell recognition paragraph against mask_heredocs and shell_sites; other policy sections and language scanners were not re-read."
+  details: "Literal shell stdin options and conditional command positions are recognized within the documented scope."

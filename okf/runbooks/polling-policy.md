@@ -75,8 +75,10 @@ Python/JavaScript language selections keep their own syntax candidates separate.
 Quoted data, shell arithmetic and exec-form Docker arguments are excluded;
 command substitutions retain their executable loops. Here-document bodies with
 literal identifier delimiters are data, except `$()` expansions in unquoted bodies
-and bodies directly passed to literal `sh` or `bash` commands. Direct local helper
-calls from loops include their waits under the helper owner; indirect call chains,
+and bodies passed to literal `sh` or `bash` reading stdin with supported short
+options. Script-file and `-c` inputs remain outside that heredoc recognition.
+Loop conditions and `if`/`elif` conditions within loops retain command positions.
+Direct local helper calls from loops include their waits under the helper owner; indirect call chains,
 dynamic command names, backtick expansions and other delimiters require manual review.
 Shell commands fed to another program through a Docker heredoc remain data.
 Docker instruction options and continued comment lines follow the instruction parser.

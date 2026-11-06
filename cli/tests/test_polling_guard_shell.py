@@ -92,6 +92,41 @@ def test_unquoted_heredoc_command_substitution_remains_executable():
     assert not shell_sites("infra/example.sh", source.replace("<<EOF", "<<'EOF'"))
 
 
+@pytest.mark.parametrize(
+    "launcher,count",
+    [
+        ("bash -e", 1),
+        ("  sh -eu", 1),
+        ("echo ok;   bash -x -s --", 1),
+        ("cat", 0),
+        ("bash script.sh", 0),
+        ("bash 'script.sh'", 0),
+        ("bash -c 'echo ok'", 0),
+        ("bash -n", 0),
+    ],
+)
+def test_shell_stdin_heredoc_with_literal_options(launcher, count):
+    """Only a literal shell reading stdin executes the heredoc as a script."""
+    source = f"{launcher} <<'EOF'\nwhile :; do sleep 1; done\nEOF\n"
+    assert sum(shell_sites("infra/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("while :; do if sleep 1; then probe; fi; done", 1),
+        ("while :; do if probe; then :; elif sleep 1; then :; fi; done", 1),
+        ("if sleep 1; then probe; fi", 0),
+        ("if probe; then :; elif sleep 1; then :; fi", 0),
+        ("while :; do echo if sleep 1; done", 0),
+        ("while :; do :; done; if sleep 1; then :; fi", 0),
+    ],
+)
+def test_conditional_commands_inside_shell_loops(source, count):
+    """Condition starters expose commands without treating arguments as commands."""
+    assert sum(shell_sites("infra/example.sh", source).values()) == count
+
+
 def test_multiple_tab_stripped_heredocs_keep_only_expansions():
     """Process each delimiter in order and keep multiline command substitutions."""
     source = (
@@ -372,6 +407,12 @@ def test_heredoc_operator_in_multiline_quoted_text_does_not_hide_loop():
 def test_docker_run_heredoc_executes_its_body():
     """Docker RUN heredoc body is shell code, unlike data passed to cat."""
     source = "FROM base\nRUN <<EOF\nwhile :; do sleep 1; done\nEOF\n"
+    assert sum(docker_shell_sites("images/example.Dockerfile", source).values()) == 1
+
+
+def test_docker_run_shell_options_execute_stdin_heredoc():
+    """Docker shell-form prefixes retain literal shell stdin execution."""
+    source = "FROM base\nRUN bash -e <<'EOF'\nwhile :; do sleep 1; done\nEOF\n"
     assert sum(docker_shell_sites("images/example.Dockerfile", source).values()) == 1
 
 

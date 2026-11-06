@@ -142,8 +142,14 @@ def mask_heredocs(source: str) -> str:
                 line[match.end() :],
             )
             if word:
+                prefix = visible[: match.start()]
+                start = max(prefix.rfind(char) for char in ";&|") + 1
                 executable = bool(
-                    re.search(r"(?:^|[;&|]\s*)(?:ba)?sh\s*$", visible[: match.start()])
+                    re.fullmatch(
+                        r"[ \t]*(?:ba)?sh(?:[ \t]+-[abefhkmptuvxsBCEHPT]+)*"
+                        r"(?:[ \t]+--)?[ \t]*",
+                        line[start : match.start()],
+                    )
                 )
                 pending.append(
                     (word[2], bool(word[1]), match[0].endswith("-"), executable)
@@ -228,7 +234,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         elif depth and word in helpers:
             called.add(word)
         command = (
-            word in {"do", "then", "else", "command", "env", "time", "!"}
+            word in {"do", "if", "elif", "then", "else", "command", "env", "time", "!"}
             or word.startswith("-")
             or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word))
         )
