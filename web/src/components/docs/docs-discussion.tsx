@@ -13,8 +13,8 @@ import { docsDiscussionMutation, fetchDocsComments, type DocsAnchor, type DocsCo
 const field = "w-full rounded border border-border-soft bg-panel px-3 py-2 text-sm";
 
 /** Preserve the selected revision and range when starting a comment or reply. */
-function CommentForm({ page, anchor, parentId, revisionId, onDone }: {
-  page: DocsPage; anchor?: DocsAnchor; parentId?: string; revisionId?: string; onDone?: () => void;
+function CommentForm({ page, anchor, anchorStale = false, parentId, revisionId, onDone }: {
+  page: DocsPage; anchor?: DocsAnchor; anchorStale?: boolean; parentId?: string; revisionId?: string; onDone?: () => void;
 }) {
   const [body, setBody] = useState("");
   const editVersion = useRef(0);
@@ -28,13 +28,14 @@ function CommentForm({ page, anchor, parentId, revisionId, onDone }: {
       await client.invalidateQueries({ queryKey: ["docs", "comments"] });
     },
   });
-  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); submit.mutate({ body, anchor, revision: revisionId ?? page.revision_id, version: editVersion.current }); }}>
+  return <form className="space-y-2" onSubmit={/** Submit the comment without navigating. */ (event) => { event.preventDefault(); if (anchorStale) return; submit.mutate({ body, anchor, revision: revisionId ?? page.revision_id, version: editVersion.current }); }}>
     {anchor?.quote && <blockquote className="border-l-2 border-accent pl-3 text-xs text-muted">{anchor.quote}</blockquote>}
-    <label className="block text-sm">{parentId ? "Reply" : anchor?.block_id ? "Comment on selected section" : "Comment on this page"}
+    <label className="block text-sm">{parentId ? "Reply" : anchor?.block_id || anchorStale ? "Comment on selected section" : "Comment on this page"}
       <textarea className={`${field} mt-1`} value={body} rows={3} onChange={/** Update the comment text. */ (event) => { editVersion.current += 1; setBody(event.target.value); }} required />
     </label>
+    {anchorStale && <p role="alert" className="text-warn">This guide changed. Please select the section again or clear the selection before posting.</p>}
     {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
-    <Button type="submit" disabled={!body.trim() || submit.isPending}>{submit.isPending ? "Posting…" : parentId ? "Post reply" : "Post comment"}</Button>
+    <Button type="submit" disabled={anchorStale || !body.trim() || submit.isPending}>{submit.isPending ? "Posting…" : parentId ? "Post reply" : "Post comment"}</Button>
     {parentId && <Button type="button" variant="ghost" onClick={onDone}>Cancel</Button>}
   </form>;
 }
@@ -75,8 +76,8 @@ export function DocsCommentCard({ comment, page, onLocate, children }: {
 }
 
 /** Load comments in bounded pages and keep discussion current through events. */
-export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, children }: {
-  page: DocsPage; anchor?: DocsAnchor; onLocate: (blockId: string) => void; open?: boolean;
+export function DocsDiscussion({ page, anchor, anchorStale, onLocate, open, onOpenChange, children }: {
+  page: DocsPage; anchor?: DocsAnchor; anchorStale?: boolean; onLocate: (blockId: string) => void; open?: boolean;
   onOpenChange?: (open: boolean) => void; children?: React.ReactNode;
 }) {
   const [localOpen, setLocalOpen] = useState(false);
@@ -102,7 +103,7 @@ export function DocsDiscussion({ page, anchor, onLocate, open, onOpenChange, chi
     </button>
     <div id={`docs-discussion-${page.id}`} hidden={!expanded} className="mt-4 space-y-4">
     <p className="text-xs text-muted">Select a section or highlight text to anchor your comment. For content that cannot be highlighted, use its Discuss button. Contributions are visible to verified users.</p>
-    <CommentForm page={page} anchor={anchor} />
+    <CommentForm page={page} anchor={anchor} anchorStale={anchorStale} />
     {comments.isPending && <p className="text-sm text-muted">Loading discussion…</p>}
     {comments.error && <p role="alert" className="text-sm text-err">{comments.error.message}</p>}
     {rows.filter(/** Keep roots and replies whose parent is not loaded. */ (row) => !row.parent_id || !ids.has(row.parent_id)).map(thread)}

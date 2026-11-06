@@ -109,6 +109,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
   const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
+  const anchorStale = Boolean(anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId !== pageData?.revision_id);
   const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && (!anchorSelection.revisionId || anchorSelection.revisionId === pageData?.revision_id) ? anchorSelection.anchor : undefined;
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({
@@ -249,8 +250,8 @@ export function DocsReader({ slug }: { slug?: string }) {
             const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
             return registered && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
           })}</div>}
-          {anchor?.block_id && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchor.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
-          <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>
+          {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
+          <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>
             <DocsProposalForm key={`proposal-${pageData.id}`} page={pageData} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${pageData.id}`} page={pageData} visible={discussionPage === pageData.id} />
           </DocsDiscussion>
         </div>}
