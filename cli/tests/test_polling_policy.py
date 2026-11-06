@@ -232,6 +232,9 @@ def test_inventory_reads_new_runtime_files_without_grandfathering_them(
         "ramp-up/app/layout.jsx",
         "scripts/new.mjs",
         "scripts/new.cjs",
+        "web/src/new.mts",
+        "web/src/new.cts",
+        "landing/src/new.astro",
         "scripts/new.py",
         "infra/new.sh",
         "infra/new.toml",
@@ -270,7 +273,7 @@ def test_gate_selects_the_guard_for_direct_source_and_configuration_changes(
         "packages/x/fixtures/example.toml",
     ],
 )
-def test_review_unrelated_inputs_do_not_select_polling_guard(path, monkeypatch):
+def test_unrelated_inputs_do_not_select_polling_guard(path, monkeypatch):
     """The shared gate selects this guard only for files the scanner reads."""
     monkeypatch.setattr(
         run_touched_tests,
@@ -289,7 +292,7 @@ def test_review_unrelated_inputs_do_not_select_polling_guard(path, monkeypatch):
 
 
 @pytest.mark.parametrize("path", ["ramp-up/app/layout.jsx", ".githooks/pre-push"])
-def test_review_jsx_and_extensionless_hooks_are_scanned(path):
+def test_jsx_and_extensionless_hooks_are_scanned(path):
     """Both existing runtime forms participate in the scanner and gate."""
     assert policy.runtime_source(path)
 
@@ -298,12 +301,12 @@ def test_review_jsx_and_extensionless_hooks_are_scanned(path):
     "source",
     ["for ((;;)); do sleep 1; done", "for ((i=0;i<3;i++)); do\n sleep 1\ndone"],
 )
-def test_review_c_style_shell_loops(source):
+def test_c_style_shell_loops(source):
     """Semicolons inside a Bash loop header do not hide the delayed loop."""
     assert sum(policy.shell_sites("infra/example.sh", source).values()) == 1
 
 
-def test_review_nested_javascript_declarations_are_not_loop_timeouts():
+def test_nested_javascript_declarations_are_not_loop_timeouts():
     """Defining a callback in a loop does not execute its one-shot timer."""
     source = (
         "for (const item of items) { "
@@ -326,18 +329,18 @@ def test_review_nested_javascript_declarations_are_not_loop_timeouts():
         ),
     ],
 )
-def test_review_configuration_comments_and_examples_are_not_settings(path, source):
+def test_configuration_comments_and_examples_are_not_settings(path, source):
     """Commented settings and JavaScript example strings enable no recurrence."""
     assert not policy.scan_source(path, source)
 
 
-def test_review_environment_name_value_pairs_are_counted():
+def test_environment_name_value_pairs_are_counted():
     """Deployment env-list entries count just like direct mapping entries."""
     source = "env:\n  - name: WATCHFILES_FORCE_POLLING\n    value: 'true'\n"
     assert sum(policy.scan_source("infra/deployment.yaml", source).values()) == 1
 
 
-def test_review_python_docstrings_are_not_embedded_commands():
+def test_python_docstrings_are_not_embedded_commands():
     """Usage text in module, class and function docstrings is not shell execution."""
     source = (
         '"""while true; do sleep 5; done"""\n'
@@ -351,7 +354,7 @@ def test_review_python_docstrings_are_not_embedded_commands():
     "name",
     ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS", "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS"],
 )
-def test_review_zero_interval_remains_a_security_recurrence(name):
+def test_zero_interval_remains_a_security_recurrence(name):
     """Pinned Zero uses now plus zero; only undefined disables its interval."""
     assert sum(policy.scan_source("infra/example.yaml", f"{name}: 0").values()) == 1
 
@@ -374,7 +377,7 @@ def test_review_zero_interval_remains_a_security_recurrence(name):
         ("category", "unknown"),
     ],
 )
-def test_review_malformed_policy_rows_are_rejected(tmp_path, field, value):
+def test_malformed_policy_rows_are_rejected(tmp_path, field, value):
     """Reasons must be strings, categories supported and counts positive integers."""
     row = dict(
         path="services/api/src/example.py",
@@ -391,7 +394,7 @@ def test_review_malformed_policy_rows_are_rejected(tmp_path, field, value):
         policy.read_policy(path)
 
 
-def test_review_duplicate_rows_and_unsupported_version_are_rejected(tmp_path):
+def test_duplicate_rows_and_unsupported_version_are_rejected(tmp_path):
     """Duplicate allowances and unknown ledger versions cannot enter the ratchet."""
     row = dict(
         path="services/api/src/example.py",
@@ -775,6 +778,7 @@ def test_extensionless_shebang_sources_use_the_inventory_root(tmp_path, monkeypa
     guard = tmp_path / "cli/tests/test_polling_policy.py"
     guard.parent.mkdir(parents=True)
     guard.touch()
+    subprocess.run(["git", "add", "images/new/run"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
     assert policy.runtime_source("images/new/run")
     assert not policy.runtime_source("images/new/roots")
@@ -814,3 +818,129 @@ def test_inventory_cli_prints_json_without_editing_policy():
         rows, key=lambda row: (row["path"], row["symbol"], row["kind"])
     )
     assert policy.POLICY.read_bytes() == before
+
+
+def test_javascript_jsx_apostrophe_does_not_hide_later_timer():
+    """A JSX apostrophe cannot open a string extending into the next line."""
+    source = (
+        "const text = <p>You can't do this</p>\n"
+        "setInterval(read, 1000)\nconst text2 = 'example'"
+    )
+    assert policy.scan_source("web/src/example.tsx", source) == Counter(
+        {policy.Site("web/src/example.tsx", "<module>", "interval"): 1}
+    )
+
+
+@pytest.mark.parametrize("params", ["()", "(\n value: () => number,\n)"])
+def test_adjacent_arrow_functions_keep_their_own_bodies(params):
+    """An earlier expression arrow does not own a later recursive block arrow."""
+    source = (
+        f"const identity = (x) => x\nconst poll = {params} => {{ setTimeout(poll, 1) }}"
+    )
+    assert policy.scan_source("web/src/example.ts", source) == Counter(
+        {policy.Site("web/src/example.ts", "poll", "recursive-timeout"): 1}
+    )
+
+
+def test_python_docstring_settings_are_not_configuration():
+    """Exclude docstring examples while retaining settings outside docstrings."""
+    source = (
+        '"""é WATCHFILES_FORCE_POLLING=true"""\n'
+        'class C:\n """WATCHFILES_FORCE_POLLING=true"""\n'
+        ' def run(self):\n  """WATCHFILES_FORCE_POLLING=true"""\n'
+        "WATCHFILES_FORCE_POLLING = True\n"
+    )
+    assert policy.scan_source("scripts/example.py", source) == Counter(
+        {
+            policy.Site(
+                "scripts/example.py", "WATCHFILES_FORCE_POLLING", "polling-config"
+            ): 1
+        }
+    )
+
+
+def test_python_class_evaluation_inherits_loop_scope():
+    """Class creation repeats in a loop; method bodies execute later."""
+    source = (
+        "for item in items:\n"
+        " @decorate(time.sleep(1))\n"
+        " class C(base(time.sleep(1))):\n"
+        "  time.sleep(1)\n"
+        "  def later(self):\n   time.sleep(1)\n"
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 3
+    assert all(site.kind == "loop-sleep" for site in sites)
+
+
+def test_mise_shorthand_task_runs_shell_command():
+    """String task entries are executed; unrelated task metadata is not."""
+    source = (
+        '[tasks]\npoll = "while true; do sleep 5; done"\n[tasks.build]\n'
+        'description = "while true; do sleep 5; done"\nrun = "echo ok"\n'
+    )
+    assert sum(policy.scan_source("mise.toml", source).values()) == 1
+
+
+@pytest.mark.parametrize("suffix", ["mts", "cts"])
+def test_typescript_module_suffixes_scan_timers(suffix):
+    """Both TypeScript module formats scan runtime recurrence."""
+    assert (
+        sum(
+            policy.scan_source(
+                f"web/src/example.{suffix}", "setInterval(read, 5)"
+            ).values()
+        )
+        == 1
+    )
+
+
+@pytest.mark.parametrize("suffix", ["mts", "cts"])
+def test_typescript_module_suffixes_reach_code_fallback(suffix):
+    """The fallback recognizes both TypeScript module suffixes."""
+    assert f".{suffix}" in run_touched_tests.CODE_SUFFIXES
+
+
+def test_astro_frontmatter_and_scripts_scan_runtime_code():
+    """Inspect executable blocks without treating rendered prose as code."""
+    source = (
+        "---\nsetInterval(serverRead, 5)\n---\n"
+        "<p>setInterval(example, 5)</p>\n"
+        "<script>setInterval(browserRead, 5)</script>\n"
+        '<script is:inline>const text = "setInterval(example, 5)"</script>'
+    )
+    assert sum(policy.scan_source("landing/src/example.astro", source).values()) == 2
+
+
+def test_astro_click_handler_does_not_inherit_registration_loop():
+    """A click handler runs later, but a loop inside the handler still repeats."""
+    path = "landing/src/components/CopyCode.astro"
+    source = (policy.ROOT / path).read_text()
+    assert not policy.scan_source(path, source)
+    source = (
+        '<script>for (const button of buttons) { button.addEventListener("click", '
+        "() => { while (pending()) { setTimeout(read, 1); } }); }</script>"
+    )
+    assert sum(policy.scan_source(path, source).values()) == 1
+
+
+def test_javascript_click_handler_does_not_inherit_registration_loop():
+    """A one-shot click timer does not run during the registration loop."""
+    source = (
+        'for (const button of buttons) { button.addEventListener("click", '
+        "() => { setTimeout(reset, 1); }); }"
+    )
+    assert not policy.scan_source("web/src/example.ts", source)
+
+
+def test_inventory_uses_index_and_ignores_untracked_scratch(tmp_path):
+    """Indexed files participate in the inventory; untracked files do not."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "tracked.py").write_text("while True:\n time.sleep(1)\n")
+    (scripts / "scratch.py").write_text("while True:\n time.sleep(1)\n")
+    subprocess.run(["git", "add", "scripts/tracked.py"], cwd=tmp_path, check=True)
+    assert policy.inventory(tmp_path) == Counter(
+        {policy.Site("scripts/tracked.py", "<module>", "loop-sleep"): 1}
+    )

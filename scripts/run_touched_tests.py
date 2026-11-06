@@ -46,7 +46,9 @@ WEB_SOURCE_TEST_SUFFIXES = (
 PYTHON_LINT_CONFIGS = frozenset({"ruff.toml", ".ruff.toml", "mypy.ini", "setup.cfg"})
 PYTHON_RUNTIME_INPUTS = frozenset({"pyproject.toml", "uv.lock", ".python-version"})
 ZERO_SHA = "0" * 40
-CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
+CODE_SUFFIXES = frozenset(
+    {".py", ".ts", ".tsx", ".mts", ".cts", ".js", ".mjs", ".cjs", ".sh"}
+)
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
@@ -151,6 +153,9 @@ def polling_runtime_source(path: str, *, root: Path | None = None) -> bool:
             ".py",
             ".ts",
             ".tsx",
+            ".mts",
+            ".cts",
+            ".astro",
             ".js",
             ".jsx",
             ".mjs",

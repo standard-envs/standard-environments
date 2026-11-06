@@ -14,6 +14,8 @@ sources:
 The affected-surface gate selects `cli/tests/test_polling_policy.py` when runtime
 source or deployment configuration changes. Its inventory test compares current
 source with `scripts/polling_policy.json`; Git HEAD never supplies an allowance.
+The inventory selects indexed paths and reads their working-tree contents; untracked
+scratch files do not enter it.
 A new owner, an increased count or a removed wait with a stale row fails the test.
 When removing a wait, retire its row in the same change.
 
@@ -51,6 +53,8 @@ keywords as well as positional arguments. A `for` iterable and a loop's `else`
 body use the enclosing scope; the loop's body and `while` condition repeat.
 Function and lambda defaults use the enclosing loop context; their bodies start
 without it and can introduce their own loops.
+Class bodies, bases and decorators execute in the enclosing loop context; method
+bodies start their own scope.
 An indefinite event wait and a deadline outside a loop do not count as polling.
 A per-item deadline inside a loop is a candidate whose `blocking` row explains it.
 Shell scanning finds literal `while`, `until` and `for` loops with sleeps, including
@@ -63,9 +67,10 @@ The scanner also counts forced watchfiles polling, Zero authorization interval
 settings and literal deployment `pollInterval` values. Comparisons of these
 settings do not assign a polling interval.
 This includes quoted `refetchInterval` keys, assigned function expressions and
-`sleep` calls in JavaScript loops. A separately declared nested callback does not
-inherit an outer loop's timer classification. Python docstrings, commented
-settings, JavaScript example strings and literal `None` timeouts are excluded.
+`sleep` calls in JavaScript loops. A separately declared nested callback or block
+arrow callback does not inherit an outer loop's timer classification. Python
+docstrings, commented settings, JavaScript example strings and literal `None`
+timeouts are excluded.
 Deployment settings also recognize adjacent `name`/`value` environment entries
 and Docker's space-separated `ENV` form. Production `*.Dockerfile` files have the
 same scanner and gate coverage as the default name. Quoted shell hashes remain
@@ -74,8 +79,10 @@ including across newlines; `$()` command substitutions keep their own quote
 context so executed waits remain visible. YAML literal blocks keep quote context
 within their indented body; surrounding scalar lines are masked separately.
 Single-line YAML `run` values and TOML task/component `run` strings are decoded
-before shell argument masking. Shell command boundaries distinguish `done` from
-an argument such as `echo done`; parameter operators such as `${value#prefix}`
+before shell argument masking, including string-valued mise tasks. Astro frontmatter
+and script blocks are scanned as TypeScript; template prose is excluded. TypeScript
+`.mts` and `.cts` modules share the same scanner. Shell command boundaries
+distinguish `done` from an argument such as `echo done`; parameter operators such as `${value#prefix}`
 do not start comments. An assigned function's literal internal name remains
 available for direct recursion; flat destructured parameters are recognized for
 functions and arrows.
@@ -90,7 +97,9 @@ interprocedural waits, indirect or mutually recursive timers, generated commands
 non-block JavaScript loops and timer APIs not named in the scanner still need
 review. Shell here-documents, backtick substitutions, escaped command names and
 `case` patterns are not parsed as shell grammar. Nested destructuring and computed
-JavaScript names also remain outside this lexical scanner. YAML folded and
+JavaScript names and deeply nested parameter expressions remain outside this
+lexical scanner. JSX text on the same line as quoted code can confuse string
+masking, and immediately invoked block arrows need review. YAML folded and
 multiline quoted scalar commands need review, as do double-quoted YAML escapes
 outside the JSON string subset. A replacement wait at the same owner and kind can preserve its count;
 review must assess behavior as well as the inventory diff.

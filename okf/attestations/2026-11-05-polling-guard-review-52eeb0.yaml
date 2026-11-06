@@ -26,3 +26,10 @@
   status: pass
   method: "Read the full polling-policy note against function and loop scopes, JavaScript callback invocation, shell token masking, decoded TOML/YAML run values, runtime roots and strict metadata validation. Read both new inventory deltas and recorded only the actual Temporal configuration-file poll; verified 137 exact candidates without a scanner-self allowance. Deployed runtime behavior and other guard families were not re-verified."
   details: "Common literal forms and executable MCP/image sources now share scanner and gate coverage. One-time expressions and function-object mentions no longer imply recurring waits; unsupported shell and YAML grammar remains documented."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-05T23:59:38Z"
+  kind: reread
+  status: pass
+  method: "Read the full runbook against the revised scanner, shared classifier and regression tests, including class evaluation, indexed inputs, Astro blocks, callback scope and TypeScript module suffixes. Other runtime waits and deployed behavior were not re-verified."
+  details: "The existing inventory remains 137 exact candidates with no ledger changes; the actual Astro copy timeout is a deferred one-shot click handler."

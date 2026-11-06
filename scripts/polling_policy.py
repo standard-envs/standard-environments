@@ -27,7 +27,8 @@ CONFIG_NAMES = (
     "ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS",
     "pollInterval",
 )
-JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"}
+JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
+JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{[^{};]*\})*\)"
 CATEGORIES = {
     "outstanding",
     "retry",
@@ -53,7 +54,7 @@ class Site:
 def tracked_sources(root: Path) -> list[str]:
     """Read Git's inventory so ignored builds and dependencies never enter the scan."""
     result = subprocess.run(
-        ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],
+        ["git", "ls-files", "-z", "--cached"],
         cwd=root,
         check=True,
         capture_output=True,
@@ -86,7 +87,7 @@ class PythonSites(ast.NodeVisitor):
         self.loops = 0
         self.sites: Counter[Site] = Counter()
         self.aliases: dict[str, str] = {}
-        self.docstrings: set[ast.AST] = set()
+        self.docstrings: set[ast.Constant] = set()
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
@@ -125,14 +126,15 @@ class PythonSites(ast.NodeVisitor):
     def named(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
     ) -> None:
-        """Reset loop context when entering a separately invoked declaration."""
+        """Keep class evaluation in scope; reset separately invoked function bodies."""
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             self.visit(node.args)
             for expression in (*node.decorator_list, node.returns):
                 if expression is not None:
                     self.visit(expression)
         old_loops = self.loops
-        self.loops = 0
+        if not isinstance(node, ast.ClassDef):
+            self.loops = 0
         self.owners.append(node.name)
         if isinstance(node, ast.ClassDef):
             self.generic_visit(node)
@@ -354,8 +356,8 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
 def mask_javascript(source: str, *, strings: bool = True) -> str:
     """Mask comments and string bodies while preserving offsets and newlines."""
     pattern = (
-        r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\])*'|"
-        r'"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`'
+        r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
+        r'"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`'
     )
 
     def masked(match: re.Match[str]) -> str:
@@ -390,7 +392,7 @@ def closing(source: str, start: int, left: str, right: str) -> int:
 
 def javascript_owners(source: str) -> list[JavaScriptOwner]:
     """Locate named functions, block arrows and methods for stable site ownership."""
-    parameters = r"\((?:[^{};]|\{[^{};]*\})*\)"
+    parameters = JAVASCRIPT_PARAMETERS
     patterns = (
         r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?function(?:\s+([\w$]+))?\s*"
         + parameters
@@ -439,6 +441,12 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
     masked = mask_javascript(source)
     owners = javascript_owners(masked)
     sites: Counter[Site] = Counter()
+    callbacks = []
+    for match in re.finditer(
+        r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*\{", masked
+    ):
+        start = match.end() - 1
+        callbacks.append((start, closing(masked, start, "{", "}")))
     loops = []
     for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):
         end = closing(masked, match.end() - 1, "(", ")")
@@ -463,7 +471,11 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             for span in enclosing
             for name in span[3]
         )
-        owner_start = enclosing[0][0] if enclosing else -1
+        owner_start = max(
+            [span[0] for span in enclosing]
+            + [start for start, end in callbacks if start < match.start() < end],
+            default=-1,
+        )
         in_loop = any(owner_start < start < match.start() < end for start, end in loops)
         if match[1] == "sleep":
             if in_loop:
@@ -506,7 +518,8 @@ def toml_commands(source: str) -> list[str]:
     tasks = config.get("tasks", {})
     if isinstance(tasks, dict):
         values.extend(
-            task.get("run") for task in tasks.values() if isinstance(task, dict)
+            task.get("run") if isinstance(task, dict) else task
+            for task in tasks.values()
         )
     return [
         command
@@ -538,6 +551,39 @@ def yaml_run_commands(source: str) -> str:
     return "".join(lines)
 
 
+def astro_code(source: str) -> str:
+    """Extract Astro frontmatter and script blocks, preserving source offsets."""
+    masked = ["\n" if char == "\n" else " " for char in source]
+    patterns = (
+        r"\A---[^\S\n]*\n([\s\S]*?)\n---",
+        r"<script\b[^>]*>([\s\S]*?)</script\s*>",
+    )
+    for pattern in patterns:
+        for match in re.finditer(pattern, source, re.IGNORECASE):
+            masked[match.start(1) : match.end(1)] = match[1]
+    return "".join(masked)
+
+
+def mask_python_docstrings(source: str, docstrings: set[ast.Constant]) -> str:
+    """Mask declaration docstrings using the AST's UTF-8 byte offsets."""
+    lines = source.encode().splitlines(keepends=True)
+    for node in docstrings:
+        assert node.end_lineno is not None and node.end_col_offset is not None
+        for index in range(node.lineno - 1, node.end_lineno):
+            start = node.col_offset if index == node.lineno - 1 else 0
+            end = (
+                node.end_col_offset
+                if index == node.end_lineno - 1
+                else len(lines[index])
+            )
+            lines[index] = (
+                lines[index][:start]
+                + re.sub(rb"[^\n]", b" ", lines[index][start:end])
+                + lines[index][end:]
+            )
+    return b"".join(lines).decode()
+
+
 def scan_source(path: str, source: str) -> Counter[Site]:
     """Collect candidate waits; purpose and exceptions live only in reviewed rows."""
     sites: Counter[Site] = Counter()
@@ -546,7 +592,10 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         visitor = PythonSites(path)
         visitor.visit(ast.parse(source, filename=path))
         sites.update(visitor.sites)
-    elif suffix in JAVASCRIPT_SUFFIXES:
+        source = mask_python_docstrings(source, visitor.docstrings)
+    elif suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro":
+        if suffix == ".astro":
+            source = astro_code(source)
         sites.update(javascript_sites(path, source))
         for match in re.finditer(
             r"`((?:\\.|[^`\\])*)`", mask_javascript(source, strings=False)
@@ -559,8 +608,9 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         sites.update(shell_sites(path, yaml_run_commands(source)))
     else:
         sites.update(shell_sites(path, source))
-    config = configuration_source(source, javascript=suffix in JAVASCRIPT_SUFFIXES)
-    code = mask_javascript(source) if suffix in JAVASCRIPT_SUFFIXES else config
+    javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
+    config = configuration_source(source, javascript=javascript)
+    code = mask_javascript(source) if javascript else config
     for name in CONFIG_NAMES:
         for match in re.finditer(
             rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*['\"]?([^\s,'\";}}]+)", config
@@ -641,6 +691,8 @@ def read_policy(path: Path) -> dict[Site, int]:
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
     """Reject new and increased sites; removed sites require their row to be retired."""
+    # Outstanding rows track forbidden work through the approved removal plan;
+    # matching a row is not evidence that the wait complies with the rule.
     errors = []
     for site in sorted(sites.keys() | policy.keys()):
         expected = policy.get(site, 0)
