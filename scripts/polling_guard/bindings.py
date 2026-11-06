@@ -462,11 +462,44 @@ class ScopeImports(ast.NodeVisitor):
             self.visit(keyword.value)
         self.aliases.pop(value.name, None)
 
-    def visit_comprehension(self, value: ast.comprehension) -> None:
-        """Visit evaluated expressions without rebinding comprehension targets."""
-        self.visit(value.iter)
-        for condition in value.ifs:
-            self.visit(condition)
+    def visit_BoolOp(self, value: ast.BoolOp) -> None:
+        """Retain bindings from every short-circuit path."""
+        self.visit(value.values[0])
+        self.branches(value.values[1 : index + 1] for index in range(len(value.values)))
+
+    def visit_IfExp(self, value: ast.IfExp) -> None:
+        """Merge the two possible conditional expression paths."""
+        self.visit(value.test)
+        self.branches([[value.body], [value.orelse]])
+
+    def visit_GeneratorExp(self, value: ast.GeneratorExp) -> None:
+        """Visit the outer iterable but leave the generator body deferred."""
+        self.visit(value.generators[0].iter)
+
+    def comprehension(self, value: ast.ListComp | ast.SetComp | ast.DictComp) -> None:
+        """Mask iteration targets while retaining possible outer bindings."""
+        first, *rest = value.generators
+        self.visit(first.iter)
+        entered: list[ast.AST] = [first.target, *first.ifs]
+        for generator in rest:
+            entered.extend([generator.iter, generator.target, *generator.ifs])
+        if isinstance(value, ast.DictComp):
+            entered.extend([value.key, value.value])
+        else:
+            entered.append(value.elt)
+        self.branches([[], entered])
+
+    def visit_ListComp(self, node: ast.ListComp) -> None:
+        """Track the list comprehension's possible bindings."""
+        self.comprehension(node)
+
+    def visit_SetComp(self, node: ast.SetComp) -> None:
+        """Track the set comprehension's possible bindings."""
+        self.comprehension(node)
+
+    def visit_DictComp(self, node: ast.DictComp) -> None:
+        """Track the dictionary comprehension's possible bindings."""
+        self.comprehension(node)
 
     def visit_Lambda(self, value: ast.Lambda) -> None:
         """Visit lambda defaults without entering the deferred body."""
