@@ -59,6 +59,8 @@ async def queue(isolated_engine, sessions, store, tmp_path, http, monkeypatch):
         token = object()
         state.wait_token = token
         state.waiting = True
+        state.wait_changed = changed
+        state.wait_delay = delay
         state.idle.put_nowait((delay, token, changed))
         try:
             await original_wait(changed, stop, delay)
@@ -214,8 +216,10 @@ async def test_committed_requests_wake_with_data_parity_and_no_idle_reads(
         release.set()
     assert outputs[0] == outputs[1] == outputs[2]
     reads = queue.reads
+    assert queue.waiting and queue.wait_delay is None
+    assert not queue.wait_changed.is_set()
     queue.wakes.receive(None, 0, QUEUE_CHANNEL, "queue:other")
-    await asyncio.sleep(0.1)
+    assert queue.waiting and not queue.wait_changed.is_set()
     assert queue.reads == reads
     assert queue.cli.calls == ["antigravity-cli"] * 3
     print(
@@ -321,9 +325,16 @@ async def test_disconnect_waits_without_reads_and_reconnect_drains(queue, monkey
     monkeypatch.setattr(invalidation, "connect_one", connect_after_gap)
     queue.listener._connection.terminate()
     await idle(queue)
+    assert not queue.wakes.available
+    reads = queue.reads
+    queue.wakes.disconnect()
+    await idle(queue)
+    assert queue.reads == reads
     await enqueue(queue)
     reads = queue.reads
-    await asyncio.sleep(0.05)
+    assert not queue.wakes.available
+    assert queue.waiting and queue.wait_delay is None
+    assert not queue.wait_changed.is_set()
     assert queue.reads == reads
     assert not queue.cli.calls
     reconnect.set()

@@ -447,6 +447,10 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
     lifecycle.settings.serves = [scope]
     lifecycle.services.settings.cli_model_listing_enabled = enabled
     started = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
 
     async def consume(factory, list_pending, stop):
         """Check the consumer dependencies and remain alive until worker shutdown."""
@@ -460,12 +464,12 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
         if starts:
             await asyncio.wait_for(started.wait(), 2)
             channels = lifecycle.listener_factory.call_args.kwargs["channels"]
             assert channels[main.QUEUE_CHANNEL] == main.worker_wakes.receive
         else:
-            await asyncio.sleep(0)
             consumer.assert_not_called()
         lifecycle.signals[signal.SIGTERM]()
         await asyncio.wait_for(running, 2)
