@@ -551,3 +551,212 @@ async def test_an_unavailable_native_backend_keeps_the_final_snapshot(
     assert publication.snapshots.empty()
     await publication.finish()
     assert await publication.snapshots.get() == ("", "")
+
+
+@pytest.mark.parametrize("failure", ["open", "scandir", "enumerate", "log"])
+async def test_transient_read_failure_retries_without_a_new_event(
+    tmp_path: Path, monkeypatch, failure: str
+) -> None:
+    """A failed discovery or relay read is retried without a further source write."""
+    import errno
+    import os
+
+    from ge_core.live import vm
+    from ge_core.live_relay import LiveRelayReader
+
+    output = tmp_path / "out"
+    trial = output / "task__trial"
+    source = trial / "agent" / "terminus-2.txt"
+    source.parent.mkdir(parents=True)
+    source.write_text("ready")
+    (trial / "config.json").write_text(json.dumps({"agent": {"name": "terminus-2"}}))
+    log = tmp_path / "harbor.log"
+    log.write_text("log ready\n")
+    job_id = uuid4()
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    reader = LiveRelayReader(store, job_id=job_id, phase="agent")
+    changes = SimpleNamespace(
+        changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
+    )
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    attempts = 0
+    original_open = os.open
+    original_scandir = os.scandir
+    original_iterdir = Path.iterdir
+    original_path_open = Path.open
+
+    def fail_open(path, *args, **kwargs):
+        """Fail the output directory open once."""
+        nonlocal attempts
+        if failure == "open" and path == output and not attempts:
+            attempts += 1
+            raise OSError(errno.EMFILE, "transient")
+        return original_open(path, *args, **kwargs)
+
+    def fail_scandir(path):
+        """Fail descriptor-relative trial discovery once."""
+        nonlocal attempts
+        if failure == "scandir" and isinstance(path, int) and not attempts:
+            attempts += 1
+            raise OSError(errno.EIO, "transient")
+        return original_scandir(path)
+
+    def fail_iterdir(path):
+        """Fail relay enumeration once."""
+        nonlocal attempts
+        if failure == "enumerate" and path == output and not attempts:
+            attempts += 1
+            raise OSError(errno.EMFILE, "transient")
+        return original_iterdir(path)
+
+    def fail_log(path, *args, **kwargs):
+        """Fail the existing Harbor log read once."""
+        nonlocal attempts
+        if failure == "log" and path == log and not attempts:
+            attempts += 1
+            raise OSError(errno.EIO, "transient")
+        return original_path_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "supports_dir_fd", os.supports_dir_fd | {fail_open})
+    monkeypatch.setattr(os, "supports_fd", os.supports_fd | {fail_scandir})
+    monkeypatch.setattr(os, "open", fail_open)
+    monkeypatch.setattr(os, "scandir", fail_scandir)
+    monkeypatch.setattr(Path, "iterdir", fail_iterdir)
+    monkeypatch.setattr(Path, "open", fail_log)
+    results: asyncio.Queue[bool] = asyncio.Queue()
+
+    class Observed(VmLivePublication):
+        """Record whether each actual watcher and relay tick succeeded."""
+
+        async def tick(self) -> int:
+            """Notify the test after each completed attempt."""
+            try:
+                result = await super().tick()
+            except Exception:
+                results.put_nowait(False)
+                raise
+            results.put_nowait(True)
+            return result
+
+    publication = Observed(
+        store,
+        job_id=job_id,
+        phase="agent",
+        output_dir=output,
+        harbor_log=log,
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    stop = asyncio.Event()
+    task = asyncio.create_task(publication.run(stop))
+    try:
+        assert await asyncio.wait_for(results.get(), 2) is False
+        assert await asyncio.wait_for(results.get(), 2) is True
+        steps, _ = await reader.steps(trial.name, after_sequence=0, after_step=0)
+        assert [step["message"] for step in steps] == ["ready"]
+        assert await reader.log_tail() == b"log ready\n"
+        assert attempts == 1 and not changes.changed.is_set()
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 2)
+
+
+async def test_cancelled_tick_joins_watcher_before_relay(tmp_path: Path) -> None:
+    """Cancellation waits for the worker's last local write before relay."""
+    publication = VmLivePublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=tmp_path / "out",
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    started = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    local = tmp_path / "local"
+    observed = []
+
+    def watch(*args, **kwargs):
+        """Block the worker until cancellation has been delivered."""
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(2)
+        local.write_text("final")
+
+    async def sync(*args, **kwargs):
+        """Record whether the final worker write reached the relay."""
+        observed.append(local.read_text() if local.exists() else None)
+        return 0
+
+    publication._watcher.watch_job = watch
+    publication._push.sync = sync
+    task = asyncio.create_task(publication.tick())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert observed == []
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 2)
+        assert observed == ["final"]
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_missing_output_and_log_do_not_trigger_retry(tmp_path: Path) -> None:
+    """Harbor may not have created either source at the startup snapshot."""
+    publication = VmLivePublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=tmp_path / "missing-output",
+        harbor_log=tmp_path / "missing.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    assert await publication.tick() == 0
+
+
+async def test_source_burst_is_coalesced_and_stop_flushes(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """One event starts a bounded batch window; stop does not wait for it."""
+    from ge_core.live import vm
+
+    changes = SimpleNamespace(
+        changed=asyncio.Event(), check=MagicMock(), close=AsyncMock()
+    )
+    monkeypatch.setattr(vm, "_AsyncTreeChanges", lambda _paths: changes)
+    publication = _ObservedPublication(
+        LocalNamedObjectStore(tmp_path / "bucket"),
+        job_id=uuid4(),
+        phase="agent",
+        output_dir=tmp_path / "output",
+        harbor_log=tmp_path / "harbor.log",
+        scrub=lambda text: text,
+        poll_seconds=0.01,
+    )
+    stop = asyncio.Event()
+    task = asyncio.create_task(publication.run(stop))
+    try:
+        await asyncio.wait_for(publication.snapshots.get(), 2)
+        for _ in range(4):
+            changes.changed.set()
+            await asyncio.sleep(0.04)
+        assert publication.snapshots.empty()
+        await asyncio.wait_for(publication.snapshots.get(), 1)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(publication.snapshots.get(), 0.1)
+        changes.changed.set()
+        await asyncio.sleep(0.01)
+        stop.set()
+        await asyncio.wait_for(task, 0.2)
+        assert publication.snapshots.empty()
+        await publication.finish()
+        assert not publication.snapshots.empty()
+    finally:
+        stop.set()
+        await asyncio.wait_for(task, 2)

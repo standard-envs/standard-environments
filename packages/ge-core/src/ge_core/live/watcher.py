@@ -76,7 +76,13 @@ class TrialWatcher:
         previously_tracked = self._tracked_by_output.get(output_dir, set())
         try:
             candidates = _discover_trials(output_dir, job_id=job_id)
-        except TrialDiscoveryError:
+        except TrialDiscoveryError as exc:
+            if (
+                raise_on_error
+                and isinstance(exc.__cause__, OSError)
+                and not isinstance(exc.__cause__, FileNotFoundError)
+            ):
+                raise
             for trial in previously_tracked:
                 self._publisher.evict(trial)
             self._tracked_by_output.pop(output_dir, None)

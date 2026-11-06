@@ -8,6 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+import pytest
 from test_gcp_batch_runner_script import _fake_harbor, _stage, _stores
 
 from ge_core.gcp_batch.manifest import (
@@ -167,3 +168,99 @@ async def test_grader_phase_pushes_no_live_objects(tmp_path: Path) -> None:
     for phase in ("grader", "agent"):
         names = [n async for n in named.names(live_prefix(manifest.job_id, phase))]
         assert names == [], phase
+
+
+@pytest.mark.parametrize("cancel_cleanup", [False, True])
+async def test_exceptional_phase_joins_live_worker_before_cleanup(
+    tmp_path: Path, monkeypatch, cancel_cleanup: bool
+) -> None:
+    """An on-start failure joins publication before leaving the phase runner."""
+    import threading
+
+    from ge_core.adapters.local_runner import LocalHarborRunner
+    from ge_core.gcp_batch import runner as runner_module
+    from ge_core.live.watcher import TrialWatcher
+    from ge_core.live_relay import LiveRelayPush
+
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    harbor = _fake_live_harbor(tmp_path, release=tmp_path / "release", secret="none")
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    cleaned = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    local = tmp_path / "last-local-write"
+    relayed = []
+
+    def watch(self, *args, **kwargs):
+        """Hold the worker until the test releases its final write."""
+        loop.call_soon_threadsafe(started.set)
+        assert release.wait(15)
+        local.write_text("final")
+        return []
+
+    async def sync(self, *args, **kwargs):
+        """Observe the worker's last local write at relay time."""
+        relayed.append(local.read_text() if local.exists() else None)
+        return 0
+
+    async def on_started(_handle):
+        """Fail only once publication is inside the worker thread."""
+        await started.wait()
+        raise RuntimeError("start callback failed")
+
+    original_cancel = LocalHarborRunner.cancel
+
+    async def cancel(self, handle):
+        """Signal when Harbor cancellation has returned to the phase runner."""
+        result = await original_cancel(self, handle)
+        cancelled.set()
+        return result
+
+    original_cleanup = runner_module.cleanup_image_builds
+
+    async def cleanup(*args):
+        """Record cleanup after publication finishes."""
+        await original_cleanup(*args)
+        cleaned.set()
+
+    monkeypatch.setattr(runner_module, "cleanup_image_builds", cleanup)
+    monkeypatch.setattr(LocalHarborRunner, "cancel", cancel)
+    monkeypatch.setattr(TrialWatcher, "watch_job", watch)
+    monkeypatch.setattr(LiveRelayPush, "sync", sync)
+    task = asyncio.create_task(
+        run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            harbor_bin=str(harbor),
+            poll_seconds=0.05,
+            on_started=on_started,
+            collect_image_digests=lambda _dir, _refs: {},
+            stage=lambda _images: None,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        await asyncio.wait_for(cancelled.wait(), 10)
+        await asyncio.sleep(0.1)
+        assert not task.done() and relayed == []
+        if cancel_cleanup:
+            task.cancel()
+            await asyncio.sleep(0)
+            assert not task.done()
+        release.set()
+        if cancel_cleanup:
+            with pytest.raises(asyncio.CancelledError):
+                await asyncio.wait_for(task, 5)
+        else:
+            with pytest.raises(RuntimeError, match="start callback failed"):
+                await asyncio.wait_for(task, 5)
+        assert relayed and all(value == "final" for value in relayed)
+        assert cleaned.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)

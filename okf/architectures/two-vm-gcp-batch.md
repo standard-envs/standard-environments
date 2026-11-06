@@ -631,13 +631,16 @@ subscribes before its startup scan, then Linux inotify or macOS FSEvents wake
 `TrialWatcher` for output and Harbor log changes. Existing ancestors cover output
 created later; parent subscriptions cover atomic replacement and file content.
 Generated `.ge-live` writes are excluded, so idle phases cause no timed scans.
+A source event starts a one-second one-shot window to coalesce writes; phase stop
+bypasses that window and joins the active watcher before the final flush.
 Each publication writes every trial's `.ge-live/` as the worker does, then
 `LiveRelayPush` mirrors what changed to `jobs/<job>/agent/live/` in the named
 object store: one object per durable step batch, `meta.json` on change and a
 bounded `harbor.log.tail`. The first pushed batch opens on the task instruction
 (`test_the_agent_vm_pushes_a_stream_that_opens_on_the_task_instruction`; the rule
 lives in the publisher, see the worker-loop runbook). Only failed publication
-attempts schedule a retry using the legacy interval argument; phase exit still
+attempts, including transient discovery and relay reads, schedule a retry using the
+legacy interval argument; missing startup files are normal and phase exit still
 flushes final output (`test_a_failing_tick_does_not_end_the_publication_loop`).
 The watcher processes every trial before reporting a local publication failure to
 the VM. Successful trials reach the relay on that tick; the failed trial retries

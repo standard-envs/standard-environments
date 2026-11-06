@@ -95,8 +95,10 @@ def test_native_changes_follow_creation_replacement_and_content(tmp_path: Path) 
         assert changes.wait(2)
         replacement = output / "replacement"
         replacement.write_text("second")
+        assert replacement in changes.wait(2)
+        _native_ready(changes, output / "staged-ready")
         replacement.replace(source)
-        assert changes.wait(2)
+        assert source in changes.wait(2)
         source.write_text("third")
         assert changes.wait(2)
         assert source.read_text() == "third"

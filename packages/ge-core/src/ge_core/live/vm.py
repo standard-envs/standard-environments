@@ -21,6 +21,7 @@ from ge_core.live_relay import LiveRelayPush
 logger = logging.getLogger(__name__)
 
 Scrub = Callable[[str], str]
+_EVENT_BATCH_SECONDS = 1.0
 
 
 class _NativeTreeChanges:
@@ -166,8 +167,8 @@ class VmLivePublication:
 
     async def tick(self) -> int:
         """Tail, fold, publish locally, then push the delta; objects written."""
-        try:
-            await asyncio.to_thread(
+        worker = asyncio.create_task(
+            asyncio.to_thread(
                 self._watcher.watch_job,
                 self._output_dir,
                 job_id=self._job_id,
@@ -175,6 +176,13 @@ class VmLivePublication:
                 drain=True,
                 raise_on_error=True,
             )
+        )
+        try:
+            try:
+                await asyncio.shield(worker)
+            except asyncio.CancelledError:
+                await worker
+                raise
         finally:
             written = await self._push.sync(
                 self._output_dir, harbor_log=self._harbor_log, scrub=self._scrub
@@ -205,11 +213,13 @@ class VmLivePublication:
                 try:
                     # Only failed publication arms a retry backoff.
                     # Successful snapshots wait indefinitely for native changes or Stop.
-                    await asyncio.wait(
+                    done, _ = await asyncio.wait(
                         [changed, stopped],
                         timeout=self._retry_seconds if failed else None,
                         return_when=asyncio.FIRST_COMPLETED,
                     )
+                    if changed in done and not stopped.done():
+                        await asyncio.wait([stopped], timeout=_EVENT_BATCH_SECONDS)
                 finally:
                     changed.cancel()
                     await asyncio.gather(changed, return_exceptions=True)
