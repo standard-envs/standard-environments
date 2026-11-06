@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-renderer-review"
+  at: "2026-11-06T01:04:08Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering note against the API table validator, typed client, renderer and focused tests for missing cells, whitespace, list roles, image preview, overlapping spans and runtime retry. Other notes were not reread. Applied ce-noslop to added prose."

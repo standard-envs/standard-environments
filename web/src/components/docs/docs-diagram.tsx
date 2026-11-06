@@ -18,6 +18,9 @@ function diagramRuntime(): Promise<DiagramRuntime> {
       secure: ["secure", "securityLevel", "htmlLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
     });
     return { mermaid, purify: sanitizer.default };
+  }).catch(/** Allow a later diagram to retry a failed runtime load. */ (error: unknown) => {
+    runtime = undefined;
+    throw error;
   });
   return runtime;
 }
