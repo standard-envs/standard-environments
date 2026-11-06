@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard"
+  at: "2026-11-06T01:00:46Z"
+  kind: reread
+  status: pass
+  method: "Read the complete runbook against the scanner and shared input classifier, the reviewed scheduler rows, the new routing/grammar regressions and the recorded round-5 outputs. Confirmed indexed working-tree inventory, common grammar coverage and explicit lexical limits; 212 unique guard cases passed across the initial and targeted runs, and all 139 candidates match the manually reviewed inventory. Two existing Cloud Scheduler resources remain outstanding removal work; the self-update probe loop owner is corrected. This is not proof that polling is absent or that the application is deployed."
