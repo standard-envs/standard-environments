@@ -2,7 +2,7 @@
 
 import { retainedCostLabel } from "@/lib/retained-metrics";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 
@@ -429,42 +429,39 @@ function RunRow({
               </Chip>
             )}
             {run.retryOfJobId ? (
-              <Link
-                prefetch={false}
+              <RowLink
                 href={`/runs?q=${encodeURIComponent(run.retryOfJobId)}`}
                 onClick={(event) => event.stopPropagation()}
               >
                 <Chip tone="accent">agent retry</Chip>
-              </Link>
+              </RowLink>
             ) : null}
             {run.retryOfTrialId ? (
-              <Link
-                prefetch={false}
+              <RowLink
                 href={`/trials/${run.retryOfTrialId}`}
                 onClick={(event) => event.stopPropagation()}
               >
                 <Chip tone="accent">grading retry</Chip>
-              </Link>
+              </RowLink>
             ) : null}
           </span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[12px]">
           {href ? (
-            <Link
-              prefetch={false}
+            <RowLink
               href={href}
               className="hover:underline"
               onClick={(event) => event.stopPropagation()}
             >
               {runTaskLabel(run)}
-            </Link>
+            </RowLink>
           ) : (
             runTaskLabel(run)
           )}
           {logsHref ? (
-            <Link prefetch={false} href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
+            <RowLink href={logsHref} onClick={(event) => event.stopPropagation()} className="block text-xs text-muted hover:underline">
               Execution logs
-            </Link>
+            </RowLink>
           ) : null}
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
@@ -524,14 +521,13 @@ function RunRow({
               {cancelling ? "Cancelling…" : "Cancel"}
             </Button>
           ) : own && run.replacedByJobId ? (
-            <Link
-              prefetch={false}
+            <RowLink
               href={`/runs?q=${encodeURIComponent(run.replacedByJobId)}`}
               className="font-mono text-[10.5px] text-muted underline"
               onClick={(event) => event.stopPropagation()}
             >
               replacement {run.replacedByJobStatus ?? "unknown"}
-            </Link>
+            </RowLink>
           ) : own &&
             run.status === "failed" &&
             run.failureStage === "agent" &&

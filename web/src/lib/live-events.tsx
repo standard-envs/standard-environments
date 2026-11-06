@@ -179,7 +179,7 @@ export class LiveEvents {
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>
-      state.status === "error" && !(state.error instanceof ApiRequestError && state.error.status < 500));
+      state.status === "error" && state.fetchStatus === "idle" && !(state.error instanceof ApiRequestError && state.error.status < 500));
   }
 
   /** Re-read every matching subscription once: run its read, or re-read its key, once per key. */

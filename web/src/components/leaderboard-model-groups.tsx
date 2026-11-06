@@ -84,6 +84,8 @@ export function GroupingControl({ models, chooseGrouping }: Pick<ReturnType<type
   </div>;
 }
 
+const NO_GROUPS = <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>;
+
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
   const choice = useGroupingChoice(props);
@@ -204,7 +206,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   return <section aria-label="Model group leaderboard" className="space-y-4 p-4">
     {ownerKind === "dataset" && <label className="flex items-center gap-2 text-sm text-muted">Model group audience <select aria-label="Model group audience" className="input text-text" value={audience} onChange={/** Select public or personal dedicated settings. */ (event) => chooseAudience(event.target.value as ModelGroupAudience)}><option value="custom">Yours</option><option value="public">Public</option></select></label>}
     {summaryQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
-    {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void settingsQuery.refetch()}>Retry model group settings</button></p>}
+    {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void summaryQuery.refetch()}>Retry model group settings</button></p>}
     {summary && <>
       {summary.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
       {summary.task_count === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
@@ -218,10 +220,10 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={editing.group ?? (editing.create ? newModelGroup(choices) : undefined)} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
-    {settingsId === null ? <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p> : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
+    {settingsId === null ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
-      {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>}
+      {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : NO_GROUPS}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
           `model_group_page` pages `ranked + incomplete`; so the panel reads `items` alone. */}
       <RowRoundProgress

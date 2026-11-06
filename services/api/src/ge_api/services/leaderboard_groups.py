@@ -467,9 +467,8 @@ async def observed_harness_choices(
 def harness_choices(
     configurations: Sequence[sa.Row[Any]],
 ) -> tuple[dict[str, list[str]], HarnessModels]:
-    """The harness versions these configurations ran and the [provider, model] pairs
-    run on each, which the editor offers and `validate_groups` checks saved lists
-    against."""
+    """The harness versions and [provider, model] pairs run on each, which the editor
+    offers and `validate_groups` checks saved lists against."""
     versions: dict[str, set[str]] = defaultdict(set)
     models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
         lambda: defaultdict(set)

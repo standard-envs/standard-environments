@@ -393,6 +393,31 @@ async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> N
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
 
 
+async def test_a_job_that_is_no_run_leaves_run_lists_alone(isolated_engine) -> None:
+    """A run list reads harbor runs only, so an image build stays silent throughout."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    job.kind = "image_build"
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(update.values(finished_at=sa.func.now()))
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job.job_id)
+        )
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+
 async def test_a_run_list_hears_a_group_appear_shrink_and_go(isolated_engine) -> None:
     """A settled group has no `run_group:` subscription, so a task deletion that shrinks
     it reaches an open list through `user_runs`, after its runs' own commit."""

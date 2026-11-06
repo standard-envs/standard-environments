@@ -100,6 +100,13 @@ function activeJobSubjects(page: RunPage | null | undefined): (string | null)[] 
   return (page?.items ?? []).filter((run) => isActiveRunStatus(run.status)).map((run) => liveSubject.job(run.jobId));
 }
 
+/** The subject that says a list's rows changed: a list filtered to an active status gains
+ *  a row when a run moves, which `user_runs:` leaves out and no listed job can announce. */
+function runListSubject(devUserId: string, query: RunQuery) {
+  const active = [query.status ?? []].flat().some(isActiveRunStatus);
+  return active ? liveSubject.user(devUserId) : liveSubject.userRuns(devUserId);
+}
+
 /** One page of the viewer's runs, re-read when their runs change or a listed active run
  *  moves; `enabled: false` holds the read and its subscription. */
 export function useRuns(
@@ -121,7 +128,7 @@ export function useRuns(
     enabled: options.enabled,
   });
   // The viewer's runs appearing, finishing or going, plus each listed run still moving.
-  useLiveSubjects([options.enabled !== false && liveSubject.userRuns(devUserId), ...activeJobSubjects(runs.data)], queryKey);
+  useLiveSubjects([options.enabled !== false && runListSubject(devUserId, query), ...activeJobSubjects(runs.data)], queryKey);
   return runs;
 }
 
@@ -158,7 +165,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
       (await fetchActiveRuns(query, signal)) ?? null,
     placeholderData: (previous) => previous,
   });
-  useLiveSubjects([liveSubject.userRuns(devUserId), ...activeJobSubjects(active.data)], queryKey);
+  useLiveSubjects([runListSubject(devUserId, query), ...activeJobSubjects(active.data)], queryKey);
   return active;
 }
 

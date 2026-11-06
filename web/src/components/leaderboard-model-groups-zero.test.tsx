@@ -25,6 +25,7 @@ const choices = { tasks: [{ task_id: ID, task_name: "Task A", org: "ge", version
 const row = { configuration_id: "sha256:projected", model_group_id: GROUP, model_group_name: group.name, configuration: roundWire().configuration,
   rank: 1, mean_score: 0.42, completed_rounds: 2, covered_tasks: 2, task_count: 2, next_round_covered_tasks: 1, pass_at_k: { "2": 0.6 }, evidence: [] };
 const page = { items: [row], total: 1, limit: 50, offset: 0, revision: "sha256:tasks", revisions: [], incomplete: [], unresolved_group_ids: [] };
+/** A stored page row for *settingsId*, as the replica answers it. */
 const stored = (settingsId: string) => ({ settingsId, page, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 });
 
 /** Mount a leaderboard whose reads answer as the API does, remembering Model groups for this viewer. */

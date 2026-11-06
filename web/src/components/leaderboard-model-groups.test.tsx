@@ -548,6 +548,21 @@ it("reports aggregate and settings read errors with separate retry actions", /**
   expect(screen.getByRole("button", { name: "Retry model group settings" })).toBeInTheDocument();
 });
 
+it("retries the saved setup's own read, not the editor's choices", async () => {
+  modelUrl();
+  let summaryUp = false;
+  // `mount` hands this handler a summary read under the settings URL.
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings") && !summaryUp) throw new Error("offline");
+    return url.includes("/settings") ? settings() : page();
+  });
+  const retry = await screen.findByRole("button", { name: "Retry model group settings" });
+  summaryUp = true;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry model group settings" })).not.toBeInTheDocument());
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/settings"))).toEqual([]);
+});
+
 it("uses the public dataset model-group trial and omits its pooled run link", /** Link public evidence to its original trial and restrict public edits. */ async () => {
   modelUrl();
   const pooledEvidence = row().evidence.map(/** Read the saved group order. */ (item) => ({ ...item, trial_id: SECOND, group_id: ID }));

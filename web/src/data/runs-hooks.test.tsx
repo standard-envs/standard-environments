@@ -7,6 +7,7 @@ import { useActiveRuns, useRuns, useTaskRunBatch } from "./runs-hooks";
 
 const VIEWER = "dev-contributor";
 const RUNS = `user_runs:${VIEWER}`;
+/** A run page holding *items*, as the runs read answers it. */
 const page = (items: object[]) => ({ items, total: items.length }) as unknown as api.RunPage;
 const moving = { jobId: "job-moving", status: "running" };
 const settled = { jobId: "job-settled", status: "succeeded" };
@@ -36,6 +37,17 @@ describe("run lists wait on runs appearing, finishing or going", () => {
     expect(read).toHaveBeenCalledTimes(1);
 
     await act(async () => { emitChange([RUNS]); await vi.advanceTimersByTimeAsync(1); });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a list filtered to an active status on `user:`, where a run starting adds a row", async () => {
+    const read = vi.spyOn(api, "fetchRuns").mockResolvedValue(page([]));
+    const { Wrapper } = liveWrapper();
+    renderHook(() => useRuns(VIEWER, { status: "running" }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(streamSubjects()).toEqual([`user:${VIEWER}`]);
+
+    await act(async () => { emitChange([`user:${VIEWER}`]); await vi.advanceTimersByTimeAsync(1); });
     expect(read).toHaveBeenCalledTimes(2);
   });
 });

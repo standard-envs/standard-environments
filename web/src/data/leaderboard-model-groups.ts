@@ -75,7 +75,7 @@ export async function fetchModelGroupSummary(ownerKind: GroupOwnerKind, ownerId:
 
 const modelGroupDefaultSchema = z.object({
   audience: modelGroupAudienceSchema.nullable(),
-  settings_ids: z.object({ custom: z.string().uuid().optional(), public: z.string().uuid().optional() }),
+  settings_ids: z.partialRecord(modelGroupAudienceSchema, z.string().uuid()),
 });
 
 /** Read which audience's saved model groups a leaderboard opens on, null opening Standard, and each audience's saved setup. */

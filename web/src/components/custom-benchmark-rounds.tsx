@@ -3,7 +3,7 @@
 import { configurationModelLabel } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 
 import {
   frozenSuffix,
@@ -215,12 +215,12 @@ function RoundRow({
         {percent(round.errorRate)}
       </td>
       <td className="whitespace-nowrap px-2 py-2">
-        <Link
+        <RowLink
           className="text-accent underline-offset-2 hover:underline"
           href={`/benchmarks/custom/${benchmarkId}?view=runs&group=${round.groupId}`}
         >
           {formatViewerDate(round.groupSubmittedAt)}
-        </Link>
+        </RowLink>
       </td>
     </tr>
   );

@@ -9,6 +9,7 @@ depends_on = None
 
 #: The tables a run list reads and the columns it shows that no job's progress moves. A
 #: settled group has no `run_group:` subscription, so its own columns are named here.
+#: A run list reads harbor runs only, so other `job_submissions` kinds are skipped.
 USER_RUN_TABLES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("job_submissions", ("finished_at", "purged_at")),
     (
@@ -30,15 +31,20 @@ def upgrade() -> None:
         """
 CREATE FUNCTION live_user_runs() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
-    owner text;
+    changed record;
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        owner := OLD.submitted_by;
+        changed := OLD;
     ELSE
-        owner := NEW.submitted_by;
+        changed := NEW;
     END IF;
-    IF owner IS NOT NULL THEN
-        PERFORM pg_notify('ge_live_changes', 'user_runs:' || owner);
+    IF TG_TABLE_NAME = 'job_submissions' THEN
+        IF changed.kind <> 'harbor_run' THEN
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF changed.submitted_by IS NOT NULL THEN
+        PERFORM pg_notify('ge_live_changes', 'user_runs:' || changed.submitted_by);
     END IF;
     RETURN NULL;
 END;

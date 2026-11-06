@@ -285,7 +285,7 @@ describe("LiveEvents", () => {
 });
 
 describe("LiveEvents reads", () => {
-  type Read = { readonly signal: AbortSignal; readonly finish: () => void };
+  type Read = { readonly signal: AbortSignal; readonly finish: () => void; readonly fail: () => void };
   let client: QueryClient;
   let stops: (() => void)[];
   beforeEach(() => {
@@ -303,7 +303,9 @@ describe("LiveEvents reads", () => {
     const reads: Read[] = [];
     const observer = new QueryObserver(client, {
       queryKey,
-      queryFn: ({ signal }) => new Promise<number>((resolve) => reads.push({ signal, finish: () => resolve(reads.length) })),
+      queryFn: ({ signal }) => new Promise<number>((resolve, reject) => reads.push({
+        signal, finish: () => resolve(reads.length), fail: () => reject(new ApiRequestError("down", 503)),
+      })),
     });
     stops.push(observer.subscribe(() => undefined));
     return reads;
@@ -318,6 +320,22 @@ describe("LiveEvents reads", () => {
     await tick();
     return reads;
   }
+
+  it("leaves a failed read's running retry alone when a heartbeat lands during it", async () => {
+    const reads = await listening();
+    FakeSource.instances[0].changed(["job:a"]);
+    await settled();
+    reads[1].fail();
+    await settled();
+    FakeSource.instances[0].emit("heartbeat");
+    await settled();
+    expect(reads).toHaveLength(3);
+    FakeSource.instances[0].emit("heartbeat");
+    await settled();
+    reads[2].finish();
+    await settled();
+    expect(reads).toHaveLength(3);
+  });
 
   it("starts one read for a frame with no read running", async () => {
     const reads = await listening();
