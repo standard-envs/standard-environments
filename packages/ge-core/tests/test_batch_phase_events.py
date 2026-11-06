@@ -1,4 +1,4 @@
-"""VM phase completion is driven by supervisor exits, not status timers."""
+"""Batch-owned child completion wakes phases; cleanup may still poll."""
 
 from __future__ import annotations
 
@@ -126,7 +126,7 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
 async def test_real_child_wakes_phase_without_idle_status_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: BatchPhase, outcome: str
 ) -> None:
-    """Real child exit, Stop, and retired credentials wake both Batch phases."""
+    """Real child exit, Stop, and token failure wake both Batch phases."""
     options, _ = await setup_source_phase(tmp_path, monkeypatch, phase=phase)
     release = tmp_path / "release-child"
     options["harbor_bin"] = str(

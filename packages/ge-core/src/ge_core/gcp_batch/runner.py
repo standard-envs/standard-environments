@@ -74,7 +74,7 @@ async def _phase_change(
     stop: asyncio.Event | None,
     channel: SourceTokenChannel | None,
 ) -> None:
-    """Wait for supervisor completion, cancellation, or retired pull credentials."""
+    """Wait for supervisor completion, cancellation, or token renewal failure."""
     events = [exited]
     if stop is not None:
         events.append(stop)

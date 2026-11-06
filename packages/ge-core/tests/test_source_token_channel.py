@@ -53,7 +53,7 @@ async def test_rotating_channel_is_private_and_removed_after_phase(tmp_path):
 
 
 async def test_renewal_failure_retires_grant_and_records_phase_failure():
-    """A failed mint wakes the phase only after its file was retired."""
+    """A failed mint retires its file before waking when unlink succeeds."""
     renew = asyncio.Event()
     attempted = asyncio.Event()
     calls = 0

@@ -75,7 +75,8 @@ host's queue, because only that host's disk holds the run tree.
 
 On the Batch VM, agent and grader phases register their owned local supervisor's
 exit hook before submission and read status when it fires. Stop and source-token
-renewal failure wake the same wait; a healthy owned child does not trigger timed
+renewal failure wake the same wait; token retirement is attempted first, and
+unlink errors propagate. A healthy owned child does not trigger timed
 status reads. An unconfirmed cancellation or an exit without terminal cleanup
 proof still polls status, and local cancellation polls for the supervisor receipt.
 Replacing those reads requires proof of runtime identity, descendant exit and

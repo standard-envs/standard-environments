@@ -128,7 +128,7 @@ class SourceTokenChannel:
         return token
 
     async def _maintain(self, token: PullToken) -> None:
-        """Refresh at the token deadline and notify when its grant is retired."""
+        """Refresh at the deadline and notify after attempting grant retirement."""
         try:
             while True:
                 delay = (
@@ -137,7 +137,7 @@ class SourceTokenChannel:
                 await self.sleep(max(1, delay))
                 token = await self._refresh()
         except Exception:
-            # Retire the grant before waking the phase to cancel Harbor.
+            # Attempt retirement before waking the phase; unlink errors propagate.
             self.failed = True
             assert self.path is not None
             try:

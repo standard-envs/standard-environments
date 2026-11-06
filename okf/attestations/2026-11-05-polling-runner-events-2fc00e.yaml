@@ -1,17 +1,17 @@
 - note: "okf/architectures/lane-contract.md"
   by: "codex/polling-runner-events"
-  at: "2026-11-06T07:41:23Z"
+  at: "2026-11-06T07:54:47Z"
   kind: reread
   status: pass
   method: "Read the lane contract table and VM completion paragraph against run_phase, _phase_change, SourceTokenChannel._maintain, LocalHarborRunner cancellation/status and its supervisor reaper; remaining note sections were not reverified."
-  details: "Both Batch phases wake for their owned child, Stop and source-token retirement. Receipt and cancellation polling remain; adopted processes and other providers are outside this hook."
+  details: "Both Batch phases wake for their owned child, Stop and source-token renewal failure after attempted retirement. Receipt and cancellation polling remain; adopted processes and other providers are outside this hook."
 - note: "okf/runbooks/worker-loop.md"
   by: "codex/polling-runner-events"
-  at: "2026-11-05T16:33:34Z"
+  at: "2026-11-06T07:54:47Z"
   kind: reread
   status: pass
   method: "Read only the private expiring-file source-token paragraph against SourceTokenChannel._maintain and run_phase; searched polling references but did not reverify the rest of this runbook."
-  details: "Token retirement now wakes the VM phase directly rather than awaiting a status interval."
+  details: "Token renewal failure wakes the VM phase after retirement is attempted; unlink errors propagate."
 - note: "okf/architectures/compute-usage-metering.md"
   by: "codex/polling-runner-events"
   at: "2026-11-05T16:33:35Z"
