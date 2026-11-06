@@ -32,6 +32,7 @@ sources:
   - resource: "web/src/lib/zero-reads.tsx"
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
+  - resource: "scripts/polling_guard/common.py"
 covers:
   - "scripts/polling_guard/bindings.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
@@ -118,6 +119,7 @@ covers:
   - "infra/main-vm/env.example"
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
+  - "scripts/polling_guard/common.py"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -401,6 +403,10 @@ progress read after 1, 2 and 4 s before it gives up; that retries a failed reque
 re-reads an unchanged load.
 
 ## Additional polling identified for conversion
+
+`scripts/polling_guard/common.py` defines shared site identity, runtime input
+classification, configuration literal rules and matching for masked delimiters. It
+does not scan inputs or enforce the polling rule on its own.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,

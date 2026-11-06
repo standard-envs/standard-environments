@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-contract-focus"
+  at: "2026-11-06T16:25:11Z"
+  kind: reread
+  status: pass
+  method: "Read the new input-contract paragraph against scripts/polling_guard/common.py and its direct tests; the remaining architecture was not re-read."
+  details: "Document the staged shared input contract without claiming a scan or enforcement."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-contract-focus"
+  at: "2026-11-06T16:25:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, polling_guard and polling inventory; no input-contract references found. The note was not re-read."
+  details: "The live-events dependency adds a shared input-contract paragraph."
