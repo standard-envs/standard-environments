@@ -480,14 +480,23 @@ class ScopeImports(ast.NodeVisitor):
         """Mask iteration targets while retaining possible outer bindings."""
         first, *rest = value.generators
         self.visit(first.iter)
-        entered: list[ast.AST] = [first.target, *first.ifs]
+        entered: list[ast.AST] = [first.target]
+        alternatives: list[list[ast.AST]] = [[]]
+        for condition in first.ifs:
+            entered.append(condition)
+            alternatives.append(entered.copy())
         for generator in rest:
-            entered.extend([generator.iter, generator.target, *generator.ifs])
+            entered.append(generator.iter)
+            alternatives.append(entered.copy())
+            entered.append(generator.target)
+            for condition in generator.ifs:
+                entered.append(condition)
+                alternatives.append(entered.copy())
         if isinstance(value, ast.DictComp):
             entered.extend([value.key, value.value])
         else:
             entered.append(value.elt)
-        self.branches([[], entered])
+        self.branches([*alternatives, entered])
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
         """Track the list comprehension's possible bindings."""

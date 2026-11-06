@@ -356,3 +356,21 @@ def test_comprehension_masks_target_and_preserves_outer_alias() -> None:
     assert aliases(
         "import time as clock\nfuncs = [(pause := clock.sleep) for clock in clocks]"
     ) == {"clock": "time"}
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "[(pause := object()) for item in items if (pause := clock.sleep) and enabled]",
+        "[(pause := object()) for item in items "
+        "if (pause := clock.sleep) for inner in inner_items]",
+    ],
+)
+def test_comprehension_preserves_bindings_before_skipped_element(
+    expression: str,
+) -> None:
+    """A failed filter or empty inner iterable can skip the element."""
+    assert aliases("import time as clock\nvalues = " + expression) == {
+        "clock": "time",
+        "pause": "time.sleep",
+    }
