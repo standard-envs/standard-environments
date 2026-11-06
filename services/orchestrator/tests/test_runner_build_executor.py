@@ -102,33 +102,56 @@ def context(monkeypatch, config):
 
 
 async def test_running_build_reads_only_after_a_notice_or_reconnect(
-    context, archive_stub, image_request, tmp_path
+    context, archive_stub, image_request, tmp_path, monkeypatch
 ):
     """An unchanged running build waits through idle time and subscriber loss."""
     service = ManagedService(status="WORKING")
-    observed = asyncio.Event()
+    parked = asyncio.Event()
     reads = 0
     original = service.get
+    wait_until = module.build_events.wait_until
 
     async def get(build_id):
         """Count authoritative snapshots independently of the provider's state."""
         nonlocal reads
         reads += 1
-        observed.set()
         return await original(build_id)
 
+    async def observe_wait(tag, ready):
+        """Expose completion of the running-build snapshot before its event wait."""
+
+        async def snapshot():
+            """Signal a nonterminal snapshot without changing its result."""
+            result = await ready()
+            if not result:
+                parked.set()
+            return result
+
+        await wait_until(tag, snapshot)
+
+    monkeypatch.setattr(module.build_events, "wait_until", observe_wait)
     service.get = get
     task = asyncio.create_task(
         module.remote_build(image_request, tmp_path, {}, no_command, client=service)
     )
-    await observed.wait()
-    for _ in range(20):
-        await asyncio.sleep(0)
+    await asyncio.wait_for(parked.wait(), 1)
+    ((waiter,),) = module.build_events._waiters.values()
+    assert not waiter.is_set()
     assert reads == 1
+    reparked = asyncio.Event()
+    wait = waiter.wait
+
+    async def wait_after_disconnect():
+        """Expose the consumer's transition back to its disconnected wait."""
+        if not module.build_events.available:
+            reparked.set()
+        return await wait()
+
+    monkeypatch.setattr(waiter, "wait", wait_after_disconnect)
     module.build_events.connection_changed(False)
     service.status = "SUCCESS"
-    for _ in range(20):
-        await asyncio.sleep(0)
+    await asyncio.wait_for(reparked.wait(), 1)
+    assert not waiter.is_set()
     assert reads == 1 and not task.done() and not service.cancelled
     module.build_events.connection_changed(True)
     assert (

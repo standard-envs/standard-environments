@@ -135,25 +135,25 @@ async def test_notice_is_durable_before_ack_and_duplicate_wakes_once(config):
     message.ack.assert_called_once()
     storage.save_notice.side_effect = None
     reads, completed = 0, False
-    observed = asyncio.Event()
+    observed = asyncio.Queue()
 
     async def snapshot():
         """Read provider state only when the owner has a reason to look."""
         nonlocal reads
         reads += 1
-        observed.set()
+        observed.put_nowait(reads)
         return completed
 
     task = asyncio.create_task(events.wait_until(TAG, snapshot))
-    await observed.wait()
+    assert await asyncio.wait_for(observed.get(), 1) == 1
+    (waiter,) = events._waiters[TAG]
+    assert not waiter.is_set()
     await events.handle(notice(config), storage)
-    for _ in range(10):
-        await asyncio.sleep(0)
+    assert not waiter.is_set()
     assert reads == 1
-    for status in ("SUCCESS", "QUEUED"):
+    for expected, status in enumerate(("SUCCESS", "QUEUED"), start=2):
         await events.handle(notice(config, status=status), storage)
-        for _ in range(10):
-            await asyncio.sleep(0)
+        assert await asyncio.wait_for(observed.get(), 1) == expected
         assert not task.done()
     completed = True
     await events.handle(notice(config, status="FAILURE"), storage)
@@ -275,6 +275,8 @@ async def test_shared_repair_wakes_only_active_owners_of_its_deployment(
 
     task = asyncio.create_task(events.wait_until(TAG, snapshot))
     await observed.wait()
+    (waiter,) = events._waiters[TAG]
+    assert not waiter.is_set()
     hint = SimpleNamespace(
         attributes={
             "type": "ge.runner-build.reconcile",
@@ -285,7 +287,7 @@ async def test_shared_repair_wakes_only_active_owners_of_its_deployment(
     )
     hint.attributes[field] = value
     events.handle_recovery(hint, storage.config)
-    await asyncio.sleep(0)
+    assert not waiter.is_set()
     assert reads == 1
     ready = True
     hint.attributes.update(
@@ -402,15 +404,19 @@ async def test_per_host_subscription_and_single_process_lock(
         forged.attributes.update(
             type="ge.runner-build.reconcile", deployment="prod", project=config.project
         )
+        acknowledged = asyncio.Event()
+        forged.ack.side_effect = acknowledged.set
         recovery.args[1](forged)
-        await asyncio.sleep(0)
+        await asyncio.wait_for(acknowledged.wait(), 1)
         forged.ack.assert_called_once()
         storage.save_notice.assert_not_awaited()
         events._waiters[TAG].add(asyncio.Event())
+        acknowledged.clear()
         recovery.args[1](forged)
-        await asyncio.sleep(0)
+        await asyncio.wait_for(acknowledged.wait(), 1)
+        acknowledged.clear()
         recovery.args[1](forged)
-        await asyncio.sleep(0)
+        await asyncio.wait_for(acknowledged.wait(), 1)
         pending_recovery = events._recovery_timer
         assert pending_recovery is not None
         events._waiters.clear()
