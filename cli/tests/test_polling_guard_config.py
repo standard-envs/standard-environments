@@ -454,7 +454,8 @@ def test_compose_candidates_fail_real_cli_without_ledger_rows(tmp_path):
     clean = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True)
     assert clean.returncode == 0, clean.stdout + clean.stderr
     compose.write_text(
-        'services:\n  web:\n    environment:\n      WATCHFILES_FORCE_POLLING: "false "\n'
+        "services:\n  web:\n    environment:\n"
+        '      WATCHFILES_FORCE_POLLING: "false "\n'
         "    healthcheck: {test: [CMD, curl, /ready], interval: 5s}\n"
         "    command: bash -ec 'while true; do sleep 5; done'\n"
     )
