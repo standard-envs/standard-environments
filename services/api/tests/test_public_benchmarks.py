@@ -15,7 +15,7 @@ from harbor_dataset_test_support import canonical_import as canonical_import
 from harbor_dataset_test_support import publisher_factory as publisher_factory
 from harbor_dataset_test_support import valid_storage
 from sqlalchemy.ext.asyncio import async_sessionmaker
-from test_analyze_board import _scored
+from test_analyze_board import _next_version, _scored
 from test_custom_benchmark_rounds_api import (
     ADMIN,
     FINISHED,
@@ -43,7 +43,7 @@ from ge_api.services import public_benchmarks
 from ge_api.services.analyze_rebuild import REBUILD_KEY
 from ge_api.services.benchmark_publishing import set_published
 from ge_api.services.controlled_taxonomy import persist_controlled_taxonomy
-from ge_api.services.custom_benchmarks import set_member_order
+from ge_api.services.custom_benchmarks import repoint_members, set_member_order
 from ge_api.services.public_benchmarks import refresh_listed, refresh_listing
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.ports.identity import Principal, Role
@@ -381,6 +381,17 @@ async def test_a_dataset_publication_asks_every_listing_for_a_pass(
     session.sync_session.info.pop(REBUILD_KEY, None)
     report = await publisher_factory(valid_storage()).publish(canonical_import)
     assert report.status == "accepted"
+    assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
+
+
+async def test_a_followed_version_asks_for_a_pass(session, users):
+    """An admin's save moves a published benchmark to the new version, which its task
+    list and runs name, so the repoint marks it and asks for a pass."""
+    listing, _benchmark, tasks, _ = await _listed(session)
+    newer = await _next_version(session, tasks[0])
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    admin = Principal(user_id=ADMIN, role=Role.ADMIN)
+    await repoint_members(session, admin, tasks[0], newer)
     assert ("benchmark", listing.benchmark_id) in session.sync_session.info[REBUILD_KEY]
 
 

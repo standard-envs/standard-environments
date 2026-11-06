@@ -201,6 +201,9 @@ async def _fingerprints(
         ]
         for number, chunk in chunks.items()
     }
+    # Review (PR 1529, invalidate chunks on run evidence) does not hold: the backfills'
+    # trial columns feed the score queue, whose drain deletes and reinserts the family's
+    # outcomes with that drain's `projected_at`, hashed here, and asks for this pass.
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,

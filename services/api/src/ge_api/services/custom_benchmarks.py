@@ -754,6 +754,11 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    # Membership changed, as in `set_member_order`: one version left, the next joined.
+    for benchmark_id in moved:
+        benchmark = await session.get(CustomBenchmark, benchmark_id)
+        assert benchmark is not None
+        await _mark_member_boards(session, benchmark, [old.task_id, new.task_id])
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

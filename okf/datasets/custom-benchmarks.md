@@ -351,7 +351,7 @@ another refresh. Renaming a listed benchmark, or its owner saving a new profile 
 (`refresh_listings`), since the card copies both names and no score change rewrites them; a classifier run that
 changes a member's domain or capability asks for the same, for the task list, and a dataset publication asks every
 listing for one, since it can become a listed fork's nearest source. Member edits already ask through
-`mark_member_boards`. A `ge-ingest` command starts no workflow, so it refreshes the listings its commits asked for
+`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it refreshes the listings its commits asked for
 itself, before it exits (`_refresh_asked_listings`), which the controlled-taxonomy backfill needs. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
 it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 

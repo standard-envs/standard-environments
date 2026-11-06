@@ -233,3 +233,10 @@
   status: pass
   method: "Read the listing paragraph against harbor_dataset_publish.py (_publish_locked), cli.py (_main, _ask_after_command, _refresh_asked_listings), db/background.py (drain_beside) and controlled_taxonomy.py; the rest of the note was not re-read."
   details: "Review round 6: a dataset publication asks every listing for a pass, and a ge-ingest command refreshes the listings its commits asked for before it exits, since a CLI starts no workflow."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:15:23Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph against custom_benchmarks.py (repoint_members, _mark_member_boards) and public_benchmarks.py (_fingerprints); the rest of the note was not re-read."
+  details: "Review round 7: a saved version that moves a benchmark marks it through mark_member_boards, which asks for the listing's pass."
