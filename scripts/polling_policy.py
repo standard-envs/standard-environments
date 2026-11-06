@@ -31,6 +31,11 @@ CONFIG_NAMES = (
 )
 JAVASCRIPT_SUFFIXES = {".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"}
 JAVASCRIPT_PARAMETERS = r"\((?:[^(){};]|\([^(){};]*\)|\{[^{};]*\})*\)"
+JAVASCRIPT_MASK_PATTERN = (
+    r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
+    r'"(?:\\.|[^"\\\n])*"|'
+    r"(?<==)[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
+)
 CATEGORIES = {
     "outstanding",
     "retry",
@@ -79,6 +84,78 @@ def dotted(node: ast.AST) -> str:
     return ""
 
 
+def function_bindings(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> tuple[set[str], set[str]]:
+    """Find function-local names and explicit globals without entering nested scopes."""
+    local = {
+        arg.arg
+        for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+    }
+    local.update(arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg)
+    declared: set[str] = set()
+    global_names: set[str] = set()
+
+    class Bindings(ast.NodeVisitor):
+        """Collect bindings that Python assigns to this function's scope."""
+
+        def visit_Name(self, value: ast.Name) -> None:
+            """Record assignment and deletion targets."""
+            if isinstance(value.ctx, (ast.Store, ast.Del)):
+                local.add(value.id)
+
+        def visit_Import(self, value: ast.Import) -> None:
+            """Record local module import names."""
+            local.update(
+                alias.asname or alias.name.split(".")[0] for alias in value.names
+            )
+
+        def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+            """Record local imported names."""
+            local.update(alias.asname or alias.name for alias in value.names)
+
+        def visit_Global(self, value: ast.Global) -> None:
+            """Keep explicit global names in module scope."""
+            global_names.update(value.names)
+            declared.update(value.names)
+
+        def visit_Nonlocal(self, value: ast.Nonlocal) -> None:
+            """Keep explicit nonlocal names in their enclosing scope."""
+            declared.update(value.names)
+
+        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
+            """Bind a nested function without reading its body."""
+            local.add(node.name)
+
+        def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
+            """Bind a nested async function without reading its body."""
+            local.add(node.name)
+
+        def visit_ClassDef(self, node: ast.ClassDef) -> None:
+            """Bind a nested class without reading its body."""
+            local.add(node.name)
+
+        def visit_Lambda(self, value: ast.Lambda) -> None:
+            """Leave lambda bindings in their own scope."""
+
+        def visit_ExceptHandler(self, value: ast.ExceptHandler) -> None:
+            """Record an exception target and visit its body."""
+            if value.name:
+                local.add(value.name)
+            self.generic_visit(value)
+
+        def visit_comprehension(self, value: ast.comprehension) -> None:
+            """Comprehension targets have their own scope."""
+            self.visit(value.iter)
+            for condition in value.ifs:
+                self.visit(condition)
+
+    visitor = Bindings()
+    for statement in node.body:
+        visitor.visit(statement)
+    return local - declared, global_names
+
+
 class PythonSites(ast.NodeVisitor):
     """Find delayed loops, recurring scheduler declarations and embedded shell."""
 
@@ -89,10 +166,23 @@ class PythonSites(ast.NodeVisitor):
         self.loops = 0
         self.sites: Counter[Site] = Counter()
         self.aliases: dict[str, str] = {}
+        self.module_aliases: dict[str, str] = {}
+        self.shadowed: set[str] = set()
         self.docstrings: set[ast.Constant] = set()
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
+        for statement in node.body:
+            if isinstance(statement, ast.Import):
+                for alias in statement.names:
+                    self.module_aliases[alias.asname or alias.name.split(".")[0]] = (
+                        alias.name
+                    )
+            elif isinstance(statement, ast.ImportFrom):
+                for alias in statement.names:
+                    self.module_aliases[alias.asname or alias.name] = (
+                        f"{statement.module}.{alias.name}"
+                    )
         for declaration in ast.walk(node):
             if (
                 isinstance(
@@ -135,8 +225,22 @@ class PythonSites(ast.NodeVisitor):
                 if expression is not None:
                     self.visit(expression)
         old_loops = self.loops
+        old_aliases = self.aliases
+        old_shadowed = self.shadowed
         if not isinstance(node, ast.ClassDef):
             self.loops = 0
+            local, global_names = function_bindings(node)
+            self.aliases = {
+                name: target
+                for name, target in self.module_aliases.items()
+                if name not in self.shadowed or name in global_names
+            } | self.aliases
+            for name in local:
+                self.aliases.pop(name, None)
+            for name in global_names:
+                if name in self.module_aliases:
+                    self.aliases[name] = self.module_aliases[name]
+            self.shadowed = (self.shadowed | local) - global_names
         self.owners.append(node.name)
         if isinstance(node, ast.ClassDef):
             self.generic_visit(node)
@@ -145,6 +249,8 @@ class PythonSites(ast.NodeVisitor):
                 self.visit(statement)
         self.owners.pop()
         self.loops = old_loops
+        self.aliases = old_aliases
+        self.shadowed = old_shadowed
 
     visit_ClassDef = named
     visit_FunctionDef = named
@@ -414,13 +520,66 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     return sites
 
 
+def mask_template_text(source: str) -> str:
+    """Mask template text while retaining executable interpolation expressions."""
+    masked = list(source)
+    token = re.compile(JAVASCRIPT_MASK_PATTERN + r"|`")
+
+    def blank(start: int, end: int) -> None:
+        """Preserve offsets and newlines while hiding literal characters."""
+        for offset in range(start, end):
+            if source[offset] != "\n":
+                masked[offset] = " "
+
+    def expression(offset: int) -> int:
+        """Keep code until the matching interpolation brace."""
+        depth = 1
+        while offset < len(source):
+            match = token.match(source, offset)
+            if match:
+                offset = template(offset) if match[0] == "`" else match.end()
+            elif source[offset] == "{":
+                depth += 1
+                offset += 1
+            elif source[offset] == "}":
+                depth -= 1
+                if depth == 0:
+                    blank(offset, offset + 1)
+                    return offset + 1
+                offset += 1
+            else:
+                offset += 1
+        return offset
+
+    def template(offset: int) -> int:
+        """Hide literal spans and recursively keep nested expressions."""
+        blank(offset, offset + 1)
+        offset += 1
+        while offset < len(source):
+            if source[offset] == "\\":
+                end = min(offset + 2, len(source))
+                blank(offset, end)
+                offset = end
+            elif source[offset] == "`":
+                blank(offset, offset + 1)
+                return offset + 1
+            elif source.startswith("${", offset):
+                blank(offset, offset + 2)
+                offset = expression(offset + 2)
+            else:
+                blank(offset, offset + 1)
+                offset += 1
+        return offset
+
+    offset = 0
+    while match := token.search(source, offset):
+        offset = template(match.start()) if match[0] == "`" else match.end()
+    return "".join(masked)
+
+
 def mask_javascript(source: str, *, strings: bool = True) -> str:
     """Mask comments and string bodies while preserving offsets and newlines."""
-    pattern = (
-        r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
-        r'"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|'
-        r"(?<==)[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
-    )
+    pattern = JAVASCRIPT_MASK_PATTERN + r"|`(?:\\.|[^`\\])*`"
 
     def masked(match: re.Match[str]) -> str:
         """Keep actual quoted setting keys while masking example string values."""
@@ -436,7 +595,8 @@ def mask_javascript(source: str, *, strings: bool = True) -> str:
                 return " " + text[1:-1] + " "
         return re.sub(r"[^\n]", " ", text)
 
-    return re.sub(pattern, masked, source)
+    code = mask_template_text(source) if strings else source
+    return re.sub(pattern, masked, code)
 
 
 def closing(source: str, start: int, left: str, right: str) -> int:
@@ -685,6 +845,7 @@ def terraform_sites(path: str, source: str) -> Counter[Site]:
 
 def scan_source(path: str, source: str) -> Counter[Site]:
     """Collect candidate waits; purpose and exceptions live only in reviewed rows."""
+    # The syntax scanners return the same Site counts into one reviewed inventory.
     sites: Counter[Site] = Counter()
     suffix = Path(path).suffix
     if suffix == ".py":
@@ -711,8 +872,13 @@ def scan_source(path: str, source: str) -> Counter[Site]:
     else:
         sites.update(shell_sites(path, source))
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
-    config = configuration_source(source, javascript=javascript)
+    config_source = yaml_run_commands(source) if suffix in {".yaml", ".yml"} else source
+    config = configuration_source(config_source, javascript=javascript)
     code = mask_javascript(source) if javascript else config
+    if suffix in {".yaml", ".yml"}:
+        code = mask_configuration_strings(config)
+    elif suffix == ".sh" or not suffix:
+        code = mask_shell(config)
     if javascript:
         config = mask_types(config, code)
         code = mask_types(code, code)
@@ -728,7 +894,9 @@ def scan_source(path: str, source: str) -> Counter[Site]:
             rf"\bname:\s*['\"]?{re.escape(name)}['\"]?\s*\n\s*value:\s*['\"]?([^\s,'\";}}]+)",
             config,
         ):
-            if config_enabled(name, match[1]):
+            if code[match.start() : match.start() + 5] == "name:" and config_enabled(
+                name, match[1]
+            ):
                 sites[Site(path, name, "polling-config")] += 1
         for match in re.finditer(
             rf"(?im)^\s*ENV\s+{re.escape(name)}\s+['\"]?([^\s,'\";}}]+)", config
@@ -751,6 +919,21 @@ def configuration_source(source: str, *, javascript: bool) -> str:
     )
 
 
+def mask_configuration_strings(source: str) -> str:
+    """Mask quoted examples while retaining quoted configuration keys."""
+
+    def masked(match: re.Match[str]) -> str:
+        """Keep a literal setting key visible at its original offset."""
+        text = match[0]
+        if text[1:-1] in CONFIG_NAMES and source[match.end() :].lstrip().startswith(
+            ":"
+        ):
+            return " " + text[1:-1] + " "
+        return mask_shell(text)
+
+    return re.sub(r"(?<![\w])'(?:''|[^'\n])*'|\"(?:\\.|[^\"\\\n])*\"", masked, source)
+
+
 def config_enabled(name: str, value: str) -> bool:
     """Zero env options default to 300 s; text undefined is invalid.
     A numeric zero is due now; constructor-level undefined is a separate API."""
@@ -763,6 +946,7 @@ def config_enabled(name: str, value: str) -> bool:
 
 def inventory(root: Path) -> Counter[Site]:
     """Scan tracked runtime inputs without deriving an allowance from Git HEAD."""
+    # The push gate snapshots a dirty checkout at its outbound SHA before this scan.
     sites: Counter[Site] = Counter()
     for path in tracked_sources(root):
         sites.update(scan_source(path, (root / path).read_text()))

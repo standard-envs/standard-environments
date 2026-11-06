@@ -719,6 +719,9 @@ def _hook_make_calls_for_change(
     fix_after_review: bool = False,
     base_file_text: dict[str, str] | None = None,
     empty_input: bool = False,
+    dirty_after_commit: dict[str, str] | None = None,
+    stage_dirty: bool = False,
+    observe_files: tuple[str, ...] = (),
 ) -> tuple[list[str], str]:
     """Build a pushed repository with the real hook's tooling dependencies."""
     repo = tmp_path / "repo"
@@ -810,6 +813,10 @@ def _hook_make_calls_for_change(
         ).strip()
     for relative_path in remove_paths_before_hook:
         (repo / relative_path).unlink(missing_ok=True)
+    for relative_path, content in (dirty_after_commit or {}).items():
+        (repo / relative_path).write_text(content, encoding="utf-8")
+        if stage_dirty:
+            subprocess.run(["git", "add", relative_path], cwd=repo, check=True)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     command_log = tmp_path / "commands.log"
@@ -822,6 +829,16 @@ def _hook_make_calls_for_change(
             "import json, sys\n"
             f"with open({str(command_log)!r}, 'a') as stream:\n"
             f"    stream.write(json.dumps([{command!r}, *sys.argv[1:]]) + '\\n')\n"
+            + (
+                "from pathlib import Path\n"
+                f"with open({str(tmp_path / 'observed.jsonl')!r}, 'a') as stream:\n"
+                f"    paths = {observe_files!r}\n"
+                "    data = {p: Path(p).read_text() for p in paths "
+                "if Path(p).is_file()}\n"
+                "    stream.write(json.dumps(data) + '\\n')\n"
+                if command == "make" and observe_files
+                else ""
+            )
             + ("raise SystemExit(7)\n" if fail_command == command else "")
             + (
                 "import pathlib, time\n"
@@ -1142,6 +1159,51 @@ def test_pre_push_runs_non_current_ref_tests_from_the_pushed_tree(tmp_path: Path
 
     assert calls[-1] == _gate_run(tmp_path, path)
     assert "contracts check-py" not in output
+
+
+@pytest.mark.parametrize("dirty", ["clean", "source", "policy", "staged"])
+def test_pre_push_reads_outbound_tree_with_dirty_files(tmp_path: Path, dirty: str):
+    """The real hook tests committed contents when runtime or policy files differ."""
+    source = "services/api/src/ge_api/dirty_probe.py"
+    policy = "scripts/polling_policy.json"
+    changed = {source if dirty in {"source", "staged"} else policy: "DIRTY\n"}
+    if dirty == "clean":
+        changed = {}
+    _hook_make_calls_for_change(
+        tmp_path,
+        (source, policy),
+        dirty_after_commit=changed,
+        stage_dirty=dirty == "staged",
+        observe_files=(source, policy),
+        review_receipt=None,
+        extra_base_paths=("cli/tests/test_owner.py",),
+        base_file_text={"cli/tests/test_owner.py": f'SOURCE = "{source}"\n'},
+    )
+    snapshots = (tmp_path / "observed.jsonl").read_text().splitlines()
+    assert snapshots
+    assert all(
+        json.loads(snapshot) == {source: "VALUE = 2\n", policy: "VALUE = 2\n"}
+        for snapshot in snapshots
+    )
+
+
+def test_pre_push_reads_non_current_outbound_tree_contents(tmp_path: Path):
+    """A different checked-out commit does not replace the first ref's contents."""
+    source = "services/api/src/ge_api/dirty_probe.py"
+    policy = "scripts/polling_policy.json"
+    _hook_make_calls_for_change(
+        tmp_path,
+        (source, policy),
+        second_ref_path="cli/tests/test_second_ref.py",
+        observe_files=(source, policy),
+        review_receipt=None,
+        extra_base_paths=("cli/tests/test_owner.py",),
+        base_file_text={"cli/tests/test_owner.py": f'SOURCE = "{source}"\n'},
+    )
+    snapshots = (tmp_path / "observed.jsonl").read_text().splitlines()
+    assert {source: "VALUE = 2\n", policy: "VALUE = 2\n"} in [
+        json.loads(snapshot) for snapshot in snapshots
+    ]
 
 
 def test_pre_push_keeps_paths_associated_with_each_pushed_sha(tmp_path: Path):

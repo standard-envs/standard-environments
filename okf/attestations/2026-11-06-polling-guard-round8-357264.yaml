@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-round8"
+  at: "2026-11-06T03:44:11Z"
+  kind: reread
+  status: pass
+  method: "Read scanner and gate selection passages against template masking, Python module imports and local bindings, quoted settings, deleted inputs and pushed-tree snapshots. Checked their focused regressions; other runtime behavior and deployment were not reverified."
+  details: "Template expressions and later imports remain visible while literal text, local shadows and quoted configuration examples are excluded."

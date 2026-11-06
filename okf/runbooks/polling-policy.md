@@ -15,7 +15,8 @@ The affected-surface gate selects `cli/tests/test_polling_policy.py` when runtim
 source or deployment configuration changes. Its inventory test compares current
 source with `scripts/polling_policy.json`; Git HEAD never supplies an allowance.
 The inventory selects indexed paths and reads their working-tree contents; untracked
-scratch files do not enter it.
+scratch files do not enter it. The push gate runs it on the outbound commit, using a
+detached worktree if the current checkout is dirty or at another commit.
 A new owner, an increased count or a removed wait with a stale row fails the test.
 When removing a wait, retire its row in the same change.
 
@@ -49,6 +50,8 @@ select this guard, including when its tests mention those paths as examples.
 
 Python AST traversal finds loop sleeps, timed loop waits, callback timers and
 Temporal schedule declarations; it records each named worker sweep separately.
+Direct module timing imports also resolve in earlier function bodies; function-local
+bindings shadow those imports, and defaults retain their definition-time scope.
 Comprehension bodies, later iterables and filters are loop contexts; obtaining
 their outer iterable once is not. Timed contexts use the APIs' `delay` and `when`
 keywords as well as positional arguments. A `for` iterable and a loop's `else`
@@ -67,6 +70,8 @@ JavaScript scanning masks comments and strings, then finds intervals, direct
 recursive timeouts and timeout calls in block loops, including `for await` and
 `do`/`while`. A timeout callback must invoke its owner or name it as the direct
 callback; merely passing the owner as data does not imply recursion.
+Template literal text is masked while interpolation expressions, including nested
+templates, retain executable code at the same offsets.
 The scanner also counts forced watchfiles polling, Zero authorization interval
 settings and literal deployment `pollInterval` values. Comparisons of these
 settings do not assign a polling interval.
@@ -83,7 +88,10 @@ including across newlines; `$()` command substitutions keep their own quote
 context so executed waits remain visible. YAML literal blocks keep quote context
 within their indented body; surrounding scalar lines are masked separately.
 Single-line YAML `run` values and TOML task/component `run` strings are decoded
-before shell argument masking, including string-valued mise tasks. Astro frontmatter
+before shell argument masking, including string-valued mise tasks.
+Quoted shell diagnostics and YAML descriptions do not enable configuration settings;
+decoded YAML `run` commands and quoted setting keys still count real assignments.
+Astro frontmatter
 and script blocks are scanned as TypeScript; template prose and HTML comments are
 excluded. TypeScript `.mts` and `.cts` modules share the same scanner. Shell command boundaries
 distinguish `done` from an argument such as `echo done`; parameter operators such as `${value#prefix}`

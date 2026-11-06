@@ -13,6 +13,8 @@ import pytest
 from scripts import polling_policy as policy
 from scripts import run_touched_tests
 
+# The gate selects this single suite for the shared inventory across source types.
+
 
 @pytest.mark.parametrize(
     "source,kind,count",
@@ -124,6 +126,70 @@ def test_javascript_deadlines_and_comment_examples_are_not_recurrence() -> None:
 
 
 @pytest.mark.parametrize(
+    "source,count",
+    [
+        ("const x = `${setInterval(read, 1000)}`;", 1),
+        ("const x = `outer ${`inner ${setInterval(read, 1000)}`}`;", 1),
+        ('const x = `outer ${{text: "}", id: setInterval(read, 1)}.id}`;', 1),
+        ("const x = `setInterval(read, 1000)`;", 0),
+        (r"const x = `\${setInterval(read, 1000)}`;", 0),
+        ('const x = `${"setInterval(read, 1000)"}`;', 0),
+        ("const x = `${/* setInterval(read, 1) */ value}`;", 0),
+    ],
+)
+def test_template_interpolations_keep_only_executed_timers(source, count):
+    """Only timer calls executed by template expressions enter the inventory."""
+    assert sum(policy.scan_source("web/src/example.ts", source).values()) == count
+
+
+def test_template_mask_preserves_offsets_and_function_owner():
+    """Multiline template masking keeps offsets and timer ownership stable."""
+    source = "function poll() {\n const x = `head\n${setInterval(read, 1)}\ntail`;\n}"
+    masked = policy.mask_javascript(source)
+    assert len(masked) == len(source)
+    assert [i for i, char in enumerate(masked) if char == "\n"] == [
+        i for i, char in enumerate(source) if char == "\n"
+    ]
+    assert policy.scan_source("web/src/example.ts", source) == Counter(
+        {policy.Site("web/src/example.ts", "poll", "interval"): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "body,count",
+    [
+        ("async def poll():\n while True:\n  await pause(1)\n", 1),
+        ("async def poll(pause):\n while True:\n  await pause(1)\n", 0),
+        ("async def poll():\n pause = other\n while True:\n  await pause(1)\n", 0),
+        (
+            "def outer(pause):\n async def poll():\n  while True:\n   await pause(1)\n",
+            0,
+        ),
+        (
+            "async def poll():\n from asyncio import sleep as pause\n"
+            " while True:\n  await pause(1)\n",
+            1,
+        ),
+    ],
+)
+def test_later_module_timing_import_respects_function_bindings(body, count):
+    """Later module imports resolve unless a local binding shadows them."""
+    source = body + "from asyncio import sleep as pause\n"
+    assert (
+        sum(policy.scan_source("services/api/src/example.py", source).values()) == count
+    )
+
+
+def test_later_module_import_does_not_apply_to_function_defaults():
+    """Function defaults execute at definition, before a later module import."""
+    source = (
+        "for item in items:\n def make(delay=pause(1)):\n  pass\n"
+        "from asyncio import sleep as pause\n"
+    )
+    assert not policy.scan_source("services/api/src/example.py", source)
+
+
+@pytest.mark.parametrize(
     "path,source",
     [
         ("infra/start.sh", "while :; do\n read_state\n sleep 5\ndone\n"),
@@ -154,6 +220,50 @@ def test_hidden_polling_configuration_is_counted() -> None:
     )
     assert sum(policy.scan_source("mise.toml", source).values()) == 3
     assert not policy.scan_source("mise.toml", "WATCHFILES_FORCE_POLLING=false")
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("infra/run.sh", 'echo "WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", 'description: "Example: WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", "run: 'echo \"WATCHFILES_FORCE_POLLING=true\"'"),
+    ],
+)
+def test_quoted_configuration_examples_do_not_enable_polling(path, source):
+    """Quoted diagnostics and descriptions do not set runtime configuration."""
+    assert not policy.scan_source(path, source)
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        ("infra/run.sh", 'export WATCHFILES_FORCE_POLLING="true"'),
+        ("infra/run.sh", 'echo "$(WATCHFILES_FORCE_POLLING=true run)"'),
+        ("infra/job.yaml", 'run: "export WATCHFILES_FORCE_POLLING=true"'),
+        ("infra/job.yaml", "run: 'echo \"$(WATCHFILES_FORCE_POLLING=true run)\"'"),
+        ("infra/job.yaml", '"WATCHFILES_FORCE_POLLING": "true"'),
+        (
+            "infra/job.yaml",
+            'env:\n  - name: "WATCHFILES_FORCE_POLLING"\n    value: "true"',
+        ),
+    ],
+)
+def test_quoted_configuration_values_and_commands_still_count(path, source):
+    """Real shell assignments and YAML setting keys remain visible."""
+    assert sum(policy.scan_source(path, source).values()) == 1
+
+
+def test_deleted_extensionless_source_selects_guard(tmp_path, monkeypatch):
+    """A removed extensionless runtime file still selects the stale-row guard."""
+    guard = tmp_path / "cli/tests/test_polling_policy.py"
+    guard.parent.mkdir(parents=True)
+    guard.touch()
+    monkeypatch.chdir(tmp_path)
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests._shared_guard_readers("images/new/run")
+    )
 
 
 def test_new_and_increased_sites_fail_and_removal_retires_the_allowance() -> None:
