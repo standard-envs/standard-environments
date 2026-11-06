@@ -165,7 +165,10 @@ async def check_credential_usage(
         else:
             assert secret is not None
             async with semaphore:
-                read = await read_usage(provider, kind, secret, http=http)
+                try:
+                    read = await read_usage(provider, kind, secret, http=http)
+                except Exception:
+                    read = _unavailable("The provider did not answer.")
         return CredentialUsageReport(credential_id, read, moment)
 
     return list(await asyncio.gather(*(one(item) for item in prepared)))

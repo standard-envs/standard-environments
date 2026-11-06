@@ -571,6 +571,112 @@ def test_a_codex_credit_balance_may_be_a_string() -> None:
     assert read.balance.amount == "4.5"
 
 
+def test_an_offset_free_reset_is_utc() -> None:
+    """A reset time with no offset is UTC, so the browser can parse it."""
+    read = parse_grok_billing(
+        {
+            "config": {
+                "creditUsagePercent": 21,
+                "billingPeriodEnd": "2026-11-08T01:53:09",
+            }
+        }
+    )
+    assert read.windows[0].resets_at == datetime(2026, 11, 8, 1, 53, 9, tzinfo=UTC)
+
+
+def test_a_short_codex_window_is_labeled_in_minutes() -> None:
+    """1,800 seconds is 30 minutes, not one hour."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 10,
+                    "limit_window_seconds": 1800,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                }
+            }
+        }
+    )
+    assert read.windows[0].label == "30m"
+
+
+def test_a_named_codex_limit_keeps_its_second_window() -> None:
+    """A named limit's weekly window is not dropped beside its short window."""
+    read = parse_codex_usage(
+        {
+            "additional_rate_limits": [
+                {
+                    "limit_name": "Spark",
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 40,
+                            "limit_window_seconds": 1800,
+                            "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                        },
+                        "secondary_window": {
+                            "used_percent": 18,
+                            "limit_window_seconds": 604800,
+                            "reset_at": int(_WEEK_RESET.timestamp()),
+                        },
+                    },
+                }
+            ]
+        }
+    )
+    by_label = {window.label: window for window in read.windows}
+    assert by_label["30m · Spark"].remaining_percent == 60
+    assert by_label["week · Spark"].remaining_percent == 82
+
+
+def test_a_blocked_codex_plan_says_so_beside_its_windows() -> None:
+    """A workspace block stays noted when the percentages are not exhausted."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "allowed": False,
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                },
+            },
+            "rate_limit_reached_type": "workspace_member_usage_limit_reached",
+        }
+    )
+    assert read.detail == "This plan's limit was hit."
+    assert read.windows[0].remaining_percent == 89
+
+
+def test_a_huge_balance_is_not_formatted() -> None:
+    """An exponent a chip cannot print is omitted, not expanded."""
+    read = parse_codex_usage(
+        {
+            "credits": {
+                "has_credits": True,
+                "unlimited": False,
+                "balance": "1e100000000",
+            }
+        }
+    )
+    assert read.balance is None
+
+
+def test_grok_pay_as_you_go_without_the_settings_flag_still_shows() -> None:
+    """A positive cap is the pool, when the credits payload omits the flag."""
+    read = parse_grok_billing(
+        {
+            "config": {
+                "creditUsagePercent": None,
+                "onDemandCap": {"val": 20},
+                "onDemandUsed": {"val": 23.5},
+            }
+        }
+    )
+    assert read.balance is not None
+    assert read.balance.amount == "0"
+    assert read.balance.label == "pay-as-you-go left"
+
+
 def test_a_reached_workspace_spend_limit_stays_beside_the_windows() -> None:
     """A hit workspace cap is said, and the plan windows stay."""
     read = parse_codex_usage(

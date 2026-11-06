@@ -371,6 +371,38 @@ async def test_a_refresh_someone_else_finished_reads_the_new_secret(
     assert seen == ["fresh-token-not-for-the-wire"]
 
 
+async def test_one_reader_failing_leaves_the_other_rows(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An unexpected reader error is one unavailable row, not a failed click."""
+    del no_provider_validation
+
+    async def read(provider, kind, secret, *, http):
+        """Raise the header error a non-ASCII account id produces."""
+        del provider, kind, secret, http
+        raise UnicodeEncodeError("ascii", "café", 3, 4, "ordinal not in range")
+
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(label="claude", secret=ANTHROPIC),
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    row = response.json()[0]
+    assert row["status"] == "unavailable"
+    assert row["detail"] == "The provider did not answer."
+    assert "café" not in response.text
+
+
 async def test_the_usage_window_refuses_the_next_check(
     client: httpx.AsyncClient,
     users: dict[str, str],

@@ -217,7 +217,6 @@ describe("what the vault shows", () => {
               label: "5h",
               usedPercent: 6,
               remainingPercent: 94,
-              resetsAt: null,
             },
           ],
           checkedAt: "2026-11-05T18:00:00.000Z",
@@ -247,7 +246,7 @@ describe("what the vault shows", () => {
         status: "ok" as const,
         detail: "",
         windows: [
-          { label: "5h", usedPercent: 6, remainingPercent: 94, resetsAt: null },
+          { label: "5h", usedPercent: 6, remainingPercent: 94 },
         ],
         checkedAt: "2026-11-05T18:00:00.000Z",
       },

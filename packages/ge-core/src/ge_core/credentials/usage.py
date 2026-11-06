@@ -149,9 +149,12 @@ def _moment(value: object) -> datetime | None:
         return None
     text = value.replace("Z", "+00:00")
     try:
-        return datetime.fromisoformat(text)
+        parsed = datetime.fromisoformat(text)
     except ValueError:
         return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
 
 
 def _fraction_percent(value: object) -> Decimal | None:
@@ -173,6 +176,21 @@ def _window(label: str, used: object, resets: object) -> UsageWindow | None:
     return UsageWindow(label, used_percent, remaining, _moment(resets))
 
 
+#: A chip can show this many digits. A larger exponent is not formatted.
+_MAX_AMOUNT_EXPONENT = 12
+_MIN_AMOUNT_EXPONENT = -6
+
+
+def _displayable(amount: Decimal) -> Decimal | None:
+    """A non-negative amount a chip can print, or None when it cannot."""
+    if not amount.is_finite() or amount < 0:
+        return None
+    exponent = amount.adjusted()
+    if exponent > _MAX_AMOUNT_EXPONENT or exponent < _MIN_AMOUNT_EXPONENT:
+        return None
+    return amount
+
+
 def _plain_amount(value: object) -> Decimal | None:
     """A finite non-negative amount, or None when the field is not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
@@ -183,9 +201,7 @@ def _plain_amount(value: object) -> Decimal | None:
         amount = value if isinstance(value, Decimal) else Decimal(str(value))
     except InvalidOperation:
         return None
-    if not amount.is_finite() or amount < 0:
-        return None
-    return amount
+    return _displayable(amount)
 
 
 def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
@@ -339,6 +355,8 @@ def _duration_label(seconds: object) -> str | None:
     days = seconds / 86400
     if abs(days - 7) <= (1 / 24):
         return "week"
+    if seconds < 3600:
+        return f"{max(1, round(seconds / 60))}m"
     if seconds >= 86400:
         return f"{round(days)}d"
     return f"{max(1, round(seconds / 3600))}h"
@@ -369,7 +387,8 @@ def _codex_credits(value: object) -> UsageBalance | None:
         parsed = amount if isinstance(amount, Decimal) else Decimal(str(amount))
     except InvalidOperation:
         return None
-    if not parsed.is_finite() or parsed < 0:
+    parsed = _displayable(parsed)
+    if parsed is None:
         return None
     return UsageBalance(_money(parsed), "credits", "credits left")
 
@@ -388,13 +407,16 @@ def parse_codex_usage(body: object) -> UsageRead:
     extras = body.get("additional_rate_limits")
     if isinstance(extras, list):
         for item in extras:
-            window = _named_codex_window(item)
-            if window is not None:
-                windows.append(window)
+            windows.extend(_named_codex_windows(item))
     balance = _codex_credits(body.get("credits"))
     spend = body.get("spend_control")
     reached = isinstance(spend, Mapping) and spend.get("reached") is True
-    detail = "This workspace spend limit was hit." if reached else ""
+    if reached:
+        detail = "This workspace spend limit was hit."
+    elif _codex_blocked(body, rate):
+        detail = "This plan's limit was hit."
+    else:
+        detail = ""
     if not windows and balance is None and not detail:
         if isinstance(rate, Mapping):
             return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
@@ -402,23 +424,38 @@ def parse_codex_usage(body: object) -> UsageRead:
     return UsageRead(UsageStatus.OK, detail, tuple(windows), balance)
 
 
-def _named_codex_window(item: object) -> UsageWindow | None:
-    """An extra Codex limit, labeled with the name the CLI shows."""
+def _codex_blocked(body: Mapping[object, object], rate: object) -> bool:
+    """Whether Codex says the account cannot spend, apart from the percentages."""
+    if isinstance(rate, Mapping) and (
+        rate.get("allowed") is False or rate.get("limit_reached") is True
+    ):
+        return True
+    kind = body.get("rate_limit_reached_type")
+    return isinstance(kind, str) and bool(kind.strip())
+
+
+def _named_codex_windows(item: object) -> tuple[UsageWindow, ...]:
+    """An extra Codex limit's primary and secondary windows, named as the CLI does."""
     if not isinstance(item, Mapping):
-        return None
+        return ()
     name = item.get("limit_name")
     nested = item.get("rate_limit")
     if not isinstance(name, str) or not name.strip() or not isinstance(nested, Mapping):
-        return None
-    window = _codex_window(nested.get("primary_window"))
-    if window is None:
-        return None
-    return UsageWindow(
-        f"{window.label} · {name.strip()}",
-        window.used_percent,
-        window.remaining_percent,
-        window.resets_at,
-    )
+        return ()
+    label = name.strip()
+    windows: list[UsageWindow] = []
+    for key in ("primary_window", "secondary_window"):
+        window = _codex_window(nested.get(key))
+        if window is not None:
+            windows.append(
+                UsageWindow(
+                    f"{window.label} · {label}",
+                    window.used_percent,
+                    window.remaining_percent,
+                    window.resets_at,
+                )
+            )
+    return tuple(windows)
 
 
 def _grok_label(period: object) -> str:
@@ -439,20 +476,23 @@ def _amount_val(value: object) -> Decimal | None:
         amount = raw if isinstance(raw, Decimal) else Decimal(str(raw))
     except InvalidOperation:
         return None
-    if not amount.is_finite() or amount < 0:
-        return None
-    return amount
+    return _displayable(amount)
 
 
 def _grok_balance(
     body: Mapping[object, object], config: Mapping[object, object]
 ) -> UsageBalance | None:
     """Pay-as-you-go room when that pool is on, else a positive prepaid balance."""
-    if body.get("on_demand_enabled") is True:
-        cap = _amount_val(config.get("onDemandCap"))
-        used = _amount_val(config.get("onDemandUsed"))
-        if cap is not None and used is not None and cap > 0:
-            return UsageBalance(_money(cap - used), "credits", "pay-as-you-go left")
+    cap = _amount_val(config.get("onDemandCap"))
+    used = _amount_val(config.get("onDemandUsed"))
+    enabled = body.get("on_demand_enabled")
+    # The credits endpoint omits the flag the CLI reads from settings.
+    pool = enabled is True or (
+        enabled is not False and cap is not None and used is not None and cap > 0
+    )
+    if pool and cap is not None and used is not None and cap > 0:
+        left = max(cap - used, Decimal(0))
+        return UsageBalance(_money(left), "credits", "pay-as-you-go left")
     prepaid = _amount_val(config.get("prepaidBalance"))
     if prepaid is not None and prepaid > 0:
         return UsageBalance(_money(prepaid), "credits", "credits left")
