@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 import sys
 from contextlib import suppress
+from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
@@ -22,6 +24,17 @@ from ge_api.services.worker_wakes import (
     WorkerWakesUnavailable,
 )
 from ge_core.ports.identity import Role
+
+
+def test_worker_wake_migration_follows_docs_revision() -> None:
+    """The worker trigger migration follows the committed docs foundation."""
+    path = Path("services/api/migrations/versions/20261105_worker_user_wakes.py")
+    spec = importlib.util.spec_from_file_location("worker_wake_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.revision == "6b8e2a41c9f0"
+    assert migration.down_revision == "09c37f5a812d"
 
 
 async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:

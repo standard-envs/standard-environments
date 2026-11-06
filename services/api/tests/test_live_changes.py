@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import importlib.util
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +15,7 @@ from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 from test_analysis_deletion_api import _analysis
@@ -479,10 +480,13 @@ async def test_the_hub_wakes_only_subscribers_and_resyncs_everyone() -> None:
         wakes.receive(None, 0, LIVE_CHANNEL, "job:a")
         wakes.notify("job:a")
         assert a.wake.is_set() and not b.wake.is_set()
-        assert a.take() == (["job:a"], False)
-        assert a.take() == ([], False)
+        assert a.take() == (["job:a"], False, False)
+        assert a.take() == ([], False, False)
         wakes.resync()
-        assert a.take() == ([], True) and b.take() == ([], True)
+        assert a.take() == ([], True, False) and b.take() == ([], True, False)
+        wakes.wake_all()
+        assert a.take() == ([], False, True) and b.take() == ([], False, True)
+        assert a.take() == ([], False, False)
     assert wakes._by_subject == {} and wakes._timer is None
 
 
@@ -515,17 +519,25 @@ async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
         """Share the fixture transaction with the stream."""
         yield session
 
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/live/stream",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        },
+        receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
     )
     viewer = await DatabasePrincipalRepository.read_principal(
         session, users["contributor"]
     )
+    assert viewer is not None
     response = await live_router.stream_changes(
         request, viewer, s=[f"job:{mine.job_id}", f"job:{theirs.job_id}"]
     )
-    frames = response.body_iterator
+    frames = aiter(response.body_iterator)
+    assert isinstance(frames, AsyncGenerator)
     assert await anext(frames) == f'event: ready\ndata: ["job:{mine.job_id}"]\n\n'
     wakes.notify(f"job:{theirs.job_id}")
     wakes.notify(f"job:{mine.job_id}")

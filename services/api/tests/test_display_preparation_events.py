@@ -1,7 +1,9 @@
 """Committed queue changes and actual deadlines drive display preparation."""
 
 import asyncio
+import importlib.util
 from datetime import timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 from uuid import uuid4
@@ -18,6 +20,17 @@ from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCach
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
+
+
+def test_display_wake_migration_follows_worker_revision():
+    """The display notification migration follows the worker wake migration."""
+    path = Path("services/api/migrations/versions/20261105_display_queue_wakes.py")
+    spec = importlib.util.spec_from_file_location("display_wake_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    assert migration.revision == "5dc8b3a74e90"
+    assert migration.down_revision == "6b8e2a41c9f0"
 
 
 async def test_committed_work_wakes_before_the_old_poll_interval(monkeypatch):
