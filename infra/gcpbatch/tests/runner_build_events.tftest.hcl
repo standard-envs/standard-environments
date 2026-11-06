@@ -160,7 +160,10 @@ run "custom_prefix_routes_each_host_and_recovery_subscription" {
   }
   assert {
     condition = (
-      alltrue([for host, topic in google_pubsub_topic.runner_build_events :
+      length(google_pubsub_topic.runner_build_events) == 2
+      && length(google_pubsub_subscription.runner_build_events) == 2
+      && length(google_pubsub_subscription.runner_build_recovery) == 2
+      && alltrue([for host, topic in google_pubsub_topic.runner_build_events :
         topic.name == "custom-runner-events-${host}"
         && google_pubsub_subscription.runner_build_events[host].name == "custom-runner-events-${host}"
         && google_pubsub_subscription.runner_build_events[host].topic == topic.id
