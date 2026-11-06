@@ -124,3 +124,10 @@ describe("EmptyRun layout (487)", () => {
     expect(classes).not.toContain("place-content-center");
   });
 });
+
+it("exposes focusable documentation targets for the actual run controls", /** Keep reveal bindings on the production setup fieldsets. */ () => {
+  const view = renderEmptyRun(JUDGE_ALIAS, true);
+  for (const key of ["run-agent", "run-grading", "run-execution"]) {
+    expect(view.container.querySelector(`[data-docs-target="${key}"]`)).toHaveAttribute("tabindex", "-1");
+  }
+});
