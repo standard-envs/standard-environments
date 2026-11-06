@@ -170,13 +170,15 @@ def _table_columns(rows: list[dict[str, Any]]) -> int:
     """Count grid columns, including merged cells and earlier rowspans."""
     occupied: list[int] = []
     columns = 0
-    for row in rows:
+    for row_index, row in enumerate(rows):
         column = 0
         for cell in row["cells"]:
             while column < len(occupied) and occupied[column] > 0:
                 column += 1
             props = {} if isinstance(cell, list) else cell.get("props", {})
             end = column + props.get("colspan", 1)
+            if row_index and end > columns:
+                raise ValueError("table rows must have the same width")
             occupied.extend([0] * max(0, end - len(occupied)))
             if any(occupied[slot] for slot in range(column, end)):
                 raise ValueError("table cells cannot overlap")
@@ -184,6 +186,8 @@ def _table_columns(rows: list[dict[str, Any]]) -> int:
                 occupied[slot] = max(occupied[slot], props.get("rowspan", 1))
             columns = max(columns, end)
             column = end
+        if not occupied or any(remaining == 0 for remaining in occupied):
+            raise ValueError("table rows must cover the entire width")
         occupied = [max(0, remaining - 1) for remaining in occupied]
     if any(occupied):
         raise ValueError("table rowspans cannot extend beyond the final row")
@@ -222,7 +226,7 @@ def table_text(content: Any) -> str:
             not isinstance(row, dict)
             or set(row) != {"cells"}
             or not isinstance(row["cells"], list)
-            or not 1 <= len(row["cells"]) <= 20
+            or len(row["cells"]) > 20
         ):
             raise ValueError("invalid table row")
         for cell in row["cells"]:
@@ -289,8 +293,6 @@ def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
 
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Admit a bounded BlockNote subset with unique IDs and private image references."""
-    if len(json.dumps(blocks, ensure_ascii=False).encode("utf-8")) > 256_000:
-        raise ValueError("document exceeds 256 KB")
     seen: set[str] = set()
 
     def walk(items: list[dict[str, Any]], depth: int) -> None:
@@ -401,6 +403,8 @@ def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
             walk(block.get("children", []), depth + 1)
 
     walk(blocks, 0)
+    if len(json.dumps(blocks, ensure_ascii=False).encode("utf-8")) > 256_000:
+        raise ValueError("document exceeds 256 KB")
     return blocks
 
 
