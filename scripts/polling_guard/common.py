@@ -56,6 +56,8 @@ def runtime_source(path: str, *, root: Path | None = None) -> bool:
         target = (root or Path.cwd()) / file
         if path.startswith(".githooks/") or not target.is_file():
             return True
+        # Only these literal shell shebang forms are admitted; other launchers
+        # require a separate audited admission change.
         with target.open("rb") as handle:
             return bool(
                 re.match(
