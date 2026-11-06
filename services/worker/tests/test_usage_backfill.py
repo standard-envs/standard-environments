@@ -379,6 +379,21 @@ async def test_task_qa_backfill_uses_the_current_generation_launch_record(sessio
                 memory_mib=16384,
             ),
         )
+        await record_launch(
+            session,
+            Launch(
+                attempt_key=task_qa_attempt_key(str(session_id), 2),
+                user_id="dev-contributor",
+                feature="task_qa",
+                lane=CLOUD_RUN_LANE,
+                subject_kind="task_qa_session",
+                subject_id=str(session_id),
+                machine_type=None,
+                region="us-east1",
+                provisioning_model="STANDARD",
+                started_at=started - timedelta(hours=1),
+            ),
+        )
     await backfill(sessions, now=datetime.now(UTC), shape=SHAPE)
     async with sessions() as session:
         attempt, close = (
@@ -392,6 +407,116 @@ async def test_task_qa_backfill_uses_the_current_generation_launch_record(sessio
     assert (attempt.vcpus, attempt.memory_mib) == (Decimal(4), 16384)
     assert close.running_at == started and close.ended_at == ended
     assert "session_start" not in close.approximations
+
+
+async def test_task_qa_start_lookup_is_bounded(sessions, isolated_engine):
+    """Backfill reads recorded starts in bounded roundtrips and keeps their data."""
+    import hashlib
+    import time
+    from uuid import UUID
+
+    from ge_core.metering.pricing import CLOUD_RUN_LANE
+    from ge_worker.metering import Launch, record_launch, task_qa_attempt_key
+    from ge_worker.usage_backfill import backfill_task_qa
+
+    async with sessions() as session, session.begin():
+        for index in range(32):
+            session_id = UUID(int=index + 1)
+            started = SEPT + timedelta(minutes=index + 1)
+            session.add(
+                TaskQaSession(
+                    session_id=session_id,
+                    owner_id="dev-contributor",
+                    plugin_version="1.0.0",
+                    model="gpt-6-luna",
+                    generation=3,
+                    status="idle",
+                    created_at=SEPT,
+                    heartbeat_at=started + timedelta(minutes=1),
+                    execution_ended_at=started + timedelta(minutes=2),
+                    execution=f"executions/{index}",
+                )
+            )
+            if index % 2 == 0:
+                await record_launch(
+                    session,
+                    Launch(
+                        attempt_key=task_qa_attempt_key(str(session_id), 3),
+                        user_id="dev-contributor",
+                        feature="task_qa",
+                        lane=CLOUD_RUN_LANE,
+                        subject_kind="task_qa_session",
+                        subject_id=str(session_id),
+                        machine_type=None,
+                        region="us-east1",
+                        provisioning_model="STANDARD",
+                        started_at=started,
+                    ),
+                )
+
+    statements = []
+
+    def track(_conn, _cursor, statement, _parameters, _context, _executemany):
+        """Record statements sent by the actual backfill transaction."""
+        statements.append(statement)
+
+    sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", track)
+    runs = []
+    try:
+        for _ in range(3):
+            async with sessions() as session:
+                statements.clear()
+                start = time.perf_counter()
+                count = await backfill_task_qa(session, SEPT, SHAPE)
+                elapsed = time.perf_counter() - start
+                queries = list(statements)
+                rows = (
+                    await session.execute(
+                        sa.select(
+                            ComputeUsageAttempt.attempt_key,
+                            ComputeUsageAttempt.user_id,
+                            ComputeUsageAttempt.started_at,
+                            ComputeUsageAttempt.source,
+                            ComputeUsageAttempt.vcpus,
+                            ComputeUsageAttempt.memory_mib,
+                            ComputeUsageAttempt.approximations,
+                            ComputeUsageClose.running_at,
+                            ComputeUsageClose.ended_at,
+                            ComputeUsageClose.outcome,
+                            ComputeUsageClose.payer,
+                            ComputeUsageClose.payer_rule_version,
+                            ComputeUsageClose.approximations,
+                        )
+                        .join(ComputeUsageClose)
+                        .order_by(ComputeUsageAttempt.attempt_key)
+                    )
+                ).all()
+                assert len(rows) == 32
+                for index, result in enumerate(rows):
+                    expected_start = (
+                        SEPT + timedelta(minutes=index + 1) if index % 2 == 0 else SEPT
+                    )
+                    assert result.started_at == result.running_at == expected_start
+                    assert result.ended_at == SEPT + timedelta(minutes=index + 3)
+                    assert result.user_id == "dev-contributor"
+                digest = hashlib.sha256(repr(rows).encode()).hexdigest()
+                lookups = sum(
+                    statement.lstrip()
+                    .lower()
+                    .startswith("select compute_usage_attempts.started_at \nfrom ")
+                    for statement in queries
+                )
+                runs.append((count, len(queries), lookups, digest))
+                print(
+                    f"backfill run: {elapsed:.6f}s sql={len(queries)} "
+                    f"starts={lookups} digest={digest}"
+                )
+                await session.rollback()
+    finally:
+        sa.event.remove(isolated_engine.sync_engine, "before_cursor_execute", track)
+    assert len(set(runs)) == 1
+    assert runs[0][0] == 32
+    assert runs[0][2] <= 1
 
 
 @pytest.mark.parametrize("closed", [False, True])

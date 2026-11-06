@@ -211,6 +211,7 @@ A new generation clears the prior heartbeat, and a terminal timestamp or usage r
 written before `:run` alone cannot create runtime usage. When that generation already has
 an attempt, its recorded launch time supplies the close's start, marked `launch_to_terminal`.
 A missing legacy attempt retains the session-creation start and current-template flags.
+The eligible-session query joins the current generation's recorded start by attempt key.
 The terminal timestamp supplies the end when present, with heartbeat as the legacy fallback.
 Existing closes are preserved, including a provider report that the execution never started.
 
