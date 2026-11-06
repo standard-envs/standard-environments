@@ -294,6 +294,7 @@ class ScopeImports(ast.NodeVisitor):
         # Return, raise, and nested early exits are not modeled as a control-flow graph.
         before = self.aliases.copy()
         merged: dict[str, str] = {}
+        # Broad names rank aliases; the shared predicate identifies primitives.
         timing = {
             "time",
             "asyncio",
@@ -469,6 +470,7 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_ClassDef(self, value: ast.ClassDef) -> None:
         """Visit class definition expressions without entering its body."""
+        # Class-body global effects are outside this hint and require manual review.
         for expression in (*value.decorator_list, *value.bases):
             self.visit(expression)
         for keyword in value.keywords:

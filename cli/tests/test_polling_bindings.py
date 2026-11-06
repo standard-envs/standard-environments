@@ -409,3 +409,43 @@ def test_branch_merge_prefers_recognized_timing_target(first: str) -> None:
         f"else:\n    from {second} import sleep as pause\n"
         "later = pause"
     ) == {"pause": "time.sleep", "later": "time.sleep"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "imports", "expected"),
+    [
+        ("clock.sleep", {"clock": "time"}, "time.sleep"),
+        ("aio.sleep", {"aio": "asyncio"}, "asyncio.sleep"),
+        ("aio.wait", {"aio": "asyncio"}, "asyncio.wait"),
+        ("pause", {"pause": "asyncio.wait_for"}, "asyncio.wait_for"),
+        ("aio.timeout", {"aio": "asyncio"}, "asyncio.timeout"),
+        ("aio.timeout_at", {"aio": "asyncio"}, "asyncio.timeout_at"),
+        ("futures.wait", {"futures": "concurrent.futures"}, "concurrent.futures.wait"),
+        ("sig.setitimer", {"sig": "signal"}, "signal.setitimer"),
+        ("loop.call_later", {}, "loop.call_later"),
+        ("loop.call_at", {}, "loop.call_at"),
+        ("timer", {"timer": "threading.Timer"}, "threading.Timer"),
+        ("handle", {"handle": "asyncio.TimerHandle"}, "asyncio.TimerHandle"),
+        ("clock.sleepy", {"clock": "time"}, None),
+        ("aio.wait_until", {"aio": "asyncio"}, None),
+        ("other.wait_for", {}, None),
+        ("sig.set_timer", {"sig": "signal"}, None),
+    ],
+)
+def test_timing_alias_targets(
+    expression: str, imports: dict[str, str], expected: str | None
+) -> None:
+    """Recognize the supported timing aliases and reject nearby names."""
+    assert timing_alias(ast.parse(expression, mode="eval").body, imports) == expected
+
+
+def test_branch_ranking_keeps_broad_hints_and_recognized_timers() -> None:
+    """Keep broad wait-name preference separate from recognized timer targets."""
+    assert aliases(
+        "if condition:\n    import unrelated as candidate\n"
+        "else:\n    from custom import wait as candidate"
+    ) == {"candidate": "custom.wait"}
+    assert aliases(
+        "if condition:\n    import unrelated as candidate\n"
+        "else:\n    from loop import call_later as candidate"
+    ) == {"candidate": "loop.call_later"}
