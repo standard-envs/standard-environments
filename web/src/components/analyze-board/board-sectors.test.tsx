@@ -135,6 +135,23 @@ it("keeps the built pie when the board re-renders with the same data, so an open
   expect(handed.at(-1)).toBe(first);
 });
 
+it("keeps the built pie when only the lineup or pass line changes, which the pie does not read", () => {
+  const v = view();
+  const { rerender } = render(<SectorMix v={v} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  const first = handed.at(-1);
+  rerender(<SectorMix v={{ ...v, lineup: v.lineup.slice(0, 1), tau: "0.8" }} />);
+  expect(handed.at(-1)).toBe(first);
+});
+
+it("says unlabelled tasks form the pie's No label slice, and are left out of the sector figures elsewhere", () => {
+  render(<SectorMix v={view()} />);
+  expect(screen.getByText(/2 tasks carry no label and are left out of every sector figure/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  expect(screen.getByText(/2 tasks carry no label and form the grey "No label" slice/)).toBeTruthy();
+  expect(screen.queryByText(/left out of every sector figure/)).toBeNull();
+});
+
 it("offers no pie on an axis without primaries, whose tasks count in several sectors", () => {
   const v = view();
   v.m.d.sectors!.axes[0].primaries = false;

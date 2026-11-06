@@ -39,7 +39,8 @@ function PieLegend({ v, axis }: { v: View; axis: SectorAxis }) {
 
 /** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
 function SectorPie({ v, axis }: { v: View; axis: SectorAxis }) {
-  const built = useMemo(() => sectorPie(v, axis), [v, axis]);
+  // Keyed on what the pie reads: a lineup or pass-line change makes a new view but leaves the pie as it was.
+  const built = useMemo(() => sectorPie(v, axis), [v.m, v.T, axis]); // eslint-disable-line react-hooks/exhaustive-deps
   // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
   return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
@@ -64,18 +65,19 @@ export function SectorMix({ v }: { v: View }) {
   const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   const cross = v.m.d.sectors!.cross;
+  // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
+  const showPie = pie && axis.primaries;
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">{control}
       {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => { setPie(!pie); setDrill(false); }}>Pie chart</button> : null}
       {cross.length && axis.axis === "domain" ? <button type="button" aria-pressed={drill} className={chip(drill)} onClick={() => { setDrill(!drill); setPie(false); }}>Capability inside each domain</button> : null}</div>
     <p className="text-sm text-muted">{axis.primaries ? "Each task counts once, in its primary sector, so the shares sum to the board's tasks." : "No task has a primary on this axis, so a task counts in each sector it carries."}
-      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and are left out of every sector figure.` : ""}</p>
+      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${showPie ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
     {drill && axis.axis === "domain"
       ? <Table head={["Domain · capability", "Tasks", ...v.m.order.map((id) => v.m.label[id])]} rows={cross.map((c) => ({ key: `${c.domain}|${c.capability}`,
           cells: [`${labels.get(`domain|${c.domain}`) ?? c.domain} · ${labels.get(`capability|${c.capability}`) ?? c.capability}`, c.tasks,
             ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
-      // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
-      : pie && axis.primaries
+      : showPie
       ? <SectorPie v={v} axis={axis} />
       : <Table head={["Sector", "Tasks", "Share",
           helped("Unsure labels", "Tasks counted in this sector on the classifier's best guess: their main label scored under 75% confidence."),
