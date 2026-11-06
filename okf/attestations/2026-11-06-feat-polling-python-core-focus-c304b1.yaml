@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T16:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Python core scope paragraph against python.py and its direct tests; the remaining architecture was not re-read."
+  details: "Document the partial Python scanner and its manual review boundaries."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T16:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, polling_guard and polling inventory; the note was not re-read."
+  details: "The live-events dependency describes a partial Python scanner."

@@ -12,6 +12,7 @@ timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
   - resource: "scripts/polling_guard/bindings.py"
+  - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
@@ -35,6 +36,7 @@ sources:
   - resource: "scripts/polling_guard/common.py"
 covers:
   - "scripts/polling_guard/bindings.py"
+  - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
@@ -415,6 +417,13 @@ change does not report a runtime conversion.
 
 `scripts/polling_guard/bindings.py` provides AST-only Python scope and timing-alias
 tracking for a staged guard. It does not scan the repository or report polling sites.
+
+`scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
+loops, comprehensions and directly recursive functions, using declaration-based site
+identities. It does not prove a repeated read of application state; dynamic calls,
+helper-mediated recurrence and mixed aliases need manual review. Callback scheduling,
+signal timers, literal settings and embedded shell strings are deferred; this partial
+scanner is not repository inventory or enforcement.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
