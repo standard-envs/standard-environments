@@ -61,4 +61,5 @@ command substitutions retain their executable loops. Here-document bodies with
 literal identifier delimiters are data, except `$()` expansions in unquoted bodies.
 Backtick expansions and other delimiter forms require manual review.
 Shell commands fed to another program through a Docker heredoc remain data.
+The Docker instruction is removed before its shell prefix is scanned.
 Decoded TOML/YAML commands and deployment schedules arrive with the configuration stage.

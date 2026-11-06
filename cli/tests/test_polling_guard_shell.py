@@ -107,6 +107,21 @@ def test_quoted_heredoc_operator_is_data():
     assert sum(shell_sites("infra/example.sh", source).values()) == 1
 
 
+@pytest.mark.parametrize(
+    "instruction,count",
+    [
+        ("RUN while :; do sleep 1; done <<EOF", 1),
+        ("RUN while :; do sleep 1; done; cat <<EOF", 1),
+        ("RUN cat <<EOF", 0),
+        ("RUN <<EOF", 1),
+    ],
+)
+def test_docker_heredoc_prefix_keeps_instruction_loop_scope(instruction, count):
+    """A RUN prefix is Docker syntax; only its executable shell keeps loop scope."""
+    source = instruction + "\nwhile :; do sleep 2; done\nEOF\n"
+    assert sum(docker_shell_sites("images/demo/Dockerfile", source).values()) == count
+
+
 def test_unsupported_heredoc_delimiter_does_not_swallow_later_commands():
     """A partially matched delimiter cannot hide the rest of the file."""
     source = "cat <<EOF$SUFFIX\ntext\nEOF$SUFFIX\nwhile :; do sleep 1; done\n"

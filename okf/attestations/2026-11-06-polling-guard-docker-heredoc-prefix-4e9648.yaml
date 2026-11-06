@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-shell"
+  at: "2026-11-06T12:21:54Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the shell and Docker heredoc paragraph against docker_shell_sites and mask_heredocs. Two executable RUN prefixes failed before stripping the Docker instruction; both restored positives and both data/script controls pass within69 Shell cases, and the13-occurrence ledger matches. Python, JavaScript and deployment configuration behavior was not re-read."

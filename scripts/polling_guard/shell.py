@@ -233,7 +233,8 @@ def docker_shell_sites(path: str, source: str) -> Counter[Site]:
                     break
                 body.append(item)
             if heredoc[1].strip():
-                command = "\n".join([line, *body, heredoc[4]])
+                command_prefix = re.sub(r"\s*RUN\s+", "", line, count=1, flags=re.I)
+                command = "\n".join([command_prefix, *body, heredoc[4]])
             else:
                 command = "\n".join(body)
             sites.update(shell_sites(path, command))
