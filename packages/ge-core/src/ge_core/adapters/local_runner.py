@@ -491,7 +491,11 @@ class LocalHarborRunner:
                 runtime_path,
                 launch_intent_timeout_seconds=self._launch_intent_timeout_seconds,
             )
-            if state is RuntimeState.UNKNOWN and not supervisor_exited:
+            if state is RuntimeState.UNKNOWN and supervisor_exited:
+                staged_runtime = any(job_dir.glob(f".{_RUNTIME_STATE_FILE}.*.tmp"))
+                if not staged_runtime and abandon_owned_launch_intent(runtime_path):
+                    return RuntimeState.INACTIVE
+            elif state is RuntimeState.UNKNOWN:
                 # A test-double or supervisor that died before claiming the
                 # nonce can leave launcher-owned intent beside a durable dead
                 # supervisor handle. Only the exact owner process may retire

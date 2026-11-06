@@ -409,7 +409,8 @@ authorization and durable evidence rules.
    wake the phase; failed subscriptions retry with backoff while exit and group events
    remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
    does not reread receipts on each tick. An exact owned-supervisor reap replaces its
-   reusable PID check, but runtime and staged-handoff fences still apply. The separate
+   reusable PID check. It may retire a launcher-owned unclaimed intent only when no
+   staged handoff exists; other runtime and intent fences still apply. The separate
    AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short

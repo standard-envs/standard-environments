@@ -255,3 +255,50 @@ async def test_reaped_supervisor_keeps_unexpired_intent_without_pid_read(
     result = await runner._status_after_supervisor_exit(handle)
     assert result.status is RunStatus.RUNNING
     assert (job / "runtime.json").exists()
+
+
+@pytest.mark.parametrize("staged", [False, True])
+async def test_reaped_supervisor_retires_only_owned_unclaimed_intent(
+    tmp_path, monkeypatch, staged
+):
+    """Reaping permits owner-only retirement unless a staged handoff exists."""
+    import subprocess
+    import sys
+
+    from ge_core.harbor_runtime import write_launch_intent
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    job_id = uuid4()
+    job = runner.job_dir(job_id)
+    job.mkdir(parents=True)
+    process = subprocess.Popen([sys.executable, "-c", "pass"])
+    handle = RunHandle(
+        job_id=job_id, status=RunStatus.RUNNING, external_ref=str(process.pid)
+    )
+    runner._write_handle(handle)
+    write_launch_intent(job / "runtime.json", str(uuid4()))
+    if staged:
+        (job / ".runtime.json.staged.tmp").write_text("partial")
+    reaped = threading.Event()
+
+    def note_reaped(_job_id):
+        """Record the exact owned supervisor's completion."""
+        reaped.set()
+
+    runner.on_supervisor_exit = note_reaped
+
+    def forbidden_pid_read(_pid):
+        """The exact reaper event must replace the numeric PID check."""
+        raise AssertionError("reaped supervisor PID was read")
+
+    monkeypatch.setattr("ge_core.adapters.local_runner._pid_alive", forbidden_pid_read)
+    try:
+        await asyncio.to_thread(runner._await_supervisor, process, job_id)
+        assert reaped.is_set()
+        result = await runner._status_after_supervisor_exit(handle)
+        assert result.status is (RunStatus.RUNNING if staged else RunStatus.FAILED)
+        assert (job / "runtime.json").exists() is staged
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
