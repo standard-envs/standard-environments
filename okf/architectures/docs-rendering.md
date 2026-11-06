@@ -25,11 +25,13 @@ numbered-list starts continue the current sequence. An overlapping preview span
 does not release a longer occupied rowspan early. Links with backslashes or ASCII control characters
 are rejected and render as text; image URLs must name
 the authenticated documentation image route. An image with its preview disabled is a link and is
-not fetched until opened.
+not fetched until opened. Preview images use at most two active loads, with
+three failure-only retries and an explicit retry control after exhaustion.
 
 Mermaid diagrams render locally into sanitized SVG images. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
-remain supported. Plain diagram labels and descriptions may contain web addresses and words such as
+remain supported. Plain diagram labels, including round and diamond nodes, and descriptions may
+contain web addresses and words such as
 data or file;
 resource directives remain rejected before rendering. An attribute mixing local
 and external URLs is removed whole;
