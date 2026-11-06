@@ -185,8 +185,9 @@ async def add_comment(
     """Create a thread or a reply with validated revision and original-text anchors."""
     await write_lock(session)
     parent = None
+    current = None
     if body.parent_id:
-        await page_revision(
+        page, current = await page_revision(
             session, page_id, "draft" if principal.is_admin else "published"
         )
         parent = await session.get(DocComment, body.parent_id)
@@ -194,6 +195,11 @@ async def add_comment(
             raise HTTPException(422, "reply must belong to a root thread on this page")
         if not principal.is_admin and not parent.public:
             raise HTTPException(404, "documentation thread not found")
+        if parent.public and page.published_revision_id:
+            public_revision = await session.get(DocRevision, page.published_revision_id)
+            if public_revision is None:
+                raise HTTPException(404, "documentation revision not found")
+            current = public_revision
         revision = await session.get(DocRevision, parent.revision_id)
         if revision is None:
             raise HTTPException(404, "documentation revision not found")
@@ -247,7 +253,18 @@ async def add_comment(
     comment.body = comment.body.strip()
     session.add(comment)
     await session.commit()
-    return comment_out(comment, revision)
+    if (
+        current is not None
+        and current.id != revision.id
+        and comment.block_id is not None
+    ):
+        return comment_out(
+            comment,
+            current,
+            current_images=image_urls(current),
+            original_images=image_urls(revision),
+        )
+    return comment_out(comment, current or revision)
 
 
 async def resolve_comment(

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-page-projection"
+  at: "2026-11-06T01:51:32Z"
+  kind: reread
+  status: pass
+  method: "Read page-search projection against block_map and focused page tests; other behavior was not rechecked."
+  details: "Keep the unchanged text projection in the page API layer and cover nested, table and image caption search."
