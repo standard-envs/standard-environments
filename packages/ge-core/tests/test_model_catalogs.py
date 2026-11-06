@@ -319,7 +319,7 @@ def _alive(pid: int) -> bool:
 
 
 def test_the_service_builds_no_source_for_a_user_listed_row() -> None:
-    """Plan U9: no process lists codex, agy or Claude itself; the main VM's
+    """Plan U9: no process lists codex, agy, Claude or grok itself; the main VM's
     sweep writes their lists to `user_cli_models` and readers read the rows."""
     from ge_core.models.model_providers import CatalogSource
 
@@ -330,5 +330,5 @@ def test_the_service_builds_no_source_for_a_user_listed_row() -> None:
         for pid, row in MODEL_PROVIDERS.items()
         if row.catalog_source is CatalogSource.USER_LISTED
     }
-    assert listed == {"codex", "agy", "claude-code"}
+    assert listed == {"codex", "agy", "claude-code", "grok"}
     assert not listed & set(service._sources)

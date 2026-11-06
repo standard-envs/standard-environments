@@ -48,7 +48,7 @@ from ge_api.db.tables import (
 )
 from ge_api.retry_spend import canonical_derived_retry_spend
 from ge_api.schemas import TrialOutcomeCountsRead, VoidTrialRead
-from ge_api.services.benchmark_access import benchmark_access, may_read_shared_group
+from ge_api.services.benchmark_access import launch_access, may_read_shared_group
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -881,7 +881,7 @@ async def _can_run_again(
             sa.select(
                 sa.exists().where(
                     CustomBenchmark.benchmark_id == group.custom_benchmark_id,
-                    benchmark_access(principal, edit=True),
+                    launch_access(principal),
                     CustomBenchmark.archived_at.is_(None),
                     CustomBenchmark.deletion_started_at.is_(None),
                     CustomBenchmarkTask.benchmark_id == CustomBenchmark.benchmark_id,

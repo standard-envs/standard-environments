@@ -208,10 +208,15 @@ def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     )
 
 
+@pytest.mark.parametrize(("limit", "lanes"), [(None, 2), ("1", 1), ("99", 2)])
 def test_a_recording_runs_within_the_recording_budget(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str | None, lanes: int
 ) -> None:
-    """Two lanes, 2 GB and two cores, holding the suite lock it hands to any gate."""
+    """Recording dispatch retains its lock and resource share with fewer lanes."""
+    if limit is None:
+        monkeypatch.delenv("GE_TEST_MAX_LANES", raising=False)
+    else:
+        monkeypatch.setenv("GE_TEST_MAX_LANES", limit)
     _no_tree(monkeypatch, tmp_path)
     calls: list[dict[str, Any]] = []
 
@@ -226,7 +231,7 @@ def test_a_recording_runs_within_the_recording_budget(
     assert coverage_map._record_commit("a" * 40, destination) == 0
     (call,) = calls
     assert call["budget"] == bounded_suite.Budget(
-        "recording", lanes=2, memory_mb=2048, cpus=2, background=True
+        "recording", lanes=lanes, memory_mb=1024 * lanes, cpus=lanes, background=True
     )
     assert call["args"] == ["-p", "coverage_calls"]
     # Listed from the recorded tree, not from this process's working directory.
@@ -234,6 +239,35 @@ def test_a_recording_runs_within_the_recording_budget(
     assert test == str(call["cwd"] / "cli/tests/test_x.py")
     assert call["lock"] is not None
     assert coverage_map.load(destination) is not None
+
+
+@pytest.mark.parametrize(("limit", "code"), [("1", 0), ("0", 2)])
+def test_record_cli_applies_lane_cap_before_recording(
+    monkeypatch: pytest.MonkeyPatch, limit: str, code: int
+) -> None:
+    """A serial recording enters the smaller budget; an invalid cap starts nothing."""
+    monkeypatch.setenv("GE_TEST_MAX_LANES", limit)
+    monkeypatch.setattr(sys, "argv", ["coverage_map.py", "record"])
+    entered: list[bounded_suite.Budget] = []
+    recorded: list[str] = []
+
+    def enter(budget: bounded_suite.Budget) -> None:
+        """Capture the recording boundary without re-executing the process."""
+        entered.append(budget)
+
+    def record(ref: str) -> int:
+        """Capture admission without running a coverage recording."""
+        recorded.append(ref)
+        return 0
+
+    monkeypatch.setattr(bounded_suite, "enter", enter)
+    monkeypatch.setattr(coverage_map, "record", record)
+    assert coverage_map.main() == code
+    if code == 0:
+        assert entered == [bounded_suite.Budget("recording", 1, 1024, 1, True)]
+        assert recorded == ["origin/main"]
+    else:
+        assert entered == [] and recorded == []
 
 
 @pytest.mark.parametrize("status", [137, 5])

@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T05:10:15Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering architecture note and inspected the Mermaid guard, image admission, and article-link changes and focused regressions."
+  details: "Updated the note for queued explicit image reveals, supported plain diagram labels, and fragment-only article selection."

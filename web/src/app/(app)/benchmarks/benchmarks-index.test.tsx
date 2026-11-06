@@ -100,7 +100,7 @@ beforeEach(() => {
   vi.spyOn(datasetApi, "fetchDatasetFacets").mockResolvedValue({ domains: [], capabilities: [], categories: [] });
   vi.spyOn(customBenchmarksApi, "fetchCustomBenchmarks").mockResolvedValue([]);
   vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
-  vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue(null);
+  vi.spyOn(modelGroupsApi, "fetchModelGroupDefault").mockResolvedValue({ audience: null, settings_ids: {} });
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
 
@@ -204,12 +204,13 @@ describe("BenchmarksPage", () => {
     localStorage.setItem(`ge.leaderboard-grouping:${identityStore.PRESETS.lab.userId}:dataset:${APEX_AGENTS.id}`, "models");
     vi.spyOn(datasetApi, "fetchDatasets").mockResolvedValue(collection(APEX_AGENTS));
     const settings: modelGroupsApi.ModelGroupSettings = {
-      version: "v1", groups: [], task_ids: [], archived: false, editable: true, unavailable: false,
+      version: "v1", groups: [], task_ids: [], archived: false, editable: true, unavailable: false, task_count: 1,
       tasks: [{ task_id: AGENCY_BENCH.id, task_name: "Visible task", org: "ge", versions: [1] }],
       task_versions: [1], harness_versions: { codex: ["1"] },
       models: [{ model_provider: "openai", model_name: "gpt-test", reasoning_effort: null }],
     };
-    const readSettings = vi.spyOn(modelGroupsApi, "fetchModelGroupSettings").mockResolvedValue(settings);
+    const readSummary = vi.spyOn(modelGroupsApi, "fetchModelGroupSummary").mockResolvedValue(settings);
+    vi.spyOn(modelGroupsApi, "fetchModelGroupSettings").mockResolvedValue(settings);
     vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue({
       items: [], total: 0, limit: 50, offset: 0, revision: "tasks", revisions: [], incomplete: [], unresolved_group_ids: [],
       partitions: [], exclusions: {}, source_unavailable: false, ignore_task_versions: false,
@@ -221,7 +222,7 @@ describe("BenchmarksPage", () => {
     const create = await screen.findByRole("button", { name: "Create model group" });
     expect(create).toBeEnabled();
     await user.click(create);
-    await user.type(screen.getByLabelText("Group name"), " personal");
+    await user.type(await screen.findByLabelText("Group name"), " personal");
     await user.click(screen.getByRole("button", { name: "Save model groups" }));
     await waitFor(/** Await the personal setup write with its original optimistic token. */ () => expect(save).toHaveBeenCalledWith("dataset", APEX_AGENTS.id, "custom", {
       version: "v1", task_ids: [AGENCY_BENCH.id],
@@ -229,7 +230,7 @@ describe("BenchmarksPage", () => {
     }));
     await waitFor(/** Wait until the saved draft closes before switching audiences. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
     await user.selectOptions(screen.getByLabelText("Model group audience"), "public");
-    await waitFor(/** Wait for the public-audience settings request. */ () => expect(readSettings).toHaveBeenCalledWith("dataset", APEX_AGENTS.id, "public", expect.any(AbortSignal)));
+    await waitFor(/** Wait for the public-audience settings request. */ () => expect(readSummary).toHaveBeenCalledWith("dataset", APEX_AGENTS.id, "public", expect.any(AbortSignal)));
     expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "Edit shared tasks" })).toBeDisabled();
     expect(save).toHaveBeenCalledTimes(1);
@@ -1410,10 +1411,12 @@ describe("BenchmarksPage", () => {
 
     renderPage();
 
-    expect(await screen.findByRole("link")).toHaveAttribute(
+    // The Library | Community switch links too; the card is the link that names its benchmark.
+    expect(await screen.findByRole("link", { name: /Apex Agents/ })).toHaveAttribute(
       "href",
       "/benchmarks/6b1f4a2c-4a1e-4a9e-8f2b-2f0f0b6d9a11",
     );
+    expect(screen.getByRole("link", { name: "Community" })).toHaveAttribute("href", "/benchmarks/custom");
   });
 
   it("never doubles the org prefix when name already carries it", async () => {

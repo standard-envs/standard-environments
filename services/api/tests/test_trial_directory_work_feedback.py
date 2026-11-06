@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 from uuid import uuid4
 
 import pytest
-from harbor.models.task.config import ArtifactConfig
+from harbor.models.task.config import ArtifactConfig, TaskOS
 from harbor.trial.artifact_handler import ArtifactHandler
 
 from ge_api.services import trial_artifacts as artifacts
@@ -359,6 +359,8 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
     class CopyEnvironment:
         """Copy real fixture files through Harbor's collection interface."""
 
+        os = TaskOS.LINUX
+
         async def service_is_dir(self, source, **kwargs):
             """Report the fixture source type to Harbor's collector."""
             return Path(source).is_dir()
@@ -370,6 +372,17 @@ async def test_refused_collected_outputs_do_not_spend_member_quota(
         async def service_download_dir(self, source_dir, target_dir, **kwargs):
             """Collect fixture directories and preserve their member permissions."""
             shutil.copytree(source_dir, target_dir, dirs_exist_ok=True)
+
+        async def service_download_dir_with_exclusions(
+            self, source_dir, target_dir, exclude, **kwargs
+        ):
+            """Collect a directory without the dependency folders Harbor excludes."""
+            shutil.copytree(
+                source_dir,
+                target_dir,
+                ignore=shutil.ignore_patterns(*exclude),
+                dirs_exist_ok=True,
+            )
 
     job_id = uuid4()
     phase = tmp_path / "phase"

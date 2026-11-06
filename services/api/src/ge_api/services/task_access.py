@@ -31,6 +31,49 @@ def benchmark_grant(
     return sa.select(1).where(*clauses).correlate_except(CustomBenchmarkShare).exists()
 
 
+def public_benchmark() -> sa.ColumnElement[bool]:
+    """Whether the selected benchmark is published and live, so any signed-in account
+    may read and run it; archiving or deleting it closes it again."""
+    return sa.and_(
+        CustomBenchmark.visibility == "public",
+        CustomBenchmark.archived_at.is_(None),
+        CustomBenchmark.deletion_started_at.is_(None),
+    )
+
+
+def is_published(benchmark: CustomBenchmark) -> bool:
+    """Whether this benchmark is published, live or not: the state its lock and
+    Unpublish follow."""
+    return benchmark.visibility == "public"
+
+
+def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
+    """Whether the task is a generated task whose security review has not passed."""
+    return (
+        sa.select(1)
+        .where(
+            Skill2EnvTaskOrigin.task_id == task_id,
+            Skill2EnvTaskOrigin.security_approved_at.is_(None),
+        )
+        .correlate_except(Skill2EnvTaskOrigin)
+        .exists()
+    )
+
+
+def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
+    """Whether the task is in a published benchmark and is no unapproved generated task.
+    The set is uncorrelated, so a task list computes it once, not once per row."""
+    return task_id.in_(
+        sa.select(CustomBenchmarkTask.task_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+        )
+        .where(public_benchmark(), ~unapproved_origin(CustomBenchmarkTask.task_id))
+        .correlate(None)
+    )
+
+
 def shared_task(
     principal: Principal, task_id: Any = Task.task_id, *, edit: bool = False
 ) -> sa.ColumnElement[bool]:
@@ -52,13 +95,7 @@ def shared_task(
             )
             if edit
             else sa.true(),
-            ~sa.select(1)
-            .where(
-                Skill2EnvTaskOrigin.task_id == CustomBenchmarkTask.task_id,
-                Skill2EnvTaskOrigin.security_approved_at.is_(None),
-            )
-            .correlate_except(Skill2EnvTaskOrigin)
-            .exists(),
+            ~unapproved_origin(CustomBenchmarkTask.task_id),
             benchmark_grant(principal, CustomBenchmark.benchmark_id, edit=edit),
         )
         .correlate_except(CustomBenchmarkTask, CustomBenchmark)
@@ -72,7 +109,8 @@ def visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
 
 
 def runnable_to(principal: Principal) -> sa.ColumnElement[bool]:
-    """Preserve task execution rights while requiring Edit for benchmark grants."""
+    """Preserve task execution rights while requiring Edit for benchmark grants; a
+    published benchmark's members run for any signed-in account."""
     return _task_access(principal, benchmark_edit=True)
 
 
@@ -105,5 +143,10 @@ def _task_access(
         ),
     )
     return sa.or_(
-        own, curated, published, shared, shared_task(principal, edit=benchmark_edit)
+        own,
+        curated,
+        published,
+        shared,
+        shared_task(principal, edit=benchmark_edit),
+        public_member(),
     )

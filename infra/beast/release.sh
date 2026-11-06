@@ -1,12 +1,128 @@
 #!/usr/bin/env bash
 # Moves beast's dataset worker to a release commit: its own worktree, synced from
 # the lockfile, then restarted (okf/runbooks/main-vm.md). Usage: release.sh <commit>
+
+# Open dataset runs defer the whole release to the unit ge-release-apply (`--apply`);
+# GE_RELEASE_FORCE=1 releases now (okf/runbooks/main-vm.md).
 set -euo pipefail
+# A failed listing inside $(...) must abort the caller, not read as "nothing open".
+shopt -s inherit_errexit
+
+# The Actions runner is a system service with no login shell; temporal and uv live here.
+export PATH="${HOME}/.local/bin:${PATH}"
+state="${GE_RELEASE_STATE:-${HOME}/.local/state/ge}"
+pending="${state}/release-pending"
+apply_unit=ge-release-apply
+# Run ids the apply unit has already waited on (passed to the release it starts).
+awaited="${GE_RELEASE_AWAITED:-}"
+# Workflow types a restart must not interrupt. Every other type on the queue is short or
+# resumable (RunnerPublicationWorkflow stays open for days).
+protected='"DatasetPublishWorkflow","DatasetImagesWorkflow"'
+
+# One GE_TEMPORAL__ value from the worker's systemd env file (read, never sourced as shell).
+env_value() {
+  sed -n "s/^GE_TEMPORAL__$1=//p" "${GE_ORCHESTRATOR_ENV:-${HOME}/.config/ge/orchestrator.env}" \
+    | tail -n 1 | sed -e "s/^\(['\"]\)\(.*\)\1\$/\2/"
+}
+# The TLS settings are optional, as in the worker's Settings; endpoint and namespace are not.
+temporal_cli() {
+  local endpoint namespace ca cert key name
+  endpoint="$(env_value ENDPOINT)"
+  namespace="$(env_value NAMESPACE)"
+  ca="$(env_value TLS_CA_FILE)"
+  cert="$(env_value TLS_CERT_FILE)"
+  key="$(env_value TLS_KEY_FILE)"
+  name="$(env_value TLS_SERVER_NAME)"
+  temporal "$1" "$2" --address "${endpoint:?no GE_TEMPORAL__ENDPOINT in the worker env}" \
+    --namespace "${namespace:?no GE_TEMPORAL__NAMESPACE in the worker env}" \
+    ${ca:+--tls-ca-path "${ca}"} ${cert:+--tls-cert-path "${cert}"} \
+    ${key:+--tls-key-path "${key}"} ${name:+--tls-server-name "${name}"} "${@:3}"
+}
+# Whether the apply unit exists, including while systemd holds it for its restart delay.
+unit_alive() {
+  case "$(systemctl --user is-active "${apply_unit}" || true)" in active | activating | reloading) ;; *) return 1 ;; esac
+}
+# "workflow-id<TAB>run-id" of each protected run open and not yet waited on; a failed listing aborts.
+in_flight() {
+  local listing
+  command -v temporal >/dev/null || { echo "release.sh: temporal is not on PATH; see okf/runbooks/main-vm.md" >&2; return 1; }
+  listing="$(temporal_cli workflow list -o json --query \
+    "TaskQueue=\"ge-dataset-publish\" AND ExecutionStatus=\"Running\" AND WorkflowType IN (${protected})")" || return 1
+  # Visibility can still list a run that has closed, so a run already waited on is skipped.
+  jq -r --arg awaited " ${awaited}" '.[].execution | . as $run
+    | select(($awaited | contains(" " + $run.runId + " ")) | not)
+    | "\($run.workflowId)\t\($run.runId)"' <<<"${listing}"
+}
+
+if [[ "${1:-}" == "--apply" ]]; then
+  # Each wait ends when a workflow closes; a `result` error on an open run exits 1, so
+  # RestartSec is the backoff and the unit lists again (no sleep: polling is forbidden).
+  while :; do
+    ids="$(in_flight)"
+    if [[ -n "${ids}" ]]; then
+      while IFS=$'\t' read -r id run; do
+        if ! temporal_cli workflow result --workflow-id "${id}" --run-id "${run}" >/dev/null; then
+          # `result` also fails for a run that ended failed; only a run still open is an error.
+          status="$(temporal_cli workflow describe --workflow-id "${id}" --run-id "${run}" -o json \
+            | jq -r '.workflowExecutionInfo.status')" || exit 1
+          case "${status}" in
+            WORKFLOW_EXECUTION_STATUS_COMPLETED | WORKFLOW_EXECUTION_STATUS_FAILED | WORKFLOW_EXECUTION_STATUS_CANCELED \
+              | WORKFLOW_EXECUTION_STATUS_TERMINATED | WORKFLOW_EXECUTION_STATUS_TIMED_OUT \
+              | WORKFLOW_EXECUTION_STATUS_CONTINUED_AS_NEW) ;;
+            *) exit 1 ;;
+          esac
+        fi
+        awaited+="${run} "
+      done <<<"${ids}"
+      continue
+    fi
+    next="$(cat "${pending}" 2>/dev/null || true)"
+    [[ -n "${next}" ]] || exit 0
+    rc=0
+    GE_RELEASE_AWAITED="${awaited}" GE_RELEASE_APPLYING=1 "$0" "${next}" || rc=$?
+    # 75: a run opened first; 0: released or superseded, so look for a newer pending.
+    # 70: the release's listing failed, so the unit exits 1 and systemd restarts it.
+    if [[ "${rc}" == 70 ]]; then exit 1; fi
+    [[ "${rc}" == 75 || "${rc}" == 0 ]] || exit 2
+  done
+fi
 
 commit="${1:?usage: release.sh <commit>}"
 if ! [[ "${commit}" =~ ^[0-9a-f]{40}$ ]]; then
   echo "release.sh: not a full commit sha: ${commit}" >&2
   exit 2
+fi
+# One release at a time, whether from a deploy or from the apply unit.
+mkdir -p "${state}"
+exec 9>"${state}/release.lock"
+flock 9
+# The unit applies a pending commit a newer deploy has since replaced or already released.
+if [[ -n "${GE_RELEASE_APPLYING:-}" && "$(cat "${pending}" 2>/dev/null)" != "${commit}" ]]; then
+  exit 0
+fi
+# The Actions runner is a system service with no login session; lingering keeps the bus here.
+export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+if [[ -z "${GE_RELEASE_APPLYING:-}" && -s "${pending}" ]] && ! unit_alive; then
+  echo "::warning title=Deferred release stranded::$(cat "${pending}") waits with no ${apply_unit}; this release replaces it"
+fi
+# A run opened after this listing loses seconds to the restart and Temporal retries it.
+# The listing trusts Temporal's mTLS peers, who can already start any workflow; FORCE overrides.
+if [[ -z "${GE_RELEASE_FORCE:-}" ]]; then
+  ids="$(in_flight)" || exit 70
+  if [[ -n "${ids}" ]]; then
+    [[ -z "${GE_RELEASE_APPLYING:-}" ]] || exit 75
+    echo "${commit}" >"${pending}.new"
+    mv "${pending}.new" "${pending}"
+    # The unit runs a copy: the runner's checkout is rewritten by its next job.
+    cp "$0" "${state}/release-apply.sh.new"
+    mv "${state}/release-apply.sh.new" "${state}/release-apply.sh"
+    if ! unit_alive; then
+      systemd-run --user --collect --unit="${apply_unit}" -p Restart=on-failure -p RestartSec=60 \
+        -p RestartPreventExitStatus=2 --setenv=HOME="${HOME}" "${state}/release-apply.sh" --apply
+    fi
+    echo "::notice title=Worker restart deferred::$(cut -f1 <<<"${ids}" | tr '\n' ' ')in flight; ${commit} applies when they finish"
+    exit 0
+  fi
 fi
 checkout="${GE_CHECKOUT:-${HOME}/Projects/general-environments}"
 worktree="${GE_RELEASE_WORKTREE:-${HOME}/ge-release}"
@@ -24,8 +140,6 @@ fi
 (cd "${worktree}" \
   && uv run --frozen python -m ge_core.pinned_clis install --dest .ge-data/tools/clis/bin --cache "${HOME}/.cache/ge/clis" \
   && uv run --frozen python -m ge_core.pinned_clis check --bindir .ge-data/tools/clis/bin --home-base .ge-data/secrets/cli-homes)
-# The Actions runner is a system service with no login session; lingering keeps the bus here.
-export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 unit=ge-dataset-orchestrator
 systemctl --user restart "${unit}"
 # restart returns once the Type=simple process spawns; a startup crash shows only as
@@ -53,3 +167,5 @@ elif [[ -L "${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user/ge-release-healer.t
   systemctl --user disable ge-release-healer.timer ge-release-healer.service
   systemctl --user daemon-reload
 fi
+# Every step passed, so nothing is pending any more.
+rm -f "${pending}"

@@ -125,6 +125,7 @@ System blueprints, component topologies, and runtime data flows:
 - [Task QA comparison preparation](architectures/task-qa-comparisons.md)
 - [Benchmark builder](architectures/benchmark-builder.md)
 - [Benchmark builder evals](architectures/benchmark-builder-evals.md)
+- [The run-analysis plugin (GE Analyze)](architectures/run-analysis-plugin.md)
 - [The run-analysis evals](architectures/run-analysis-evals.md)
 - [The code-review plugin and its evals](architectures/code-review-plugin.md)
 - [Repository sources through the GitHub App](architectures/repo-sources.md)
@@ -173,6 +174,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Runbook: Harbor Update](runbooks/harbor-update.md)
 - [Pre-push reviews](runbooks/pre-push-reviews.md)
 - [Human preference reviews from a repository](runbooks/repository-human-review.md)
+- [Runbook: Aikido Findings](runbooks/aikido-findings.md)
 
 ### 4. [Datasets](datasets/)
 Dataset taxonomy, task shapes, corpus inventories, and conversion adapters:

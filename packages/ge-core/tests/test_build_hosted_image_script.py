@@ -8,7 +8,7 @@ import json
 import re
 import subprocess
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -380,11 +380,22 @@ def test_the_image_ships_only_what_a_plugin_runs_from(tmp_path: Path) -> None:
     script._stage_app(tmp_path)
 
     plugins = tmp_path / "app" / "packages" / "plugins"
-    assert sorted(path.name for path in plugins.iterdir()) == [
-        "run-analysis",
-        "task-qa",
-        "trace-to-skill",
-    ]
+    # The plugins whose manifest is committed at HEAD, the tree the image is cut from.
+    tracked = subprocess.run(
+        ["git", "-C", str(SCRIPTS.parent), "ls-tree", "-r", "--name-only", "HEAD"]
+        + ["packages/plugins"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    manifested = sorted(
+        PurePosixPath(path).parts[2]
+        for path in tracked
+        if PurePosixPath(path).name == "plugin.toml"
+        and len(PurePosixPath(path).parts) == 4
+    )
+    assert "code-review" not in manifested and "run-analysis" in manifested
+    assert sorted(path.name for path in plugins.iterdir()) == manifested
     for packaged in plugins.iterdir():
         assert sorted(path.name for path in packaged.iterdir()) == [
             "plugin.toml",

@@ -16,6 +16,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelPage,
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
+    LeaderboardModelSummary,
     ModelGroupAudience,
 )
 from ge_api.routers.custom_benchmarks import http_error
@@ -26,7 +27,7 @@ from ge_api.routers.round_completion_http import (
     judge_override,
 )
 from ge_api.schemas import DatasetLeaderboardProgressRead, RoundCompletionRead
-from ge_api.services.benchmark_access import benchmark_access
+from ge_api.services.benchmark_access import benchmark_access, may_launch
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
@@ -42,6 +43,8 @@ from ge_api.services.leaderboard_model_groups import (
     model_group_context,
     model_group_page,
     read_model_settings,
+    read_model_summary,
+    saved_setup_ids,
     write_model_settings,
 )
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
@@ -103,6 +106,7 @@ async def _operation(
     body: LeaderboardModelSettingsWrite | None = None,
     save: bool = False,
     settings: bool = False,
+    summary: bool = False,
     limit: int = 50,
     offset: int = 0,
     sort: str | None = None,
@@ -147,6 +151,8 @@ async def _operation(
                 return result
             if settings:
                 return await read_model_settings(session, context)
+            if summary:
+                return read_model_summary(context)
             return await model_group_page(
                 session, context, body=body, limit=limit, offset=offset, sort=parsed
             )
@@ -173,6 +179,15 @@ async def benchmark_settings(
 ):
     """Read one benchmark's independent model-group setup."""
     return await _operation(owner_id, principal, session, dataset=False, settings=True)
+
+
+@router.get(
+    "/custom-benchmarks/{owner_id}/leaderboard/model-groups/summary",
+    response_model=LeaderboardModelSummary,
+)
+async def benchmark_summary(owner_id: UUID, principal: CurrentUser, session: DbSession):
+    """Read one benchmark's saved setup without its editor choices."""
+    return await _operation(owner_id, principal, session, dataset=False, summary=True)
 
 
 @router.put(
@@ -230,6 +245,16 @@ async def preview_benchmark(
     return await _operation(owner_id, principal, session, dataset=False, body=body)
 
 
+async def _opening(
+    session: AsyncSession, owners: dict[ModelGroupAudience, ModelGroupOwner]
+) -> LeaderboardModelDefault:
+    """The audience a leaderboard opens on and each audience's saved setup."""
+    return LeaderboardModelDefault(
+        audience=await default_audience(session, owners),
+        settings_ids=await saved_setup_ids(session, owners),
+    )
+
+
 @router.get(
     "/custom-benchmarks/{owner_id}/leaderboard/model-groups/default",
     response_model=LeaderboardModelDefault,
@@ -243,7 +268,7 @@ async def benchmark_default(owner_id: UUID, principal: CurrentUser, session: DbS
     owners: dict[ModelGroupAudience, ModelGroupOwner] = {
         "custom": ModelGroupOwner(owner_id, principal, benchmark)
     }
-    return LeaderboardModelDefault(audience=await default_audience(session, owners))
+    return await _opening(session, owners)
 
 
 @router.get(
@@ -258,7 +283,7 @@ async def dataset_default(owner_id: UUID, principal: CurrentUser, session: DbSes
         "custom": ModelGroupOwner(owner_id, principal, None, "custom"),
         "public": ModelGroupOwner(owner_id, principal, None, "public"),
     }
-    return LeaderboardModelDefault(audience=await default_audience(session, owners))
+    return await _opening(session, owners)
 
 
 @router.get(
@@ -274,6 +299,22 @@ async def dataset_settings(
     """Read the dataset's public setup or this user's own setup."""
     return await _operation(
         owner_id, principal, session, dataset=True, kind=kind, settings=True
+    )
+
+
+@router.get(
+    "/datasets/{owner_id}/leaderboard/model-groups/summary",
+    response_model=LeaderboardModelSummary,
+)
+async def dataset_summary(
+    owner_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    kind: ModelGroupAudience = "custom",
+):
+    """Read the dataset's public or own setup without its editor choices."""
+    return await _operation(
+        owner_id, principal, session, dataset=True, kind=kind, summary=True
     )
 
 
@@ -393,7 +434,10 @@ async def _completion_read(
         """Find the group's round, then plan the work that fills it."""
         owner = await _owner(session, principal, owner_id, dataset=dataset, kind=kind)
         if owner.benchmark is not None:
-            require_launchable(owner.benchmark, can_edit=owner.can_edit)
+            require_launchable(
+                owner.benchmark,
+                can_launch=may_launch(owner.benchmark, can_edit=owner.can_edit),
+            )
         found = await model_group_round_gap(
             session,
             owner,

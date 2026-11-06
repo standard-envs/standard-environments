@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-02-contracts"
+  at: "2026-11-06T03:17:57Z"
+  kind: reread
+  status: pass
+  method: "Read the current table-grid and block-depth validation, focused regression tests, and pre-fix and post-fix results; no downstream API or browser verification is claimed."
+  details: "Require rectangular merged table grids and validate block nesting before JSON serialization."

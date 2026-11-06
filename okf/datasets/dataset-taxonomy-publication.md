@@ -731,7 +731,8 @@ Each dataset card remembers its viewer's Standard or Model groups choice in brow
 per card, as custom benchmarks do (`okf/datasets/custom-benchmarks.md`; the URL no longer
 carries it). With no remembered choice a dataset card opens on Model groups when the
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
-else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which.
+else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
+names each audience's saved setup (`settings_ids`).
 Its rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
 marker or "partial" usage label, and an unfinished group unranked ("—") in a lighter font with
 its figures so far. The Standard view's closest-incomplete-round panel adds `score_so_far`,
@@ -779,6 +780,11 @@ filters or their facets. Their taxonomy is user-entered keys validated against
 terms (`TaxonomyRegistryRead` in `schemas.py`), so a new term or cap on the
 domain, capability or environment axis needs no client change. A new axis does:
 the API stores only those three key lists, and the form maps only those axes.
+
+A custom benchmark an admin publishes (2026-11-05) still stays out of `/datasets`, the Library and
+`site_counts`: it is listed on its own Community page from `GET /custom-benchmarks?public=true`, which
+filters on the benchmark's own `domain_keys` and `capability_keys`, one key each
+(`okf/datasets/custom-benchmarks.md`, Publishing).
 
 The web task wire now reads the `domains` and `capabilities` assignments, and
 `CorpusTask` exposes the primary keys that prefill a new benchmark. It also reads an

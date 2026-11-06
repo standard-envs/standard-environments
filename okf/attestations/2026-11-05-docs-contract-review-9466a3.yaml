@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contract-review"
+  at: "2026-11-05T23:32:24Z"
+  kind: reread
+  status: pass
+  method: "Read the content contract section against link, color and contribution validators; other sections were not reverified."
+  details: "Reject unsafe link backslashes, blank contributions and invalid selection ranges."

@@ -1,0 +1,101 @@
+import { screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
+import { TEST_TAXONOMY, customBenchmark } from "@/data/custom-benchmarks.test-support";
+import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
+import type { BenchmarkSource } from "@/data/run-groups-client";
+import * as repoSourcesApi from "@/data/repo-sources-client";
+import * as identityStore from "@/lib/identity-store";
+
+const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
+vi.mock("@/lib/zero-reads", () => ({ useInvalidateZeroReadClient: () => () => undefined, useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args } } }));
+vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }));
+vi.mock("../../../runs/benchmark-run-launcher", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../runs/benchmark-run-launcher")>()),
+  /** The launcher, reduced to a landmark. */
+  BenchmarkRunLauncher: () => <section aria-label="Launch benchmark" />,
+}));
+vi.mock("../../../runs/benchmark-runs", () => ({
+  /** The runs view, reduced to the source it was handed. */
+  BenchmarkRuns: (props: { source: BenchmarkSource }) => <p>runs for {props.source.id}</p>,
+}));
+
+import { BENCHMARK_ID, member, renderDetail, serve } from "./custom-benchmark-detail.test-support";
+
+beforeEach(() => {
+  vi.spyOn(repoSourcesApi, "fetchRepoSources").mockResolvedValue([]);
+  vi.spyOn(customBenchmarksApi, "fetchTaxonomyRegistry").mockResolvedValue(TEST_TAXONOMY);
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+/** Serves one runnable member and this benchmark read. */
+function serveBenchmark(overrides: Partial<CustomBenchmark>) {
+  serve([{ ...member(1), canRun: true }]);
+  vi.spyOn(customBenchmarksApi, "fetchCustomBenchmark").mockResolvedValue(
+    customBenchmark({ taskCount: 1, ...overrides }),
+  );
+}
+
+const PUBLISHED = {
+  visibility: "public",
+  ownerName: "Dev Contributor",
+  publishedAt: "2026-11-05T12:00:00Z",
+  locked: true,
+  canLaunch: true,
+} as const;
+
+it("lets an admin publish a private benchmark to Community", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ canEdit: true, canShare: true, canLaunch: true, canPublish: true });
+  const publish = vi.spyOn(customBenchmarksApi, "setBenchmarkPublished")
+    .mockResolvedValue(customBenchmark({ ...PUBLISHED, locked: false }));
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  await user.click(screen.getByRole("menuitem", { name: "Publish to Community" }));
+
+  await waitFor(() => expect(publish).toHaveBeenCalledWith(BENCHMARK_ID, true));
+});
+
+it("freezes a published benchmark's fields and members for its owner", async () => {
+  serveBenchmark({ ...PUBLISHED, canEdit: true, canShare: true });
+
+  renderDetail();
+  expect(await screen.findByText("Only an admin changes its fields or tasks now.")).toBeInTheDocument();
+  // Share was this owner's last action, so the menu goes with it.
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).toBeNull();
+  expect(screen.getByRole("checkbox", { name: "Select every task" })).toBeInTheDocument();
+});
+
+it("offers an admin no Share on a published benchmark", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  serveBenchmark({ ...PUBLISHED, locked: false, canEdit: true, canShare: true, canPublish: true });
+  const user = userEvent.setup();
+
+  renderDetail();
+  await user.click(await screen.findByRole("button", { name: "Benchmark actions" }));
+  const items = screen.getAllByRole("menuitem").map((item) => item.textContent);
+  expect(items).toContain("Unpublish from Community");
+  expect(items).not.toContain("Share…");
+});
+
+it("lets a signed-in reader run a Community benchmark without editing it", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.lab);
+  serveBenchmark({ ...PUBLISHED, canEdit: false, canShare: false });
+
+  renderDetail();
+  expect(await screen.findByRole("link", { name: "community benchmark / detail" })).toHaveAttribute("href", "/benchmarks/custom");
+  expect(screen.getByText("community")).toBeInTheDocument();
+  expect(screen.getByText("by Dev Contributor")).toBeInTheDocument();
+  expect(screen.queryByText(/anyone signed in/)).toBeNull();
+  expect(await screen.findByRole("checkbox", { name: "Select every task" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Benchmark actions" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Actions for task-1-fork" })).toBeNull();
+});

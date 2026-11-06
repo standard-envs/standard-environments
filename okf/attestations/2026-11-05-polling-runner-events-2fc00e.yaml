@@ -1,10 +1,10 @@
 - note: "okf/architectures/lane-contract.md"
   by: "codex/polling-runner-events"
-  at: "2026-11-05T16:31:46Z"
+  at: "2026-11-06T07:41:23Z"
   kind: reread
   status: pass
-  method: "Read the lane contract table and added VM completion paragraph against run_phase, _phase_change, SourceTokenChannel._maintain and the supervisor reaper callback; remaining note sections were not reverified."
-  details: "Both Batch phases wake on supervisor completion, Stop and source-token retirement; unconfirmed cleanup keeps its existing fail-closed retry cadence."
+  method: "Read the lane contract table and VM completion paragraph against run_phase, _phase_change, SourceTokenChannel._maintain, LocalHarborRunner cancellation/status and its supervisor reaper; remaining note sections were not reverified."
+  details: "Both Batch phases wake for their owned child, Stop and source-token retirement. Receipt and cancellation polling remain; adopted processes and other providers are outside this hook."
 - note: "okf/runbooks/worker-loop.md"
   by: "codex/polling-runner-events"
   at: "2026-11-05T16:33:34Z"

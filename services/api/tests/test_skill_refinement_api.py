@@ -14,6 +14,7 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api.db.tables import Analysis, SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillRefinement
 from ge_api.services import skill_refinement as service
+from ge_api.services.plugin_runs import load as load_plugin
 from ge_api.services.task_tree import read_manifest
 from ge_api.testing import as_user
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
@@ -677,7 +678,9 @@ async def test_launch_uses_shared_plugin_settings_and_reuses_execution(
     analysis = await session.get(Analysis, UUID(first.json()["analysis_id"]))
     target = await staging_target(session, analysis)
     assert str(target.spec.refinement_id) == record["refinement_id"]
-    assert analysis.producer == "trace-to-skill@0.4.0"
+    assert (
+        analysis.producer == f"trace-to-skill@{load_plugin('trace-to-skill').version}"
+    )
     assert not analysis.public_inputs
     analysis.status = terminal
     await session.commit()
@@ -2325,10 +2328,13 @@ async def test_refinement_targets_offer_registered_paths_and_only_owned_overlays
         benchmark = await _create(client, user=ADMIN)
         conversation.benchmark_id = UUID(benchmark["benchmark_id"])
         if benchmark_scope == "public":
+            from datetime import UTC, datetime
+
             from ge_api.db.tables import CustomBenchmark
 
             selected = await session.get(CustomBenchmark, conversation.benchmark_id)
             selected.visibility = "public"
+            selected.published_at = datetime.now(UTC)
     if damaged:
         broken_overlay = await session.get(SkillOverlay, revision.base_overlay_id)
         broken_overlay.manifest_digest = (
@@ -2895,6 +2901,8 @@ async def test_target_discovery_never_reads_generated_overlay_history(
 
 async def test_overlay_refinement_rejects_public_benchmark(client, session, refinement):
     """Reject an impossible private comparison before allocating a revision."""
+    from datetime import UTC, datetime
+
     from test_custom_benchmarks_api import _create
 
     from ge_api.db.tables import CustomBenchmark
@@ -2904,6 +2912,7 @@ async def test_overlay_refinement_rejects_public_benchmark(client, session, refi
     benchmark = await _create(client, user=ADMIN)
     benchmark_row = await session.get(CustomBenchmark, UUID(benchmark["benchmark_id"]))
     benchmark_row.visibility = "public"
+    benchmark_row.published_at = datetime.now(UTC)
     row = await session.get(SkillRefinement, UUID(record["refinement_id"]))
     conversation = await session.get(TaskQaSession, row.session_id)
     conversation.benchmark_id = benchmark_row.benchmark_id

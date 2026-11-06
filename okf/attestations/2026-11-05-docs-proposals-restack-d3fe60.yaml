@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-proposals-restack"
+  at: "2026-11-05T23:19:09Z"
+  kind: reread
+  status: pass
+  method: "Read the migration boundary against both documentation migrations and the runtime head; other sections were not reverified."
+  details: "Retained the decision audit head after the new main activity migration."

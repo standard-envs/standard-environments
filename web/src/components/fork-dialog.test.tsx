@@ -521,3 +521,26 @@ it("aborts the task resolution when the dialog closes", async () => {
   view.unmount();
   expect(received?.aborted).toBe(true);
 });
+
+it("never offers a published benchmark its owner cannot change", async () => {
+  server({
+    benchmarks: [
+      benchmarkWire(0),
+      {
+        ...benchmarkWire(0, "Published set"),
+        benchmark_id: "5d0c1e2f-0000-4000-8000-00000000beef",
+        visibility: "public",
+        locked: true,
+      },
+    ],
+  });
+  const user = userEvent.setup();
+  renderDialog([candidate(1)]);
+
+  await user.click(await screen.findByRole("radio", { name: "Add to one of my benchmarks" }));
+  const offered = within(await screen.findByRole("combobox", { name: "Benchmark" }))
+    .getAllByRole("option")
+    .map((option) => option.textContent ?? "");
+  expect(offered.some((name) => name.includes("Tuning set"))).toBe(true);
+  expect(offered.some((name) => name.includes("Published set"))).toBe(false);
+});

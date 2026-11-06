@@ -325,8 +325,8 @@ export function usePlatformRun(
   const activeJob =
     exactJobId === undefined ? activeRun.data?.active : undefined;
   const launchedJobId = exactJobId ?? activeRun.data?.trackedJobId;
-  // A job this viewer starts anywhere (another tab, the CLI) is a change to their jobs.
-  useLiveSubjects([exactJobId === undefined && liveSubject.user(devUserId)], activeRunKey);
+  // A job this viewer starts anywhere (another tab, the CLI) appears in their runs.
+  useLiveSubjects([exactJobId === undefined && liveSubject.userRuns(devUserId)], activeRunKey);
   const jobKey = queryKeys.job(launchedJobId ?? "", devUserId);
   const job = useQuery({
     queryKey: jobKey,
@@ -746,7 +746,7 @@ export function useBenchmarkTaxonomyFacets(
 }
 
 /** One benchmark's membership and grade counts; `live` re-reads them as the viewer's
- *  own runs and gradings change. */
+ *  own runs finish, which is when a grading lands. */
 export function useBenchmarkTaskNames(
   datasetId: string,
   devUserId: string,
@@ -754,7 +754,7 @@ export function useBenchmarkTaskNames(
   options: { live?: boolean } = {},
 ) {
   const queryKey = queryKeys.benchmarkTaskNames(datasetId, devUserId);
-  useLiveSubjects([enabled && options.live && liveSubject.user(devUserId)], queryKey);
+  useLiveSubjects([enabled && options.live && liveSubject.userRuns(devUserId)], queryKey);
   return useQuery({
     queryKey,
     queryFn: ({ signal }) =>

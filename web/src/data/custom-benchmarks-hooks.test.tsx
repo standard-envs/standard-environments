@@ -7,6 +7,7 @@ import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from 
 import * as roundsApi from "./custom-benchmark-rounds-client";
 import * as customBenchmarksApi from "./custom-benchmarks-client";
 import {
+  useCommunityBenchmarks,
   useCustomBenchmarkRounds,
   useTaxonomyRegistry,
 } from "./custom-benchmarks-hooks";
@@ -41,8 +42,8 @@ it("lets the taxonomy registry go stale so a later deploy's registry is read", a
 // Code review, PR 1140: rounds read while their projection was queued said "updating"
 // and stopped re-reading, so the banner and the old scores stayed until a reload.
 it.each([
-  [true, ["scores", "user:dev-contributor"]],
-  [false, ["user:dev-contributor"]],
+  [true, ["scores", "user_runs:dev-contributor"]],
+  [false, ["user_runs:dev-contributor"]],
 ])("waits on the score drain only while scores are updating (%s)", async (updating, subjects) => {
   vi.useFakeTimers();
   installFakeEventSource();
@@ -61,6 +62,23 @@ it.each([
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(streamSubjects()).toEqual(subjects);
   await act(async () => { emitChange([subjects[0]]); await vi.advanceTimersByTimeAsync(1); });
+  expect(fetch).toHaveBeenCalledTimes(2);
+  mounted.unmount();
+  vi.unstubAllGlobals();
+});
+
+// Code review, PR 1498: another account's open Community page missed a publish or
+// unpublish until it was opened again.
+it("re-reads the Community list when a published benchmark changes", async () => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  const fetch = vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
+  const { Wrapper } = liveWrapper();
+  const mounted = renderHook(() => useCommunityBenchmarks("dev-lab"), { wrapper: Wrapper });
+  await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(streamSubjects()).toEqual(["community"]);
+  await act(async () => { emitChange(["community"]); await vi.advanceTimersByTimeAsync(1); });
   expect(fetch).toHaveBeenCalledTimes(2);
   mounted.unmount();
   vi.unstubAllGlobals();

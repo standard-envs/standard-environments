@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Browser Live Events"
-description: "How an open page waits for the row change it needs: table triggers notify subjects on commit, the API streams subject names over SSE, and the page re-reads through REST; no page re-reads on a timer."
+description: "Browser queries follow committed row changes through Postgres NOTIFY and SSE; legacy polling across services, infrastructure and development tooling remains pending conversion."
 resource: "web/src/lib/live-events.tsx"
 tags:
   - architecture
@@ -14,17 +14,113 @@ sources:
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
+  - resource: "packages/ge-core/src/ge_core/ports/identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/lib/api-transport.ts"
+  - resource: "services/worker/src/ge_worker/service.py"
+  - resource: "services/worker/src/ge_worker/schedules.py"
+  - resource: "services/worker/src/ge_worker/workflows/dispatcher.py"
+  - resource: "services/api/src/ge_api/services/task_qa.py"
+  - resource: "services/api/src/ge_api/main.py"
+  - resource: "packages/ge-core/src/ge_core/plugin_session.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - resource: "packages/ge-core/src/ge_core/harbor_process.py"
+  - resource: "services/zero/src/launcher.ts"
+  - resource: "web/src/lib/zero-reads.tsx"
+  - resource: "infra/temporal/config.yaml"
+  - resource: "scripts/web_dev.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
+  - "services/api/tests/test_live_operator_authorization.py"
+  - "services/api/tests/test_live_changes.py"
+  - "packages/ge-core/src/ge_core/ports/identity.py"
+  - "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
+  - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
+  - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/lib/api-transport.ts"
+  - "web/src/lib/api-transport.test.ts"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/eslint.config.mjs"
+  - "services/api/src/ge_api/routers/trials.py"
+  - "services/zero/src/launcher.ts"
+  - "services/worker/src/ge_worker/schedules.py"
+  - "services/worker/src/ge_worker/workflows/dispatcher.py"
+  - "infra/main-vm/compose.yaml"
+  - "services/api/scripts/reconcile_workos_identities.py"
+  - "services/api/src/ge_api/services/identity_lifecycle.py"
+  - "services/api/src/ge_api/services/identity.py"
+  - "infra/main-vm/ge-release.sh"
+  - "infra/main-vm/set-release.sh"
+  - "infra/zero/ge-zero-release.sh"
+  - "infra/zero/set-zero-release.sh"
+  - ".github/workflows/deploy.yml"
+  - "scripts/release_healer.py"
+  - "infra/beast/ge-release-healer.timer"
+  - "infra/beast/ge-release-healer.service"
+  - "services/api/src/ge_api/services/task_qa_wakes.py"
+  - "services/api/src/ge_api/routers/task_qa_sessions.py"
+  - "infra/systemd/user/ge-cli-run-followup.timer"
+  - "infra/systemd/user/ge-cli-run-followup.service"
+  - "scripts/cli-run-followup.sh"
+  - "services/api/src/ge_api/cli.py"
+  - "services/api/src/ge_api/services/dataset_pipelines.py"
+  - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "scripts/bake_batch_boot_image.py"
+  - "packages/ge-core/src/ge_core/adapters/billing_export.py"
+  - "scripts/watch_pr.py"
+  - "scripts/watch_pr_hook.py"
+  - ".codex/hooks.json"
+  - "services/api/src/ge_api/services/image_compose.py"
+  - "services/api/src/ge_api/services/display_preparation.py"
+  - "services/api/src/ge_api/services/bundle_stream.py"
+  - "services/api/src/ge_api/routers/task_qa.py"
+  - "services/api/src/ge_api/services/task_qa.py"
+  - "services/api/src/ge_api/main.py"
+  - "cli/src/ge_cli/_gateway_smoke.py"
+  - "packages/ge-core/src/ge_core/plugin_session.py"
+  - "packages/ge-core/src/ge_core/live/vm.py"
+  - "packages/ge-core/src/ge_core/agy_conversation.py"
+  - "packages/ge-core/src/ge_core/agy_mcp_bridge.py"
+  - "packages/ge-core/src/ge_core/harbor_process.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py"
+  - "packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py"
+  - "packages/ge-core/src/ge_core/harbor/source_network.py"
+  - "packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py"
+  - "packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py"
+  - "packages/ge-core/src/ge_core/runner_bootstrap.py"
+  - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/workflows/job_workflow.py"
+  - "services/worker/src/ge_worker/workflows/task_qa.py"
+  - "services/worker/src/ge_worker/workflows/plugin_run.py"
+  - "services/worker/src/ge_worker/workflows/preparation_awaiter.py"
+  - "web/src/lib/zero-reads.tsx"
+  - "infra/temporal/config.yaml"
+  - "infra/temporal/provision.sh"
+  - "infra/main-vm/env.example"
+  - "scripts/prod_logs.py"
+  - "scripts/web_dev.py"
+  - "scripts/probe_cli_self_update.py"
+  - "mise.toml"
+  - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
+  - "services/api/tests/test_human_review_open_serialization.py"
+  - "services/api/tests/test_harbor_dataset_import.py"
+  - "services/api/tests/test_task_qa_wakes.py"
+  - "services/worker/tests/test_plugin_run_workflow.py"
+  - "services/worker/tests/test_harbor_preactivation_boundary.py"
+  - "packages/ge-core/tests/test_local_runner.py"
+  - "packages/ge-core/tests/test_harbor_shim_boundary.py"
 related:
   - "okf/architectures/zero-display-sync.md"
   - "okf/runbooks/agent-and-review.md"
@@ -39,19 +135,25 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 
 ## Rules this sets for users
 
+- Settings > Activity, owner only, re-reads its counts when work starts, ends or launches. A
+  non-owner who asks for the `activity` subject hears nothing.
+
 - An open page re-reads as soon as the change it waits on commits. After a frame, a stream
   holds its next one for `BATCH_SECONDS` (1 s), so a burst of writes costs one re-read a
-  second. No page re-reads on a timer. The one change no write announces, a zone
+  second. These browser queries do not poll; backend reads listed below remain. The one change no write announces, a zone
   stockout aging out, is re-read once at the moment the group read says it lapses.
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
   A hidden tab holds no stream; showing it reopens the stream and re-reads once.
-- A stream carries only subject names ("this changed"), never data. Access is checked once,
-  when the tab subscribes, with the read rules Zero and REST use (`sync_reads`). A subject
-  the viewer may not read is dropped from the stream without an error, so that page simply
-  hears nothing for it; every re-read still goes through REST, so a viewer who loses access
-  gets the REST refusal on the next read. A per-user subject is only ever the viewer's own.
+- A stream carries only subject names ("this changed"), never data. Resource access is
+  checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
+  Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
+  demotion removes them from the open stream. An operator-bearing stream whose identity
+  becomes inactive, deleted or tombstoned loses all subscriptions. Revocation discards
+  private notices silently, leaving the existing
+  heartbeat cadence intact so a frame or connection closure cannot reveal private write
+  timing. Every content re-read still goes through REST. A per-user subject is only the viewer's own.
 - The run launcher reads lane readiness when it opens, on window focus, and on submit, and
   the API still refuses a launch on a lane that is not ready.
 - The endpoint list re-reads when an endpoint's stored status or probe changes and on window
@@ -87,16 +189,47 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger.
+columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
+migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
+| `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
+| `docs` | none | any signed-in viewer: publication and public contributions |
+| `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
+| `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
+`user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
+`job_submissions`, for harbor runs only, and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
+on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
+a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
+and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
+per finished run plus once per move of a row it shows. A list filtered to an active status or
+sorted by status stays on `user`: a run starting adds a row to the first and reorders the second,
+which `user_runs` leaves out and a listed job cannot announce for a row off the page. `finished_at` is the last write of a run's
+end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
+only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
+it listens only while its gate is active.
+
+Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
+bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
+in `job_submissions`, `analyses`, `task_qa_sessions` and `skill2env_generations`, and on an
+update of `status` in the first three, the column Activity reads for work in flight. A
+skill2env generation's in-flight work is its job's row, so its `stage` wakes nothing.
+`test_activity_hears_every_table_it_counts` compares the installed triggers with
+`PLUGIN_USE_SOURCES`, so a later source needs its triggers in its own migration. The 20261103
+subject functions are left as they were. Postgres folds repeats in a transaction, so a burst that queues a whole group sends
+one notice. `activity` names no row, so the owner check its REST read makes
+(`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
 
@@ -105,8 +238,40 @@ listener calls `live_wakes.resync` after a reconnect (notices may have been lost
 down). `GET /live/stream?s=<subject>...` (`routers/live.py`, OpenAPI operation id
 `streamChanges`, since Task QA's stream is `stream`) checks the asked subjects once
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
-subjects it kept, then one `data:` frame per batch of changed subjects. After a frame it holds
-`BATCH_SECONDS` before the next, as Task QA does, so a burst of writes is one re-read. A
+subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
+come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
+headers before ready and each changed batch or resync. One credential check runs at a time;
+additional private wakes coalesce and are checked again before delivery.
+The returned account must match the original viewer, and subjects can only be removed from
+the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
+local dev-header simulation still uses its effective fixture role. A revoked or expired
+stream cannot regain subjects; it needs a new connection with fresh credentials.
+
+This uses the same credential and account policy as a fresh request. The API receives
+Authorization or development identity headers; the web bridge turns a browser's AuthKit
+session into an Authorization bearer before forwarding. API-key authentication may update
+its usage timestamp once per five minutes. OIDC verifies JWT signature and expiry with
+cached JWKS (five-minute lifetime and bounded discovery), and normal account resolution may
+update signed email or recover missing WorkOS profile fields under its five-minute claim
+cooldown. Streams do not refresh browser credentials or ask WorkOS whether a session was
+logged out; fresh-request authentication does not introspect remote session state either.
+An unavailable signing-key discovery fails ordinary authentication closed. On an already
+admitted stream it remains distinct from an invalid credential: private notices wait while
+one check retries after failure-only backoff (30 seconds, doubling to at most 120 seconds).
+The heartbeat and admitted public notices continue independently of that check. Public
+notices on a stream admitted with privileged subjects first check that its account is active;
+they do not wait for credential discovery. If initial privileged verification is slow,
+the stream can first announce only the public subjects, then announce the verified full set.
+Revoked subjects and queued changes leave `LiveWakes` together. Each stream snapshots
+changed subjects, resync and shared-timer heartbeat intent separately. A private notice
+queued during account lookup may leave a stale wake after revocation, but only explicit
+heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
+Ordinary public-only streams and heartbeats perform no principal lookup after admission.
+A route regression disables authentication after admission and verifies public ready,
+change and resync frames still arrive. A stream that loses
+all subjects stays open for opaque heartbeats. After a data frame it holds
+`BATCH_SECONDS` before the next data frame so a burst of writes is one re-read; heartbeats
+remain independent of that one-shot batch wait. A
 `resync` frame tells the tab to re-read everything. `LiveWakes` keeps streams by subject and
 runs one heartbeat timer per process while any stream is open. A quiet stream sends it as an
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
@@ -116,13 +281,21 @@ tab retries any subscription whose last read failed.
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+re-reads that key when one changes, through one gate per key, held only while a re-read runs or
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+
+For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
+verified access token's `exp` with one deadline independent of private writes. A fresh
+stream request passes through AuthKit again; the browser re-reads after reconnection.
+The bridge rejects a missing, expired or unrepresentable expiry for this stream. API-key,
+development-identity, other API requests and other streams retain their existing lifetime.
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
@@ -169,9 +342,190 @@ The load form retries a failed
 progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
 re-reads an unchanged load.
 
-## Out of scope
+## Additional polling identified for conversion
 
-Server-side timers stay as they are and are listed in the PR: Zero's publication check and
-retransform, the Zero VM release read, Deploy's report reads, the bucket trial stream's
-fixed re-ask in `routers/trials.py`, and `_wait_for_endpoint` in `studio_control.py`, which
-re-reads trial use every 2 s before applying Studio settings.
+This is a scoped inventory of source blocks read at this checkout, not an exhaustive
+repository scan. The numbers keep the original group references; the earlier site,
+test-sleep and gate-time estimates were not verified and are omitted. This document
+change does not report a runtime conversion.
+
+Code rule 10 permits one bounded, batched recovery reconcile per application
+deployment. Independent scripts and local tools use completion events or explicit
+manual checks. A conversion must preserve the owner's cancellation, completion,
+authorization and durable evidence rules.
+
+### Original conversion groups
+
+1. `services/api/src/ge_api/services/image_compose.py` checks its `cancelled` callback
+   every 100 ms while a build child runs. The callback in `services/worker/src/ge_worker/service.py`
+   queries `cancel_requested_at` and owner suspension on each call. A wake must still
+   check both conditions before it signals the child.
+2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
+   `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
+   channel-failure cancellation paths.
+3. `packages/ge-core/src/ge_core/plugin_session.py` posts `/next` every 2 s while a
+   Task QA turn runs and while it waits idle. `services/api/src/ge_api/routers/task_qa.py`
+   returns `idle` immediately when no turn is queued. The browser event stream does
+   not carry runtime commands. An authenticated command stream must wake idle work
+   and running Stop requests; `/next` stays a short claim/replay after an actionable
+   event, preserving generation, credential, lifetime and usage fences.
+4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
+   database every 2 s until endpoint use ends or its 900 s deadline expires.
+5. `services/api/src/ge_api/services/display_preparation.py` rechecks the queue after
+   every request and waits 5 s when it finds no work or a database error. Queue inserts
+   and the shared recovery pass must wake the consumer without a timer per request.
+6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
+   image and image-publication state remains pending; job status and cancellation reads
+   are also repeated by worker activities. CLI model listing has its own 30 s schedule.
+   Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
+   through the durable awaiter; the remaining waiters still need conversion.
+7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
+   before its initial Harbor snapshot, drains each changed transcript and takes a final
+   snapshot at completion. Successful publication waits for an event; only failure arms
+   retry backoff. The AGY mailbox boundary below remains separate.
+8. `packages/ge-core/src/ge_core/agy_conversation.py` and
+   `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
+   Linux Cloud Run gVisor probe showed that host writes do
+   not notify inside the current sandbox boundary; the response was readable when
+   the 2 s wait expired. The native-watch prototype was reverted. A supported cross-boundary
+   event hook is still needed; no filesystem watcher is proven across this boundary.
+   Keep the current capability boundary.
+9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
+   file every 50 ms for up to 6 s after cancellation. The worker's exit callback wakes
+   active workflows, while `mark_exited_supervisors` finds adopted processes during a
+   batch pass. Keep process-group cleanup, receipt validation and macOS process handling.
+10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
+    `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
+    runtime state every 200 ms; cancellation writes a marker file. The vendored
+    `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/generator.py` checks that
+    marker during retry waits in slices of at most 2 s. Preserve the sandbox boundary
+    when replacing these reads with child-exit and cancellation signals.
+11. `services/api/src/ge_api/services/bundle_stream.py` now waits on an
+    `asyncio.Event` that the reader thread sets when queue capacity returns. This group
+    is already event-driven at this checkout and is not a pending poll site.
+12. `packages/ge-core/src/ge_core/plugin_session.py` rehashes the native transcript
+    every 100 ms for up to 2 s after a turn acknowledgement. Replace the repeated digest
+    read only when the CLI exposes a persistence or completion signal.
+13. `packages/ge-core/src/ge_core/harbor_process.py` waits for child exit in 100 ms
+    slices and checks process-group existence during its 5 s grace. The ordering between
+    forwarded signals and child exit is a durable boundary; pidfd alone does not replace
+    full process-group cleanup.
+14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` use timerless patched paths
+    for new histories. Their `_legacy_pause` branches preserve earlier histories, and
+    `services/worker/src/ge_worker/activities.py` retains the corresponding legacy
+    activity loops. Remove those branches only after all active histories predating
+    `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
+    supported reset/replay windows, have drained. This is replay debt, not a permanent
+    exemption.
+15. `services/zero/src/launcher.ts` rereads the publication fingerprint every 60 s.
+    The publication owner must wake Zero or restart it after a committed publication
+    change before this check can be removed.
+16. `cli/src/ge_cli/_gateway_smoke.py` checks runner status every 1 s and repeats
+    cancellation every 250 ms inside a bounded smoke run. Preserve its cancellation
+    acknowledgement and timeout result.
+17. `scripts/web_dev.py` checks Git HEAD and child status every 2 s and checks `lsof`
+    while the dev server runs. Its stop path checks the process group every 50 ms for
+    up to 10 s. `mise.toml` starts this wrapper for `mise run web` and forces watchfiles
+    polling for the API dev task. `scripts/probe_cli_self_update.py` checks the binary
+    every 500 ms during its bounded probe, then waits 2 s before comparing it.
+
+### Other tracked owners
+
+- `services/api/src/ge_api/services/task_qa_wakes.py` wakes every open Task QA stream
+  every 15 s, which causes an event-row read; `services/api/src/ge_api/routers/task_qa_sessions.py`
+  also reauthorizes a quiet stream every 60 s. A replacement must preserve server-side
+  access revocation while moving lost-notice recovery into the shared bounded reconcile.
+- `services/api/src/ge_api/services/studio_control.py::_follow_loads` reads Studio's
+  external progress snapshot every 2 s in one follower per process. Studio exposes a
+  snapshot, not a progress push; keep lease cleanup and final progress clear when this
+  read moves to a producer event or explicit refresh.
+- `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
+  GCS Pub/Sub object notifications are the event source to use for those writes.
+  Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
+  watcher timeouts. `mise.toml` forces polling for the development API because its
+  macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
+- `services/worker/src/ge_worker/schedules.py` defines 14 unconditional and up to four
+  optional recurring housekeeping schedules. `JobDispatcherWorkflow` also batches due
+  row looks for its deployment. Campaign, orphan, status, credential and repair reads
+  remain separate owners today; only one bounded shared recovery reconcile is allowed
+  per application deployment.
+- `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
+  `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
+  preserve missed work. The CLI follow-up timer in
+  `infra/systemd/user/ge-cli-run-followup.timer` also reruns
+  `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
+  runs.
+- `infra/beast/ge-release-healer.timer` runs `scripts/release_healer.py` every 5 min to
+  repair a stalled GitHub release chain. Release and workflow events must own normal
+  checks; bounded shared repair must retain recovery for a chain that stops moving.
+- `services/orchestrator/src/ge_orchestrator/runner_build_executor.py` reads Cloud Build
+  status every 5 s and searches tags every 5 s after an uncertain submission. Keep its
+  duplicate-build fence and cancellation behavior; `cloud-builds` Pub/Sub is the build
+  event source. Its `_call` heartbeat wait is not a state reread.
+  `packages/ge-core/src/ge_core/adapters/billing_export.py` repeats
+  BigQuery result requests while `jobComplete` is false; completed-result pagination
+  is ordinary reads and stays separate from the wait.
+- `services/zero/src/launcher.ts` sets Zero's authorization revalidation and query
+  retransformation intervals to 5 s. Keep those checks until a server-side invalidation
+  hook proves revocation and token expiry take effect without client cooperation, and
+  durable Analyze-board demand plus shared recovery retries rebuild starts lost before
+  the hook can observe them.
+  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min and retries failed,
+  skewed or revoked connections after 30 s. Those are credential renewal, failure
+  backoff and recovery waits; classify them by expiry and retry behavior, not as blind
+  reads of unchanged application state.
+- `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
+  `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The
+  Zero release agent reads `zero.json` every 30 s, and
+  `infra/zero/set-zero-release.sh` reads the attempt-bound guest report every 10 s.
+  Deploy's bounded health and listener probes remain tied to the release deadline;
+  replacing the waits must keep report generation and attempt
+  matching.
+- `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
+  60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
+  also retries port and cluster-health checks every 2 s during one startup. Harbor's
+  `packages/ge-core/src/ge_core/harbor/source_network.py` checks proxy ports every
+  100 ms for at most 10 s. These dependency and startup checks remain tracked under
+  rule 10; their separate owner does not exempt them from conversion.
+- The GCE image bake in `scripts/bake_batch_boot_image.py` reads VM status every 20 s
+  before checking its completion attribute. `packages/ge-core/src/ge_core/runner_bootstrap.py`
+  installs checksum-pinned wheels and has no recurring wait loop.
+- `scripts/prod_logs.py` runs `gcloud logging read` every 5 s in the `mise run main-vm:logs` task;
+  Cloud Logging has a tail stream. `scripts/watch_pr.py` polls GitHub every 150 s by
+  default; `scripts/watch_pr_hook.py` and `.codex/hooks.json` can rearm it. Authenticated
+  GitHub events must replace it before automatic PR monitoring resumes.
+- `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` polls pending tmux
+  actions every 100 ms even though the same file uses `tmux wait-for` completion tokens.
+  `packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py` checks response and
+  process files every 10 ms. This task-tools helper is also used by EnterpriseOps,
+  Archipelago and Atlas. The existing tmux signal is a candidate for action completion;
+  the MCP helper still needs a supported signal for its file boundary.
+
+### Test polling families
+
+The local-runner `_await_terminal` helpers in `packages/ge-core/tests/test_local_runner.py`,
+`packages/ge-core/tests/test_harbor_shim_boundary.py` and
+`services/worker/tests/test_harbor_preactivation_boundary.py` read runner status every
+50 ms despite `on_supervisor_exit`. Several concurrency tests also loop over an existing
+event and task state, including `services/api/tests/test_harbor_dataset_import.py`;
+plugin workflow tests inspect a fake's call list in a loop. PostgreSQL lock helpers still
+query `pg_stat_activity` every 10 ms. The `before_cursor_execute` hook in
+`services/api/tests/test_human_review_open_serialization.py` only shows that a statement
+reached the cursor; it does not prove lock contention. Keep
+an actual PostgreSQL lock-wait observation such as `wait_event_type = 'Lock'` as the
+contention proof.
+
+The list records source owners and removal gates, not test or runtime totals. Rule 11 in
+`CLAUDE.md` defines the permitted waits for failure backoff, leases and heartbeats,
+one-shot deadlines and expiry, after-event batching and safety sampling.
+one-shot deadlines and expiry, after-event batching and safety sampling. Inventory taken
+at SE `origin/main` 409cd8376 (2026-11-05). Parked by Dave; no PRs, no code.
+
+## Documentation changes
+
+Documentation tables notify the shared `docs` reader subject after a publication
+or public contribution commits. Private draft writes notify `docs_drafts`, admitted
+only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
+Comment events follow their stored, immutable
+audience, so publication does not expose a draft-created thread. Both subjects reuse
+the tab's existing SSE stream. The page API is now available; the reader is a later layer.

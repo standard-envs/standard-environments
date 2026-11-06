@@ -259,19 +259,21 @@ SPEC 402 shape under any prefix (`<prefix>-<12 hex>.<secret>`, scheme case-insen
 the web needs no copy of `GE_IDENTITY__API_KEY_PREFIX`. That key is forwarded unchanged,
 without the Origin check, for FastAPI to verify; a session still wins over a key. Each identity
 (session, key or dev user) may have two uploads in flight through the bridge
-(`POST /bundles`, `/skill-overlays`, `/rounds/{id}/analyses` and `/analyses`, every
-`store_streamed_bundle` route, `POST /skill2env/sources/upload`, and `PUT /uploads/{id}/files/{n}`), and six in all (429 past
+(`POST /bundles`, `/harnesses/versions`, `/docs/images`, `/skill-overlays`,
+`/rounds/{id}/analyses`, `/analyses`, `/skill2env/sources/upload`, and
+`PUT /uploads/{id}/files/{n}`), and six in all (429 past
 either). `se push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
-files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those six paths: Next buffers the body of a
+files go to signed storage URLs. Two cases still send bytes this way: on a local store, which signs nothing, each file is a `PUT /uploads/{id}/files/{n}`, streamed as an upload route and allowed 2 GiB, the cap on what a task unpacks to; and a task whose file list is over the 1 MiB cap below goes as one packed `POST /bundles`. The proxy skips exactly those upload paths: Next buffers the body of a
 proxied request and passes on only its first 10 MB, so an upload through it arrived truncated. Their
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. The API repeats the per-user limit after
-sign-in (`deps.upload_slot`): two uploads at once per user id on those six routes and on an upload session's open and finalize, whichever keys
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. The API repeats the per-user limit after
+sign-in (`deps.upload_slot`) on bundle, overlay, analysis, Skill2Env source and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
-authenticates every protected call independently. Requests have a 128 MiB body limit. An
+authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB
+of framing; narrower route limits apply as above. An
 upload that sends nothing for 60 seconds, or is still sending after 15 minutes, is refused
 with 408 so it frees the API's bundle reader. The four-minute wait for response headers
 starts once the body is sent. Once headers arrive, the deadline is cleared so long streams
@@ -484,7 +486,7 @@ The execution-lane response adds backward-compatible `can_prepare=false` by defa
 
 ## Profiles and names (2026-10-07)
 
-Every account has Settings → Profile: first name, last name, GitHub, LinkedIn and website, read and saved through `GET`/`PUT /settings/profile` on the caller's own row. A save writes `users.display_name` as the first and last name. That name is what the run groups Owner column, People, the requester of a run in Dataset imports and dataset leaderboards show. An account with no saved name reads "Unnamed", and no screen prints an account id as a person's label. Since 2026-10-07 the shell header and the Settings header show no name of the signed-in person (principal: "i dont need the name to show in the navbar just on tasks people run"); the Settings header keeps the role chip, and a name is set from Settings → Profile. Roles are labelled admin, dev, contributor and lab (`roleLabel` in `web/src/lib/identity.tsx`).
+Every account has Settings → Profile: first name, last name, GitHub, LinkedIn and website, read and saved through `GET`/`PUT /settings/profile` on the caller's own row. A save writes `users.display_name` as the first and last name. That name is what the run groups Owner column, People, the requester of a run in Dataset imports and dataset leaderboards show. An account with no saved name reads "Unnamed", and no screen prints an account id as a person's label. Since 2026-10-07 the shell header and the Settings header show no name of the signed-in person (principal: "i dont need the name to show in the navbar just on tasks people run"); the Settings header keeps the role chip, and a name is set from Settings → Profile. Since 2026-11-05 the shell also posts each signed-in pathname to the web server's `POST /api/usage/page-views`, which reads the WorkOS session `withAuth()` already holds and calls no API. That is one `page_view` log line with the WorkOS user id, never a name; `okf/architectures/gcp-control-plane.md` (Usage observability) has the rest. Roles are labelled admin, dev, contributor and lab (`roleLabel` in `web/src/lib/identity.tsx`).
 
 `GET /identity/names` returns `user_id`, `name` and `role` for up to 100 ids to any signed-in member; inactive accounts are included and ids that are no account are left out. It returns no email and no links: those reach only the account itself (Profile) and the admin (People). The dataset leaderboard route still accepts a call with no user, but production's only way in is the web, whose bridge answers 401 without a session, so a saved name reaches signed-in members only; re-opening visitor reads would make saved names public. A leaderboard credit for an account with no saved name reads "Contributor".
 

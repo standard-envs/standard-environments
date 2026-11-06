@@ -7,7 +7,7 @@ import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
-import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, modelGroupAudienceSchema, modelGroupKey, type ModelGroup, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
+import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { BenchmarkFreshness } from "./benchmark-freshness";
 import { ScoresStatus } from "./scores-status";
@@ -41,19 +41,24 @@ function modelGroupAccessFailure(error: unknown): boolean {
 /** Segmented-control button; the pressed state reads from aria-pressed. */
 const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-semibold text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-fg";
 
-type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; isAdmin?: boolean };
+type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; isAdmin?: boolean };
+
+/** The read naming a leaderboard's opening audience and each audience's saved setup. */
+function openingQuery(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string) {
+  return {
+    queryKey: ["leaderboard-model-groups-opening", ownerKind, benchmarkId, devUserId],
+    queryFn: /** Ask which audience holds a saved group. */ ({ signal }: { signal: AbortSignal }) => fetchModelGroupDefault(ownerKind, benchmarkId, signal),
+    retry: false,
+  };
+}
 
 /** Decide once per owner and viewer which audience's saved groups the leaderboard opens on; a later save never moves an open view. */
 function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Props, needed: boolean) {
   const scope = JSON.stringify([ownerKind, benchmarkId, devUserId]);
   const [opening, setOpening] = useState<{ scope: string; audience: ModelGroupAudience | null }>();
   const decided = opening?.scope === scope;
-  const query = useQuery({
-    queryKey: ["leaderboard-model-groups-opening", ownerKind, benchmarkId, devUserId],
-    queryFn: /** Ask which audience holds a saved group. */ ({ signal }) => fetchModelGroupDefault(ownerKind, benchmarkId, signal),
-    enabled: needed && !decided, retry: false, refetchOnMount: "always",
-  });
-  if (!decided && query.isFetchedAfterMount && !query.isFetching) setOpening({ scope, audience: query.isSuccess ? query.data : null });
+  const query = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), enabled: needed && !decided, refetchOnMount: "always" });
+  if (!decided && query.isFetchedAfterMount && !query.isFetching) setOpening({ scope, audience: query.isSuccess ? query.data.audience : null });
   return decided ? opening.audience : undefined;
 }
 
@@ -79,6 +84,8 @@ export function GroupingControl({ models, chooseGrouping }: Pick<ReturnType<type
   </div>;
 }
 
+const NO_GROUPS = <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>;
+
 /** Keep the original leaderboard mounted only in Standard mode, with independent model settings and sort. */
 export function LeaderboardGrouping({ standard, ...props }: Props & { standard: ReactNode }) {
   const choice = useGroupingChoice(props);
@@ -89,24 +96,41 @@ export function LeaderboardGrouping({ standard, ...props }: Props & { standard: 
 }
 
 /** Read and edit all dedicated model groups against one shared task selection. */
-export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
+export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
   const queryClient = useQueryClient();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const selection = `${audience}:${sort.join(",")}`;
   const offset = position.key === selection ? position.offset : 0;
-  const [editing, setEditing] = useState<{ group?: ModelGroup; key: number; scope: string }>();
+  const [editing, setEditing] = useState<{ groupId?: string; copyId?: string; create?: boolean; key: number; since: number; scope: string }>();
   const editorScope = JSON.stringify([ownerKind, benchmarkId, audience]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
   // Memoized, so the React compiler can keep the snapshot callback below memoized.
   const ownerKey = useMemo(/** The owner's key prefix. */ () => modelGroupKey(ownerKind, devUserId, benchmarkId, audience), [ownerKind, devUserId, benchmarkId, audience]);
+  const openingSetups = useQuery({ ...openingQuery(ownerKind, benchmarkId, devUserId), refetchOnMount: false, refetchOnWindowFocus: false });
+  const summaryQuery = useBenchmarkQuery({
+    queryKey: [...ownerKey, "summary"],
+    queryFn: /** Read the saved groups and the current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
+  });
+  // Only the editor pays for its choices, and it opens on an answer newer than the click;
+  // swapping one open draft for another keeps `since`, as no new read follows that click.
   const settingsQuery = useBenchmarkQuery({
     queryKey: [...ownerKey, "settings"],
     queryFn: /** Read saved exact choices and the current optimistic token. */ ({ signal }) => fetchModelGroupSettings(ownerKind, benchmarkId, audience, signal),
+    enabled: !!editing, staleTime: 0,
   });
+  const choices = editing && settingsQuery.dataUpdatedAt >= editing.since ? settingsQuery.data : undefined;
+  // As Standard's editor does, a draft takes a saved group from the read carrying the save token, so saving cannot undo a newer save.
+  const savedGroup = editing?.groupId ? choices?.groups.find(/** Resolve the selected group in the fresh read. */ (group) => group.group_id === editing.groupId) : undefined;
+  const missingGroup = !!editing?.groupId && !!choices && !savedGroup;
+  const draftGroup = savedGroup && editing?.copyId ? { ...savedGroup, group_id: editing.copyId, name: duplicateGroupName(savedGroup.name, choices!.groups) } : savedGroup;
   // The setup's stored page through Zero, as Standard's group pages are read; REST answers until it is shown.
-  const settingsId = settingsQuery.data?.settings_id;
+  // The summary names a first save the opening read predates; undefined is not known yet, null is no setup.
+  const settingsId = summaryQuery.data ? summaryQuery.data.settings_id ?? null
+    : openingSetups.data ? openingSetups.data.settings_ids[audience] ?? null : undefined;
+  // A setup holding no groups has no page to read, and keeps no stored row until another editor adds one.
+  const noPage = settingsId === null || summaryQuery.data?.groups.length === 0;
   const live = useZeroLeaderboardPage({ settingsId: settingsId ?? "", owner: ownerKind === "dataset" ? "dataset" : "benchmark", offset, sort }, !!settingsId);
   const sortKey = sort.join(","), freshAfter = live.freshAfter;
   const restKey = [...ownerKey, "page", { offset, sort: sortKey, freshAfter }];
@@ -115,7 +139,8 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     // Review (#1382, a pre-save Zero row kept after a save): a definition mark empties
     // `allowed_setup_page_ids` (`serves_stored_page`), and Zero re-asks every 5 s, so the old row
     // leaves in about 4 s (zero-display-sync.md) and this REST read answers live, as Standard's does.
-    enabled: !live.page && live.fallbackReady,
+    // A disabled Zero read reports `fallbackReady`, so the setup is checked first: with none there is no page to read.
+    enabled: !!settingsId && !noPage && !live.page && live.fallbackReady,
     // No timer: REST answers while Zero shows no page, and re-reads when Zero's stored row changes.
     queryFn: /** Aggregate matching runs for every configured model group. */ ({ signal }) => fetchModelGroupPage(ownerKind, benchmarkId, audience, offset, sort, signal),
   });
@@ -131,14 +156,26 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);
   // a refused answer counts, since a hidden saved task reaches the panel as a 409 once Zero drops the row.
   const shownAt = groupChangedAt(live.updatedAt, Math.max(restQuery.dataUpdatedAt, restQuery.errorUpdatedAt)), shownOwner = JSON.stringify(ownerKey);
-  const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0 });
-  if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) setShown({ owner: shownOwner, seen: shownAt, changedAt: shown.owner === shownOwner && shown.seen ? shownAt : 0 });
-  const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSettings = settingsQuery.refetch;
-  useEffect(/** Read the saved setup again when the shown page changes. */ () => { if (changedAt) void refetchSettings(); }, [changedAt, refetchSettings]);
-  const settings = settingsQuery.isError && accessFailure(settingsQuery.error) ? undefined : settingsQuery.data;
-  const scopeUnavailable = !!settings?.unavailable || modelGroupAccessFailure(settingsQuery.error ?? settingsQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
+  // The stored row taking over from REST's answer shows the same page, unless it was computed after the setup was read.
+  const stored = live.updatedAt !== undefined;
+  const [shown, setShown] = useState({ owner: "", seen: 0, changedAt: 0, stored: false });
+  if (shownAt && (shown.owner !== shownOwner || shownAt !== shown.seen)) {
+    const sameOwner = shown.owner === shownOwner, takenOver = stored && !shown.stored && live.updatedAt! <= (summaryQuery.dataUpdatedAt || Infinity);
+    setShown({ owner: shownOwner, seen: shownAt, stored, changedAt: !sameOwner ? 0 : shown.seen && !takenOver ? shownAt : shown.changedAt });
+  }
+  const changedAt = shown.owner === shownOwner ? shown.changedAt : 0, refetchSummary = summaryQuery.refetch;
+  // That setup's first row is a change to it, not a page arriving, so it counts here though nothing was shown before.
+  const firstRow = noPage ? live.updatedAt ?? 0 : 0;
+  useEffect(/** Read the saved setup again when the shown page changes; an open editor re-reads its choices, a closed one on opening. */ () => {
+    if (!changedAt && !firstRow) return;
+    void refetchSummary();
+    void queryClient.invalidateQueries({ queryKey: [...ownerKey, "settings"], exact: true });
+  }, [changedAt, firstRow, refetchSummary, queryClient, ownerKey]);
+  useEffect(/** A group the fresh read lacks is gone from the panel's list too. */ () => { if (missingGroup) void refetchSummary(); }, [missingGroup, refetchSummary]);
+  const summary = summaryQuery.isError && accessFailure(summaryQuery.error) ? undefined : summaryQuery.data;
+  const scopeUnavailable = !!summary?.unavailable || modelGroupAccessFailure(summaryQuery.error ?? summaryQuery.failureReason) || modelGroupAccessFailure(query.error ?? query.failureReason);
   const ownerScope = JSON.stringify(ownerKey);
-  const accessScope = JSON.stringify([ownerScope, canEdit, settings?.editable, settings?.archived, settings?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
+  const accessScope = JSON.stringify([ownerScope, canEdit, summary?.editable, summary?.archived, summary?.task_count, settingsQuery.data?.tasks.map(/** Track access to each visible task family and version. */ (task) => [task.task_id, ...task.versions]).sort()]);
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
   if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });
   useEffect(/** Cancel and clear every dedicated page once when this owner's task scope becomes unavailable. */ () => {
@@ -148,7 +185,13 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     void queryClient.cancelQueries(pages);
     for (const { cached, error } of snapshots) cached.setState({ data: undefined, dataUpdatedAt: 0, ...(modelGroupAccessFailure(error) ? { error, status: "error" as const } : {}) });
   }, [queryClient, ownerScope, scopeUnavailable]);
-  const writable = canEdit && settings?.editable && !settings.archived && settings.tasks.length > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
+  const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && (ownerKind !== "dataset" || audience !== "public" || isAdmin);
+
+  /** Open a draft, or replace the open one, which keeps the choices already read. */
+  function openDraft(draft: { groupId?: string; copyId?: string; create?: boolean }) {
+    const now = Date.now();
+    setEditing({ ...draft, key: now, since: editing?.since ?? now, scope: editorScope });
+  }
 
   /** After a save, read this setup again and, on a benchmark, the Task QA choices built from its groups. */
   async function refresh() {
@@ -156,10 +199,15 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     if (ownerKind === "custom") await queryClient.invalidateQueries({ queryKey: qaEvidenceChoicesKey(devUserId, benchmarkId) });
   }
 
+  /** Discard the open draft; the panel toggle stays disabled until this runs. */
+  function closeEditor() {
+    setEditing(undefined);
+  }
+
   /** Replace a draft only after reloading the current token and allowed-value choices. */
   async function reloadEditor() {
     const response = await settingsQuery.refetch();
-    if (response.data) setEditing({ group: editing?.group ? response.data.groups.find(/** Resolve the draft against the fresh saved list. */ (group) => group.group_id === editing.group?.group_id) ?? newModelGroup(response.data) : undefined, key: Date.now(), scope: editorScope });
+    if (response.data) setEditing({ ...editing, key: Date.now(), since: response.dataUpdatedAt, scope: editorScope });
   }
 
   /** Change audience without modifying Standard navigation or model-group sort. */
@@ -171,29 +219,31 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
 
   return <section aria-label="Model group leaderboard" className="space-y-4 p-4">
     {ownerKind === "dataset" && <label className="flex items-center gap-2 text-sm text-muted">Model group audience <select aria-label="Model group audience" className="input text-text" value={audience} onChange={/** Select public or personal dedicated settings. */ (event) => chooseAudience(event.target.value as ModelGroupAudience)}><option value="custom">Yours</option><option value="public">Public</option></select></label>}
-    {settingsQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
-    {settingsQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {settingsQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void settingsQuery.refetch()}>Retry model group settings</button></p>}
-    {settings && <>
-      {settings.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
-      {settings.tasks.length === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
-      <ModelGroupManager key={audience} settings={settings} writable={!!writable} editorOpen={!!editing}
-        onCreate={/** Open a new exact model tuple draft. */ () => setEditing({ group: newModelGroup(settings), key: Date.now(), scope: editorScope })}
-        onEditTasks={/** Edit membership shared by every model group. */ () => setEditing({ key: Date.now(), scope: editorScope })}
-        onEditGroup={/** Edit this saved group using the current setup token. */ (group) => setEditing({ group, key: Date.now(), scope: editorScope })}
-        onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => setEditing({ group: { ...group, group_id: crypto.randomUUID(), name: duplicateGroupName(group.name, settings.groups) }, key: Date.now(), scope: editorScope })}>
-        {editing && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={settings} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={editing.group} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={/** Discard the open draft. */ () => setEditing(undefined)} onReload={reloadEditor} />}
+    {summaryQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
+    {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void summaryQuery.refetch()}>Retry model group settings</button></p>}
+    {summary && <>
+      {summary.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
+      {summary.task_count === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
+      <ModelGroupManager key={audience} settings={summary} writable={!!writable} editorOpen={!!editing}
+        onCreate={/** Open a new exact model tuple draft once its choices arrive. */ () => openDraft({ create: true })}
+        onEditTasks={/** Edit membership shared by every model group. */ () => openDraft({})}
+        onEditGroup={/** Edit this saved group using the current setup token. */ (group) => openDraft({ groupId: group.group_id })}
+        onDuplicate={/** Copy the exact saved rules with a new independent identity. */ (group) => openDraft({ groupId: group.group_id, copyId: crypto.randomUUID() })}>
+        {editing && settingsQuery.isError && <p role="alert">Could not load model group choices: {settingsQuery.error.message} <button type="button" onClick={/** Retry the editor's choices. */ () => void settingsQuery.refetch()}>Retry model group choices</button> {!choices && <button type="button" onClick={closeEditor}>Close editor</button>}</p>}
+        {editing && !choices && !settingsQuery.isError && <p role="status" className="text-sm text-muted">Loading model group choices… <button type="button" onClick={closeEditor}>Close editor</button></p>}
+        {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={closeEditor} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
-    {query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
+    {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
-      {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : <p>No model groups yet. Create a group to compare its completed rounds and task coverage.</p>}
+      {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : NO_GROUPS}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
           `model_group_page` pages `ranked + incomplete`; so the panel reads `items` alone. */}
       <RowRoundProgress
         rounds={incompleteRowRounds(query.data.items, /** Name the group's next round for completion. */ (row, roundNumber) => ({ kind: "modelGroup", ownerKind, ownerId: benchmarkId, audience, modelGroupId: row.model_group_id, roundNumber }), /** Head the panel with the group's name. */ (row) => row.model_group_name)}
         runsHref={/** Link a launched completion to its run group. */ (groupId) => ownerKind === "dataset" ? `/benchmarks/${benchmarkId}?view=runs&group=${groupId}` : `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
-        canLaunch={ownerKind === "dataset" || canEdit}
+        canLaunch={ownerKind === "dataset" || canLaunch}
       />
       {(query.data.total > query.data.limit || offset > 0) && <nav aria-label="Model group leaderboard pages"><button disabled={!offset} onClick={/** Load the preceding dedicated page. */ () => setPosition({ key: selection, offset: Math.max(0, offset - query.data!.limit) })}>Previous</button>{" "}{offset + 1}–{Math.min(offset + query.data.limit, query.data.total)} of {query.data.total}{" "}<button disabled={offset + query.data.limit >= query.data.total} onClick={/** Load the following dedicated page. */ () => setPosition({ key: selection, offset: offset + query.data!.limit })}>Next</button></nav>}
     </>}

@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import UUID
 
 import pytest
+from test_gcp_batch_runner_live import _fake_live_harbor
 from test_gcp_batch_runner_script import _stage, _stores
+from test_source_token_phase import setup as setup_source_phase
 
+from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunHandle, RunStatus
+from ge_core.source_token_channel import PullToken, SourceTokenChannel
 
 
 @pytest.mark.parametrize("repeat", range(3))
@@ -114,3 +119,123 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
     print(f"repeat={repeat} status_reads={len(reads)} idle_reads={reads.count(False)}")
     assert done.status is RunStatus.SUCCEEDED
     assert reads == [True]
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+@pytest.mark.parametrize("outcome", ["exit", "stop", "renewal"])
+async def test_real_child_wakes_phase_without_idle_status_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: BatchPhase, outcome: str
+) -> None:
+    """Real child exit, Stop, and retired credentials wake both Batch phases."""
+    options, _ = await setup_source_phase(tmp_path, monkeypatch, phase=phase)
+    release = tmp_path / "release-child"
+    options["harbor_bin"] = str(
+        _fake_live_harbor(tmp_path, release=release, secret="no-secret")
+    )
+    stop = asyncio.Event()
+    renew = asyncio.Event()
+    started = asyncio.Event()
+    reads: list[RunStatus] = []
+    cancellations: list[bool] = []
+    channels: list[SourceTokenChannel] = []
+    submitted: list[tuple[LocalHarborRunner, RunHandle]] = []
+    mint_calls = 0
+    original_submit = LocalHarborRunner.submit
+    original_status = LocalHarborRunner.status
+    original_cancel = LocalHarborRunner.cancel
+
+    async def submit(self: LocalHarborRunner, spec) -> RunHandle:
+        """Retain the real supervisor handle for cleanup on a failed assertion."""
+        handle = await original_submit(self, spec)
+        submitted.append((self, handle))
+        return handle
+
+    async def status(self: LocalHarborRunner, handle: RunHandle) -> RunHandle:
+        """Record reads made by the phase after a supervisor event."""
+        reads.append(handle.status)
+        return await original_status(self, handle)
+
+    async def cancel(self: LocalHarborRunner, handle: RunHandle) -> RunHandle:
+        """Record whether the token was retired before cancellation."""
+        path = channels[0].path
+        cancellations.append(path is not None and not path.exists())
+        return await original_cancel(self, handle)
+
+    async def mint() -> PullToken:
+        """Fail the second mint only when renewal is explicitly requested."""
+        nonlocal mint_calls
+        mint_calls += 1
+        if mint_calls > 1:
+            raise RuntimeError("renewal failed")
+        return PullToken("synthetic-token", datetime.now(UTC) + timedelta(hours=1))
+
+    async def wait_for_renewal(_: float) -> None:
+        """Hold the renewal deadline until the test releases it."""
+        await renew.wait()
+
+    def channel(host: str, callback) -> SourceTokenChannel:
+        """Retain the private channel so cancellation can inspect its path."""
+        instance = SourceTokenChannel(host, callback, sleep=wait_for_renewal)
+        channels.append(instance)
+        return instance
+
+    async def on_started(_: RunHandle) -> None:
+        """Expose completion of submission to the test."""
+        started.set()
+
+    monkeypatch.setattr(LocalHarborRunner, "submit", submit)
+    monkeypatch.setattr(LocalHarborRunner, "status", status)
+    monkeypatch.setattr(LocalHarborRunner, "cancel", cancel)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.SourceTokenChannel", channel)
+    task = asyncio.create_task(
+        run_phase(
+            **options,
+            stop=stop,
+            source_build_token_source=mint,
+            on_started=on_started,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        trial = (
+            options["work"]
+            / "runner"
+            / str(options["job_id"])
+            / "jobs"
+            / str(options["job_id"])
+            / "trial-1"
+            / "config.json"
+        )
+        deadline = asyncio.get_running_loop().time() + 10
+        while not trial.exists():
+            assert not task.done(), "phase exited before the real child started"
+            assert asyncio.get_running_loop().time() < deadline, "child did not start"
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.12)
+        assert not task.done() and reads == []
+        if outcome == "exit":
+            release.write_text("go")
+        elif outcome == "stop":
+            stop.set()
+        else:
+            renew.set()
+        try:
+            done = await asyncio.wait_for(asyncio.shield(task), 15)
+        except TimeoutError:
+            pytest.fail(f"phase did not wake after {outcome}")
+        if outcome == "exit":
+            assert done.status is RunStatus.SUCCEEDED
+            assert len(reads) == 1 and cancellations == []
+        elif outcome == "stop":
+            assert done.status is RunStatus.CANCELLED and cancellations
+        else:
+            assert done.status is RunStatus.FAILED
+            assert "source registry authentication renewal failed" in done.error
+            assert cancellations and all(cancellations)
+        assert channels[0].path is not None and not channels[0].path.parent.exists()
+    finally:
+        stop.set()
+        release.write_text("go")
+        if not task.done() and submitted:
+            await original_cancel(*submitted[0])
+        await asyncio.gather(task, return_exceptions=True)

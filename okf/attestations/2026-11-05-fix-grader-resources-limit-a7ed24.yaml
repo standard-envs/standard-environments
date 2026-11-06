@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/fix-grader-resources-limit"
+  at: "2026-11-05T16:13:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the lowered-limits paragraph (grader sizing, _limits_env, runner.container_limits, GuardedDockerEnvironment) against guarded_environment.py and Harbor 1ce49a2d's DockerEnvironment._write_resources_compose_file and BaseEnvironment._resource_value; the rest of the note was not re-read."
+  details: "GuardedDockerEnvironment now lowers _resource_value, so Harbor's resources override gets the VM's limits as well as its Compose variables."

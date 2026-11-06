@@ -621,6 +621,9 @@ Set up once:
    Runners), running as the user that owns `~/ge-release`, with `docker buildx`, `uv`,
    `gh`, `gcloud` and `jq` on its path and `gcloud auth configure-docker us-east1-docker.pkg.dev`
    done for the pushing account.
+   `release.sh` also needs the Temporal CLI: `temporal` 1.8.2 in `~/.local/bin` (the
+   `[temporal_cli]` pin in `infra/temporal/release.toml`; download its `url`, check its
+   `sha256`, extract `temporal`). Without it every deploy exits 70, naming the missing CLI.
 2. Create the environment `production` and set the repository variables from
    `terraform output`: `GCP_DEPLOY_WORKLOAD_IDENTITY_PROVIDER`
    (`deploy_workload_identity_provider`), `GCP_DEPLOYER_SERVICE_ACCOUNT`
@@ -740,6 +743,17 @@ symlinked from the checkout; `release.sh` makes the link when it is missing and 
 `.env` written there), so development on beast never changes what it runs. The Actions
 runner has no login session, so `release.sh` points `systemctl --user` at
 `/run/user/<uid>`, which lingering keeps alive.
+
+A restart would fail an open `DatasetPublishWorkflow` or `DatasetImagesWorkflow` activity, so
+`release.sh` lists those two types in Temporal first. While any is open it changes nothing
+(the checkout and sync would swap the live process's code), records the commit in
+`~/.local/state/ge/release-pending`, starts the transient user unit `ge-release-apply` and
+exits 0 with a `Worker restart deferred` notice. The unit waits on each open workflow (when the wait fails, the unit asks Temporal for the run's status: completed, failed, canceled, terminated, timed out and continued-as-new count as waited on, while a failed lookup, RUNNING or any other status exits the unit for the 60 s restart), then
+runs `release.sh` for the newest pending commit; a listing failure restarts the unit after
+60 s, a failed release ends the unit (systemd unloads it; the error is in `journalctl --user -u ge-release-apply`) with the commit still pending, and the next deploy
+warns about a pending commit with no unit (the case a deferral lands as the unit exits). The unit and the deploy use the default paths, with no `GE_*` overrides forwarded. `GE_RELEASE_FORCE=1 release.sh <sha>` releases over
+an open run, after `systemctl --user stop ge-release-apply` if a unit is waiting. Workflows
+the worker registers are classified in `test_beast_release_defer.py`.
 
 It reaches the hosted server over the tailnet with its own `beast-orchestrator` pair
 (`tls.sh client beast-orchestrator ~/.config/ge/temporal`). Put the overrides in
@@ -932,6 +946,8 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 ### Dashboard
 
 `google_monitoring_dashboard.control_plane` in `infra/control-plane/dev/dashboard.tf` is the "GE control plane" page in Cloud Monitoring, under Dashboards. It charts main VM CPU and memory, CPU by process, workflow stalls, job failures by reason, the uptime checks, and Cloud SQL CPU, memory and connections. A new chart is one row in `local.dashboard_charts`.
+
+Since 2026-11-05 a Usage group follows, as SQL rows over Log Analytics: users online, page views and people by area, and the busiest, slowest and 5xx API routes (`okf/architectures/gcp-control-plane.md`, Usage observability). For a question no chart answers, open Logging > Log Analytics on the `_Default` view. Start from a row's `sql` in `dashboard.tf`: its `WITH lines` prefix parses each `api_request` or `page_view` line's JSON into `line`. For example, accounts active in the last 10 minutes are `SELECT DISTINCT JSON_VALUE(line.user) FROM lines WHERE timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 MINUTE)` after the `api_request` prefix. Names come from Settings > People. A `page_view` line's `user` is the WorkOS user id the web session holds, so join it to `identities.subject` for the internal id; an `api_request` line's `user` is already the internal id. Logs from before the bucket's upgrade (2026-11-05 19:45 UTC) are not in the view. Work in flight and plugin launches are in Settings > Activity in the app, not here.
 
 CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines. The chart rounds up to the top of a 10-point band, so a process at 3% reads about 10 and one at 21% about 30: it separates a pinned process from a quiet one, and the log line holds the exact share.
 

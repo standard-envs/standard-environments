@@ -8,7 +8,7 @@ import {
   canDeleteBenchmark,
   useBenchmarkDeletion,
 } from "@/components/benchmark-delete";
-import { BenchmarkSharing } from "@/components/benchmark-sharing";
+import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
@@ -24,8 +24,8 @@ export function useTaxonomyLabels(): (key: string) => string {
   return (key) => labels.get(key) ?? key;
 }
 
-/** Links to custom benchmarks the caller owns or was shared, each with its task count, primary
-    taxonomy and a ⋯ menu: Share for an owner or operator, Delete when the benchmark allows it. */
+/** Links to custom benchmarks the caller owns, was shared or finds in Community, each with its task
+    count, primary taxonomy and a ⋯ menu: Share for an owner or operator until published, Delete when allowed. */
 export function CustomBenchmarkCards({
   benchmarks,
 }: {
@@ -84,7 +84,7 @@ function BenchmarkCard({
   const { identity, capabilities } = useIdentity();
   const removal = useBenchmarkDeletion(identity.userId, benchmark.benchmarkId);
   const [sharing, setSharing] = useState(false);
-  const mayShare = benchmark.canShare ?? (capabilities.isAdmin || benchmark.ownerId === identity.userId);
+  const mayShare = canShareBenchmark(benchmark, identity.userId, capabilities.isAdmin);
   const mayDelete = capabilities.canWrite && (benchmark.ownerId === identity.userId || capabilities.isAdmin) && canDeleteBenchmark(benchmark, capabilities.isAdmin);
   return (
     <li className="relative flex flex-col gap-1">
@@ -94,8 +94,11 @@ function BenchmarkCard({
       >
         <span className="flex items-center gap-2">
           <span className="text-[13px] font-medium">{benchmark.name}</span>
-          <Chip>private</Chip>
+          <Chip>{benchmark.visibility === "public" ? "community" : "private"}</Chip>
         </span>
+        {benchmark.visibility === "public" && benchmark.ownerName ? (
+          <span className="font-mono text-[11px] text-faint">by {benchmark.ownerName}</span>
+        ) : null}
         <span className="font-mono text-[11px] text-muted">
           {benchmark.taskCount} {benchmark.taskCount === 1 ? "task" : "tasks"}
           {benchmark.domainKeys[0] ? ` · ${label(benchmark.domainKeys[0])}` : ""}

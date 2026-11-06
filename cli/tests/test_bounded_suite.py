@@ -18,6 +18,72 @@ REPO = Path(__file__).resolve().parents[2]
 GATE = bounded_suite.BUDGETS["gate"]
 
 
+@pytest.mark.parametrize(
+    ("name", "limit", "lanes"),
+    [
+        ("gate", None, 4),
+        ("gate", "1", 1),
+        ("gate", "2", 2),
+        ("gate", "99", 4),
+        ("recording", None, 2),
+        ("recording", "1", 1),
+        ("recording", "2", 2),
+        ("recording", "99", 2),
+    ],
+)
+def test_main_caps_lanes_without_increasing_each_lanes_resources(
+    monkeypatch: pytest.MonkeyPatch, name: str, limit: str | None, lanes: int
+) -> None:
+    """The CLI dispatches the selected targets with the requested concurrency cap."""
+    if limit is None:
+        monkeypatch.delenv("GE_TEST_MAX_LANES", raising=False)
+    else:
+        monkeypatch.setenv("GE_TEST_MAX_LANES", limit)
+    monkeypatch.setattr(sys, "argv", ["bounded_suite.py", name, "test_one.py"])
+    entered: list[bounded_suite.Budget] = []
+
+    def enter(budget: bounded_suite.Budget) -> None:
+        """Record the resource boundary without re-executing this test process."""
+        entered.append(budget)
+
+    def chunks(targets: list[str]) -> list[list[str]]:
+        """Keep the original requested test target in the dispatch contract."""
+        assert targets == ["test_one.py"]
+        return [targets]
+
+    def run(
+        planned: list[list[str]], budget: bounded_suite.Budget, args: list[str]
+    ) -> int:
+        """Check the lane cap reaches execution without losing targets or limits."""
+        assert planned == [["test_one.py"]] and args == []
+        assert entered == [budget]
+        assert budget.lanes == lanes
+        assert budget.memory_mb == 1024 * lanes and budget.cpus == lanes
+        return 0
+
+    monkeypatch.setattr(bounded_suite, "enter", enter)
+    monkeypatch.setattr(bounded_suite, "chunks", chunks)
+    monkeypatch.setattr(bounded_suite, "run", run)
+    assert bounded_suite.main() == 0
+
+
+@pytest.mark.parametrize("limit", ["0", "-1", "invalid", ""])
+def test_invalid_lane_cap_refuses_execution(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], limit: str
+) -> None:
+    """An invalid cap cannot silently run the default parallel gate."""
+    monkeypatch.setenv("GE_TEST_MAX_LANES", limit)
+    monkeypatch.setattr(sys, "argv", ["bounded_suite.py", "gate", "test_one.py"])
+
+    def enter(budget: bounded_suite.Budget) -> None:
+        """Reject any resource entry after invalid configuration."""
+        pytest.fail(f"entered budget {budget}")
+
+    monkeypatch.setattr(bounded_suite, "enter", enter)
+    assert bounded_suite.main() == 2
+    assert "GE_TEST_MAX_LANES must be a positive integer" in capsys.readouterr().err
+
+
 def _write(root: Path, files: dict[str, str]) -> None:
     """Write *files* under *root*."""
     for name, text in files.items():

@@ -136,8 +136,14 @@ async def benchmark_group_evidence(
         )
         .where(*scope),
     )
-    rounds = private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
-    return group_evidence(rounds), slots, runs
+    return benchmark_evidence(benchmark, principal), slots, runs
+
+
+def benchmark_evidence(benchmark: CustomBenchmark, principal: Principal) -> sa.CTE:
+    """The benchmark's eligible attempts as a CTE; building it reads nothing."""
+    return group_evidence(
+        private_group_scope(benchmark.benchmark_id, benchmark.owner_id, principal)
+    )
 
 
 def group_evidence(scope: RoundScope) -> sa.CTE:
@@ -180,11 +186,15 @@ async def visible_benchmark_group_tasks(
     session: AsyncSession,
     benchmark: CustomBenchmark,
     principal: Principal,
-    slots: list[Any],
 ) -> list[Task]:
     """Read current members' task families: a member, or another version of one that
     ran in an authorized slot; a removed member's family is no longer offered."""
     members = _member_families(benchmark).subquery()
+    ran = (
+        sa.select(RunGroupTask.task_id)
+        .join(RunGroup, RunGroup.group_id == RunGroupTask.group_id)
+        .where(*visible_run_scope(benchmark, principal))
+    )
     tasks = await fetch_rows(
         session,
         sa.select(Task)
@@ -192,7 +202,7 @@ async def visible_benchmark_group_tasks(
         .where(
             visible_to(principal),
             sa.or_(
-                Task.task_id == sa.any_(uuid_array({r[1].task_id for r in slots})),
+                Task.task_id.in_(ran),
                 Task.task_id.in_(
                     sa.select(CustomBenchmarkTask.task_id).where(
                         CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id
@@ -335,16 +345,14 @@ async def read_groups(
     legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
-    evidence, slots, runs = await benchmark_group_evidence(
+    evidence, _slots, runs = await benchmark_group_evidence(
         session, benchmark, principal
     )
     families: dict[tuple[str, str], dict[str, Any]] = {}
     stored = await benchmark_owner(benchmark).definitions(session)
     groups = saved_groups(stored)
     saved_ids = {tid for group in groups for tid in group.task_ids}
-    visible_tasks = await visible_benchmark_group_tasks(
-        session, benchmark, principal, slots
-    )
+    visible_tasks = await visible_benchmark_group_tasks(session, benchmark, principal)
     visible_families = {(task.org, task.name) for task in visible_tasks}
     saved_rows = (
         await fetch_rows(
@@ -440,24 +448,40 @@ async def read_groups(
     )
 
 
+async def observed_configurations(
+    session: AsyncSession, evidence: sa.CTE
+) -> Sequence[sa.Row[Any]]:
+    """Each distinct harness, version, model and effort *evidence* ran, in one read."""
+    config = evidence.c.config
+    rows = await session.execute(
+        sa.select(
+            config["harness"].astext.label("harness"),
+            config["harness_version"].astext.label("harness_version"),
+            config["model_provider"].astext.label("model_provider"),
+            config["model_name"].astext.label("model_name"),
+            config["reasoning_effort"].astext.label("reasoning_effort"),
+        ).distinct()
+    )
+    return rows.all()
+
+
 async def observed_harness_choices(
     session: AsyncSession, evidence: sa.CTE
 ) -> tuple[dict[str, list[str]], HarnessModels]:
-    """The harness versions *evidence* ran and the [provider, model] pairs run on
-    each, which the editor offers and `validate_groups` checks saved lists against."""
+    """The choices `harness_choices` names, read from *evidence*."""
+    return harness_choices(await observed_configurations(session, evidence))
+
+
+def harness_choices(
+    configurations: Sequence[sa.Row[Any]],
+) -> tuple[dict[str, list[str]], HarnessModels]:
+    """The harness versions and [provider, model] pairs run on each, which the editor
+    offers and `validate_groups` checks saved lists against."""
     versions: dict[str, set[str]] = defaultdict(set)
     models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
         lambda: defaultdict(set)
     )
-    config = evidence.c.config
-    for harness, version, provider, model in await session.execute(
-        sa.select(
-            config["harness"].astext,
-            config["harness_version"].astext,
-            config["model_provider"].astext,
-            config["model_name"].astext,
-        ).distinct()
-    ):
+    for harness, version, provider, model, _effort in configurations:
         versions[harness].add(version)
         if provider is not None and model is not None:
             models[harness][version].add((provider, model))
@@ -918,7 +942,7 @@ async def comparison_leaderboard(
             evidence=evidence,
             runs=runs,
             visible_tasks=await visible_benchmark_group_tasks(
-                session, benchmark, principal, slots
+                session, benchmark, principal
             ),
             stored=await benchmark_owner(benchmark).definitions(session),
             partitions=partitions,

@@ -376,7 +376,7 @@ async def test_incompatible_compose_is_reported_without_changing_task_content(
 
         with monkeypatch.context() as unchecked:
             unchecked.setattr(
-                "ge_api.services.bundles.validate_compose_networks", previous_policy
+                "ge_api.services.bundles.validate_task_compose", previous_policy
             )
             seeded = await ingest_dataset(
                 session, bundle_storage, ADMIN, root, record_images=False

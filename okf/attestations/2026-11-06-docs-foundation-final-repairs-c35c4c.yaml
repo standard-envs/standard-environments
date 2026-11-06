@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-foundation-final-repairs"
+  at: "2026-11-06T00:56:12Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs note and changed browser live-events sections against JSON-array schema checks, configured OIDC discovery failure handling, API-key delegation and event-driven stream authorization. Inspected model/migration parity and configured-provider, heartbeat, post-batch demotion and simultaneous-account-loss regressions. Unchanged polling inventory was not reverified."
+  details: "Serialized snapshots reject malformed JSON and non-array roots; unknown proposal statuses are rejected on insert/update. Private reauthentication coalesces while independent heartbeat/public delivery continues, with failure-only discovery backoff and a fresh check after batch delays. Ordinary authentication remains fail-closed. POSIX SQLAlchemy report was disproved by compiled parameters and fresh PostgreSQL migration."
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-foundation-final-repairs"
+  at: "2026-11-06T00:56:12Z"
+  kind: reread
+  status: pass
+  method: "Read the in-app docs note and changed browser live-events sections against JSON-array schema checks, configured OIDC discovery failure handling, API-key delegation and event-driven stream authorization. Inspected model/migration parity and configured-provider, heartbeat, post-batch demotion and simultaneous-account-loss regressions. Unchanged polling inventory was not reverified."
+  details: "Serialized snapshots reject malformed JSON and non-array roots; unknown proposal statuses are rejected on insert/update. Private reauthentication coalesces while independent heartbeat/public delivery continues, with failure-only discovery backoff and a fresh check after batch delays. Ordinary authentication remains fail-closed. POSIX SQLAlchemy report was disproved by compiled parameters and fresh PostgreSQL migration."

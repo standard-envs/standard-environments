@@ -193,7 +193,7 @@ export function Skill2EnvTaskActions({
                 onChange={(event) => setBenchmarkId(event.target.value)}
               >
                 <option value="">Select your benchmark</option>
-                {benchmarks.data?.map((benchmark) => (
+                {benchmarks.data?.filter((benchmark) => !benchmark.locked).map((benchmark) => (
                   <option
                     key={benchmark.benchmarkId}
                     value={benchmark.benchmarkId}

@@ -1357,7 +1357,7 @@ describe("BenchmarkDetail", () => {
     count = 0;
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
     expect(batch).toHaveBeenCalledTimes(1);
-    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
 
     await vi.waitFor(() => expect(batch).toHaveBeenCalledTimes(2));
     expect(batch).toHaveBeenLastCalledWith([visibleTask.id], 20, expect.anything());
@@ -1467,13 +1467,13 @@ describe("BenchmarkDetail", () => {
     grades.push(run());
     await act(async () => vi.advanceTimersByTimeAsync(120_000));
     expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
-    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "1 graded trial" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "1 graded trial" }));
     await vi.waitFor(() => expect(screen.getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
 
     grades.push(run({ jobId: "second", reward: 0 }));
-    await act(async () => { emitChange(["user:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
+    await act(async () => { emitChange(["user_runs:dev-contributor"]); await vi.advanceTimersByTimeAsync(1); });
     await vi.waitFor(() => expect(screen.getByRole("button", { name: "2 graded trials" })).toBeInTheDocument());
     expect(within(screen.getByRole("table", { name: "Graded runs" })).getAllByRole("row")).toHaveLength(3);
     expect(results).toHaveBeenCalledTimes(2);

@@ -4,10 +4,19 @@ title: "Pre-push reviews"
 description: "Independent Codex and Claude reviews and the receipts checked before a branch's first push."
 resource: "scripts/review_receipt.py"
 tags: [runbook, review, tooling]
-timestamp: "2026-10-15T21:29:42.776989+00:00"
+timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
+  - "Makefile"
+  - "cli/tests/test_gate_check_reuse.py"
   - "scripts/review_receipt.py"
+  - "scripts/run_touched_tests.py"
+  - "scripts/import_cache.py"
+  - "scripts/coverage_map.py"
+  - "scripts/lanes/bounded_suite.py"
+  - "cli/tests/test_bounded_suite.py"
+  - "cli/tests/test_coverage_map.py"
+  - "cli/tests/test_prepush_scope.py"
   - ".githooks/pre-push"
   - "CLAUDE.md"
   - "AGENTS.md"
@@ -16,7 +25,8 @@ sources:
   - "scripts/watch_pr_hook.py"
   - "cli/tests/test_watch_pr_hook.py"
   - ".codex/hooks.json"
-related: []
+related:
+  - "okf/runbooks/pants-pilot.md"
 depends_on: []
 implements: []
 supersedes: []
@@ -85,7 +95,34 @@ changed tests, the tests that name each changed path, the tests the coverage map
 recorded calling each changed source file, and the tests whose child Python processes
 import it, and its printed selection, including the map's commit and age, is the
 record. A source file no recorded test called selects the tests naming or importing
-it and the recorded readers of the source files importing it. With no map, or one
+it and the recorded readers of immediate importers. Only when those readers
+are absent do transitive imports and reached conftest folders supply readers. A package
+initializer includes tests importing that package or its submodules. With a usable
+map, a source change must have at least one confirmed reader: a recorded test,
+a test importing or naming it, a selected test reached through its conftest,
+or a test whose child Python imports it. Support-file launches count only when
+a runnable test reaches that helper. Generic
+guards and tests added only because they changed since the map do not supply that
+link. These static import, named-path and launcher links are conservative candidates,
+not proof that the source executed; dead or type-only imports can still select a
+test. The map records historical execution; this dependency-link gate does not
+prove current runtime coverage of every changed file. A missing link stops the
+push before checks start; add an affected test that imports or reads the source.
+Empty initializers also require links: adding or
+removing one can change package resolution.
+
+Version-2 push manifests retain the base/head commits, Git status and paired
+rename paths; legacy manifests remain accepted without inferred rename identity.
+Both names keep their normal readers, and every reader supporting rename admission
+is included in the selected execution. Python tooling includes named, child-Python
+and recorded/import readers; the CLI suite is its fallback when none are found.
+An unknown renamed-away Python source can
+use its present destination's confirmed reader, but generic fallbacks, copies,
+true deletions, test/document destinations and unlinked replacements supply no
+such proof. Exact Git path spellings preserve case-only renames on case-insensitive
+filesystems while retaining old-name import readers.
+
+With no map, or one
 from a commit this clone lacks, a source file selects its owning suite and every test whose imports reach
 it through any chain of first-party modules and helpers (a literal
 `importlib.import_module` counts as an import), a reached `conftest.py` selecting
@@ -101,7 +138,12 @@ Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection through its
 own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
 of plain pytest processes on four lanes within 4 GB and four cores, each lane under
-an xdist worker identity and so on its own fresh worker database. A chunk never
+an xdist worker identity and so on its own fresh worker database.
+An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;
+`GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
+1 GB memory and one-core allowance.
+Invalid caps fail before execution, and a cap above the budget cannot add lanes.
+The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
@@ -120,6 +162,33 @@ The `make test-*` suites run the same way. A test not marked
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
 surface. Repository-wide test runs remain disabled.
+
+The [Pants pilot](pants-pilot.md) stopped at native consumption of the unchanged
+workspace `uv.lock`; it supplies no replacement selector or test result cache.
+The hook and coverage map described here remain the authoritative gate.
+
+Parsed imports are cached in `ge-import-cache.json` beside the coverage map. The
+key includes the exact source text, relative-import package, Python version and
+selector contents. Source or parser-rule changes require fresh parsing. Missing,
+malformed or unreadable cache data uses the parser; failed writes leave the
+selection unchanged. New or changed cache entries publish only the current used
+set through a private file and atomic replacement. Unchanged hits leave the file
+intact, preserving broader-scan reuse without accumulating source history. Concurrent
+writers can lose reuse but cannot expose a partial file. Selections that need no
+imports do no cache I/O.
+This cache records no test results and does not refresh or replace the coverage map.
+
+The selector retains all shared contracts and Python static checks when it changes;
+web checks run only for web inputs or Makefile changes. Makefile changes still
+retain every contract and both languages.
+
+Each gate invocation that runs contracts gives local and shared Make stages a fresh
+private completion path. `contracts-temp` writes it only after its pytest command succeeds. Later
+Make stages that support the signal reuse that completion, and selected Python targets omit
+that same guard after directory expansion. The path is removed before behavioral
+execution; no later push or pushed SHA reuses it. Missing completion keeps the
+guard selected, and a failed static stage stops the gate. Older Makefiles without that signal may conservatively repeat the guard. Ordinary Make and direct test
+execution retain their behavior.
 
 ## Recording the coverage map
 

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T01:49:35Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering, request cancellation and diagram security passages against the implementation. Three behavior cases failed before fixes; 36 focused tests, 12 diagram tests with real Mermaid parsing and resource rejection, and client tests pass. No browser acceptance is attested."

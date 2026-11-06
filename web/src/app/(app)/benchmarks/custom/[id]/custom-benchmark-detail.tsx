@@ -1,7 +1,7 @@
 "use client";
 
 import { BenchmarkDetails } from "@/components/benchmark-details";
-import { BenchmarkSharing } from "@/components/benchmark-sharing";
+import { BenchmarkSharing, canShareBenchmark } from "@/components/benchmark-sharing";
 import { TaskQa } from "@/components/task-qa";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -33,6 +33,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
   CustomBenchmarkRequestError,
+  setBenchmarkPublished,
   setCustomBenchmarkOrder,
   updateCustomBenchmark,
   type CustomBenchmark,
@@ -213,11 +214,33 @@ function CustomBenchmarkDetailView({
     }
   }
 
+  /** Publishes the benchmark to Community or makes it private; an admin's action. */
+  async function publish(published: boolean) {
+    setBusy(true);
+    setActionError(undefined);
+    try {
+      await setBenchmarkPublished(benchmarkId, published);
+      await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
+    } catch (error) {
+      setActionError(errorText(error, published ? "Publish failed" : "Unpublish failed"));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
   const data = authorizedData;
   const archived = data?.archivedAt != null;
+  const published = data?.visibility === "public";
+  const owned = data?.ownerId === identity.userId;
   const mayManage = !!authorizedData && (authorizedData.canShare ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId));
-  const editable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
+  const mayShare = !!authorizedData && canShareBenchmark(authorizedData, identity.userId, capabilities.isAdmin);
+  const mayPublish = authorizedData?.canPublish === true;
+  // Leaderboard, Analyze and Prompts settings follow Edit access; publishing does not freeze them.
+  const settingsEditable = !!authorizedData && capabilities.canWrite && (authorizedData.canEdit ?? (capabilities.isAdmin || authorizedData.ownerId === identity.userId)) && !archived;
+  // Only an admin changes a published benchmark's fields and members.
+  const editable = settingsEditable && authorizedData?.locked !== true;
+  const launchable = !!authorizedData && (authorizedData.canLaunch ?? settingsEditable) && !archived;
 
   return (
     <ZeroLeaderboardPageProvider input={comparisonInput} value={liveComparison} enabled={comparisonEnabled}>
@@ -225,19 +248,26 @@ function CustomBenchmarkDetailView({
       <WorkspaceHeader
         compact={view === "qa"}
         eyebrow={
-          <Link href="/tasks" className="hover:text-text">
-            my benchmark / detail
-          </Link>
+          published && !owned ? (
+            <Link href="/benchmarks/custom" className="hover:text-text">
+              community benchmark / detail
+            </Link>
+          ) : (
+            <Link href="/tasks" className="hover:text-text">
+              my benchmark / detail
+            </Link>
+          )
         }
         title={data?.name ?? "Custom benchmark"}
         meta={
           <>
-            <Chip>private</Chip>
+            <Chip>{published ? "community" : "private"}</Chip>
+            {published && data?.ownerName ? <span className="font-mono text-[11px] text-faint">by {data.ownerName}</span> : null}
             {archived ? <Chip tone="warn">archived</Chip> : null}
           </>
         }
         actions={
-          (editable || mayManage) && data && !editing ? (
+          (editable || mayManage || mayPublish) && data && !editing ? (
             confirmArchive ? (
               <>
                 <span className="font-mono text-[11px] text-muted">Archive it?</span>
@@ -260,7 +290,12 @@ function CustomBenchmarkDetailView({
                 label="Benchmark actions"
                 disabled={held}
                 items={[
-                  ...(mayManage ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
+                  ...(mayPublish
+                    ? [published
+                        ? { label: "Unpublish from Community", onSelect: () => void publish(false) }
+                        : { label: "Publish to Community", disabled: archived, onSelect: () => void publish(true) }]
+                    : []),
+                  ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(editable
                     ? [
                         { label: "Edit", onSelect: () => setEditing(fieldsOf(data)) },
@@ -291,7 +326,7 @@ function CustomBenchmarkDetailView({
         }
       />
 
-      {sharing && mayManage ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
+      {sharing && mayShare ? <BenchmarkSharing benchmarkId={benchmarkId} userId={identity.userId} onClose={() => setSharing(false)} /> : null}
 
       {!data ? (
         benchmark.error ? (
@@ -311,6 +346,11 @@ function CustomBenchmarkDetailView({
               className="border-b border-border-soft bg-warn-dim px-4 py-2 font-mono text-[11.5px] text-warn"
             >
               Archived. Its tasks and runs stay readable; it can no longer be edited or run.
+            </p>
+          ) : null}
+          {authorizedData?.locked && owned ? (
+            <p role="status" className="border-b border-border-soft bg-accent-dim px-4 py-2 font-mono text-[11.5px] text-accent">
+              Only an admin changes its fields or tasks now.
             </p>
           ) : null}
           {removal.note ? (
@@ -395,6 +435,7 @@ function CustomBenchmarkDetailView({
                 key={id}
                 type="button"
                 role="tab"
+                data-docs-follow-target={id === "qa" ? "task-qa" : undefined}
                 aria-selected={view === id}
                 onClick={() => selectView(id)}
                 className={cn(
@@ -441,16 +482,16 @@ function CustomBenchmarkDetailView({
                   window.history.replaceState(null, "", `${url.pathname}${url.search}`);
                   selectView("runs");
                 }}
-                readOnly={!editable}
+                readOnly={!settingsEditable}
                 canPick={benchmark.data?.canShare === true}
               />
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={editable} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={editable} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} /> : null}
       {view === "runs" ? (
             <BenchmarkRuns key={initialGroupId ?? ""} source={source} initialGroupId={initialGroupId} />
           ) : null}
@@ -475,6 +516,7 @@ function CustomBenchmarkDetailView({
                     members={members.data}
                     active={view === "tasks"}
                     editable={editable}
+                    canLaunch={launchable}
                     devUserId={identity.userId}
                     onSaved={refresh}
                     onDeleted={refreshAfterDelete}
@@ -522,6 +564,7 @@ function MemberTable({
   benchmark,
   members,
   editable,
+  canLaunch,
   devUserId,
   onSaved,
   onDeleted,
@@ -532,6 +575,8 @@ function MemberTable({
   benchmark: CustomBenchmark;
   members: readonly CustomBenchmarkMember[];
   editable: boolean;
+  /** Whether the reader may select members and launch runs over them. */
+  canLaunch: boolean;
   devUserId: string;
   onSaved: () => Promise<void>;
   /** After a task delete, which also purged runs and changed run groups. */
@@ -733,7 +778,7 @@ function MemberTable({
           Save or discard the order before launching.
         </p>
       ) : null}
-      {editable && !allSelected && launchIds.length >= MAX_SUBSET_TASKS ? (
+      {canLaunch && !allSelected && launchIds.length >= MAX_SUBSET_TASKS ? (
         <p className="border-b border-border-soft px-3.5 py-2 font-mono text-[11px] text-warn">
           {overLimit
             ? `Over the ${MAX_SUBSET_TASKS}-task subset limit: select every task or remove ${
@@ -742,7 +787,7 @@ function MemberTable({
             : `The ${MAX_SUBSET_TASKS}-task subset limit is reached. Remove one to choose another.`}
         </p>
       ) : null}
-      {editable && launcherShown ? (
+      {canLaunch && launcherShown ? (
         <div hidden={!launchable}>
           <BenchmarkRunLauncher
             source={customBenchmarkSource(benchmark.benchmarkId)}
@@ -797,7 +842,7 @@ function MemberTable({
           rows={pageRows}
           expansion={({ task }) => graded.renderExpansion(task.id)}
           selection={
-            editable
+            canLaunch
               ? {
                   isSelected: (id) => selected.has(id),
                   // At the cap an unpicked row is disabled unless it would complete the whole set, which a blocked member rules out.

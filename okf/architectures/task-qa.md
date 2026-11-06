@@ -188,6 +188,9 @@ inside that viewport, which adjusts when summaries wrap and counts the list's ow
 between rows (`FourRowScroll`), so a fourth row is never clipped; in a table, a visible caption
 counts with the header (2026-10-19). Settings navigation scrolls
 horizontally on narrow screens, and the plugin content stays within its column.
+Settings → Activity (owner only, 2026-11-05) counts conversational sessions by `plugin` and status,
+next to run plugins and skill2env. It reads the session rows as they are and writes nothing
+(`services/activity.py`, `okf/architectures/gcp-control-plane.md`).
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
@@ -671,7 +674,10 @@ trusted broker independently checks the declared tool and active turn. Its stdio
 relay exchanges bounded, link-free files through the sandbox's existing HOME mount,
 without exposing the broker capability or opening another network listener. The broker
 keeps at most eight request tasks active and releases path bookkeeping when each
-task finishes, including failures and cancellation. Syntactically valid AGY events
+task finishes, including failures and cancellation. Removing the AGY mailbox
+polling remains blocked by the sandbox's missing host-write notifications
+([measured limitation](run-submission.md#agy-mailbox-notification-blocker-2026-11-05)).
+Syntactically valid AGY events
 remain in native traces, but non-object events and malformed step/result payloads
 are skipped while awaiting the next valid event; invalid JSON retains the transport
 disconnection behavior. Control

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-final-parent"
+  at: "2026-11-06T01:54:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the resolved reader, editor and client boundaries; verified 82 integration tests, 2 target-pruning tests and 6 client-contract tests, plus scoped ESLint and TypeScript."
+  details: "Preserved private draft links and query-aware section navigation and covered target pruning and editor request routes."

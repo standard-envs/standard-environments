@@ -697,7 +697,7 @@ async def _select_custom_tasks(
         # Held to commit: every membership writer locks this row FOR UPDATE, so
         # comparison siblings prepared in one transaction all see one membership.
         benchmark = await load_owned(
-            session, principal, benchmark_id, for_share=True, edit=True
+            session, principal, benchmark_id, for_share=True, launch=True
         )
         require_live(benchmark)
     except CustomBenchmarkNotFound as exc:

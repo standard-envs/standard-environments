@@ -5,24 +5,28 @@ from __future__ import annotations
 
 import asyncio
 import importlib.util
-from collections.abc import AsyncIterator
+import re
+from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from test_analyses_api import OWNER, STRANGER, _custom_run_group
 from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import JobSubmission, User
+from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, User
 from ge_api.routers import live as live_router
 from ge_api.services import live_changes
+from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
@@ -35,13 +39,23 @@ MIGRATION = (
 )
 
 
-def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The migration's table registry, read from the migration itself."""
-    spec = importlib.util.spec_from_file_location("live_changes_migration", MIGRATION)
+USER_RUNS_MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261106_live_user_runs.py"
+)
+
+
+def _registry(migration: Path, name: str) -> Any:
+    """A migration's table registry, read from the migration itself."""
+    spec = importlib.util.spec_from_file_location(migration.stem, migration)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return module.LIVE_TABLES
+    return getattr(module, name)
+
+
+def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
+    """The live tables and the columns each one's subjects hear."""
+    return _registry(MIGRATION, "LIVE_TABLES")
 
 
 @asynccontextmanager
@@ -57,6 +71,16 @@ async def _heard(engine) -> AsyncIterator[asyncio.Queue[str]]:
 
         await raw.add_listener(LIVE_CHANNEL, hear)
         yield heard
+
+
+async def _sent(writer: AsyncSession, heard: asyncio.Queue[str]) -> list[str]:
+    """What the writes committed so far sent, up to a marker sent after them."""
+    await writer.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, "end")))
+    await writer.commit()
+    sent: list[str] = []
+    while (subject := await asyncio.wait_for(heard.get(), timeout=5)) != "end":
+        sent.append(subject)
+    return sent
 
 
 def _job(owner: str) -> JobSubmission:
@@ -208,8 +232,50 @@ async def test_every_table_row_names_real_columns_and_has_its_triggers(
     assert all(f"new.{column}" in watched.lower() for column in columns), watched
 
 
+async def test_activity_hears_every_table_it_counts(session: AsyncSession) -> None:
+    """The installed `activity` triggers match what Settings > Activity reads: a write
+    trigger on each counted table, and an update trigger on each in-flight status."""
+    counted: dict[str, str | None] = {
+        JobSubmission.__tablename__: JobSubmission.status.key
+    }
+    for source in PLUGIN_USE_SOURCES:
+        [read] = sa.select(source.created).get_final_froms()
+        counted[read.description] = None if source.status is None else source.status.key
+    rows = await session.execute(
+        sa.text(
+            "SELECT tgrelid::regclass::text, tgname, pg_get_triggerdef(oid) "
+            "FROM pg_trigger WHERE tgname LIKE 'live_activity_%'"
+        )
+    )
+    written: set[str] = set()
+    watched: dict[str, str] = {}
+    for table, name, definition in rows:
+        if name == "live_activity_write":
+            assert "insert or delete" in definition.lower(), definition
+            written.add(table)
+        else:
+            [column] = re.findall(r"old\.(\w+) is distinct from", definition.lower())
+            watched[table] = column
+    assert written == set(counted)
+    assert watched == {table: column for table, column in counted.items() if column}
+
+
+async def test_only_the_owner_hears_activity(session, users) -> None:
+    """`activity` names no row, so the owner check REST makes is made at subscribe."""
+    for who, expected in (
+        ("dev-admin", {"activity"}),
+        ("dev-dev", set()),
+        ("dev-contributor", set()),
+    ):
+        viewer = await DatabasePrincipalRepository.read_principal(session, who)
+        assert viewer is not None
+        heard = await readable_subjects(session, viewer, ["activity", "activity:x"])
+        assert heard == expected, who
+
+
 async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine):
-    """A watched column notifies each subject once at commit; an unwatched one, none."""
+    """A watched column notifies each subject once at commit; an unwatched one, none.
+    A status change also wakes the owner's Settings > Activity (`activity`)."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -226,8 +292,8 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
                     .values(status=status)
                 )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "activity"}
         async with factory() as writer:
             await writer.execute(
                 sa.update(JobSubmission)
@@ -237,6 +303,46 @@ async def test_a_committed_status_change_names_its_job_and_owner(isolated_engine
             await writer.commit()
         with pytest.raises(TimeoutError):
             await asyncio.wait_for(heard.get(), timeout=0.3)
+
+
+async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engine):
+    """Publishing, editing and unpublishing a benchmark each send `community` at commit;
+    a private benchmark's edit sends nothing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id="owner",
+            name="community-live",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.commit()
+
+    async def write(**values) -> None:
+        """Commit one update to the benchmark row."""
+        async with factory() as writer:
+            await writer.execute(
+                sa.update(CustomBenchmark)
+                .where(CustomBenchmark.benchmark_id == benchmark.benchmark_id)
+                .values(**values)
+            )
+            await writer.commit()
+
+    async with _heard(isolated_engine) as heard:
+        await write(name="renamed while private")
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(heard.get(), timeout=0.3)
+        for values in (
+            {"visibility": "public", "published_at": sa.func.now()},
+            {"name": "renamed while published"},
+            {"visibility": "private", "published_at": None},
+        ):
+            await write(**values)
+            assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
 
 
 async def test_a_purge_names_its_job_and_owner(isolated_engine):
@@ -256,8 +362,105 @@ async def test_a_purge_names_its_job_and_owner(isolated_engine):
                 .values(purged_at=sa.func.now())
             )
             await writer.commit()
-        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(2)}
-        assert subjects == {f"job:{job.job_id}", "user:owner"}
+        subjects = {await asyncio.wait_for(heard.get(), timeout=5) for _ in range(3)}
+        assert subjects == {f"job:{job.job_id}", "user:owner", "user_runs:owner"}
+
+
+async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> None:
+    """`user_runs` fires once for each change a run list shows, and stays silent as a
+    job moves in between: that is the job's own subject."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(update.values(status=RunStatus.RUNNING))
+        await writer.execute(update.values(wait_reason="capacity"))
+        await writer.commit()
+        moved = await _sent(writer, heard)
+        assert f"job:{job.job_id}" in moved
+        assert "user_runs:owner" not in moved
+
+        await writer.execute(
+            update.values(status=RunStatus.SUCCEEDED, finished_at=sa.func.now())
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(update.values(purged_at=sa.func.now()))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job.job_id)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+
+def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
+    """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
+    would change a list while a row on it heard nothing."""
+    live = {table: set(columns) for table, _select, columns in _live_tables()}
+    for table, columns in _registry(USER_RUNS_MIGRATION, "USER_RUN_TABLES"):
+        assert set(columns) <= live[table], table
+
+
+async def test_a_job_that_is_no_run_leaves_run_lists_alone(isolated_engine) -> None:
+    """A run list reads harbor runs only, so an image build stays silent throughout."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    job.kind = "image_build"
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(update.values(finished_at=sa.func.now()))
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+        await writer.execute(
+            sa.delete(JobSubmission).where(JobSubmission.job_id == job.job_id)
+        )
+        await writer.commit()
+        assert "user_runs:owner" not in await _sent(writer, heard)
+
+
+async def test_a_run_list_hears_a_group_appear_shrink_and_go(isolated_engine) -> None:
+    """A settled group has no `run_group:` subscription, so a task deletion that shrinks
+    it reaches an open list through `user_runs`, after its runs' own commit."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        group = await _custom_run_group(writer, "owner")
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.update(RunGroup)
+            .where(RunGroup.group_id == group.group_id)
+            .values(selected_task_count=2, planned_trial_count=2)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+        await writer.execute(
+            sa.delete(RunGroup).where(RunGroup.group_id == group.group_id)
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count("user_runs:owner") == 1
 
 
 async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
@@ -367,8 +570,11 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
             f"job:{theirs.job_id}",
             f"user:{users['contributor']}",
             f"user:{users['reviewer']}",
+            f"user_runs:{users['contributor']}",
+            f"user_runs:{users['reviewer']}",
             "scores",
             "pipelines",
+            "community",
             "scores:extra",
             "job:not-a-uuid",
             "campaign:" + str(uuid4()),
@@ -378,8 +584,10 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
     assert allowed == {
         f"job:{mine.job_id}",
         f"user:{users['contributor']}",
+        f"user_runs:{users['contributor']}",
         "scores",
         "pipelines",
+        "community",
     }
 
 
@@ -393,10 +601,13 @@ async def test_the_hub_wakes_only_subscribers_and_resyncs_everyone() -> None:
         wakes.receive(None, 0, LIVE_CHANNEL, "job:a")
         wakes.notify("job:a")
         assert a.wake.is_set() and not b.wake.is_set()
-        assert a.take() == (["job:a"], False)
-        assert a.take() == ([], False)
+        assert a.take() == (["job:a"], False, False)
+        assert a.take() == ([], False, False)
         wakes.resync()
-        assert a.take() == ([], True) and b.take() == ([], True)
+        assert a.take() == ([], True, False) and b.take() == ([], True, False)
+        wakes.wake_all()
+        assert a.take() == ([], False, True) and b.take() == ([], False, True)
+        assert a.take() == ([], False, False)
     assert wakes._by_subject == {} and wakes._timer is None
 
 
@@ -429,17 +640,25 @@ async def test_the_stream_sends_ready_changes_resync_and_heartbeats(
         """Share the fixture transaction with the stream."""
         yield session
 
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
+    request = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/live/stream",
+            "headers": [],
+            "app": SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
+        },
+        receive=AsyncMock(return_value={"type": "http.request", "body": b""}),
     )
     viewer = await DatabasePrincipalRepository.read_principal(
         session, users["contributor"]
     )
+    assert viewer is not None
     response = await live_router.stream_changes(
         request, viewer, s=[f"job:{mine.job_id}", f"job:{theirs.job_id}"]
     )
-    frames = response.body_iterator
+    frames = aiter(response.body_iterator)
+    assert isinstance(frames, AsyncGenerator)
     assert await anext(frames) == f'event: ready\ndata: ["job:{mine.job_id}"]\n\n'
     wakes.notify(f"job:{theirs.job_id}")
     wakes.notify(f"job:{mine.job_id}")

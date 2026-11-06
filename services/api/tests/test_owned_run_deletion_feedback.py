@@ -530,19 +530,18 @@ async def test_cleanup_releases_only_selected_artifact_roots(
 
 
 async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
-    """A completed extractor waits for deletion and cannot recreate a purged cache."""
+    """A cache write's job lock conflicts with a held purge, and once the purge commits
+    a read stores nothing."""
     from types import SimpleNamespace
 
     from ge_api.services import trace_metrics
 
     token = await preview(evidence)
     entered, release, extracted = asyncio.Event(), asyncio.Event(), asyncio.Event()
-    holder = waiter = None
+    principal = Principal(user_id="owner", role=Role.CONTRIBUTOR)
 
     async def gated_cleanup(*args):
-        """Hold the purge's job lock while numeric extraction finishes."""
-        nonlocal holder
-        holder = await deleting.scalar(sa.text("SELECT pg_backend_pid()"))
+        """Hold the purge's job lock until the test lets it commit."""
         entered.set()
         await release.wait()
         return 0
@@ -555,12 +554,24 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
         return SimpleNamespace(aclose=close)
 
     async def extract(*args):
-        """Identify the connection that will perform the final cache-write check."""
-        nonlocal waiter
-        waiter = await accepting.scalar(sa.text("SELECT pg_backend_pid()"))
-        extracted.set()
+        """Bound the cache write's lock wait in the transaction its lock runs in."""
+        if not extracted.is_set():
+            await accepting.execute(sa.text("SET LOCAL lock_timeout = '200ms'"))
+            assert await accepting.scalar(sa.text("SHOW lock_timeout")) == "200ms"
+            extracted.set()
         return trace_metrics.MetricsExtraction(
             {"trace_status": "available", "trace_steps": []}
+        )
+
+    async def read(session):
+        """Read the trial's metrics as its owner."""
+        return await trace_metrics.read_metrics(
+            session,
+            principal,
+            evidence.trial_id,
+            evidence.storage,
+            evidence.storage,
+            None,
         )
 
     monkeypatch.setattr(deletion, "_purge_bucket", gated_cleanup)
@@ -575,27 +586,20 @@ async def test_deletion_wins_refuses_metrics_cache_write(evidence, monkeypatch):
         tasks = [removal]
         try:
             await asyncio.wait_for(entered.wait(), 5)
-            reading = asyncio.create_task(
-                trace_metrics.read_metrics(
-                    accepting,
-                    Principal(user_id="owner", role=Role.CONTRIBUTOR),
-                    evidence.trial_id,
-                    evidence.storage,
-                    evidence.storage,
-                    None,
-                )
+            # The purge holds its lock until release, so only a conflicting wait errors.
+            with pytest.raises(sa.exc.DBAPIError) as refused:
+                await asyncio.wait_for(read(accepting), 5)
+            assert extracted.is_set()
+            assert refused.value.orig.sqlstate == "55P03", (
+                "metrics cache write bypassed the purge lock"
             )
-            tasks.append(reading)
-            await asyncio.wait_for(extracted.wait(), 5)
-            serialized = await blocked_by(evidence, waiter, holder)
+            await accepting.rollback()
             release.set()
             await asyncio.wait_for(removal, 5)
-            result = await asyncio.wait_for(reading, 5)
-            await accepting.commit()
-            assert serialized, "metrics cache write bypassed the purge lock"
-            assert result is None
         finally:
             release.set()
             await stop_tasks(tasks)
+    async with evidence.factory() as session:
+        assert await read(session) is None
     async with evidence.factory() as session:
         assert await session.get(TrialMetricProjection, evidence.trial_id) is None

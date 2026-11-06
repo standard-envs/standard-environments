@@ -5,11 +5,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
 import {
+  fetchCommunityBenchmarks,
   fetchCustomBenchmark,
   fetchCustomBenchmarkMembers,
   fetchCustomBenchmarks,
   fetchSharedCustomBenchmarks,
   fetchTaxonomyRegistry,
+  type CommunityFilters,
   type CustomBenchmarkMember,
 } from "./custom-benchmarks-client";
 import { fetchCustomBenchmarkRounds } from "./custom-benchmark-rounds-client";
@@ -19,6 +21,8 @@ import { groupActive, useRunGroups } from "./run-groups-hooks";
 export const customBenchmarkKeys = {
   all: (devUserId: string) => ["custom-benchmarks", devUserId] as const,
   shared: (userId: string) => ["custom-benchmarks", userId, "shared"] as const,
+  community: (userId: string, filters: CommunityFilters = {}) =>
+    ["custom-benchmarks", userId, "community", filters.q ?? "", filters.domain ?? "", filters.capability ?? ""] as const,
   list: (devUserId: string) => ["custom-benchmarks", devUserId, "list"] as const,
   detail: (devUserId: string, benchmarkId: string, readEpoch = 0) =>
     ["custom-benchmarks", devUserId, benchmarkId, ...(readEpoch > 0 ? ["sync-fallback", readEpoch] : [])] as const,
@@ -82,8 +86,8 @@ export function useCustomBenchmarkMembers(
   });
 }
 
-/** Refresh members and scores for newly observed settled groups, including the first read,
- * and follow active groups that leave the page until they settle. */
+/** Refresh members and scores for groups seen settling after the first read, and follow
+ * active groups that leave the page until they settle. */
 export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSource, benchmarkId: string) {
   const queryClient = useQueryClient();
   const groups = useRunGroups(devUserId, source, { limit: 50, offset: 0 });
@@ -107,7 +111,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
       { queryKey: customBenchmarkKeys.rounds(devUserId, benchmarkId), exact: true },
     ];
     for (const filter of filters) {
-      // Cancel an initial read too: it may have started before grades were committed.
+      // Cancel a running read too: it may have started before grades were committed.
       void queryClient.cancelQueries(filter).then(() => queryClient.invalidateQueries(filter));
     }
   }, [benchmarkId, devUserId, queryClient]);
@@ -119,8 +123,12 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
     const inactive = new Set(items.filter((group) => !groupActive(group)).map((group) => group.groupId));
     const previous = seen.current;
     seen.current = { active, inactive: new Set([...(previous?.inactive ?? []), ...inactive]) };
-    if ([...inactive].some((id) => !previous?.inactive.has(id))) refresh();
+    // Review note: the first answer is what this page opened on, so its groups restart nothing;
+    // doing so restarted three reads on every open. A group settling between those reads and this
+    // answer can leave Tasks run counts behind until the next settle or reload: the leaderboard
+    // follows its stored row and rounds hear `user_runs:`. Closing it needs a finish time on groups.
     if (!previous) return;
+    if ([...inactive].some((id) => !previous.inactive.has(id))) refresh();
     const left = [...previous.active].filter((id) => !active.has(id) && !inactive.has(id));
     if (left.length > 0) setOffPage((current) => [...new Set([...current, ...left])]);
   }, [groups.data, refresh]);
@@ -148,7 +156,7 @@ export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string)
     queryKey,
     queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
   });
-  useLiveSubjects([liveSubject.user(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
+  useLiveSubjects([liveSubject.userRuns(devUserId), rounds.data?.scoresUpdating && liveSubject.scores], queryKey);
   return rounds;
 }
 
@@ -158,5 +166,16 @@ export function useSharedBenchmarks(userId: string) {
   return useQuery({
     queryKey: customBenchmarkKeys.shared(userId),
     queryFn: ({ signal }) => fetchSharedCustomBenchmarks(signal),
+  });
+}
+
+/** Published Community benchmarks matching the filters; they re-read when an admin
+ *  publishes, changes or unpublishes one. */
+export function useCommunityBenchmarks(userId: string, filters: CommunityFilters = {}) {
+  const queryKey = customBenchmarkKeys.community(userId, filters);
+  useLiveSubjects([liveSubject.community], queryKey);
+  return useQuery({
+    queryKey,
+    queryFn: ({ signal }) => fetchCommunityBenchmarks(filters, signal),
   });
 }
