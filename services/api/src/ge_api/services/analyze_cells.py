@@ -268,6 +268,31 @@ async def prune_inputs(
             )
 
 
+async def _store_config(
+    session: AsyncSession, board: UUID, config: ConfigInputs
+) -> None:
+    """Store a configuration's row; one whose facts did not move takes no write."""
+    facts = {
+        "digests": config.digests,
+        "complete": config.complete,
+        "compared": config.compared,
+        "covered_tasks": config.covered_tasks,
+        "task_count": config.task_count,
+    }
+    stored = await session.get(AnalyzeBoardConfig, (board, config.key))
+    if stored is not None and all(getattr(stored, k) == v for k, v in facts.items()):
+        return
+    await session.merge(
+        AnalyzeBoardConfig(
+            board_id=board,
+            config_key=config.key,
+            computed_at=sa.func.now(),
+            **facts,
+        )
+    )
+    await session.flush()
+
+
 async def store_inputs(
     session: AsyncSession,
     board: UUID,
@@ -296,19 +321,7 @@ async def store_inputs(
     for config in inputs.configs:
         members = [m for m in inputs.members if m[0] == config.key]
         changed = await _store_members(session, board, config.key, members)
-        await session.merge(
-            AnalyzeBoardConfig(
-                board_id=board,
-                config_key=config.key,
-                digests=config.digests,
-                complete=config.complete,
-                compared=config.compared,
-                covered_tasks=config.covered_tasks,
-                task_count=config.task_count,
-                computed_at=sa.func.now(),
-            )
-        )
-        await session.flush()
+        await _store_config(session, board, config)
         scope = (
             None
             if whole or config.key not in held or tasks is None

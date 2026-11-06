@@ -9,7 +9,6 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -65,16 +64,17 @@ from ge_api.services.leaderboard_scoring import (
     sample_roots,
     score_samples,
 )
-from ge_api.services.leaderboard_sort import SortKey, order_page, sort_rows
+from ge_api.services.leaderboard_sort import SortKey, order_page
 from ge_api.services.model_setup_tables import SETUP_KINDS, setup_kind
-from ge_api.services.observability import trial_set_readable
 from ge_api.services.run_groups import canonical_run_group_digest
 from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     COVERAGE_COLUMNS,
+    answer_from_store,
     coverage_of,
+    stored_columns,
     viewer_may_read_stored_page,
-    viewer_sees_every_task,
+    viewer_reads_dataset_page,
 )
 from ge_api.services.visibility import public_task_clause, visible_to
 from ge_core.ports.identity import Principal
@@ -510,59 +510,33 @@ async def _stored_model_page(
     """The setup's stored page sorted and cut for this read; None when the live
     computation must answer (no built page, a changed definition, or a reader who
     cannot see everything it covers)."""
-    from ge_api.services.analyze_parts import marks_of, serves_stored_page
-    from ge_api.services.analyze_rebuild import start_rebuilds
-
     if context.row is None:
         return None
     kind = setup_kind(context.row)
     table = SETUP_KINDS[kind].table
     # The flags come first, so a rebuild that commits between the two reads shows as
     # updating beside a newer page, never as current beside an older one (as Standard).
-    updating, stale = await scores_state(session, [UUID(key) for key in task_keys])
+    flags = await scores_state(session, [UUID(key) for key in task_keys])
     stored = (
         await session.execute(
-            sa.select(
-                table.page,
-                table.computed_at,
-                table.board_id,
-                *(getattr(table, c.key) for c in COVERAGE_COLUMNS),
-            ).where(table.settings_id == context.row.id, table.page.is_not(None))
+            sa.select(*stored_columns(table)).where(
+                table.settings_id == context.row.id, table.page.is_not(None)
+            )
         )
     ).first()
     principal = context.owner.principal
-    if (
-        stored is None
-        or principal is None
-        or not await reads_stored_setup(
-            session, principal, context.owner.benchmark, stored
-        )
-    ):
+    if stored is None or principal is None:
         return None
-    marks = await marks_of(session, [stored.board_id])
-    if marks:
-        start_rebuilds([(kind, context.owner.owner_id)])
-        if not serves_stored_page(marks[stored.board_id][1]):
-            return None
-    try:
-        page = LeaderboardModelPage.model_validate(stored.page)
-    except ValidationError:
-        # Review finding (PR 1382, request a rebuild on an invalid page) is Standard's
-        # rule too (`stored_leaderboard.py`): the page models ignore unknown fields,
-        # so only a breaking page-schema change fails here, and the page reads live
-        # until its next build.
-        return None
-    return page.model_copy(
-        update={
-            "items": sort_rows(cast(list[BenchmarkLeaderboardRow], page.items), sort)[
-                offset : offset + limit
-            ],
-            "limit": limit,
-            "offset": offset,
-            "scores_updating": updating or bool(marks),
-            "scores_stale": stale,
-            "computed_at": stored.computed_at,
-        }
+    return await answer_from_store(
+        session,
+        stored,
+        await reads_stored_setup(session, principal, context.owner.benchmark, stored),
+        LeaderboardModelPage,
+        (kind, context.owner.owner_id),
+        flags,
+        sort=sort,
+        offset=offset,
+        limit=limit,
     )
 
 
@@ -581,13 +555,7 @@ async def reads_stored_setup(
         return await viewer_may_read_stored_page(
             session, principal, benchmark, coverage
         )
-    # Review findings (PR 1382: a page kept after a task turns private, or one missing
-    # a task made public) do not hold. A task's visibility or state change queues its
-    # family, and the score drain marks and rebuilds each setup holding it. An admin may
-    # read a private task meanwhile, as on Standard's boards (`zero_readable_boards`).
-    return await trial_set_readable(
-        session, principal, frozenset(coverage.page_trial_ids or coverage.trial_ids)
-    ) and await viewer_sees_every_task(session, principal, coverage.task_ids)
+    return await viewer_reads_dataset_page(session, principal, coverage)
 
 
 async def allowed_setup_page_ids(
