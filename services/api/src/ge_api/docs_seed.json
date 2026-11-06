@@ -268,7 +268,7 @@
       },
       {
         "key": "campaigns",
-        "block_id": "benchmarks-section-1"
+        "block_id": "benchmarks-section-3"
       }
     ],
     "source_refs": [
@@ -566,7 +566,7 @@
       },
       {
         "key": "review",
-        "block_id": "results-section-1"
+        "block_id": "results-section-4"
       }
     ],
     "source_refs": [

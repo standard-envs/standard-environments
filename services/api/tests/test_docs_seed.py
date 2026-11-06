@@ -44,6 +44,103 @@ async def test_import_is_idempotent_and_private(client, users):
     assert (await client.get("/docs/pages", headers=READER)).json()["total"] == 0
 
 
+async def test_import_context_targets_point_to_their_named_sections(client, users):
+    """Campaign and review help opens the corresponding imported guide headings."""
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    expected = {"campaigns": "Campaigns", "review": "Human review"}
+    found = {}
+    for page in result.json()["created"]:
+        blocks = {block["id"]: block for block in page["blocks"]}
+        for target in page["targets"]:
+            if target["key"] in expected:
+                heading = blocks[target["block_id"]]
+                assert heading["type"] == "heading"
+                found[target["key"]] = "".join(
+                    item["text"] for item in heading["content"]
+                )
+    assert found == expected
+
+
+async def test_concurrent_first_imports_create_each_guide_once(
+    isolated_engine, monkeypatch
+):
+    """Separate imports serialize their read-and-create work under the write lock."""
+    import asyncio
+
+    import sqlalchemy as sa
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.db.tables.docs import DocPage
+    from ge_api.services import docs_pages, docs_seed
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        session.add(User(user_id="seed-operator", role=Role.ADMIN))
+    principal = Principal(user_id="seed-operator", role=Role.ADMIN)
+
+    original = docs_pages.write_lock
+    first_locked, second_waiting, release = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+    calls = 0
+    backends = set()
+
+    async def held_lock(session):
+        """Pause the first importer after it holds the real transaction lock."""
+        nonlocal calls
+        backends.add(await session.scalar(sa.text("select pg_backend_pid()")))
+        calls += 1
+        first = calls == 1
+        if not first:
+            second_waiting.set()
+        await original(session)
+        if first:
+            first_locked.set()
+            await release.wait()
+
+    monkeypatch.setattr(docs_pages, "write_lock", held_lock)
+
+    async def run_import():
+        """Run the real importer with a separate database session."""
+        async with factory() as session:
+            return await docs_seed.import_guides(session, principal)
+
+    first = asyncio.create_task(run_import())
+    second = None
+    try:
+        await asyncio.wait_for(first_locked.wait(), 5)
+        second = asyncio.create_task(run_import())
+        await asyncio.wait_for(second_waiting.wait(), 5)
+        with pytest.raises(TimeoutError):
+            await asyncio.wait_for(asyncio.shield(second), 0.1)
+        release.set()
+        created, skipped = await asyncio.gather(first, second)
+    finally:
+        release.set()
+        await asyncio.gather(
+            *(task for task in (first, second) if task is not None),
+            return_exceptions=True,
+        )
+    assert len(backends) == 2
+    assert len(created["created"]) == 7
+    assert skipped == {
+        "created": [],
+        "skipped": 7,
+        "existing": [page["id"] for page in created["created"]],
+    }
+    async with factory() as session:
+        assert (
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
+        )
+
+
 async def test_import_respects_historical_published_alias(client, users):
     """A renamed published guide keeps its identity and operator-authored draft."""
     original = (await client.post("/docs/seed", headers=ADMIN)).json()["created"][0]

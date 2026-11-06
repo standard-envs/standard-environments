@@ -40,20 +40,25 @@ function DocsImagePanel({ blockId }: FilePanelProps) {
 }
 
 /** Guard both browser exits and internal anchor navigation while edits are unsaved. */
-function useUnsavedDocs(dirty: boolean) {
+function useUnsavedDocs(dirty: boolean, onLeave?: () => void) {
   useEffect(/** Guard unsaved documentation during navigation. */ () => {
-    if (!dirty) return;
+    if (!dirty && !onLeave) return;
     /** Ask the browser to protect an unsaved document on refresh or close. */
     function unload(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = ""; }
     /** Keep app links from silently discarding unsaved edits. */
     function navigate(event: MouseEvent) {
-      const anchor = (event.target as Element).closest?.("a[href]");
-      if (anchor && !window.confirm("This draft has unsaved changes. Leave the editor?")) { event.preventDefault(); event.stopPropagation(); }
+      const anchor = (event.target as Element).closest?.("a[href]") as HTMLAnchorElement | null;
+      if (!anchor || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self") || anchor.getAttribute("href")?.startsWith("#")) return;
+      const destination = new URL(anchor.href, window.location.href);
+      if (destination.protocol !== "http:" && destination.protocol !== "https:") return;
+      if (destination.origin === window.location.origin && destination.pathname === window.location.pathname && destination.search === window.location.search) return;
+      if (dirty && !window.confirm("This draft has unsaved changes. Leave the editor?")) { event.preventDefault(); event.stopPropagation(); return; }
+      onLeave?.();
     }
-    window.addEventListener("beforeunload", unload);
+    if (dirty) window.addEventListener("beforeunload", unload);
     document.addEventListener("click", navigate, true);
     return /** Remove the registered event listener. */ () => { window.removeEventListener("beforeunload", unload); document.removeEventListener("click", navigate, true); };
-  }, [dirty]);
+  }, [dirty, onLeave]);
 }
 
 /** Create or import private pages before entering the visual document surface. */
@@ -63,24 +68,33 @@ function NewPage() {
   const [slug, setSlug] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  useUnsavedDocs(Boolean(title || slug) && !busy);
+  const active = useRef(true);
+  const leave = useCallback(/** Keep pending requests from overriding an accepted navigation. */ () => { active.current = false; }, []);
+  useUnsavedDocs(Boolean(title || slug), leave);
+  useEffect(/** Stop pending requests from navigating after unmount or browser history. */ () => {
+    active.current = true;
+    window.addEventListener("popstate", leave);
+    return /** Stop tracking this form after it unmounts. */ () => { active.current = false; window.removeEventListener("popstate", leave); };
+  }, [leave]);
   /** Create a private draft and open its editor. */
   async function create() {
     setBusy(true); setError("");
-    try { const page = await createDocsPage({ title, slug }); router.replace(`/docs/${page.id}/edit`); }
-    catch (error) { setError(errorMessage(error)); setBusy(false); }
+    try { const page = await createDocsPage({ title, slug }); if (active.current) router.replace(`/docs/${page.id}/edit`); }
+    catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
   }
   /** Open a newly imported or already existing guide by stable ID. */
   async function seed() {
+    if ((title || slug) && !window.confirm("Importing will discard the entered title and URL slug. Continue?")) return;
     setBusy(true); setError("");
     try {
       const result = await seedDocsPages();
+      if (!active.current) return;
       const id = result.created[0]?.id ?? result.existing[0];
       if (id) router.replace(`/docs/${id}/edit`);
       else { setError("No documentation drafts are available to open."); setBusy(false); }
-    } catch (error) { setError(errorMessage(error)); setBusy(false); }
+    } catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
   }
-  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={/** Import the initial guides as private drafts. */ () => void seed()}>Import initial guides as drafts</button></div>;
+  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} disabled={busy} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} disabled={busy} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={/** Import the initial guides as private drafts. */ () => void seed()}>Import initial guides as drafts</button></div>;
 }
 
 /** Fetch private documentation only after verifying operator capabilities. */

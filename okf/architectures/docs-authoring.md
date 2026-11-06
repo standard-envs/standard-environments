@@ -47,3 +47,7 @@ An operator can import missing guides as private drafts; import never publishes 
 replaces an existing page. Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a
 matching private editor by stable ID.
+Concurrent imports serialize before checking which guides exist. Campaign and human
+review context links target their corresponding guide headings. If the new-page form has
+entered fields, an operator confirms before importing; while a request is pending,
+leaving the form prevents its completion from redirecting back into the editor.

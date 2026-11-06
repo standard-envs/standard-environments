@@ -206,6 +206,100 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await waitFor(/** Wait for navigation to the draft editor. */ () => expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`));
   });
 
+  it("asks before importing over entered page details", /** Preserve form fields if the operator declines import. */ async () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "my-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(api.seedDocsPages).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Title")).toHaveValue("My guide");
+    expect(screen.getByLabelText("URL slug")).toHaveValue("my-guide");
+  });
+
+  it("does not redirect after the new-page form unmounts during an import", /** An abandoned import cannot override later navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import until after navigation. */ (done) => { resolve = done; }));
+    const mounted = render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    mounted.unmount();
+    await act(/** Complete the import after unmount. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect after the operator follows a link during an import", /** A pending import cannot override an accepted navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import while leaving the form. */ (done) => { resolve = done; }));
+    window.history.replaceState(null, "", "/docs/new/edit");
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    const link = screen.getByRole("link", { name: /Documentation/ });
+    link.addEventListener("click", /** Avoid jsdom's unimplemented document navigation. */ (event) => event.preventDefault(), { once: true });
+    fireEvent.click(link);
+    await act(/** Complete the import after the click. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("keeps an import active when opening a mail link", /** A mail link does not leave the current document. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold import while opening the link. */ (done) => { resolve = done; }));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    const link = document.createElement("a");
+    link.href = "mailto:docs@example.org";
+    link.addEventListener("click", /** Avoid launching an external mail client in jsdom. */ (event) => event.preventDefault());
+    document.body.appendChild(link);
+    try {
+      fireEvent.click(link);
+      await act(/** Complete the still-active import. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+      expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`);
+    } finally { link.remove(); }
+  });
+
+  it("retains the navigation guard during a confirmed import", /** A cancelled leave keeps the pending form in control. */ async () => {
+    let resolve!: (value: unknown) => void;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(true).mockReturnValueOnce(false);
+    api.seedDocsPages.mockReturnValue(new Promise(/** Hold the confirmed import. */ (done) => { resolve = done; }));
+    window.history.replaceState(null, "", "/docs/new/edit");
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(screen.getByLabelText("Title")).toBeDisabled();
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    screen.getByRole("link", { name: /Documentation/ }).dispatchEvent(event);
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(event.defaultPrevented).toBe(true);
+    await act(/** Complete the still-owned import. */ async () => resolve({ created: [page], skipped: 0, existing: [] }));
+    expect(router.replace).toHaveBeenCalledWith(`/docs/${page.id}/edit`);
+  });
+
+  it("keeps entered fields when a confirmed import fails", /** A failed request restores the unfinished form. */ async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    api.seedDocsPages.mockRejectedValueOnce(new Error("Import failed"));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "my-guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Import failed");
+    expect(screen.getByLabelText("Title")).toBeEnabled();
+    expect(screen.getByLabelText("Title")).toHaveValue("My guide");
+    expect(screen.getByLabelText("URL slug")).toHaveValue("my-guide");
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it("does not redirect after browser history changes during creation", /** Pending creation cannot override browser navigation. */ async () => {
+    let resolve!: (value: unknown) => void;
+    api.createDocsPage.mockReturnValue(new Promise(/** Hold creation while navigating. */ (done) => { resolve = done; }));
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    window.dispatchEvent(new PopStateEvent("popstate"));
+    await act(/** Complete the old creation after history changes. */ async () => resolve(page));
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
   it("opens the first newly imported draft by stable ID", /** Opens the first newly imported draft by stable ID. */ async () => {
     api.seedDocsPages.mockResolvedValue({ created: [page], skipped: 2, existing: ["other"] });
     render(<DocsEditorVisual slug="new" />);
