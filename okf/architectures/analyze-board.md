@@ -268,8 +268,10 @@ with reason `viewer`, `definition` or `schema`, on Standard's and model setups' 
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
-production then get theirs from one rebuild each. Zero does not carry this table yet, so
-these pages reach the browser over REST.
+production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
+page columns (`leaderboards.datasetPage`), and `/sync/authorize` answers a page's id under the
+same rules: `readable_group`, then `viewer_reads_dataset_page`, then the board's mark. A page
+the replica has not delivered reads over REST (`okf/architectures/zero-display-sync.md`).
 
 A dataset group's board is calculated again when:
 

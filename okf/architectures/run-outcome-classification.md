@@ -1131,7 +1131,9 @@ while scores are being stored, when that drain lands (`scores`), including initi
 results. This opt-in listening stops while Tasks is hidden or unmounted; hidden history
 also pauses older-page refresh and continuation reads. Taxonomy, corpus and other
 benchmark queries do not listen. The shared Runs hook listens to the viewer's runs and to
-each listed run still moving, for every caller.
+each listed run still moving, for every caller; since 2026-11-06, while Zero carries the
+listed runs' status, a moving run is heard only when its stage moves (`job_stage:`,
+`okf/architectures/live-events.md`).
 
 Dates on these views are shown in the viewer's own time zone with the zone named
 (`2026-10-06 13:20 EDT`): the graded-runs table's "Date ran", the Runs table's
