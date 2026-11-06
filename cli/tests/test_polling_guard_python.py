@@ -87,6 +87,26 @@ def test_later_module_import_does_not_apply_to_function_defaults():
     assert not scan_python("services/api/src/example.py", source).sites
 
 
+@pytest.mark.parametrize("prefix", ["def", "async def"])
+def test_decorator_binding_applies_to_function_default(prefix):
+    """Decorators are evaluated before defaults in the surrounding loop."""
+    source = (
+        "for item in items:\n @((pause := time.sleep) and decorator)\n"
+        f" {prefix} nested(value=pause(1)):\n  pass\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_postponed_function_annotation_is_not_evaluated_in_loop():
+    """Postponed annotations do not execute at function definition."""
+    source = (
+        "from __future__ import annotations\n"
+        "for item in items:\n @((pause := time.sleep) and decorator)\n"
+        " def nested(value: pause(1)):\n  pass\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
 @pytest.mark.parametrize(
     "block",
     [

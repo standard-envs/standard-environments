@@ -8,6 +8,7 @@ from dataclasses import dataclass
 
 from scripts.polling_guard.bindings import (
     ScopeImports,
+    definition_expressions,
     dotted,
     exhaustive_match,
     function_bindings,
@@ -240,10 +241,11 @@ class PythonSites(ast.NodeVisitor):
     ) -> None:
         """Keep class evaluation in scope; reset separately invoked function bodies."""
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            self.visit(node.args)
-            expressions = list(node.decorator_list)
-            if not self.future_annotations and node.returns is not None:
-                expressions.append(node.returns)
+            expressions = (
+                (*node.decorator_list, *node.args.defaults, *node.args.kw_defaults)
+                if self.future_annotations
+                else definition_expressions(node)
+            )
             for expression in expressions:
                 if expression is not None:
                     self.visit(expression)
