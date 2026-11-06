@@ -5,3 +5,10 @@
   status: pass
   method: "Read the staged inventory runbook, config scanner and all13 source candidate contexts; checked each source blob equals historical38c and reclassified only the bounded failed local proxy connection retry from source."
   details: "Add explicit configuration selection, decoded commands and cadence/probe identities; automatic whole-runtime enforcement remains pending."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T10:32:23Z"
+  kind: reread
+  status: pass
+  method: "Read the config/CLI code and runbook again after integrating published Shell3f601; checked the heredoc helper and its scope limits against inherited Shell tests, preserving configuration scope and13 audited rows."
+  details: "Reconcile parent JS/Shell documentation and reviewed f-string shell rows without enabling the automatic guard."
