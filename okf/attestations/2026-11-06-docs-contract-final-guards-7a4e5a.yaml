@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contract-final-guards"
+  at: "2026-11-06T01:17:46Z"
+  kind: reread
+  status: pass
+  method: "Read the content contract and foundation storage note against this PR's input validators and 57 focused tests. As external stack context, inspected .worktrees/docs-04-discussions/services/api/src/ge_api/services/docs_comments.py at 05bc2cf38678ed18e5ae0bc041237d745ff8ff95: it inherits reply anchors and checks block slices after its write lock. That downstream service is not present or tested in this PR. Read stored INTEGER offsets and table grid/header semantics."
+  details: "Reject empty or conflicting comment anchors and integer overflow at typed admission; block proposals reject navigation position metadata, nontext blocks reject hidden inline text, and header counts fit merged table dimensions. Twelve new negative cases failed before the fix; all57focused contracts and changed-fileRuff/mypy pass."

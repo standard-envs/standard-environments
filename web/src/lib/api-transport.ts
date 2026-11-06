@@ -203,9 +203,9 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Routes whose POST streams a large body into a `store_streamed_bundle` reader of its own
- *  (task bundles, skill overlays, every analysis upload), Skill2Env sources and harness archives. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
+/** POST uploads streamed through the bridge: bundles, overlays, analyses, Skill2Env
+ *  sources, harness archives and documentation images. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */
 const MAX_UPLOADS_PER_IDENTITY = 2;
@@ -239,10 +239,14 @@ const MAX_SESSION_FILE_BYTES = 2 * 1024 ** 3;
 /** Mirrors _LIST_BYTES in cli/src/ge_cli/_push.py: an upload session's file list, which the API parses whole. */
 const MAX_SESSION_LIST_BYTES = 1024 * 1024;
 
+/** Mirrors MAX_IMAGE_REQUEST_BYTES in services/api/src/ge_api/routers/docs.py. */
+const MAX_DOC_IMAGE_REQUEST_BYTES = 8 * 1024 * 1024 + 64 * 1024;
+
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
   if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
+  if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }

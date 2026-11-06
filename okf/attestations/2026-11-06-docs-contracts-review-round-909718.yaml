@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contracts-review"
+  at: "2026-11-06T00:59:32Z"
+  kind: reread
+  status: pass
+  method: "Compared content and comment input validators with the changed contract and focused tests; no route or browser behavior evaluated."
+  details: "Count UTF-8 snapshot bytes, keep validated block traversal shared, and reject incomplete selections and PostgreSQL-invalid comment text."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contracts-review"
+  at: "2026-11-06T01:05:39Z"
+  kind: reread
+  status: pass
+  method: "Read merged foundation schema and shared input contracts against the note; API and browser acceptance were not assessed."
+  details: "Reject NUL and invalid Unicode in nested document inputs before PostgreSQL TEXT and JSON array checks."

@@ -528,4 +528,4 @@ or public contribution commits. Private draft writes notify `docs_drafts`, admit
 only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
 Comment events follow their stored, immutable
 audience, so publication does not expose a draft-created thread. Both subjects reuse
-the tab's existing SSE stream; this foundation adds no docs reader or API.
+the tab's existing SSE stream. The page API is now available; the reader is a later layer.
