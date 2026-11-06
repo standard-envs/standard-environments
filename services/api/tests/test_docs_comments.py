@@ -1,6 +1,7 @@
 """Documentation discussion API and committed audience events."""
 
 import asyncio
+from uuid import UUID
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -16,11 +17,97 @@ from test_docs_pages import authenticated_requests_only as authenticated_request
 from test_live_changes import _heard
 
 from ge_api.db.tables import User
+from ge_api.db.tables.docs import DocComment
 from ge_api.services import docs_comments as docs
 from ge_api.services import docs_pages as pages
 from ge_api.services.docs_content import CommentIn, Expected, PageIn, ResolveIn
 from ge_api.testing import statement_log
 from ge_core.ports.identity import Principal, Role
+
+
+async def test_resolve_response_uses_the_threads_visible_revision(client, users):
+    """Public decisions compare with published text while private ones use drafts."""
+    page = await create(client)
+    await publish(client, page)
+    public = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=READER,
+        json={
+            "revision_id": page["revision_id"],
+            "block_id": "intro",
+            "body": "Public",
+        },
+    )
+    assert public.status_code == 200, public.text
+    draft = await edit(client, page, blocks=[block("Private changed text")])
+    private = await client.post(
+        f"/docs/pages/{page['id']}/comments",
+        headers=ADMIN,
+        json={
+            "revision_id": draft["revision_id"],
+            "block_id": "intro",
+            "body": "Private",
+        },
+    )
+    assert private.status_code == 200, private.text
+    for root in (public.json(), private.json()):
+        response = await client.post(
+            f"/docs/comments/{root['id']}/resolve",
+            headers=ADMIN,
+            json={"resolved": True},
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["anchor_status"] == "current"
+    await publish(client, draft)
+    response = await client.post(
+        f"/docs/comments/{public.json()['id']}/resolve",
+        headers=ADMIN,
+        json={"resolved": False},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["anchor_status"] == "earlier"
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000],
+    ids=["ascii", "escaped", "unicode"],
+)
+async def test_comment_pages_bound_repeated_anchor_content(
+    client, users, session, text
+):
+    """Large anchors page by bytes without dropping items or exposing private ones."""
+    page = await create(client, blocks=[block(text)])
+    await publish(client, page)
+    session.add_all(
+        [
+            DocComment(
+                page_id=UUID(page["id"]),
+                revision_id=UUID(page["revision_id"]),
+                block_id="intro",
+                original_text=text,
+                body=f"Comment {index}",
+                public=True,
+                author_id="dev-contributor",
+            )
+            for index in range(100)
+        ]
+    )
+    await session.commit()
+    response = await client.get(
+        f"/docs/pages/{page['id']}/comments?limit=100", headers=READER
+    )
+    assert response.status_code == 200, response.text
+    assert len(response.content) <= 2 * 1024 * 1024
+    first = response.json()
+    assert first["total"] == 100 and 0 < len(first["items"]) < 100
+    following = await client.get(
+        f"/docs/pages/{page['id']}/comments?limit=100&offset={len(first['items'])}",
+        headers=READER,
+    )
+    assert following.status_code == 200, following.text
+    assert first["items"][-1]["id"] != following.json()["items"][0]["id"]
+    assert all(item["original_text"] == text for item in first["items"])
 
 
 async def test_comments_preserve_earlier_text_and_hide_private_threads(client, users):

@@ -12,6 +12,7 @@ from fastapi import HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.docs import DocPage, DocProposal, DocPublication, DocRevision
+from ge_api.services.docs_collections import bounded_ids, json_text_bytes
 from ge_api.services.docs_comments import revision_for_collaboration
 from ge_api.services.docs_content import (
     AcceptIn,
@@ -116,12 +117,34 @@ async def proposals(
         )
         or 0
     )
-    rows = await session.scalars(
-        statement.order_by(DocProposal.created_at.desc(), DocProposal.id)
+    order = (DocProposal.created_at.desc(), DocProposal.id)
+    candidates = await session.execute(
+        statement.with_only_columns(
+            DocProposal.id,
+            sa.func.octet_length(DocProposal.blocks)
+            + json_text_bytes(
+                DocProposal.title,
+                DocProposal.slug,
+                DocProposal.kind,
+                DocProposal.status,
+                DocProposal.author_id,
+                DocProposal.author_name,
+                DocProposal.decision_note,
+                DocProposal.decided_by,
+                DocProposal.decided_by_name,
+            ),
+        )
+        .order_by(*order)
         .limit(limit)
         .offset(offset)
     )
-    items = [proposal_out(row) for row in rows]
+    ids = bounded_ids(candidates.tuples())
+    items: list[dict[str, Any]] = []
+    if ids:
+        rows = await session.scalars(
+            statement.where(DocProposal.id.in_(ids)).order_by(*order)
+        )
+        items = [proposal_out(row) for row in rows]
     if not principal.is_admin:
         for item in items:
             item["accepted_revision_id"] = None
@@ -135,18 +158,25 @@ async def add_proposal(
     await write_lock(session)
     await admit_proposal(session, principal)
     if body.kind == "new_page":
-        published_slug = await session.scalar(
+        owned_slug = await session.scalar(
             sa.select(DocRevision.id)
-            .join(DocPublication, DocPublication.revision_id == DocRevision.id)
-            .where(DocRevision.slug == body.slug)
+            .where(
+                DocRevision.slug == body.slug,
+                sa.or_(
+                    sa.exists().where(DocPublication.revision_id == DocRevision.id),
+                    sa.exists().where(DocPage.revision_id == DocRevision.id),
+                ),
+            )
             .limit(1)
         )
-        if published_slug is not None:
+        if owned_slug is not None:
             raise HTTPException(409, "this documentation slug is already in use")
+    public = not principal.is_admin
     if body.page_id and body.base_revision_id:
-        _, revision = await revision_for_collaboration(
+        page, revision = await revision_for_collaboration(
             session, principal, body.page_id, body.base_revision_id
         )
+        public = revision.id == page.published_revision_id
         base_blocks = json.loads(revision.blocks)
         if body.target_block_id is None or body.target_block_id not in block_map(
             base_blocks
@@ -167,11 +197,6 @@ async def add_proposal(
         )
     await validate_images(session, body.blocks)
     values = body.model_dump(exclude={"blocks"})
-    public = (
-        not principal.is_admin
-        or body.base_revision_id is not None
-        and await session.get(DocPublication, body.base_revision_id) is not None
-    )
     if body.kind == "new_page" and principal.is_admin:
         parent = await session.get(DocPage, body.parent_id) if body.parent_id else None
         public = parent is None or parent.published_revision_id is not None

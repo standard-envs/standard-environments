@@ -42514,6 +42514,17 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "Image read capacity is temporarily exhausted",
+            "headers": {
+              "Retry-After": {
+                "description": "Seconds until retry",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
           }
         },
         "summary": "Get Image",

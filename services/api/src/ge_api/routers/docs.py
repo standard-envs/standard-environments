@@ -17,6 +17,8 @@ from fastapi import (
     Response,
     UploadFile,
 )
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 from starlette.types import Receive, Scope, Send
@@ -73,12 +75,23 @@ class DocsRoute(APIRoute):
                 request._body = bytes(body)
                 return await handler(request)
 
-            if not image_upload:
-                return await consume()
-            principal = await get_current_user(request)
-            docs.operator(principal)
-            async with asynccontextmanager(upload_slot)(principal):
-                return await consume()
+            try:
+                if not image_upload:
+                    return await consume()
+                principal = await get_current_user(request)
+                docs.operator(principal)
+                async with asynccontextmanager(upload_slot)(principal):
+                    return await consume()
+            except RequestValidationError as exc:
+                errors = [
+                    {
+                        key: value
+                        for key, value in error.items()
+                        if key in {"type", "loc", "msg"}
+                    }
+                    for error in exc.errors()
+                ]
+                return JSONResponse(status_code=422, content={"detail": errors})
 
         return bounded
 
@@ -91,6 +104,8 @@ router = APIRouter(
 MAX_IMAGE_FRAMES = 100
 MAX_IMAGE_DECODED_PIXELS = 25_000_000
 IMAGE_RESPONSE_CHUNK_BYTES = 64 * 1024
+IMAGE_RESPONSE_DEADLINE_SECONDS = 30
+MAX_IMAGE_READS_PER_PRINCIPAL = 2
 IMAGE_TYPES = {
     "PNG": "image/png",
     "JPEG": "image/jpeg",
@@ -403,11 +418,14 @@ class BoundedImageResponse(Response):
         digest: str,
         size: int,
         media_type: str,
+        readers: dict[str, int] | None = None,
+        user_id: str = "",
     ) -> None:
         """Keep authorized metadata until the bounded response is served."""
         super().__init__(
             b"", media_type=media_type, headers={"X-Content-Type-Options": "nosniff"}
         )
+        self._readers, self._user_id = readers, user_id
         self._slots, self._storage, self._digest, self._size = (
             slots,
             storage,
@@ -417,15 +435,35 @@ class BoundedImageResponse(Response):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         """Send bounded chunks and release only after delivery or the worker ends."""
-        del scope, receive
+        if self._slots.locked() or (
+            self._readers is not None
+            and self._readers.get(self._user_id, 0) >= MAX_IMAGE_READS_PER_PRINCIPAL
+        ):
+            async with asyncio.timeout(IMAGE_RESPONSE_DEADLINE_SECONDS):
+                await Response(status_code=429, headers={"Retry-After": "1"})(
+                    scope, receive, send
+                )
+            return
         await self._slots.acquire()
+        if self._readers is not None:
+            self._readers[self._user_id] = self._readers.get(self._user_id, 0) + 1
         task: asyncio.Task[bytes] | None = None
 
+        def release_slot() -> None:
+            """Release global and principal admission exactly once."""
+            if self._readers is not None:
+                remaining = self._readers[self._user_id] - 1
+                if remaining:
+                    self._readers[self._user_id] = remaining
+                else:
+                    del self._readers[self._user_id]
+            self._slots.release()
+
         def release(finished: asyncio.Task[bytes]) -> None:
-            """Return the slot when any surviving storage worker has stopped."""
+            """Return admission when any surviving storage worker has stopped."""
             if not finished.cancelled():
                 finished.exception()
-            self._slots.release()
+            release_slot()
 
         try:
             task = asyncio.create_task(
@@ -433,27 +471,30 @@ class BoundedImageResponse(Response):
             )
             data = await asyncio.shield(task)
             self.headers["content-length"] = str(len(data))
-            await send(
-                {
-                    "type": "http.response.start",
-                    "status": self.status_code,
-                    "headers": self.raw_headers,
-                }
-            )
-            for offset in range(0, len(data), IMAGE_RESPONSE_CHUNK_BYTES):
+            async with asyncio.timeout(IMAGE_RESPONSE_DEADLINE_SECONDS):
                 await send(
                     {
-                        "type": "http.response.body",
-                        "body": data[offset : offset + IMAGE_RESPONSE_CHUNK_BYTES],
-                        "more_body": True,
+                        "type": "http.response.start",
+                        "status": self.status_code,
+                        "headers": self.raw_headers,
                     }
                 )
-            await send({"type": "http.response.body", "body": b"", "more_body": False})
+                for offset in range(0, len(data), IMAGE_RESPONSE_CHUNK_BYTES):
+                    await send(
+                        {
+                            "type": "http.response.body",
+                            "body": data[offset : offset + IMAGE_RESPONSE_CHUNK_BYTES],
+                            "more_body": True,
+                        }
+                    )
+                await send(
+                    {"type": "http.response.body", "body": b"", "more_body": False}
+                )
             if self.background is not None:
                 await self.background()
         finally:
             if task is None:
-                self._slots.release()
+                release_slot()
             elif task.done():
                 release(task)
             else:
@@ -470,7 +511,16 @@ class BoundedImageResponse(Response):
                 mime: {"schema": {"type": "string", "format": "binary"}}
                 for mime in IMAGE_TYPES.values()
             },
-        }
+        },
+        429: {
+            "description": "Image read capacity is temporarily exhausted",
+            "headers": {
+                "Retry-After": {
+                    "schema": {"type": "string"},
+                    "description": "Seconds until retry",
+                }
+            },
+        },
     },
 )
 async def get_image(
@@ -495,8 +545,17 @@ async def get_image(
     slots = getattr(request.app.state, "docs_image_read_slots", None)
     if slots is None:
         slots = request.app.state.docs_image_read_slots = asyncio.Semaphore(4)
+    readers = getattr(request.app.state, "docs_image_readers", None)
+    if readers is None:
+        readers = request.app.state.docs_image_readers = {}
     return BoundedImageResponse(
-        slots, storage, f"sha256:{sha256}", image_size, media_type
+        slots,
+        storage,
+        f"sha256:{sha256}",
+        image_size,
+        media_type,
+        readers,
+        principal.user_id,
     )
 
 
