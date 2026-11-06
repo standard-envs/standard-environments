@@ -13,8 +13,9 @@ import os
 import re
 import subprocess
 import tempfile
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -23,6 +24,8 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
     from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
+    from import_cache import ImportCache, cached_imports
+    from lanes.bounded_suite import test_files
     from suite_lock import make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
@@ -32,6 +35,8 @@ except ModuleNotFoundError:
         map_path,
         test_roots,
     )
+    from scripts.import_cache import ImportCache, cached_imports
+    from scripts.lanes.bounded_suite import test_files
     from scripts.suite_lock import make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
@@ -50,6 +55,8 @@ CODE_SUFFIXES = frozenset({".py", ".ts", ".tsx", ".js", ".mjs", ".cjs", ".sh"})
 SHARED_MAKEFILE = Path(__file__).resolve().parents[1] / "Makefile"
 #: This hook's own scripts, which run whatever tree is pushed.
 TOOLING = Path(__file__).resolve().parent
+TEMP_GUARD = "cli/tests/test_temp_folder_guard.py"
+TEMP_GUARD_DONE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
 # Slash-free guard patterns match basenames, as the repository-wide scans do.
 SHARED_GUARD_INPUTS = {
     # A new revision is named by no test, and the head constant is written by hand.
@@ -117,16 +124,27 @@ def test_kind(path: str) -> str | None:
     return None
 
 
-def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]]]]:
+@dataclass
+class PushedGroup:
+    """Flat changed paths and their Git change identities for one pushed revision."""
+
+    sha: str
+    paths: list[str]
+    base: str | None = None
+    changes: tuple[tuple[str, ...], ...] = ()
+
+
+def read_manifest(path_file: Path) -> tuple[list[str], list[PushedGroup]]:
+    """Read current provenance or legacy manifests without assuming rename identity."""
     payload: Any = json.loads(path_file.read_text(encoding="utf-8"))
     if isinstance(payload, list):
         paths = list(
             dict.fromkeys(path for path in payload if isinstance(path, str) and path)
         )
         return paths, []
-    if not isinstance(payload, dict) or payload.get("version") != 1:
+    if not isinstance(payload, dict) or payload.get("version") not in {1, 2}:
         raise ValueError("unsupported touched-test manifest")
-    grouped: dict[str, list[str]] = {}
+    grouped: dict[str, PushedGroup] = {}
     for raw_group in payload.get("groups", []):
         if not isinstance(raw_group, dict) or not isinstance(raw_group.get("sha"), str):
             raise ValueError("invalid touched-test manifest group")
@@ -135,9 +153,46 @@ def read_manifest(path_file: Path) -> tuple[list[str], list[tuple[str, list[str]
         if not isinstance(raw_paths, list):
             raise ValueError("invalid touched-test path group")
         paths = [path for path in raw_paths if isinstance(path, str) and path]
-        grouped.setdefault(sha, []).extend(paths)
-    groups = [(sha, list(dict.fromkeys(paths))) for sha, paths in grouped.items()]
-    paths = list(dict.fromkeys(path for _sha, group in groups for path in group))
+        group = PushedGroup(sha, paths)
+        if payload["version"] == 2:
+            base = raw_group.get("base")
+            changes = raw_group.get("changes")
+            if not (
+                isinstance(base, str)
+                and re.fullmatch(r"[0-9a-f]{40}", base)
+                and re.fullmatch(r"[0-9a-f]{40}", sha)
+                and isinstance(changes, list)
+                and all(
+                    isinstance(change, list)
+                    and len(change) >= 2
+                    and all(isinstance(value, str) and value for value in change)
+                    and re.fullmatch(r"[ADMTUXB]|[RC](?:100|0?[0-9]{1,2})", change[0])
+                    and len(change) == (3 if change[0].startswith(("R", "C")) else 2)
+                    for change in changes
+                )
+            ):
+                raise ValueError("invalid touched-test change provenance")
+            group.base = base
+            group.changes = tuple(tuple(change) for change in changes)
+            expected = [
+                path
+                for change in changes
+                for path in change[1:]
+                if not _is_metadata(path)
+            ]
+            if list(dict.fromkeys(paths)) != list(dict.fromkeys(expected)):
+                raise ValueError("touched-test paths disagree with change provenance")
+        if sha in grouped:
+            previous = grouped[sha]
+            if (previous.base, previous.changes) != (group.base, group.changes):
+                raise ValueError("conflicting touched-test change provenance")
+            previous.paths.extend(paths)
+        else:
+            grouped[sha] = group
+    groups = list(grouped.values())
+    for group in groups:
+        group.paths = list(dict.fromkeys(group.paths))
+    paths = list(dict.fromkeys(path for group in groups for path in group.paths))
     return paths, groups
 
 
@@ -194,14 +249,15 @@ def _remote_base(remote_name: str, local_sha: str) -> str:
     return _git_output(["git", "merge-base", local_sha, remote_head]).decode().strip()
 
 
-def _diff_paths(base: str, head: str) -> list[str]:
+def _diff_changes(base: str, head: str) -> tuple[tuple[str, ...], ...]:
+    """Preserve Git statuses and rename/copy pairs without splitting path contents."""
     payload = _git_output(
         ["git", "diff", "--name-status", "-z", "--find-renames", base, head]
     )
     fields = payload.split(b"\0")
     if fields and fields[-1] == b"":
         fields.pop()
-    paths: list[str] = []
+    changes: list[tuple[str, ...]] = []
     index = 0
     while index < len(fields):
         status = fields[index].decode("ascii")
@@ -209,9 +265,19 @@ def _diff_paths(base: str, head: str) -> list[str]:
         path_count = 2 if status.startswith(("R", "C")) else 1
         if index + path_count > len(fields):
             raise RuntimeError("truncated NUL-delimited git diff")
-        paths.extend(os.fsdecode(path) for path in fields[index : index + path_count])
+        changes.append(
+            (
+                status,
+                *(os.fsdecode(path) for path in fields[index : index + path_count]),
+            )
+        )
         index += path_count
-    return paths
+    return tuple(changes)
+
+
+def _diff_paths(base: str, head: str) -> list[str]:
+    """Retain the flat path view used by the CI planner."""
+    return [path for change in _diff_changes(base, head) for path in change[1:]]
 
 
 def _is_okf_note(path: str) -> bool:
@@ -229,11 +295,12 @@ def _is_metadata(path: str) -> bool:
 
 
 def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int:
-    paths_file.write_text('{"version": 1, "groups": []}\n', encoding="utf-8")
+    """Collect exact base/head changes once for each pushed revision."""
+    paths_file.write_text('{"version": 2, "groups": []}\n', encoding="utf-8")
     updates = updates_file.read_text(encoding="utf-8").splitlines()
     if not updates:
         return 1
-    grouped: dict[str, list[str]] = {}
+    grouped: dict[str, PushedGroup] = {}
     status = 0
     try:
         for update in updates:
@@ -244,21 +311,24 @@ def collect_paths(remote_name: str, updates_file: Path, paths_file: Path) -> int
                 character not in "0123456789abcdef" for character in local_sha
             ):
                 raise ValueError("invalid local object id")
-            grouped.setdefault(local_sha, [])
+            grouped.setdefault(local_sha, PushedGroup(local_sha, []))
         for local_sha in grouped:
             base = _remote_base(remote_name, local_sha)
-            grouped[local_sha] = [
-                path for path in _diff_paths(base, local_sha) if not _is_metadata(path)
+            changes = _diff_changes(base, local_sha)
+            paths = [
+                path
+                for change in changes
+                for path in change[1:]
+                if not _is_metadata(path)
             ]
+            grouped[local_sha] = PushedGroup(local_sha, paths, base, changes)
     except (OSError, RuntimeError, subprocess.CalledProcessError, ValueError):
         status = 1
     paths_file.write_text(
         json.dumps(
             {
-                "version": 1,
-                "groups": [
-                    {"sha": sha, "paths": paths} for sha, paths in grouped.items()
-                ],
+                "version": 2,
+                "groups": [asdict(group) for group in grouped.values()],
             }
         )
         + "\n",
@@ -315,9 +385,7 @@ def production_gate(paths: list[str]) -> tuple[str, str]:
     if not production:
         return "", "touched tests"
     targets = contract_targets(production)
-    shared = any(
-        path in {"Makefile", "scripts/run_touched_tests.py"} for path in production
-    )
+    shared = "Makefile" in production
     # Ruff/mypy check Python; lint-web checks web/, neither shell nor workflows.
     # Shared tooling keeps its reader tests without selecting unrelated linters.
     python = shared or any(
@@ -424,18 +492,29 @@ def _dotted_names(path: str) -> list[str]:
 
 
 @functools.cache
-def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
-    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
-    name; a name two files share (a script and its eval snapshot) maps to both."""
+def _tracked_python_files(tree: str) -> tuple[str, ...]:
+    """Exact tracked Python paths, including executables without an import name."""
     try:
         listed = _git_output(["git", "-C", tree, "ls-files", "-z", "--", "*.py"])
     except subprocess.CalledProcessError:
-        return {}
+        return ()
+    return tuple(map(os.fsdecode, filter(None, listed.split(b"\0"))))
+
+
+@functools.cache
+def _module_files(tree: str) -> dict[str, tuple[str, ...]]:
+    """Tracked first-party modules by dotted name, each `scripts/` file also by its bare
+    name; a name two files share (a script and its eval snapshot) maps to both."""
     modules: dict[str, list[str]] = {}
-    for path in map(os.fsdecode, filter(None, listed.split(b"\0"))):
+    for path in _tracked_python_files(tree):
         for name in _dotted_names(path):
             modules.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in modules.items()}
+
+
+def _module_present(tree: str, path: str) -> bool:
+    """Require exact Git spelling as well as a file; case aliases are not identities."""
+    return Path(tree, path).is_file() and path in _tracked_python_files(tree)
 
 
 @functools.cache
@@ -449,13 +528,14 @@ def _package_map(tree: str) -> dict[str, str]:
     }
 
 
-def _imported(source: str, package: str) -> set[str]:
+@functools.cache
+def _imported(source: str, package: str) -> frozenset[str]:
     """Dotted names *source* imports anywhere, a `from` naming its submodules and a
     literal `import_module` its module, relative ones resolved against *package*."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
-        return set()
+        return frozenset()
     names: set[str] = set()
     for node in ast.walk(module):
         if isinstance(node, ast.Import):
@@ -470,7 +550,12 @@ def _imported(source: str, package: str) -> set[str]:
             first = node.args[0] if node.args else None
             if isinstance(first, ast.Constant) and isinstance(first.value, str):
                 names.add(_absolute(first.value, node))
-    return names
+    return frozenset(names)
+
+
+def _imports_for(source: str, package: str) -> frozenset[str]:
+    """Reuse pure extraction through the active selection's persistent cache."""
+    return cached_imports(source, package, _imported)
 
 
 def _absolute(name: str, call: ast.Call) -> str:
@@ -572,7 +657,7 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     modules = _module_files(tree)
     package = _package_map(tree)
     reached: dict[str, frozenset[str]] = {}
-    imports: dict[str, set[str]] = {}
+    imports: dict[str, frozenset[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
         """Every tracked file the *entries* import, their parent packages included."""
@@ -591,7 +676,7 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
                     files.add(path)
                     # Launchers share most of their closures, so each file parses once.
                     if path not in imports:
-                        imports[path] = _imported(
+                        imports[path] = _imports_for(
                             _read(tree, path), _package(package, path)
                         )
                     pending.extend(imports[path])
@@ -606,9 +691,12 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
 def launchers_reading(path: str) -> list[str]:
     """Test files whose child Python processes import *path*."""
     found = [
-        test if python_test_role(test) == "runnable" else python_test_root(test)
+        reader
         for test, files in _launcher_reads(str(Path.cwd()))
         if path in files
+        for reader in (
+            [test] if python_test_role(test) == "runnable" else helper_readers(test)
+        )
     ]
     return list(dict.fromkeys(found))
 
@@ -696,7 +784,7 @@ def _import_names(tree: str) -> dict[str, frozenset[str]]:
         return {}
     package = _package_map(tree)
     return {
-        path: frozenset(_imported(_read(tree, path), _package(package, path)))
+        path: frozenset(_imports_for(_read(tree, path), _package(package, path)))
         for path in map(os.fsdecode, filter(None, names.split(b"\0")))
         if path.startswith((*PYTHON_TEST_ROOTS, "scripts/"))
     }
@@ -747,7 +835,7 @@ def import_readers(path: str) -> list[str]:
     importers = _importers(tree)
     reached = {path}
     pending = [path]
-    if not Path(path).exists():
+    if not _module_present(tree, path):
         pending = sorted(_importers_of_deleted(tree, path))
         reached |= set(pending)
     while pending:
@@ -768,7 +856,7 @@ def import_readers(path: str) -> list[str]:
 def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
     """Each test file and helper, conftests aside, with the dotted names it imports."""
     return tuple(
-        (test, frozenset(_imported(text, "")))
+        (test, frozenset(_imports_for(text, "")))
         for test, text in _suite_texts(tree)
         if Path(test).name != "conftest.py"
     )
@@ -780,29 +868,58 @@ def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
     package = _package_map(tree)
     importers: dict[str, list[str]] = {}
     for path in package:
-        for name in _imported(_read(tree, path), _package(package, path)):
+        for name in _imports_for(_read(tree, path), _package(package, path)):
             importers.setdefault(name, []).append(path)
     return {name: tuple(paths) for name, paths in importers.items()}
 
 
 def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
     """Test files importing *path*'s module, directly or through a helper, and the
-    recorded readers of source files importing it; none for a package `__init__`."""
-    if Path(path).name == "__init__.py":
-        return []
+    recorded readers of source files importing it, including package initializers."""
     tree = str(Path.cwd())
     names = {name for name, paths in _module_files(tree).items() if path in paths}
+    if not names and path.endswith(".py") and not _module_present(tree, path):
+        names = set(_dotted_names(path))
+    initializer = Path(path).name == "__init__.py"
+
+    def imports_module(imported: frozenset[str] | set[str]) -> bool:
+        """Submodule imports also run their package's initializer."""
+        return bool(names & imported) or (
+            initializer
+            and any(
+                name.startswith(f"{package}.") for name in imported for package in names
+            )
+        )
+
     found = [
         reached
         for test, imported in _test_module_imports(tree)
-        if names & imported
+        if imports_module(imported)
         for reached in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
         if Path(reached).is_file()
     ]
     importers = _module_importers(tree)
-    sources = {source for name in names for source in importers.get(name, ())}
+    sources = {
+        source
+        for name, files in importers.items()
+        if imports_module({name})
+        for source in files
+    }
+    narrowed = found or any(
+        Path(test).is_file()
+        for source in sources
+        for test in current.files.get(source, ())
+    )
+    pending = [] if narrowed else list(sources)
+    production = _package_map(tree)
+    reverse = _importers(tree) if pending else {}
+    while pending:
+        for source in reverse.get(pending.pop(), ()):
+            if source in production and source not in sources:
+                sources.add(source)
+                pending.append(source)
     found.extend(
         test
         for source in sorted(sources)
@@ -812,7 +929,25 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-def mapped_readers(path: str) -> list[str] | None:
+def _mapped_source_readers(path: str) -> list[str]:
+    """Recorded or static source links, before newer tests expand the selection."""
+    # Static imports and named paths are dependency candidates, not execution proof.
+    # Only coverage-map entries record execution; admission does not attest it.
+    current = coverage_map()
+    if current is None:
+        return []
+    # Recorded readers intentionally stay narrower than all imports;
+    # unchanged helper imports elsewhere do not override the chosen map policy.
+    return (
+        recorded_readers(path)
+        or _readers_by_import(path, current)
+        or import_readers(path)
+    )
+
+
+def mapped_readers(
+    path: str, *, reader_lookup: Callable[[str], list[str]] | None = None
+) -> list[str] | None:
     """The test files the map says ran *path* (none when no test did) and any test in
     their suites changed since; `None`, its owning suite, when there is no map."""
     current = coverage_map()
@@ -825,10 +960,9 @@ def mapped_readers(path: str) -> list[str] | None:
     # reads a constant at import is missed here and reported by the next recording.
     # Review (#1297): the principal chose this over the owning-suite fallback, which
     # ran on most pushes and made a small PR run thousands of tests.
-    readers = [test for test in current.files.get(path, ()) if Path(test).is_file()]
     # A module of models or constants has no function for the map to credit, so its
     # readers come through imports; 131 of 787 source files had no other (2026-10-30).
-    readers = readers or _readers_by_import(path, current)
+    readers = (reader_lookup or _mapped_source_readers)(path)
     roots = {python_test_root(test) for test in readers} | {python_surface(path)}
     newer = [test for test in changed if python_test_root(test) in roots]
     # The map is only as new as its last recording, so a newer test elsewhere that
@@ -843,13 +977,16 @@ def mapped_readers(path: str) -> list[str] | None:
     return list(dict.fromkeys([*readers, *newer]))
 
 
-def _run_shared_contracts() -> None:
-    # An older pushed tree's Makefile lacks checks the shared hook's Makefile runs.
+def _run_shared_contracts(completion: Path | None = None) -> None:
+    """Supplement older Makefiles, sharing only this invocation's guard completion."""
     local = Path("Makefile")
     if SHARED_MAKEFILE.is_file() and (
         not local.is_file() or local.read_bytes() != SHARED_MAKEFILE.read_bytes()
     ):
-        run(["make", "-f", str(SHARED_MAKEFILE), "contracts"])
+        run(
+            ["make", "-f", str(SHARED_MAKEFILE), "contracts"]
+            + ([f"{TEMP_GUARD_DONE}={completion}"] if completion is not None else [])
+        )
 
 
 def _shared_guard_readers(path: str) -> list[str]:
@@ -905,8 +1042,31 @@ def run_node_packages(paths: list[str]) -> None:
             run(list(command))
 
 
-def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
+def touched_surfaces(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> tuple[list[str], bool, list[str]]:
+    """Select affected surfaces within one lazy persistent import-cache scope."""
+    with ImportCache(
+        lambda: map_path().with_name("ge-import-cache.json"),
+        lambda: Path(__file__).read_bytes(),
+    ):
+        return (
+            _touched_surfaces(paths, changes=changes)
+            if changes
+            else _touched_surfaces(paths)
+        )
+
+
+def _touched_surfaces(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
+
+    @functools.cache
+    def confirmed_readers(path: str) -> list[str]:
+        """Discover a source's readers once for this selection only."""
+        return _mapped_source_readers(path)
+
     python_roots: list[str] = []
     web = False
     unknown: list[str] = []
@@ -922,7 +1082,7 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
             # a folder also runs the suites that name its path.
-            python_roots.append("cli/tests/test_temp_folder_guard.py")
+            python_roots.append(TEMP_GUARD)
             if "/" in path:
                 python_roots.extend(_suites_naming(path))
             if path.startswith("packages/plugins/"):
@@ -936,15 +1096,17 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             web = True
             if not path.startswith("web/src/"):
                 # Web tooling outside the app's source is read by the temp-folder guard.
-                python_roots.append("cli/tests/test_temp_folder_guard.py")
+                python_roots.append(TEMP_GUARD)
             python_roots.extend(_suites_naming(path))
         elif path in {"Makefile", "mise.toml"} or path.startswith(
             (".githooks/", ".github/", "scripts/", "okf/", "images/", "docs/")
         ):
-            python_roots.append("cli/tests/test_temp_folder_guard.py")
+            python_roots.append(TEMP_GUARD)
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
+            if path.endswith(".py"):
+                readers += launchers_reading(path) + confirmed_readers(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))
@@ -963,17 +1125,46 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             python_roots.extend(tests_reaching(path))
         elif root := python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
-            python_roots.extend(_suites_naming(path))
-            python_roots.extend(launchers_reading(path))
-            mapped = mapped_readers(path)
+            named = _suites_naming(path)
+            launchers = launchers_reading(path)
+            python_roots.extend(named)
+            python_roots.extend(launchers)
+            mapped = mapped_readers(path, reader_lookup=confirmed_readers)
             if mapped is None:
                 # With no map, the owning suite and every test whose imports reach the
                 # file run; a computed loader no import scan sees stays in the suite.
                 mapped = [*import_readers(path), *recorded_readers(path), root]
+            elif not (named or launchers or confirmed_readers(path)):
+                unknown.append(path)
             python_roots.extend(mapped)
         else:
             unknown.append(path)
-    return list(dict.fromkeys(python_roots)), web, unknown
+    renamed = {
+        change[1]
+        for change in changes
+        if change[0].startswith("R")
+        and len(change) == 3
+        and change[1] in unknown
+        and all(
+            path in paths and path.endswith(".py") and test_kind(path) is None
+            for path in change[1:]
+        )
+        and python_surface(change[1])
+        and not change[2].startswith("docs/")
+        and not _module_present(str(Path.cwd()), change[1])
+        and _module_present(str(Path.cwd()), change[2])
+        and change[2] not in unknown
+        and (
+            _suites_naming(change[2])
+            or launchers_reading(change[2])
+            or confirmed_readers(change[2])
+        )
+    }
+    return (
+        list(dict.fromkeys(python_roots)),
+        web,
+        [path for path in unknown if path not in renamed],
+    )
 
 
 def coverage_map_note(paths: list[str]) -> str | None:
@@ -1099,7 +1290,9 @@ def execute(
     full_web: bool = False,
     lint_python: bool = True,
     lint_web: bool = True,
+    excluded_python: list[str] | None = None,
 ) -> None:
+    """Run selected tests, omitting only checks completed earlier in this gate."""
     python_roots = python_roots or []
     python_files = [path for path in paths if test_kind(path) == "python"]
     python_paths = existing(python_files)
@@ -1133,6 +1326,16 @@ def execute(
             path != root and Path(path).is_relative_to(root) for root in candidates
         )
     ]
+    if excluded_python:
+        excluded = {Path(path).resolve() for path in excluded_python}
+        pytest_targets = list(
+            dict.fromkeys(
+                file
+                for target in pytest_targets
+                for file in test_files(target)
+                if Path(file).resolve() not in excluded
+            )
+        )
     if pytest_targets:
         # The hook's own runner and lock, so an older pushed tree gets the same bounds.
         run(
@@ -1157,16 +1360,21 @@ def execute(
         run(["pnpm", "--dir", "web", "exec", "vitest", "run", *relative_web_paths])
 
 
-def execute_gate(paths: list[str]) -> None:
+def execute_gate(
+    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
-    roots, web, unknown = touched_surfaces(paths)
+    roots, web, unknown = (
+        touched_surfaces(paths, changes=changes) if changes else touched_surfaces(paths)
+    )
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
     # Scoped-only verification was explicitly requested with the display-read work.
     # Keep unknown code fail-closed until its owning surface is registered.
     if unmapped_code:
         raise ValueError(
             f"pre-push: unmapped code {unmapped_code!r}; add an owning test surface "
-            "before pushing; repository-wide test suites are disabled"
+            "or a test importing or reading the source before pushing; "
+            "repository-wide test suites are disabled"
         )
     targets, label = production_gate(paths)
     # Local make must succeed before shared contracts supplement it, as on main.
@@ -1193,6 +1401,7 @@ def execute_gate(paths: list[str]) -> None:
             "pre-push: older Makefile lacks scoped contracts; retaining full contracts",
             flush=True,
         )
+    completed_python: list[str] = []
     if targets:
         print(f"pre-push: running {label} (make {targets})", flush=True)
         # `tsc` reads Zero's sources; a lint-web that makes no link gets the hook's.
@@ -1201,9 +1410,17 @@ def execute_gate(paths: list[str]) -> None:
         )
         if {"lint", "lint-web"}.intersection(targets.split()) and not owns_link:
             link_zero_packages()
-        run(["make", *targets.split()])
         if any(target.startswith("contracts") for target in targets.split()):
-            _run_shared_contracts()
+            with tempfile.TemporaryDirectory(
+                prefix="ge-prepush-contracts-", dir=make_gate_temp_dir()
+            ) as scratch:
+                completion = Path(scratch) / "temp-guard-passed"
+                run(["make", *targets.split(), f"{TEMP_GUARD_DONE}={completion}"])
+                _run_shared_contracts(completion)
+                if completion.is_file():
+                    completed_python.append(TEMP_GUARD)
+        else:
+            run(["make", *targets.split()])
     if unknown:
         print(f"pre-push: no test surface for {unknown!r}", flush=True)
     if roots or web:
@@ -1225,30 +1442,41 @@ def execute_gate(paths: list[str]) -> None:
         full_web=web,
         lint_python=not {"lint", "lint-py"}.intersection(static_targets),
         lint_web=not {"lint", "lint-web"}.intersection(static_targets),
+        excluded_python=completed_python,
     )
     run_node_packages(paths)
 
 
 def execute_groups(
     paths: list[str],
-    groups: list[tuple[str, list[str]]],
+    groups: list[PushedGroup] | list[tuple[str, list[str]]],
     *,
     gate: bool = False,
 ) -> None:
-    def execute_current(current: list[str]) -> None:
+    """Execute each revision with only the change identities collected for its tree."""
+
+    def execute_current(
+        current: list[str], changes: tuple[tuple[str, ...], ...] = ()
+    ) -> None:
+        """Keep legacy calls unchanged when no structured provenance is available."""
         if gate:
-            execute_gate(current)
+            execute_gate(current, changes=changes) if changes else execute_gate(current)
         else:
             execute(current)
 
     if not groups:
         execute_current(paths)
         return
-    for sha, group_paths in groups:
-        if not group_paths:
+    for group in groups:
+        if isinstance(group, tuple):
+            group = PushedGroup(*group)
+        if not group.paths:
             continue
-        with _pushed_tree(sha) as tree, _working_directory(tree):
-            execute_current(group_paths)
+        with _pushed_tree(group.sha) as tree, _working_directory(tree):
+            renames = tuple(
+                change for change in group.changes if change[0].startswith("R")
+            )
+            execute_current(group.paths, renames)
 
 
 def main() -> int:

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T02:11:41Z"
+  kind: reread
+  status: pass
+  method: "Read per-block style isolation against the renderer. The nested-style regression failed before the change and all 20 focused block tests pass; no browser acceptance is attested."

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-04-discussions"
+  at: "2026-11-06T03:37:27Z"
+  kind: reread
+  status: pass
+  method: "Read discussion authorization, serialization, current-revision selection and byte-budget SQL against docs_comments.py, docs_collections.py and actual red/green HTTP/measurement output; other sections were not reverified."
+  details: "Resolution uses the current audience revision; collection reads select an encoded-byte-bounded prefix before loading full rows, retaining original anchors and pagination."

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T02:16:57Z"
+  kind: reread
+  status: pass
+  method: "Read the combined reader, renderer and context changes; 92 focused cascade tests pass, in addition to the two production QA-tab tests. Browser acceptance remains outstanding."

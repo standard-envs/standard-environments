@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/docs-foundation-subscription-race"
+  at: "2026-11-05T22:01:30Z"
+  kind: reread
+  status: pass
+  method: "Read the live-events note against LiveStream snapshots, shared wake_all timer intent, hub revocation and the sole production take consumer. Searched API callers and existing hub assertions for the changed snapshot contract, and read the operator authorization suite including blocked real account lookup races. Verified rejected private wakes emit no heartbeat while queued public changes, permitted resync and heartbeat intent survive; the existing global timer and configured identity seam remain."
+  details: "Separated explicit shared-timer heartbeat intent from generic wakes, including notices queued during authorization; added deterministic demotion/tombstone race regressions and preserved simultaneous public, resync and heartbeat work. Both focused live test modules passed66checks."

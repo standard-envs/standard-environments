@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:38:04Z"
+  kind: reread
+  status: pass
+  method: "Traced editor save, restore, pagination, create and upload lifecycles and tested delayed completions."
+  details: "History waits for earlier saves; duplicate paging and detached create or upload continuations are guarded."

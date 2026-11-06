@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T01:58:08Z"
+  kind: reread
+  status: pass
+  method: "Read the documentation error boundary against the shared API error parser; the validation-detail regression failed before the change and passes afterward. Legacy toggle headings are defensive rendering, not a claim about the configured editor schema."

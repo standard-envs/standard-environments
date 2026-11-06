@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-comments"
+  at: "2026-11-05T22:35:09Z"
+  kind: reread
+  status: pass
+  method: "Read discussion admission, replies, resolution and audience filtering against the new section; earlier sections were not reverified."
+  details: "Added discussion API contract."

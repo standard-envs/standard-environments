@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T01:50:04Z"
+  kind: reread
+  status: pass
+  method: "Read section-link URL construction and hierarchy error states against the reader. Both regressions failed before fixes; 21 focused tests pass. Live browser destination proof remains outstanding."

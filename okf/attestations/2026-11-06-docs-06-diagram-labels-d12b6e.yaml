@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T02:15:13Z"
+  kind: reread
+  status: pass
+  method: "Read source guard behavior for plain labels and resource syntax. A valid address-label regression failed before the change; 14 diagram/runtime tests pass, including real Mermaid parsing and unsafe-resource rejection. No browser acceptance is attested."

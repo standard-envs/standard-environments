@@ -108,6 +108,8 @@ export interface QaBenchmarkList {
   build: { benchmark_id?: string; picks?: Record<string, QaPickState> };
 }
 export interface QaSession {
+  /** The conversation plugin identifier returned by the API. */
+  plugin?: string;
   prompt_selection_error?: string | null;
   /** True when prompt files come from the benchmark's Prompts tab ticks. */
   prompts_tab?: boolean;

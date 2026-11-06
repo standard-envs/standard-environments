@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:06:32Z"
+  kind: reread
+  status: pass
+  method: "Reviewed collision handling in the import service, contextual seed bindings, and the three API regressions."
+  details: "Existing targets retain ownership, ambiguous multi-slug aliases fail atomically, and Registry remains unbound without specific guidance."

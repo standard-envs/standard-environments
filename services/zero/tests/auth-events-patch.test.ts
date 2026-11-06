@@ -5,6 +5,7 @@ import {dirname, join, resolve} from 'node:path';
 import test from 'node:test';
 import {applyAuthEventsProofPatch} from '../proof/auth-events-patch.ts';
 
+// A Zero version change requires updating and reverifying this pinned proof.
 const sourceRoot = resolve(import.meta.dirname, '../node_modules/@rocicorp/zero');
 const files = ['zero-protocol/src/query-server.js', 'zero-cache/src/custom-queries/transform-query.js',
   ...['connection-context-manager', 'snapshotter', 'client-handler', 'view-syncer'].map(/** Build each view-syncer source path. */ name => `zero-cache/src/services/view-syncer/${name}.js`)];

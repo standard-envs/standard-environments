@@ -1055,6 +1055,7 @@ dependencies = [
     { name = "ge-core" },
     { name = "numpy" },
     { name = "pathspec" },
+    { name = "pillow" },
     { name = "psycopg", extra = ["binary"] },
     { name = "pydantic" },
     { name = "pydantic-settings" },
@@ -1087,6 +1088,7 @@ requires-dist = [
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "numpy", specifier = "==2.5.3" },
     { name = "pathspec", specifier = "==1.1.1" },
+    { name = "pillow", specifier = "==13.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = "==3.3.4" },
     { name = "pydantic", specifier = "==2.13.4" },
     { name = "pydantic-settings", specifier = "==2.15.0" },
@@ -1184,6 +1186,7 @@ dependencies = [
     { name = "pyyaml" },
     { name = "requests" },
     { name = "tomlkit" },
+    { name = "watchfiles" },
 ]
 
 [package.dev-dependencies]
@@ -1212,6 +1215,7 @@ requires-dist = [
     { name = "pyyaml", specifier = "==6.0.3" },
     { name = "requests", specifier = "==2.34.2" },
     { name = "tomlkit", specifier = "==0.13.3" },
+    { name = "watchfiles", specifier = "==1.2.0" },
 ]
 
 [package.metadata.requires-dev]

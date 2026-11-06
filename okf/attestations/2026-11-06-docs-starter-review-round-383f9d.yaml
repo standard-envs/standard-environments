@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/docs-starter-review"
+  at: "2026-11-06T01:19:55Z"
+  kind: reread
+  status: pass
+  method: "Read initial-guide import, target bindings and new-page navigation against this note and focused tests; no browser or deployment verification."
+  details: "Correct campaign and review anchors and protect entered fields and navigation during import."
