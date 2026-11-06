@@ -135,6 +135,12 @@ another snapshot. A failed read stops the launcher for its existing container re
 and shutdown closes the listener before connector sockets. The five-second authorization
 revalidation and retransform timers retain their security behavior.
 
+Publication regression tests advance simulated time through both timer APIs without
+another watcher read, then deliver a matching notification and observe one new read.
+The launcher source check covers direct publication-read intervals; indirect timer
+flows require implementation review, and deadlines and keepalives remain permitted.
+Migration-preservation assertions name each captured schema property.
+
 `zero_publication.converge` advances a per-publication generation and queues NOTIFY with
 its ALTER; bootstrap does both with CREATE/ALTER. For an existing publication, the marker
 migration grants the configured Zero login SELECT on the generation name and value; a
