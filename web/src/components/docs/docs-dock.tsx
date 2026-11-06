@@ -25,6 +25,9 @@ function serverSnapshot() { return false; }
 /** Share the modal breakpoint with the shell's background controls. */
 export function useDocsNarrow() { return useSyncExternalStore(subscribeWidth, narrowSnapshot, serverSnapshot); }
 
+/** Identify editor routes where the reader dock must stay hidden. */
+export function isDocsEditorRoute(pathname: string) { return pathname.startsWith("/docs/") && pathname.endsWith("/edit"); }
+
 /** A persistent app pane and a lazy reader with independent scroll ownership. */
 export function DocsDock({ children }: { children: ReactNode }) {
   const docs = useDocs();
@@ -34,7 +37,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
   const narrow = useDocsNarrow();
   const restoreFocus = useRef(false);
   const { share, setShare, style } = usePaneShare("ge.docs.width", FLOORS);
-  const editing = pathname.startsWith("/docs/") && pathname.endsWith("/edit");
+  const editing = isDocsEditorRoute(pathname);
   const visible = docs.open && !editing;
   const modal = narrow;
   useEffect(/** Manage focus when the documentation dock opens or closes. */ () => {
@@ -56,7 +59,7 @@ export function DocsDock({ children }: { children: ReactNode }) {
             <strong className="mr-auto">Documentation</strong>
             <button type="button" aria-label="Close documentation" onClick={close}>Close</button>
           </div>
-          <div className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} compact /></div>
+          <div data-docs-scroll className="min-h-0 flex-1 overflow-y-auto"><Reader slug={docs.selectedSlug} /></div>
         </>}
       </aside>
       {visible && !modal && <PaneResizer key="docs-divider" rowRef={row} share={share} onShare={setShare} label="Resize documentation and app" floors={FLOORS} />}

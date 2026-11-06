@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -82,4 +82,20 @@ it("restores the default guide and passage when Back removes the docs query", /*
   fireEvent.popState(window);
   expect(await screen.findByRole("heading", { name: "Custom guide" })).toBeVisible();
   expect(screen.getByTestId("retained-passage")).toHaveTextContent("getting-started:");
+});
+
+
+it("restores passage selections through browser history", /** Check Back restores the previous URL and passage. */ async () => {
+  requests.page.mockResolvedValue({ ...guide, blocks: [
+    { id: "first", type: "heading", content: [{ type: "text", text: "First passage" }] },
+    { id: "second", type: "heading", content: [{ type: "text", text: "Second passage" }] },
+  ] });
+  openWorkspace();
+  fireEvent.click(await screen.findByRole("link", { name: "First passage" }));
+  fireEvent.click(screen.getByRole("link", { name: "Second passage" }));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("second");
+  window.history.back();
+  await waitFor(/** Wait for the previous passage to be restored. */ () => expect(screen.getByTestId("retained-passage")).toHaveTextContent("custom-guide:first"));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("first");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
 });

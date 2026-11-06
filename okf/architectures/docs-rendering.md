@@ -29,9 +29,12 @@ local-only markers remain. Invalid diagrams retain their source as a readable fa
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
-Narrow screens use a modal reader and make the app header and workspace inert.
+Narrow screens use a modal reader, make the app header and workspace inert,
+and suspend the command palette. Focus wraps among visible modal controls.
 Navigation starts open and its manual collapse state is saved locally. Search,
-hierarchy and section links remain in the pane; explicit missing guides show an
+hierarchy, section links and ordinary inline guide links remain in the pane;
+modified link clicks retain browser behavior. Switching guides returns the reader
+to the title unless a passage is selected. Explicit missing guides show an
 error and an unspecified entry selects an available guide. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. The reader uses its
 own paper palette and receives published live updates.
