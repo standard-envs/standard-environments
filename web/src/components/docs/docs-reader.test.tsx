@@ -3,11 +3,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), select: vi.fn(), blockId: undefined as string | undefined }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), blockId: undefined as string | undefined }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", blockId: state.blockId, select: state.select }) }));
-vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request }));
+vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
@@ -15,7 +15,7 @@ beforeEach(/** Reset reader fixtures before each test. */ () => {
   vi.clearAllMocks(); localStorage.clear(); state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
-  state.request.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
+  state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
 });
 it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
   state.pages.mockResolvedValueOnce({ items: [summary], total: 2 }).mockResolvedValueOnce({ items: [{ ...summary, id: "child" }], total: 2 });
@@ -37,6 +37,7 @@ it("searches and selects a metadata-only match", /** Searches and selects a meta
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   fireEvent.click(await screen.findByRole("button", { name: "Guide Matching content" }));
   expect(state.select).toHaveBeenCalledWith("guide", undefined);
+  expect(state.search).toHaveBeenCalledWith("matching", expect.any(AbortSignal));
 });
 
 it.each(["a", "x".repeat(201)])("rejects out-of-range search input without making an API request", /** Rejects out-of-range search input without making an API request. */ async (query) => {
@@ -44,7 +45,7 @@ it.each(["a", "x".repeat(201)])("rejects out-of-range search input without makin
   fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: query } });
   fireEvent.click(screen.getByRole("button", { name: "Search" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
-  expect(state.request).not.toHaveBeenCalled();
+  expect(state.search).not.toHaveBeenCalled();
 });
 
 it("opens inline guide links inside the reader without navigating the workspace", /** Check ordinary guide links select the dock guide. */ async () => {
@@ -97,4 +98,12 @@ it("renders and selects a nested guide", /** Check children remain reachable in 
   mount();
   fireEvent.click(await screen.findByRole("link", { name: "Child" }));
   expect(state.select).toHaveBeenCalledWith("child", undefined);
+});
+
+it("marks the canonical tree entry when a historical slug resolves", /** Keep the active navigation marker on the returned page. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  state.page.mockResolvedValue({ ...summary, blocks: [] });
+  render(<QueryClientProvider client={client}><DocsReader slug="old-guide" /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Guide" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("aria-current", "page");
 });

@@ -61,6 +61,11 @@ export async function fetchDocsPage(slug: string, view: DocsView = "published", 
   return docsPageSchema.parse(await docsRequest(`/pages/${encodeURIComponent(slug)}?view=${view}`, { signal }));
 }
 
+/** Search published guide metadata and excerpts. */
+export async function searchDocs(query: string, signal?: AbortSignal) {
+  return z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(query)}&limit=100`, { signal }));
+}
+
 /** Produce stable query keys shared by documentation readers and editors. */
 export const docsKeys = {
   all: ["docs"] as const,

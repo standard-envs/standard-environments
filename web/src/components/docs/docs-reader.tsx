@@ -6,12 +6,11 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { docsKeys, docsPageSummarySchema, docsRequest, fetchDocsPage, fetchDocsPages, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
+import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
-import { z } from "zod";
 import styles from "./docs-reader.module.css";
 
 /** Fetch the complete hierarchy through bounded pages rather than truncating the tree. */
@@ -74,7 +73,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({
     queryKey: searchKey, enabled: Boolean(search),
-    queryFn: /** Read matching documentation search results. */ async ({ signal }) => z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(search)}&limit=100`, { signal })),
+    queryFn: /** Read matching documentation search results. */ async ({ signal }) => searchDocs(search, signal),
   });
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
@@ -133,7 +132,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
-        {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
+        {tree.data && <DocsTree pages={tree.data} selected={page.data?.slug ?? selectedSlug} onSelect={select} />}
         {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(page.data!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
         </div>
       </div>}
