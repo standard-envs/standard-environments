@@ -1,4 +1,5 @@
-"""Track Python lexical bindings for staged polling analysis."""
+"""Provide bounded lexical polling hints with possible false positives and misses.
+Candidates require manual review and do not prove the absence of polling."""
 
 from __future__ import annotations
 
@@ -15,28 +16,31 @@ def dotted(node: ast.AST) -> str:
     return ""
 
 
+def is_timing_target(target: str) -> bool:
+    """Recognize the timing targets shared by assignment and branch analysis."""
+    return target.rsplit(".", 1)[-1] in {
+        "call_later",
+        "call_at",
+        "Timer",
+        "TimerHandle",
+    } or target in {
+        "time.sleep",
+        "asyncio.sleep",
+        "asyncio.wait",
+        "asyncio.wait_for",
+        "asyncio.timeout",
+        "asyncio.timeout_at",
+        "concurrent.futures.wait",
+        "signal.setitimer",
+    }
+
+
 def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Resolve direct assignments to recognized timing primitives."""
     name = dotted(node)
     first, dot, rest = name.partition(".")
     target = aliases.get(first, first) + (dot + rest if dot else "")
-    return (
-        target
-        if target.rsplit(".", 1)[-1]
-        in {"call_later", "call_at", "Timer", "TimerHandle"}
-        or target
-        in {
-            "time.sleep",
-            "asyncio.sleep",
-            "asyncio.wait",
-            "asyncio.wait_for",
-            "asyncio.timeout",
-            "asyncio.timeout_at",
-            "concurrent.futures.wait",
-            "signal.setitimer",
-        }
-        else None
-    )
+    return target if is_timing_target(target) else None
 
 
 def function_bindings(
@@ -92,10 +96,10 @@ def function_bindings(
                     for arg in (
                         *node.args.posonlyargs,
                         *node.args.args,
-                        *node.args.kwonlyargs,
                     )
                 ),
                 node.args.vararg.annotation if node.args.vararg else None,
+                *(arg.annotation for arg in node.args.kwonlyargs),
                 node.args.kwarg.annotation if node.args.kwarg else None,
                 node.returns,
             ):
@@ -316,8 +320,17 @@ class ScopeImports(ast.NodeVisitor):
                 old = merged.get(name, "")
                 if (
                     name not in merged
-                    or (is_timing(target) and not is_timing(old))
-                    or (target.endswith(".sleep") and not old.endswith(".sleep"))
+                    or (is_timing_target(target) and not is_timing_target(old))
+                    or (
+                        not is_timing_target(old)
+                        and is_timing(target)
+                        and not is_timing(old)
+                    )
+                    or (
+                        not is_timing_target(old)
+                        and target.endswith(".sleep")
+                        and not old.endswith(".sleep")
+                    )
                 ):
                     merged[name] = target
         self.aliases.clear()
@@ -425,7 +438,7 @@ class ScopeImports(ast.NodeVisitor):
                 prefix.extend([case.pattern, case.guard])
         if not exhaustive_match(value):
             alternatives.append(prefix)
-        # Refutable guard failures and branch termination retain conservative paths.
+        # Refutable guard failures and branch termination can lose possible bindings.
         self.branches(alternatives)
 
     def visit_FunctionDef(self, value: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -439,10 +452,10 @@ class ScopeImports(ast.NodeVisitor):
                 for arg in (
                     *value.args.posonlyargs,
                     *value.args.args,
-                    *value.args.kwonlyargs,
                 )
             ),
             value.args.vararg.annotation if value.args.vararg else None,
+            *(arg.annotation for arg in value.args.kwonlyargs),
             value.args.kwarg.annotation if value.args.kwarg else None,
             value.returns,
         ):
@@ -461,6 +474,20 @@ class ScopeImports(ast.NodeVisitor):
         for keyword in value.keywords:
             self.visit(keyword.value)
         self.aliases.pop(value.name, None)
+
+    def visit_Dict(self, value: ast.Dict) -> None:
+        """Visit each dictionary key before its corresponding value."""
+        for key, item in zip(value.keys, value.values, strict=True):
+            if key is not None:
+                self.visit(key)
+            self.visit(item)
+
+    def visit_Compare(self, value: ast.Compare) -> None:
+        """Retain bindings from every comparison short-circuit path."""
+        self.visit(value.left)
+        self.visit(value.comparators[0])
+        remaining = value.comparators[1:]
+        self.branches(remaining[:index] for index in range(len(remaining) + 1))
 
     def visit_BoolOp(self, value: ast.BoolOp) -> None:
         """Retain bindings from every short-circuit path."""

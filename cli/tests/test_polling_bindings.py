@@ -374,3 +374,38 @@ def test_comprehension_preserves_bindings_before_skipped_element(
         "clock": "time",
         "pause": "time.sleep",
     }
+
+
+def test_chained_comparison_retains_short_circuited_alias() -> None:
+    """A later comparator can be skipped before rebinding an alias."""
+    assert aliases("import time as clock\nresult = 2 < 1 < (clock := object())") == {
+        "clock": "time"
+    }
+
+
+def test_dictionary_entries_follow_evaluation_order() -> None:
+    """Each dictionary value runs before the next key."""
+    assert aliases(
+        "import time as clock\n"
+        "items = {(first := clock.sleep): (clock := other), "
+        "(second := clock.sleep): 2}"
+    ) == {"first": "time.sleep"}
+
+
+def test_variadic_annotation_precedes_keyword_only_annotation() -> None:
+    """Variadic positional annotations execute before keyword-only ones."""
+    assert aliases(
+        "import time as clock\n"
+        "def f(*args: (pause := clock.sleep), kw: (clock := other)):\n    pass"
+    ) == {"pause": "time.sleep"}
+
+
+@pytest.mark.parametrize("first", ["other", "time"])
+def test_branch_merge_prefers_recognized_timing_target(first: str) -> None:
+    """A recognized sleep alias wins over another module's same-named import."""
+    second = "time" if first == "other" else "other"
+    assert aliases(
+        f"if condition:\n    from {first} import sleep as pause\n"
+        f"else:\n    from {second} import sleep as pause\n"
+        "later = pause"
+    ) == {"pause": "time.sleep", "later": "time.sleep"}

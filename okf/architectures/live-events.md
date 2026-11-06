@@ -409,6 +409,8 @@ change does not report a runtime conversion.
 
 `scripts/polling_guard/bindings.py` provides AST-only Python scope and timing-alias
 tracking for a staged guard. It does not scan the repository or report polling sites.
+Its bounded lexical hints can miss candidates or report false positives; manual review
+is required, and a lack of hints does not prove that polling is absent.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
