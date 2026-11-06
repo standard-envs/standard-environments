@@ -131,3 +131,10 @@ it("allows web addresses as plain diagram label text", /** Distinguish a text la
   await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
   await expect(renderDocsDiagram(source, "diagram-address-label")).resolves.toHaveProperty("svg");
 });
+
+it("rejects escaped CSS resources in inline style directives", /** Block obfuscated resources even after a Mermaid statement separator. */ async () => {
+  const calls = mermaid.render.mock.calls.length;
+  await expect(renderDocsDiagram("flowchart LR\nA-->B;style A fill:ur\\6c(test)", "diagram-inline-escaped-css")).rejects.toThrow("text and shapes");
+  await expect(renderDocsDiagram("flowchart LR\nA-->B;click A call evil()", "diagram-inline-click")).rejects.toThrow("text and shapes");
+  expect(mermaid.render.mock.calls).toHaveLength(calls);
+});
