@@ -37,3 +37,8 @@ it("preserves a body-read cancellation instead of reporting a schema error", /**
   vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
   await expect(fetchDocsPage("guide")).rejects.toBe(error);
 });
+
+it("shows FastAPI validation messages from documentation requests", /** Preserve validation details through the shared API error policy. */ async () => {
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: [{ msg: "Invalid guide", loc: ["body"] }] }), { status: 422 }));
+  await expect(fetchDocsPage("guide")).rejects.toThrow("Invalid guide");
+});
