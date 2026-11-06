@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import importlib.util
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
@@ -22,6 +26,48 @@ from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.models.self_hosted import EndpointAccess, EndpointStatus, ServerKind
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
+
+
+async def test_studio_wake_migration_round_trips(engine):
+    """Downgrade and upgrade remove and restore every Studio wake trigger."""
+    path = Path("services/api/migrations/versions/20261106_studio_in_use_wakes.py")
+    spec = importlib.util.spec_from_file_location("studio_wake_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+
+    def round_trip(connection):
+        """Exercise the migration against the real schema in one transaction."""
+        query = sa.text(
+            "SELECT c.relname, t.tgname FROM pg_trigger t "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE NOT t.tgisinternal AND t.tgname IN "
+            "('studio_in_use_write', 'studio_in_use_update')"
+        )
+        expected = {
+            (table, trigger)
+            for table in ("job_submissions", "job_gateway_routes", "endpoint_models")
+            for trigger in ("studio_in_use_write", "studio_in_use_update")
+        }
+        with Operations.context(MigrationContext.configure(connection)):
+            assert set(connection.execute(query).all()) == expected
+            migration.downgrade()
+            assert not connection.execute(query).all()
+            assert connection.scalar(
+                sa.text("SELECT to_regprocedure('studio_in_use_dependency()') IS NULL")
+            )
+            assert connection.scalar(
+                sa.text("SELECT to_regprocedure('studio_in_use_model()') IS NULL")
+            )
+            migration.upgrade()
+            assert set(connection.execute(query).all()) == expected
+
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            await connection.run_sync(round_trip)
+        finally:
+            await transaction.rollback()
 
 
 @asynccontextmanager
