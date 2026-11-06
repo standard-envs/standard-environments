@@ -30,7 +30,7 @@
   },
   "type": "module",
   "dependencies": {
-    "@rocicorp/zero": "1.11.1",
+    "@rocicorp/zero": "1.11.2",
     "worker-mailer": "1.3.0"
   }
 }
