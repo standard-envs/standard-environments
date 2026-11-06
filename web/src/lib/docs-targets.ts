@@ -27,6 +27,8 @@ export function docsRouteTarget(pathname: string) {
 export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
   if (!target) return false;
+  if (key === "task-qa") return pathname === "/benchmarks" || /^\/benchmarks\/custom\/[^/]+(?:\/|$)/.test(pathname);
+  if (key.startsWith("run-") && /^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/.test(pathname)) return false;
   const excluded: readonly string[] = "excludedPaths" in target ? target.excludedPaths : [];
   if (excluded.some(/** Reject paths outside this target’s host family. */ (path) => pathname === path || pathname.startsWith(`${path}/`))) return false;
   const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : [target.href];
