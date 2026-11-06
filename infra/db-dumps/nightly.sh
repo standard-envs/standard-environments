@@ -14,6 +14,7 @@ mirrors="${GE_BACKUP_MIRRORS:-}"
 mirror_dest="${GE_BACKUP_MIRROR_DEST:-}"
 copy_note=""
 copier=""
+copy_exit=0
 
 # Print a UTC-stamped line to the agent's log.
 log() {
@@ -43,6 +44,12 @@ trap 'stop_copier; exit 143' TERM INT HUP
 # Review (2026-10-05): bash has no docstrings; each function is described by the comment above it,
 # the convention every script in infra/db-dumps follows.
 
+# Print the ERROR lines of copy log $1. gcloud writes progress dots with no newline, so a line can
+# start with them.
+copy_errors() {
+  sed 's/^\.*//' "$1" | grep '^ERROR'
+}
+
 # Run a copy command in the background, output to $2, stopping it when the disk holding $1 falls
 # under the floor (uploads are not size-capped); the copy keeps any lock fd this run holds.
 watched_copy() {
@@ -60,9 +67,11 @@ watched_copy() {
       copy_note="disk nearly full, copy stopped with ${free:-unknown} KiB free"
     fi
   done
-  if ! wait "${copier}"; then
+  wait "${copier}"
+  copy_exit=$?
+  if ((copy_exit != 0)); then
     # gcloud prints each file's error mid-run, among later copies, so the tail alone misses it.
-    grep '^ERROR' "${out}" >&2
+    copy_errors "${out}" >&2
     tail -n 20 "${out}" >&2
     status=1
   fi
@@ -245,10 +254,11 @@ mirror_copy() {
     gcloud storage rsync --recursive "gs://${spec}" "${dst}" && return 0
   [[ -z "${copy_note}" ]] || return 1 # the disk floor stopped it
   # A running job rewrites live files (harbor.log.tail) after rsync lists them, so a 404 for the
-  # listed version means a newer one exists, copied once the job ends. Other errors fail the mirror.
-  errors="$(grep -c '^ERROR' "${out}")"
-  moved="$(grep -cE '^ERROR: gs://[^ ]+#[0-9]+ not found: 404\.$' "${out}")"
-  ((moved > 0 && moved == errors)) || return 1
+  # listed version means a newer one exists, copied once the job ends. Other errors fail it.
+  errors="$(copy_errors "${out}" | grep -c .)"
+  moved="$(copy_errors "${out}" | grep -cE '^ERROR: gs://[^ ]+#[0-9]+ not found: 404\.$')"
+  # gcloud exits 1 for files it could not copy; 128+n means a signal killed it mid-copy.
+  ((copy_exit == 1 && moved > 0 && moved == errors)) || return 1
   log "mirror ${spec}: ${moved} live files changed during the copy; a later night copies them"
 }
 

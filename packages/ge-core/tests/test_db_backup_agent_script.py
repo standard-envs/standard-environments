@@ -728,9 +728,11 @@ DENIED = (
 )
 
 
-def _failing_jobs_mirror(mac: Mac, *errors: str) -> None:
-    """Fake gcloud whose jobs/ rsync prints *errors* before 30 copies, then exits 1."""
-    lines = "".join(f"echo '{e}' >&2\n" for e in errors)
+def _failing_jobs_mirror(mac: Mac, *errors: str, then: str = "exit 1") -> None:
+    """Fake gcloud whose jobs/ rsync prints *errors* before 30 copies, then runs *then*.
+
+    Each error follows progress dots with no newline, as gcloud writes under launchd."""
+    lines = "".join(f"printf '....' >&2; echo '{e}' >&2\n" for e in errors)
     copies = "".join(
         f"echo 'Copying gs://{BATCH}/jobs/job-{n}/manifest.json' >&2\n"
         for n in range(30)
@@ -739,7 +741,7 @@ def _failing_jobs_mirror(mac: Mac, *errors: str) -> None:
         mac.root / "bin",
         "gcloud",
         f'#!/bin/sh\necho "gcloud $*" >>"$FAKE_ROOT/calls"\n'
-        f'case "$*" in *batch/jobs*) {lines}{copies}exit 1;; esac\n',
+        f'case "$*" in *batch/jobs*) {lines}{copies}{then};; esac\n',
     )
 
 
@@ -774,6 +776,18 @@ def test_a_replaced_live_file_does_not_hide_another_error(mac: Mac) -> None:
     """A replaced file's 404 beside any other error still fails the night and alerts."""
     _mirrors(mac)
     _failing_jobs_mirror(mac, LIVE_FILE_GONE, DENIED)
+
+    done = mac.run(mac.root / "scripts" / "nightly.sh")
+
+    assert done.returncode == 1
+    notes = [c for c in mac.calls() if c.startswith("osascript")]
+    assert notes and f"mirror {BATCH}/jobs" in notes[0]
+
+
+def test_a_copy_killed_after_a_live_file_404_still_fails(mac: Mac) -> None:
+    """A gcloud killed by a signal did not finish, whatever 404s it printed first."""
+    _mirrors(mac)
+    _failing_jobs_mirror(mac, LIVE_FILE_GONE, then="kill -9 $$")
 
     done = mac.run(mac.root / "scripts" / "nightly.sh")
 
