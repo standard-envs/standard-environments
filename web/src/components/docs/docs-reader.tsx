@@ -200,6 +200,10 @@ export function DocsReader({ slug }: { slug?: string }) {
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
     if (!anchor || !article.current?.contains(anchor) || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
     const url = new URL(anchor.href, window.location.href);
+    if (anchor.getAttribute("href")?.startsWith("#") && url.hash && pageData) {
+      try { const blockId = decodeURIComponent(url.hash.slice(1)); event.preventDefault(); select(pageData.slug, blockId); } catch { /* Leave malformed fragments to the browser. */ }
+      return;
+    }
     const match = url.pathname.match(/^\/docs\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/);
     if (url.origin !== window.location.origin || !match) return;
     let blockId = url.searchParams.get("docsBlock") || undefined;

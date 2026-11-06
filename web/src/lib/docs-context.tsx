@@ -125,7 +125,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         const savedOpen = preference("ge.docs.open");
         if (savedOpen) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(savedOpen);
-      } else if (open && selection.slug && (!follow || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
+      } else if (open && selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
         url.searchParams.set("docs", selection.slug);
         if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
         else if (url.hash) url.searchParams.set("docsBlock", "");
@@ -137,7 +137,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId]);
+  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname]);
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
@@ -212,9 +212,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         const value = current.searchParams.get(name);
         if (value !== null) destination.searchParams.set(name, value);
       }
+      if (!current.searchParams.has("docsBlock") && current.searchParams.get("docs") === selection.slug && selection.blockId) destination.searchParams.set("docsBlock", selection.blockId);
       if (!docsTargetHostsPath(key, window.location.pathname)) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
     }
-  }, [router, setOpen]);
+  }, [router, setOpen, selection.slug, selection.blockId]);
   const selectedSlug = selection.slug || undefined;
   const keepSelection = Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget))));
   const contextTarget = followedTarget?.key ?? (keepSelection ? undefined : (openingTarget?.pathname === pathname ? openingTarget.key : undefined) ?? docsRouteTarget(pathname)?.key);
