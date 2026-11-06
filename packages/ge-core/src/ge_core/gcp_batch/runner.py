@@ -510,7 +510,20 @@ async def run_phase(
                     handle = await read_status(handle)
                     if handle.status in _TERMINAL:
                         break
-                    if exit_seen and not group_exited:
+                    remaining = None
+                    if exit_seen and group_exited:
+                        remaining = await asyncio.to_thread(
+                            launch_intent_remaining,
+                            job_dir / "runtime.json",
+                            timeout_seconds=getattr(
+                                runner,
+                                "_launch_intent_timeout_seconds",
+                                LAUNCH_INTENT_TIMEOUT_SECONDS,
+                            ),
+                        )
+                    if exit_seen and (
+                        not group_exited or (remaining is not None and remaining > 0)
+                    ):
                         group = asyncio.create_task(
                             _runtime_group_exit(
                                 job_dir,

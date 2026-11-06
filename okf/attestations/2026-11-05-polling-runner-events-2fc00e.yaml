@@ -43,3 +43,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for poll, supervisor, SourceTokenChannel, run_phase and phase waits; inspected the matching body references, without rereading these notes in full; this diff changes only the VM completion wake and leaves metering, creation-runner polling and source approval unchanged."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T14:31:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against the one-shot launch-intent expiry wake and authoritative status path; other sections were not reread."
+  details: "A backward wall-clock adjustment preserves the future launch-intent deadline without periodic receipt reads."

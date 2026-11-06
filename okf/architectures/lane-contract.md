@@ -80,6 +80,7 @@ errors propagate. Local cancellation watches the same state until a receipt or
 its six-second deadline. A lost native watch retries the subscription with
 failure backoff and rechecks after rearming. If a supervisor has exited while a
 recorded runtime remains, kernel group liveness is sampled until it disappears.
+An unexpired launch intent retains its one-shot deadline if the wall clock moves back.
 Existing receipt and process-identity authority is unchanged; adopted processes
 and other provider lanes have separate completion paths.
 

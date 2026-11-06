@@ -606,12 +606,15 @@ async def test_phase_consumes_receipt_before_supervisor_callback(
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
-@pytest.mark.parametrize("transition", ["group", "intent"])
+@pytest.mark.parametrize(
+    "transition", ["group", "intent", "intent-clock", "intent-staged"]
+)
 async def test_phase_checks_only_after_runtime_group_exit(
     tmp_path, monkeypatch, phase, transition
 ):
     """Wait for a live group or launch intent to become inactive."""
     import time
+    from types import SimpleNamespace
 
     from ge_core.harbor_runtime import (
         LaunchIntent,
@@ -625,8 +628,11 @@ async def test_phase_checks_only_after_runtime_group_exit(
     )
     group_gone = asyncio.Event()
     started = asyncio.Event()
+    armed = asyncio.Event()
+    clock_offset = [0.0]
     reads = []
     runners = []
+    watchers = []
 
     class Changes:
         """Keep the native receipt watcher quiet during the liveness transition."""
@@ -635,6 +641,7 @@ async def test_phase_checks_only_after_runtime_group_exit(
             """Expose a quiet event."""
             self.changed = asyncio.Event()
             self.error = None
+            watchers.append(self)
 
         async def close(self):
             """Close the fixture watcher."""
@@ -657,11 +664,15 @@ async def test_phase_checks_only_after_runtime_group_exit(
 
         async def submit(self, spec):
             """Return a running phase with a dead owner's near-expiry intent."""
-            if transition == "intent":
+            if transition != "group":
                 _publish_launch_intent(
                     self.job_dir(options["job_id"]) / "runtime.json",
                     LaunchIntent(str(options["job_id"]), 999999, "dead", time.time()),
                 )
+                if transition == "intent-staged":
+                    (
+                        self.job_dir(options["job_id"]) / ".runtime.json.stage.tmp"
+                    ).write_text("partial")
             return RunHandle(job_id=options["job_id"], status=RunStatus.RUNNING)
 
         async def status(self, handle):
@@ -684,8 +695,6 @@ async def test_phase_checks_only_after_runtime_group_exit(
 
     def read_record(_path):
         """Expose the owned runtime group's recorded identity."""
-        from types import SimpleNamespace
-
         return SimpleNamespace(pgid=42)
 
     def group_probe(pgid, signum):
@@ -711,18 +720,51 @@ async def test_phase_checks_only_after_runtime_group_exit(
         monkeypatch.setattr(
             "ge_core.harbor_runtime.process_start_identity", missing_owner
         )
+    if transition == "intent-clock":
+        from ge_core.gcp_batch import runner as batch_runner
+
+        remaining = batch_runner.launch_intent_remaining
+        loop = asyncio.get_running_loop()
+
+        def deadline(*args, **kwargs):
+            """Notify the fixture when the wall-clock deadline is armed."""
+            result = remaining(*args, **kwargs)
+            loop.call_soon_threadsafe(armed.set)
+            return result
+
+        def shifted_time():
+            """Move the intent clock backward after its first deadline is armed."""
+            return time.time() + clock_offset[0]
+
+        monkeypatch.setattr(batch_runner, "launch_intent_remaining", deadline)
+        monkeypatch.setattr(
+            "ge_core.harbor_runtime.time",
+            SimpleNamespace(time=shifted_time),
+        )
     task = asyncio.create_task(run_phase(**options, on_started=on_started))
     try:
         await asyncio.wait_for(started.wait(), 5)
         runners[0].on_supervisor_exit(options["job_id"])
+        if transition == "intent-clock":
+            await asyncio.wait_for(armed.wait(), 2)
+            clock_offset[0] = -0.6
         await asyncio.sleep(0.2)
         assert reads == [False]
         if transition == "group":
             group_gone.set()
+        elif transition == "intent-staged":
+            await asyncio.sleep(0.7)
+            assert reads == [False, False]
+            (runners[0].job_dir(options["job_id"]) / ".runtime.json.stage.tmp").unlink()
+            watchers[0].changed.set()
         assert (
             await asyncio.wait_for(asyncio.shield(task), 3)
         ).status is RunStatus.SUCCEEDED
-        assert reads == [False, True]
+        assert reads == (
+            [False, False, True]
+            if transition in {"intent-clock", "intent-staged"}
+            else [False, True]
+        )
     finally:
         group_gone.set()
         if not task.done():

@@ -116,6 +116,50 @@ async def test_runtime_group_wake_follows_only_kernel_disappearance(
     assert probes == [(42, 0)] * 3
 
 
+async def test_real_runtime_group_exit_matches_authoritative_status(tmp_path):
+    """A reaped owned group wakes the same terminal state that status observes."""
+    import subprocess
+    import sys
+
+    from ge_core.harbor_runtime import (
+        RuntimeRecord,
+        _write_record,
+        process_start_identity,
+        write_launch_intent,
+    )
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING)
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"], start_new_session=True
+    )
+    try:
+        identity = process_start_identity(process.pid)
+        assert identity is not None
+        write_launch_intent(job / "runtime.json", str(handle.job_id))
+        _write_record(
+            job / "runtime.json",
+            RuntimeRecord(str(handle.job_id), process.pid, process.pid, identity),
+        )
+        runner._write_handle(handle)
+        assert (
+            await runner._status_after_supervisor_exit(handle)
+        ).status is RunStatus.RUNNING
+        waiter = asyncio.create_task(_runtime_group_exit(job, 0.05))
+        process.terminate()
+        await asyncio.to_thread(process.wait)
+        await asyncio.wait_for(waiter, 2)
+        assert (
+            await runner._status_after_supervisor_exit(handle)
+        ).status is RunStatus.FAILED
+    finally:
+        if process.poll() is None:
+            process.kill()
+            await asyncio.to_thread(process.wait)
+
+
 def test_cancel_observes_atomic_receipt_published_during_initial_read(
     tmp_path, monkeypatch
 ):
