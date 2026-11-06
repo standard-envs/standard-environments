@@ -166,6 +166,7 @@ def polling_runtime_source(path: str, *, root: Path | None = None) -> bool:
             ".cts",
             ".astro",
             ".tf",
+            ".timer",
             ".js",
             ".jsx",
             ".mjs",

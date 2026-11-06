@@ -1248,3 +1248,108 @@ def test_catalog_runtime_file_reaches_final_gate_routing():
     roots, _, unknown = run_touched_tests.touched_surfaces([path])
     assert "cli/tests/test_polling_policy.py" in roots
     assert path not in unknown
+
+
+@pytest.mark.parametrize(
+    "path,source,kind,count",
+    [
+        (
+            "infra/check.sh",
+            "while sleep 5; do read_state; done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "infra/check.sh",
+            "while echo sleep; do read_state; done\n",
+            "shell-loop-sleep",
+            0,
+        ),
+        (
+            "images/base.Dockerfile",
+            "RUN while true; do sleep 1; done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "images/base.Dockerfile",
+            "CMD while true; do sleep 1; done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "images/base.Dockerfile",
+            "ENTRYPOINT while true; do sleep 1; done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "infra/check.sh",
+            "while true; do delay=$((sleep + 1)); done\n",
+            "shell-loop-sleep",
+            0,
+        ),
+        (
+            "infra/check.sh",
+            "while true; do echo $(sleep 1); done\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "infra/compose.yaml",
+            "command: [sh, -c, 'while true; do sleep 5; done']\n",
+            "shell-loop-sleep",
+            1,
+        ),
+        (
+            "infra/compose.yaml",
+            "description: 'while true; do sleep 5; done'\n",
+            "shell-loop-sleep",
+            0,
+        ),
+        (
+            "scripts/check.ts",
+            "while (pending()) { await new Promise(async resolve => { "
+            "setTimeout(resolve, 1000); }); }",
+            "loop-timeout",
+            1,
+        ),
+        (
+            "infra/check.timer",
+            "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n",
+            "schedule",
+            1,
+        ),
+        (
+            "infra/compose.yaml",
+            "services:\n  web:\n    healthcheck:\n"
+            "      test: [CMD, curl, /ready]\n      interval: 30s\n",
+            "healthcheck",
+            1,
+        ),
+    ],
+)
+def test_deployment_and_loop_syntax_keeps_executable_waits(path, source, kind, count):
+    """Scan executed waits and cadences without counting literal shell text."""
+    sites = policy.scan_source(path, source)
+    assert sum(value for site, value in sites.items() if site.kind == kind) == count
+
+
+def test_deployment_cadence_and_probe_changes_reach_the_guard():
+    """Timer cadence and Compose probe identity are part of each reviewed site."""
+    timer = "infra/check.timer"
+    assert run_touched_tests.polling_runtime_source(timer)
+    assert policy.scan_source(
+        timer, "[Timer]\nOnUnitActiveSec=5min\n"
+    ) != policy.scan_source(timer, "[Timer]\nOnUnitActiveSec=10min\n")
+    path = "infra/compose.yaml"
+    base = (
+        "services:\n  web:\n    healthcheck:\n"
+        "      test: [CMD, curl, /ready]\n      interval: 30s\n"
+    )
+    assert policy.scan_source(path, base) != policy.scan_source(
+        path, base.replace("/ready", "/other")
+    )
+    assert policy.scan_source(path, base) != policy.scan_source(
+        path, base.replace("30s", "45s")
+    )

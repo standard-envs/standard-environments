@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-deployment-syntax"
+  at: "2026-11-06T07:35:50Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard passages against the touched selector, deployment inventory and shell syntax controls; other runbook sections and deployment were not reverified."
+  details: "Two systemd state-checking timers remain outstanding; the Zero health check is liveness sampling."

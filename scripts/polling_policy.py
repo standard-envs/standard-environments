@@ -421,6 +421,18 @@ def mask_shell(source: str) -> str:
                 masked[offset : offset + 2] = "__"
             offset += 2
             continue
+        elif source.startswith("$((", offset):
+            end, depth = offset + 3, 2
+            while end < len(source) and depth:
+                if source.startswith("$(", end) and not source.startswith("$((", end):
+                    stop = closing(source, end + 1, "(", ")")
+                    masked[end : stop + 1] = mask_shell(source[end : stop + 1])
+                    end = stop + 1
+                    continue
+                depth += (source[end] == "(") - (source[end] == ")")
+                end += 1
+            offset = end
+            continue
         elif source.startswith("$(", offset):
             masked[offset : offset + 2] = "$("
             contexts.append((quote, parentheses))
@@ -513,6 +525,8 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             )
             if token[1]:
                 depth += 1
+                if re.match(r"(?:while|until)\s+sleep(?:\s|;)", word):
+                    sites[Site(path, owner, "shell-loop-sleep")] += 1
             elif word == "done":
                 depth = max(0, depth - 1)
             elif word == "sleep" and depth:
@@ -686,7 +700,9 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*\{", masked
     ):
         start = match.end() - 1
-        if not re.search(r"\bnew\s+Promise\s*\(\s*$", masked[: match.start()]):
+        if not re.search(
+            r"\bnew\s+Promise\s*\(\s*(?:async\s+)?$", masked[: match.start()]
+        ):
             callbacks.append((start, closing(masked, start, "{", "}")))
     for match in re.finditer(
         r"\bfunction\s*" + JAVASCRIPT_PARAMETERS + r"\s*\{", masked
@@ -694,7 +710,7 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
         start = match.end() - 1
         end = closing(masked, start, "{", "}")
         if not re.match(r"\s*\)?\s*\(", masked[end + 1 :]) and not re.search(
-            r"\bnew\s+Promise\s*\(\s*$", masked[: match.start()]
+            r"\bnew\s+Promise\s*\(\s*(?:async\s+)?$", masked[: match.start()]
         ):
             callbacks.append((start, end))
     loops = []
@@ -780,9 +796,22 @@ def toml_commands(source: str) -> list[str]:
 
 
 def yaml_run_commands(source: str) -> str:
-    """Decode single-line workflow run values while retaining literal block bodies."""
+    """Decode workflow run values and Compose shell command arrays."""
     lines = []
     for line in source.splitlines(keepends=True):
+        command = re.fullmatch(
+            r"\s*command:\s*\[\s*['\"]?(?:/bin/)?(?:ba)?sh['\"]?\s*,\s*"
+            r"['\"]?-c['\"]?\s*,\s*('(?:''|[^'])*'|\"(?:\\.|[^\"\\])*\")\s*\]\s*\n?",
+            line,
+        )
+        if command:
+            value = command[1]
+            if value.startswith("'"):
+                lines.append(value[1:-1].replace("''", "'") + "\n")
+            else:
+                with contextlib.suppress(json.JSONDecodeError):
+                    lines.append(json.loads(value) + "\n")
+            continue
         match = re.fullmatch(r"\s*(?:-\s*)?run:\s*(.+?)\s*\n?", line)
         if match and not match[1].startswith(("|", ">")):
             value = match[1].strip()
@@ -799,6 +828,46 @@ def yaml_run_commands(source: str) -> str:
         else:
             lines.append(line)
     return "".join(lines)
+
+
+def deployment_sites(path: str, source: str) -> Counter[Site]:
+    """Record systemd repeating timers and Compose health probes with their cadence."""
+    sites: Counter[Site] = Counter()
+    if path.endswith(".timer"):
+        in_timer = False
+        for line in source.splitlines():
+            if line.strip().startswith("["):
+                in_timer = line.strip() == "[Timer]"
+            match = re.fullmatch(
+                r"\s*(OnUnitActiveSec|OnUnitInactiveSec|OnCalendar)\s*=\s*([^#;]+?)\s*",
+                line,
+            )
+            if in_timer and match:
+                sites[Site(path, f"{match[1]}[{match[2]}]", "schedule")] += 1
+        return sites
+    if not re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path):
+        return sites
+    lines = source.splitlines()
+    for index, line in enumerate(lines):
+        match = re.fullmatch(r"(\s*)healthcheck:\s*(?:#.*)?", line)
+        if not match:
+            continue
+        indent = len(match[1])
+        body = []
+        for item in lines[index + 1 :]:
+            if item.strip() and len(item) - len(item.lstrip()) <= indent:
+                break
+            body.append(item)
+        fields = {}
+        for item in body:
+            field = re.fullmatch(r"\s*(test|interval|disable):\s*(.*?)\s*", item)
+            if field:
+                fields[field[1]] = field[2]
+        test = fields.get("test", "")
+        if test and fields.get("disable", "").lower() != "true" and test != "[NONE]":
+            symbol = f"healthcheck[{fields.get('interval', '30s')};{test}]"
+            sites[Site(path, symbol, "healthcheck")] += 1
+    return sites
 
 
 def astro_code(source: str) -> str:
@@ -866,9 +935,20 @@ def scan_source(path: str, source: str) -> Counter[Site]:
             sites.update(shell_sites(path, command))
     elif suffix in {".yaml", ".yml"}:
         sites.update(shell_sites(path, yaml_run_commands(source)))
+        sites.update(deployment_sites(path, source))
     elif suffix == ".tf":
         sites.update(terraform_sites(path, source))
         sites.update(shell_sites(path, source))
+    elif suffix == ".timer":
+        sites.update(deployment_sites(path, source))
+    elif Path(path).name == "Dockerfile" or Path(path).name.endswith(".Dockerfile"):
+        source = re.sub(r"\\\s*\n", " ", source)
+        for line in source.splitlines():
+            instruction = re.match(
+                r"\s*(?:RUN|CMD|ENTRYPOINT)\s+(?!\[)(.*)", line, re.I
+            )
+            if instruction:
+                sites.update(shell_sites(path, instruction[1]))
     else:
         sites.update(shell_sites(path, source))
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
