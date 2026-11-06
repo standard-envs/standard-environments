@@ -11,8 +11,8 @@ export interface FieldHelpProps {
   label: string;
   /** One or two sentences on what the field does. */
   what: string;
-  /** The values or range to type, read after "Enter". */
-  enter: string;
+  /** The values or range to type, read after "Enter"; a header or label with nothing to type has none. */
+  enter?: string;
   note?: string;
   /** Which edge of the "?" the card lines up with; "right" for a last column. */
   align?: "left" | "right";
@@ -78,10 +78,12 @@ export function FieldHelp({ label, what, enter, note, align = "left" }: FieldHel
         <span className="block w-60 rounded-[var(--radius)] border border-border bg-panel p-2 text-left font-sans text-[11px] font-normal leading-snug text-muted shadow-xl">
           <span className="block font-medium text-text">{label}</span>
           <span className="mt-0.5 block">{what}</span>
-          <span className="mt-1 block">
-            <span className="text-faint">Enter </span>
-            <span className="text-text">{enter}</span>
-          </span>
+          {enter ? (
+            <span className="mt-1 block">
+              <span className="text-faint">Enter </span>
+              <span className="text-text">{enter}</span>
+            </span>
+          ) : null}
           {note ? <span className="mt-1 block text-faint">{note}</span> : null}
         </span>
       </span>

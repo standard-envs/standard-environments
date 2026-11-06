@@ -1047,6 +1047,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
+- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
+  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
+  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
+  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
+  table's shares do (`board-charts.sectorSlices`). Slices run largest first, in the table's
+  order, and take `SECTOR_HUES` by place, the charting skill's eight hues in light and dark,
+  with a stripe from the ninth slice on. The hues pass the palette checker only as
+  neighbours in that order, so a sector's colour follows its place, not the sector, and can
+  differ between boards. Slices of 4% or more carry a label, and
+  every slice is named in the legend (an HTML list under the canvas, which wraps at any
+  width) and on hover. The table's label columns are named
+  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
+  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
+  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
