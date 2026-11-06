@@ -107,6 +107,8 @@ async def _runtime_group_exit(
         else:
             await asyncio.sleep(delay)
         return
+    # Safety sampling checks the whole kernel group, not receipt state; a leader
+    # exit event alone cannot prove that all descendants have exited.
     while True:
         try:
             os.killpg(record.pgid, 0)
@@ -548,7 +550,8 @@ async def run_phase(
                         try:
                             await asyncio.shield(closing)
                         except asyncio.CancelledError:
-                            await closing
+                            with suppress(Exception):
+                                await closing
                             raise
             finally:
                 try:

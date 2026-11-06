@@ -266,10 +266,11 @@ async def test_exceptional_phase_joins_live_worker_before_cleanup(
         await asyncio.gather(task, return_exceptions=True)
 
 
+@pytest.mark.parametrize("close_fails", [False, True])
 async def test_cancel_during_receipt_watch_close_still_finishes_live_relay(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, close_fails: bool
 ) -> None:
-    """Join receipt observation before finishing the relay on cancellation."""
+    """Join observation and preserve cancellation even if its close fails."""
     named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
     closing = asyncio.Event()
     release = asyncio.Event()
@@ -287,6 +288,8 @@ async def test_cancel_during_receipt_watch_close_still_finishes_live_relay(
             """Expose a cancellation while observer shutdown is pending."""
             closing.set()
             await release.wait()
+            if close_fails:
+                raise RuntimeError("receipt observer close failed")
 
     class Live:
         """Track the final live relay after observer shutdown."""
