@@ -178,6 +178,37 @@ def test_an_uncapped_openrouter_key_says_so() -> None:
     assert read.detail == "No spending cap on this key."
 
 
+def test_an_openrouter_effective_budget_is_what_is_left() -> None:
+    """A null key cap still has a budget, and a spent one says it was hit."""
+    open_budget = parse_openrouter_key(
+        {
+            "data": {
+                "limit": None,
+                "usage": 40,
+                "effective_budget": {"remaining_usd": 10, "limit_usd": 50},
+            }
+        }
+    )
+    assert open_budget.detail == ""
+    assert open_budget.balance is not None
+    assert open_budget.balance.amount == "10"
+    assert open_budget.balance.label == "budget left"
+    assert open_budget.spent is not None
+    assert open_budget.spent.amount == "40"
+    hit = parse_openrouter_key(
+        {
+            "data": {
+                "limit": None,
+                "usage": 52,
+                "effective_budget": {"remaining_usd": -2},
+            }
+        }
+    )
+    assert hit.detail == "This budget was hit."
+    assert hit.balance is not None
+    assert hit.balance.amount == "0"
+
+
 def test_openrouter_limit_remaining_is_the_balance() -> None:
     """A key cap's remainder is the balance chip, and usage is spend."""
     read = parse_openrouter_key(
@@ -819,6 +850,25 @@ def test_a_blocked_codex_plan_says_so_beside_its_windows() -> None:
     assert read.windows[0].remaining_percent == 89
 
 
+def test_a_nested_codex_reached_type_says_the_limit_was_hit() -> None:
+    """The reached type is an object with `type`, and the windows stay."""
+    read = parse_codex_usage(
+        {
+            "rate_limit": {
+                "allowed": True,
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                },
+            },
+            "rate_limit_reached_type": {"type": "workspace_member_usage_limit_reached"},
+        }
+    )
+    assert read.detail == "This plan's limit was hit."
+    assert read.windows[0].remaining_percent == 89
+
+
 def test_a_huge_balance_is_not_formatted() -> None:
     """An exponent a chip cannot print is omitted, not expanded."""
     read = parse_codex_usage(
@@ -1011,19 +1061,20 @@ def test_an_empty_grok_cent_is_zero_spent() -> None:
         {
             "config": {
                 "creditUsagePercent": 0,
-                "onDemandCap": {"val": 20},
+                "onDemandCap": {"val": 2000},
                 "onDemandUsed": {},
             }
         }
     )
     assert read.balance is not None
     assert read.balance.amount == "20"
+    assert read.balance.currency == "USD"
     assert read.balance.label == "pay-as-you-go left"
 
 
 def test_a_grok_balance_without_a_usage_percent_still_shows() -> None:
     """Prepaid money is shown when the plan omits its usage percent."""
-    read = parse_grok_billing({"config": {"prepaidBalance": {"val": "4.5"}}})
+    read = parse_grok_billing({"config": {"prepaidBalance": {"val": 450}}})
     assert read.status is UsageStatus.OK
     assert read.windows == ()
     assert read.balance is not None
@@ -1103,8 +1154,8 @@ def test_grok_pay_as_you_go_room_is_cap_minus_used() -> None:
         {
             "config": {
                 "creditUsagePercent": None,
-                "onDemandCap": {"val": 20},
-                "onDemandUsed": {"val": "3.50"},
+                "onDemandCap": {"val": 2000},
+                "onDemandUsed": {"val": 350},
             },
             "on_demand_enabled": True,
         }

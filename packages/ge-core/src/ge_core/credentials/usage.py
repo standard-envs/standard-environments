@@ -264,18 +264,45 @@ def parse_openrouter_key(body: object) -> UsageRead:
     data = body["data"]
     spent = _money_balance(data.get("usage"), "USD", "spent")
     remaining = None
+    detail = ""
     if data.get("limit") is not None:
         remaining = _money_balance(
             data.get("limit_remaining"), "USD", "limit remaining"
         )
         if remaining is None:
             return _unavailable("unexpected usage response")
-    if spent is None and remaining is None:
-        if data.get("limit") is None:
-            return UsageRead(UsageStatus.OK, "No spending cap on this key.")
+    elif isinstance(data.get("effective_budget"), Mapping):
+        detail, remaining = _effective_budget(data["effective_budget"])
+        if not detail and remaining is None:
+            return _unavailable("unexpected usage response")
+    elif spent is None:
+        return UsageRead(UsageStatus.OK, "No spending cap on this key.")
+    else:
+        detail = "No spending cap on this key."
+    if spent is None and remaining is None and not detail:
         return _unavailable("unexpected usage response")
-    detail = "No spending cap on this key." if data.get("limit") is None else ""
     return UsageRead(UsageStatus.OK, detail, balance=remaining, spent=spent)
+
+
+def _effective_budget(budget: object) -> tuple[str, UsageBalance | None]:
+    """The budget that blocks first. Zero or less left is a hit, not an open key."""
+    if not isinstance(budget, Mapping):
+        return "", None
+    raw = budget.get("remaining_usd")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, Decimal, str)):
+        return "", None
+    try:
+        amount = raw if isinstance(raw, Decimal) else Decimal(str(raw))
+    except InvalidOperation:
+        return "", None
+    if not amount.is_finite():
+        return "", None
+    if amount <= 0:
+        return "This budget was hit.", UsageBalance("0", "USD", "budget left")
+    shown = _displayable(amount)
+    if shown is None:
+        return "", None
+    return "", UsageBalance(_money(shown), "USD", "budget left")
 
 
 def parse_cheaperinference_balance(body: object) -> UsageRead:
@@ -447,8 +474,17 @@ def _codex_blocked(body: Mapping[object, object], rate: object) -> bool:
         if isinstance(item, Mapping)
     ):
         return True
-    kind = body.get("rate_limit_reached_type")
-    return isinstance(kind, str) and bool(kind.strip())
+    return _reached_type(body.get("rate_limit_reached_type"))
+
+
+def _reached_type(value: object) -> bool:
+    """Whether Codex named the limit that was hit, as a string or `{type}`."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    if isinstance(value, Mapping):
+        kind = value.get("type")
+        return isinstance(kind, str) and bool(kind.strip())
+    return False
 
 
 def _named_codex_windows(item: object) -> tuple[UsageWindow, ...]:
@@ -498,12 +534,20 @@ def _amount_val(value: object) -> Decimal | None:
     return _displayable(amount)
 
 
+def _usd_cents(value: object) -> Decimal | None:
+    """A Cent `val` as dollars. The billing API counts that field in cents."""
+    cents = _amount_val(value)
+    if cents is None:
+        return None
+    return _displayable(cents / Decimal(100))
+
+
 def _grok_balance(
     body: Mapping[object, object], config: Mapping[object, object]
 ) -> UsageBalance | None:
     """Pay-as-you-go room when that pool is on, else a positive prepaid balance."""
-    cap = _amount_val(config.get("onDemandCap"))
-    used = _amount_val(config.get("onDemandUsed"))
+    cap = _usd_cents(config.get("onDemandCap"))
+    used = _usd_cents(config.get("onDemandUsed"))
     enabled = body.get("on_demand_enabled")
     # The credits endpoint omits the flag the CLI reads from settings.
     pool = enabled is True or (
@@ -511,10 +555,10 @@ def _grok_balance(
     )
     if pool and cap is not None and used is not None and cap > 0:
         left = max(cap - used, Decimal(0))
-        return UsageBalance(_money(left), "credits", "pay-as-you-go left")
-    prepaid = _amount_val(config.get("prepaidBalance"))
+        return UsageBalance(_money(left), "USD", "pay-as-you-go left")
+    prepaid = _usd_cents(config.get("prepaidBalance"))
     if prepaid is not None and prepaid > 0:
-        return UsageBalance(_money(prepaid), "credits", "credits left")
+        return UsageBalance(_money(prepaid), "USD", "prepaid left")
     return None
 
 
