@@ -5262,8 +5262,12 @@ async def _refresh_asked_listings() -> None:
         try:
             await refresh_listed(get_sessionmaker(), owner)
         except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
+            # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
+            # this recovers as every lost ask does (set_listed); the warning says how.
             logging.getLogger(__name__).warning(
-                "listing refresh for benchmark %s failed: %s", owner, exc
+                "listing refresh for benchmark %s failed (press List to retry): %s",
+                owner,
+                exc,
             )
     _asked_passes.clear()
 

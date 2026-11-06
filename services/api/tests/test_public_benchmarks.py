@@ -287,6 +287,52 @@ async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine
         assert (await _parts(reader, listing))["status"] == {"updating": True}
 
 
+async def test_two_passes_of_one_listing_commit_in_read_order(
+    isolated_engine, monkeypatch
+):
+    """Codex, PR 1529: a pass that read the tasks before a change committed, and
+    commits after a newer pass, no longer stores its older read over the newer one."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        await _users(seed)
+        listing, benchmark, tasks, _ = await _listed(seed)
+        await _refresh(seed, listing)
+        await seed.commit()
+    retitle = sa.update(Task).values(title=sa.bindparam("title"))
+    async with factory() as writer:
+        where = Task.task_id == tasks[0].task_id
+        await writer.execute(retitle.where(where), {"title": "First change"})
+        await writer.commit()
+    read, release = asyncio.Event(), asyncio.Event()
+    documents = public_benchmarks._task_documents
+
+    async def first_waits(session, chunks):
+        """The first pass's task read, held open until the newer pass has had its go."""
+        built = await documents(session, chunks)
+        if not read.is_set():
+            read.set()
+            await release.wait()
+        return built
+
+    monkeypatch.setattr(public_benchmarks, "_task_documents", first_waits)
+    older = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    await read.wait()
+    async with factory() as writer:
+        where = Task.task_id == tasks[1].task_id
+        await writer.execute(retitle.where(where), {"title": "Second change"})
+        await writer.commit()
+    newer = asyncio.create_task(refresh_listed(factory, benchmark.benchmark_id))
+    waiting = sa.text("SELECT count(*) > 0 FROM pg_locks WHERE NOT granted")
+    async with factory() as watcher:
+        while not newer.done() and not await watcher.scalar(waiting):
+            await asyncio.sleep(0.01)
+    release.set()
+    await asyncio.gather(older, newer)
+    async with factory() as reader:
+        stored = (await _parts(reader, listing))["tasks:0"]["tasks"]
+    assert [task["title"] for task in stored] == ["First change", "Second change"]
+
+
 def _expire(session, kind) -> None:
     """Drop the cached rows of *kind* a raw statement changed, as a fresh pass reads."""
     for row in list(session.identity_map.values()):

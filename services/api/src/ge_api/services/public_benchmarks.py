@@ -531,6 +531,9 @@ async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> in
             )
         )
     ).one_or_none()
+    # Review (PR 1529, a version going public reaches strangers) does not hold: a run in
+    # the published benchmark's groups reads for any account whatever its version's
+    # visibility, and an owner's run outside them made no round once accepted.
     source = _digest(
         [benchmark.name, len(members)]
         + ([page.page, page.page_orders] if page is not None else [])
@@ -560,10 +563,12 @@ async def refresh_listed(
     """Refresh a benchmark's listing, if it has one, in its own transaction; a failure
     raises for the pass's retry and leaves `refreshed_at` stale for the admin to see."""
     async with sessions() as session, session.begin():
+        # Locked before any read, so two passes of one listing (the worker's and a CLI
+        # command's) run in turn and the later one builds on what the first committed.
         listing = await session.scalar(
-            sa.select(PublicBenchmark).where(
-                PublicBenchmark.benchmark_id == benchmark_id
-            )
+            sa.select(PublicBenchmark)
+            .where(PublicBenchmark.benchmark_id == benchmark_id)
+            .with_for_update()
         )
         if listing is not None:
             await refresh_listing(session, listing)

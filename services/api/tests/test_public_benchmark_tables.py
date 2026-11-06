@@ -167,6 +167,8 @@ async def test_the_listed_setups_flag_writes_the_status_part(session, users) -> 
             content={"updating": False},
         )
     )
+    # Before the page row, whose insert trigger writes this part, so flush order holds.
+    await session.flush()
     await _stored_page(session, listing.settings_id, listing.benchmark_id)
     await _flip(session, listing.settings_id, True)
     assert await _status(session, listing.listing_id) == {"updating": True}

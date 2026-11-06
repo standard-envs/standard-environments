@@ -254,3 +254,94 @@
   status: pass
   method: "Read the generated and contributed private admission paragraph against owner_trust.py (author_scoped_tasks) and run_admission.py (run_readiness); the rest of the note was not re-read."
   details: "Review round 8: author_scoped_tasks matches each (task id, digest) through two array binds instead of one bind per value, so a read of more than 16,383 versions works; the exact-digest admission rule is unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:17:17Z"
+  kind: reread
+  status: pass
+  method: "Read the listing refresh paragraph against public_benchmarks.py (refresh_listed, refresh_listing's leaderboard source), cli.py (_refresh_asked_listings) and benchmark_publishing.py (set_listed); the rest of the note was not re-read."
+  details: "Review round 9: a pass locks its listing row before reading, so overlapping worker and CLI passes commit in read order; a failed CLI refresh logs that pressing List retries it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:22Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild pass paragraph ending at line 836 against analyze_rebuild.py and public_benchmarks.refresh_listed; it points to the listing paragraph for the refresh itself, which this round updated. The rest of the note was not re-read."
+  details: "Review round 9: refresh_listed now locks the listing row first; the pass order this paragraph states is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:18:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for cli.py (a comment and the warning text in _refresh_asked_listings) or for custom-benchmarks.md's listing paragraph. Searched each note for _refresh_asked_listings, refresh_listed, listing refresh, press List, public_benchmarks and refreshed_at: no matches. The notes were not re-read."
+  details: "Review round 9: the CLI's failed listing refresh warning names its retry; no command behavior changed."
