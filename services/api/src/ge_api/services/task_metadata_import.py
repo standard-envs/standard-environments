@@ -1,0 +1,299 @@
+"""Import generated task metadata documents from JSONL, matched to task versions."""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import re
+from collections import Counter
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.base import in_arrays, text_array, uuid_array
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    DatasetPipelineDefinition,
+    Task,
+    TaskMetadataDocument,
+)
+from ge_api.services.dataset_filters import current_publication_ids
+from ge_core.bundle import bundle_view
+from ge_core.harbor.task_instruction import resolve_instruction_path
+from ge_core.ports.storage import ObjectStorage
+
+#: The files that name a task's first instruction and hold its text.
+INSTRUCTION_FILES = ("task.toml", "instruction.md", "steps/*/instruction.md")
+#: Records resolved per batch, bounding memory and the size of each query.
+CHUNK_RECORDS = 500
+#: Failure lines kept per category in the report.
+SAMPLE_CAP = 10
+OUTCOMES = (
+    "written",
+    "replaced",
+    "unchanged",
+    "unknown_dataset",
+    "unknown_task",
+    "stale_instruction",
+    "invalid",
+)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+@dataclass(slots=True)
+class MetadataImportReport:
+    """Counts per outcome, with a capped sample of each failure."""
+
+    counts: Counter[str] = field(default_factory=Counter)
+    samples: dict[str, list[str]] = field(default_factory=dict)
+
+    def add(self, outcome: str, detail: str | None = None) -> None:
+        """Count one record, keeping *detail* while the category's sample has room."""
+        self.counts[outcome] += 1
+        if (
+            detail is not None
+            and len(self.samples.setdefault(outcome, [])) < SAMPLE_CAP
+        ):
+            self.samples[outcome].append(detail)
+
+    def as_json(self) -> dict[str, Any]:
+        """The report as printed and written by the command."""
+        return {
+            **{name: self.counts[name] for name in OUTCOMES},
+            "samples": self.samples,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class _Record:
+    """One valid input line: where it points and what would be stored."""
+
+    line: int
+    dataset: str
+    task: str
+    instruction_sha256: str
+    document: dict[str, Any]
+    generator: dict[str, Any]
+
+    @property
+    def label(self) -> str:
+        """The record as a failure line names it."""
+        return f"line {self.line} {self.dataset}/{self.task}"
+
+
+@dataclass(frozen=True, slots=True)
+class _Target:
+    """The task version a record resolves to, and where its bundle is stored."""
+
+    task_id: UUID
+    digest: str
+    archive_digest: str | None
+
+
+def parse_record(
+    line_no: int, raw: str, default_generator: dict[str, Any] | None
+) -> _Record | str:
+    """A record, or the reason the line cannot be imported."""
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        return f"line {line_no}: not JSON ({exc.msg})"
+    if not isinstance(data, dict):
+        return f"line {line_no}: not a JSON object"
+    dataset, task, sha = (
+        data.get(key) for key in ("dataset", "task", "instruction_sha256")
+    )
+    if not (isinstance(dataset, str) and dataset and isinstance(task, str) and task):
+        return f"line {line_no}: dataset and task must be non-empty strings"
+    if not (isinstance(sha, str) and _SHA256.fullmatch(sha)):
+        return f"line {line_no}: instruction_sha256 is not 64 lowercase hex"
+    generator = data.get("generator", default_generator)
+    if not isinstance(generator, dict) or not generator:
+        return f"line {line_no}: no generator on the record and none given"
+    document = {key: value for key, value in data.items() if key != "generator"}
+    return _Record(line_no, dataset, task, sha, document, generator)
+
+
+def read_chunks(
+    path: Path, default_generator: dict[str, Any] | None
+) -> Iterator[tuple[list[_Record], list[str]]]:
+    """The file in batches of valid records and invalid-line reasons."""
+    records: list[_Record] = []
+    invalid: list[str] = []
+    with path.open(encoding="utf-8") as handle:
+        for line_no, raw in enumerate(handle, start=1):
+            if not raw.strip():
+                continue
+            parsed = parse_record(line_no, raw, default_generator)
+            if isinstance(parsed, str):
+                invalid.append(parsed)
+            else:
+                records.append(parsed)
+            if len(records) + len(invalid) >= CHUNK_RECORDS:
+                yield records, invalid
+                records, invalid = [], []
+    if records or invalid:
+        yield records, invalid
+
+
+async def _resolve(
+    session: AsyncSession, records: list[_Record]
+) -> tuple[set[str], dict[tuple[str, str], _Target]]:
+    """The dataset folders that reach a current publication, and each task's version."""
+    roots = text_array({record.dataset for record in records})
+    current = sa.and_(
+        CanonicalDatasetPublication.name
+        == DatasetPipelineDefinition.catalog_dataset_id,
+        CanonicalDatasetPublication.dataset_id.in_(current_publication_ids()),
+    )
+    known = set(
+        await session.scalars(
+            sa.select(DatasetPipelineDefinition.dataset_root)
+            .join(CanonicalDatasetPublication, current)
+            .where(DatasetPipelineDefinition.dataset_root == sa.any_(roots))
+        )
+    )
+    rows = await session.execute(
+        sa.select(
+            DatasetPipelineDefinition.dataset_root,
+            CanonicalDatasetTask.bundle_path,
+            CanonicalDatasetTask.task_id,
+            CanonicalDatasetTask.task_digest,
+            Task.archive_digest,
+        )
+        .join(CanonicalDatasetPublication, current)
+        .join(
+            CanonicalDatasetTask,
+            CanonicalDatasetTask.dataset_id == CanonicalDatasetPublication.dataset_id,
+        )
+        .join(Task, Task.task_id == CanonicalDatasetTask.task_id)
+        .where(
+            in_arrays(
+                (
+                    DatasetPipelineDefinition.dataset_root,
+                    CanonicalDatasetTask.bundle_path,
+                ),
+                roots,
+                text_array(f"tasks/{record.task}" for record in records),
+            )
+        )
+    )
+    targets = {
+        (root, path.removeprefix("tasks/")): _Target(task_id, digest, archive)
+        for root, path, task_id, digest, archive in rows
+    }
+    return known, targets
+
+
+async def _instruction_sha256(storage: ObjectStorage, archive_digest: str) -> str:
+    """The hash of the bundle's first instruction, as the plugin hashed its text."""
+    async with bundle_view(storage, archive_digest, INSTRUCTION_FILES) as root:
+        found = resolve_instruction_path(root)
+        if found is None:
+            raise FileNotFoundError("no regular instruction.md")
+        raw = found.read_bytes()
+    return hashlib.sha256(raw.decode("utf-8").encode("utf-8")).hexdigest()
+
+
+async def import_task_metadata(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    path: Path,
+    *,
+    apply: bool,
+    concurrency: int = 8,
+    default_generator: dict[str, Any] | None = None,
+) -> MetadataImportReport:
+    """Resolve, check and (with *apply*) store every record in the JSONL at *path*."""
+    report = MetadataImportReport()
+    semaphore = asyncio.Semaphore(concurrency)
+    seen: set[UUID] = set()
+
+    async def current_sha(target: _Target) -> str | None:
+        """The stored instruction's hash, or None when the bundle cannot be read."""
+        if target.archive_digest is None:
+            return None
+        try:
+            async with semaphore:
+                return await _instruction_sha256(storage, target.archive_digest)
+        except Exception:  # noqa: BLE001 -- one unreadable bundle must not stop the import
+            return None
+
+    for records, invalid in read_chunks(path, default_generator):
+        for reason in invalid:
+            report.add("invalid", reason)
+        known, targets = await _resolve(session, records) if records else (set(), {})
+        matched: list[tuple[_Record, _Target]] = []
+        for record in records:
+            target = targets.get((record.dataset, record.task))
+            if record.dataset not in known:
+                report.add("unknown_dataset", record.label)
+            elif target is None:
+                report.add("unknown_task", record.label)
+            elif target.task_id in seen:
+                report.add(
+                    "invalid", f"{record.label}: task appears twice in the input"
+                )
+            else:
+                seen.add(target.task_id)
+                matched.append((record, target))
+        shas = await asyncio.gather(*(current_sha(target) for _, target in matched))
+        fresh = []
+        for (record, target), sha in zip(matched, shas, strict=True):
+            if sha != record.instruction_sha256:
+                reason = "bundle unreadable" if sha is None else "instruction changed"
+                report.add("stale_instruction", f"{record.label}: {reason}")
+            else:
+                fresh.append((record, target))
+        existing = {
+            row.task_id: row
+            for row in await session.scalars(
+                sa.select(TaskMetadataDocument).where(
+                    TaskMetadataDocument.task_id
+                    == sa.any_(uuid_array(target.task_id for _, target in fresh))
+                )
+            )
+        }
+        rows = []
+        for record, target in fresh:
+            values = {
+                "task_id": target.task_id,
+                "digest": target.digest,
+                "instruction_sha256": record.instruction_sha256,
+                "document": record.document,
+                "generator": record.generator,
+            }
+            row = existing.get(target.task_id)
+            if row is None:
+                report.add("written")
+            elif all(getattr(row, key) == value for key, value in values.items()):
+                report.add("unchanged")
+                continue
+            else:
+                report.add("replaced")
+            rows.append(values)
+        if apply and rows:
+            statement = insert(TaskMetadataDocument).values(rows)
+            await session.execute(
+                statement.on_conflict_do_update(
+                    index_elements=["task_id"],
+                    set_={
+                        **{
+                            key: statement.excluded[key]
+                            for key in rows[0]
+                            if key != "task_id"
+                        },
+                        "updated_at": sa.func.now(),
+                    },
+                )
+            )
+            await session.commit()
+    return report

@@ -1,0 +1,363 @@
+"""Importing generated task metadata documents into `task_metadata_documents`."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+import sqlalchemy as sa
+
+from ge_api import cli
+from ge_api.db.tables import (
+    CanonicalDatasetPublication,
+    CanonicalDatasetTask,
+    Dataset,
+    DatasetPipelineDefinition,
+    Task,
+    TaskMetadataDocument,
+)
+from ge_api.services.task_metadata_import import import_task_metadata
+from ge_api.testing import write_bundle
+from ge_core.models.task import TaskProvenance
+
+GENERATOR = {"plugin": "0.1.6", "model": "claude-haiku-5-5", "prompt_sha256": "ab12"}
+
+
+def _digest(seed: str) -> str:
+    """A well-formed sha256 digest derived from `seed`."""
+    return "sha256:" + hashlib.sha256(seed.encode()).hexdigest()
+
+
+async def _published_task(
+    session, bundle_storage, tmp_path: Path, *, root: str, source_task_id: str
+) -> tuple[Task, str]:
+    """A benchmark task in a current publication, as the publisher writes it, with the
+    hash of its stored instruction."""
+    marker = uuid4().hex
+    bundle = write_bundle(tmp_path / marker, name=f"example/{source_task_id}-{marker}")
+    instruction = (bundle / "instruction.md").read_text(encoding="utf-8")
+    stored = await bundle_storage.put_dir_layered(bundle)
+    dataset = Dataset(
+        name=f"example/{root}",
+        org="example",
+        version=f"1-{marker}",
+        content_hash=_digest(f"dataset-{marker}"),
+        task_count=1,
+        harbor_payload={},
+    )
+    task = Task(
+        org="example",
+        name=f"{source_task_id}-{marker}",
+        version=1,
+        digest=_digest(f"task-{marker}"),
+        archive_digest=stored.digest,
+        contributor_id="dev-admin",
+        title="Metadata task",
+        provenance=TaskProvenance.BENCHMARK_REFERENCE,
+    )
+    session.add_all([dataset, task])
+    await session.flush()
+    session.add(
+        CanonicalDatasetPublication(
+            dataset_id=dataset.dataset_id,
+            name=dataset.name,
+            version=dataset.version,
+            source_revision_kind="opaque",
+            source_revision_value=f"source-{marker}",
+            manifest_digest=_digest(f"manifest-{marker}"),
+            manifest_format="ge.harbor-dataset-manifest/v1",
+            converter_name="test",
+            converter_version="1",
+            converter_mapping_digest=_digest(f"mapping-{marker}"),
+            harbor_version="test",
+            source_upstream=f"urn:test:{marker}",
+            license_expression="UNKNOWN",
+            notices=[],
+            created_by="dev-admin",
+        )
+    )
+    await session.flush()
+    session.add(
+        CanonicalDatasetTask(
+            dataset_id=dataset.dataset_id,
+            ordinal=0,
+            source_task_id=source_task_id,
+            harbor_name=f"example/{source_task_id}",
+            bundle_path=f"tasks/{source_task_id}",
+            task_id=task.task_id,
+            task_digest=task.digest,
+            bundle_manifest_digest=_digest(f"bundle-{marker}"),
+            step_count=1,
+            verifier_environment_mode="separate",
+            environment_type="docker",
+            criterion_count=0,
+            dimensions=[],
+            app_identities=[],
+        )
+    )
+    session.add(
+        DatasetPipelineDefinition(
+            definition_id=uuid4(),
+            catalog_dataset_id=dataset.name,
+            dataset_root=root,
+            tasks_path=f"{root}/tasks",
+            manifest_path=f"{root}/tasks/dataset.toml",
+            task_index_path=f"{root}/task-index.json",
+            source_id="example/source",
+            source_revision="release-1",
+            family="example",
+            readiness="runnable",
+            task_count=1,
+            adapter_name="test",
+            adapter_version="1",
+            mapping_digest=_digest(f"mapping-{marker}"),
+            catalog_digest=_digest(f"catalog-{marker}"),
+            blocked_reasons=[],
+        )
+    )
+    await session.flush()
+    return task, hashlib.sha256(instruction.encode("utf-8")).hexdigest()
+
+
+def _record(root: str, task: str, sha: str, **extra) -> dict:
+    """One plugin record for *root*/*task* written from an instruction hashing to *sha*."""
+    return {
+        "schema": 1,
+        "extractor": "0.1.0",
+        "dataset": root,
+        "task": task,
+        "instruction_sha256": sha,
+        "mcp": {},
+        "judgment": {"summary": "Fix the bug.", "keywords": ["python"]},
+        "generator": GENERATOR,
+        **extra,
+    }
+
+
+def _write(path: Path, *records: dict | str) -> Path:
+    """The JSONL file holding *records*, one per line."""
+    path.write_text(
+        "".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in records)
+    )
+    return path
+
+
+async def _run(session, storage, path: Path, **kwargs):
+    """One import of *path*."""
+    return await import_task_metadata(session, storage, path, **kwargs)
+
+
+async def _document(session, task: Task) -> TaskMetadataDocument | None:
+    """The stored document for *task*, read fresh from the database."""
+    session.expire_all()
+    return await session.get(TaskMetadataDocument, task.task_id)
+
+
+async def test_a_record_resolves_through_folder_publication_and_path(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The dataset folder reaches its current publication and the task's version."""
+    task, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-a", source_task_id="t1"
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-a", "t1", sha))
+
+    report = await _run(session, bundle_storage, path, apply=True)
+
+    assert report.as_json()["written"] == 1
+    stored = await _document(session, task)
+    assert stored is not None
+    assert (stored.digest, stored.instruction_sha256) == (task.digest, sha)
+    assert stored.generator == GENERATOR
+    assert stored.document["judgment"]["summary"] == "Fix the bug."
+    assert "generator" not in stored.document
+    assert task.summary is None
+
+
+async def test_unknown_dataset_and_unknown_task_are_reported(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A folder with no current publication and a task it lacks are told apart."""
+    _, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-b", source_task_id="t1"
+    )
+    path = _write(
+        tmp_path / "m.jsonl",
+        _record("no-such-folder", "t1", sha),
+        _record("bench-b", "no-such-task", sha),
+    )
+
+    report = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (report["unknown_dataset"], report["unknown_task"], report["written"]) == (
+        1,
+        1,
+        0,
+    )
+    assert "no-such-folder/t1" in report["samples"]["unknown_dataset"][0]
+    assert (
+        await session.scalar(sa.select(sa.func.count(TaskMetadataDocument.task_id)))
+        == 0
+    )
+
+
+async def test_a_stale_instruction_is_skipped(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A record written from different instruction text never lands."""
+    task, _ = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-c", source_task_id="t1"
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-c", "t1", "0" * 64))
+
+    report = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (report["stale_instruction"], report["written"]) == (1, 0)
+    assert await _document(session, task) is None
+
+
+async def test_a_dry_run_writes_nothing(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Without apply the records resolve and are counted, and no row appears."""
+    task, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-d", source_task_id="t1"
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-d", "t1", sha))
+
+    report = (await _run(session, bundle_storage, path, apply=False)).as_json()
+
+    assert report["written"] == 1
+    assert await _document(session, task) is None
+
+
+async def test_a_rerun_is_unchanged_and_a_new_generator_replaces(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Identical rows are left alone; a different generator replaces the row."""
+    task, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-e", source_task_id="t1"
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-e", "t1", sha))
+    await _run(session, bundle_storage, path, apply=True)
+
+    again = (await _run(session, bundle_storage, path, apply=True)).as_json()
+    assert (again["unchanged"], again["written"], again["replaced"]) == (1, 0, 0)
+
+    newer = {**GENERATOR, "model": "claude-haiku-5-6"}
+    path = _write(tmp_path / "n.jsonl", _record("bench-e", "t1", sha, generator=newer))
+    changed = (await _run(session, bundle_storage, path, apply=True)).as_json()
+    assert (changed["replaced"], changed["unchanged"]) == (1, 0)
+    stored = await _document(session, task)
+    assert stored is not None and stored.generator == newer
+
+
+async def test_a_missing_generator_is_invalid_unless_one_is_given(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A record without a generator fails alone; the default fills it in."""
+    task, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-f", source_task_id="t1"
+    )
+    bare = _record("bench-f", "t1", sha)
+    del bare["generator"]
+    path = _write(tmp_path / "m.jsonl", bare, "not json", "[1]")
+
+    report = (await _run(session, bundle_storage, path, apply=True)).as_json()
+    assert (report["invalid"], report["written"]) == (3, 0)
+
+    filled = await _run(
+        session, bundle_storage, path, apply=True, default_generator=GENERATOR
+    )
+    assert filled.as_json()["written"] == 1
+    stored = await _document(session, task)
+    assert stored is not None and stored.generator == GENERATOR
+
+
+async def test_the_command_prints_and_writes_the_report(
+    session, users, bundle_storage, tmp_path, monkeypatch, capsys
+) -> None:
+    """`task-metadata-import` is a dry run unless --apply, and reports as JSON."""
+    task, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-g", source_task_id="t1"
+    )
+    await session.commit()
+    path = _write(tmp_path / "m.jsonl", _record("bench-g", "t1", sha))
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: bundle_storage)
+    out = tmp_path / "report.json"
+
+    code = await cli._run_task_metadata_import(
+        cli.build_parser().parse_args(
+            ["task-metadata-import", "--input", str(path), "--report-json", str(out)]
+        )
+    )
+
+    assert code == 0
+    assert json.loads(out.read_text())["written"] == 1
+    assert json.loads(capsys.readouterr().out)["written"] == 1
+    assert await _document(session, task) is None
+
+
+async def test_deleting_a_task_removes_its_document(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The composite foreign key cascades a task's deletion to its document."""
+    task = Task(
+        org="example",
+        name=f"private-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest("cascade"),
+        archive_digest=_digest("cascade-archive"),
+        contributor_id="dev-admin",
+        title="Private",
+    )
+    session.add(task)
+    await session.flush()
+    session.add(
+        TaskMetadataDocument(
+            task_id=task.task_id,
+            digest=task.digest,
+            instruction_sha256="a" * 64,
+            document={},
+            generator=GENERATOR,
+        )
+    )
+    await session.flush()
+
+    await session.execute(sa.delete(Task).where(Task.task_id == task.task_id))
+
+    assert (
+        await session.scalar(sa.select(sa.func.count(TaskMetadataDocument.task_id)))
+        == 0
+    )
+
+
+async def test_a_document_must_name_the_exact_task_digest(session, users) -> None:
+    """A digest the task does not have, or a malformed hash, is refused."""
+    task = Task(
+        org="example",
+        name=f"exact-{uuid4().hex[:6]}",
+        version=1,
+        digest=_digest("exact"),
+        archive_digest=_digest("exact-archive"),
+        contributor_id="dev-admin",
+        title="Exact",
+    )
+    session.add(task)
+    await session.flush()
+    for digest, sha in ((_digest("other"), "a" * 64), (task.digest, "A" * 64)):
+        with pytest.raises(sa.exc.IntegrityError):
+            async with session.begin_nested():
+                session.add(
+                    TaskMetadataDocument(
+                        task_id=task.task_id,
+                        digest=digest,
+                        instruction_sha256=sha,
+                        document={},
+                        generator=GENERATOR,
+                    )
+                )
+                await session.flush()
