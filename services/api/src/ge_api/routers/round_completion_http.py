@@ -31,7 +31,8 @@ ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 #: What `admitted_round_read` answers besides success, for each completion route's docs.
 ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
     409: {
-        "description": "The round is complete, moved or refused (judge refusal: object)"
+        "description": "The round is complete, moved or refused (object for a judge"
+        " refusal, or a campaign holding the round: {reason, campaign_id})"
     },
     503: {"description": "Planning hit its deadline or a bundle was unreadable; retry"},
 }

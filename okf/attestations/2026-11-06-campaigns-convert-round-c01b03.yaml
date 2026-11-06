@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read the round-completion campaign-hold paragraph against round_completion.round_completion (claimed, campaign_id on RoundCompletion), completion_read and round-completion.tsx's confirm; did not re-read the rest of the note"
   details: "Convert to Campaign (2026-11-06): a plan that skips some held tasks names the campaign as campaign_id and the confirm links to it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T15:27:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Converting a round rule against campaigns.start_campaign (fills and launches checks), campaigns._carry (release filter), round_completion._unheld/_round_holds/complete_gap and RoundGap.launches"
+  details: "Review round (2026-11-06): the convert also matches options, continuation and overlay, is refused while a live campaign or the converter's running completion holds a missing task, and carries only trials of the campaign's CLI release."

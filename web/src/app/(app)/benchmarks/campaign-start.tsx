@@ -1,15 +1,13 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 
 import { BenchmarkSectionSwitch, type BenchmarkSection } from "@/components/benchmark-sections";
 import { CampaignRangeFields } from "@/components/campaign-board/range-fields";
 import { Button } from "@/components/ui/button";
-import { CampaignDuplicateError, CampaignRangeError, launchCampaignRange } from "@/data/campaigns-client";
-import { campaignKeys } from "@/data/campaigns-hooks";
+import { type CampaignRangeError } from "@/data/campaigns-client";
+import { useStartCampaign } from "@/data/campaigns-hooks";
 import { useCommunityBenchmarks } from "@/data/custom-benchmarks-hooks";
 import { DERIVED_CORPUS_ID, type DatasetSummary } from "@/data/dataset-client";
 import {
@@ -60,8 +58,7 @@ export function CampaignStart({
   launching: boolean;
   onLaunchingChange: (launching: boolean) => void;
 }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
+  const startCampaign = useStartCampaign(devUserId);
   const community = useCommunityBenchmarks(devUserId);
   const [section, setSection] = useState<BenchmarkSection>(initialSection);
   const [benchmarkId, setBenchmarkId] = useState(initialId);
@@ -111,29 +108,15 @@ export function CampaignStart({
 
   /** Launch the range; a duplicate lands on the live campaign, and a part-way stop says why. */
   async function submit(run: SubmitRunGroupInput["run"], key: string) {
-    try {
-      const { campaignId } = await launchCampaignRange({
-        target: { source },
-        fromOrdinal: range.first - 1,
-        toOrdinal: range.last - 1,
-        idempotencyKey: key,
-        run,
-        ...(runNow ? { runImmediately: true } : {}),
-      });
-      await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
-      router.push(`/campaigns/${campaignId}`);
-    } catch (cause) {
-      // Review finding shown invalid: a second click before this lands starts nothing. A
-      // setup holds one live campaign, so it arrives here as a duplicate of the first.
-      if (cause instanceof CampaignDuplicateError) {
-        router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
-      } else if (cause instanceof CampaignRangeError) {
-        await queryClient.invalidateQueries({ queryKey: campaignKeys.all(devUserId) });
-        setStopped(cause);
-      } else {
-        throw cause;
-      }
-    }
+    const stop = await startCampaign({
+      target: { source },
+      fromOrdinal: range.first - 1,
+      toOrdinal: range.last - 1,
+      idempotencyKey: key,
+      run,
+      ...(runNow ? { runImmediately: true } : {}),
+    });
+    if (stop) setStopped(stop);
   }
 
   return (

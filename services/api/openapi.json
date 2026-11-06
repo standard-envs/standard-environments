@@ -36398,6 +36398,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "A live campaign of this setup exists ({message, campaign_id, differences}), or the round to convert is complete, moved, held ({reason, campaign_id}) or refused"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -36407,6 +36410,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Start a campaign and pledge the starter's range",
@@ -38027,7 +38033,7 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
@@ -38459,7 +38465,7 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
@@ -40040,7 +40046,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -40230,7 +40236,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -41428,7 +41434,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -42257,7 +42263,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -42475,7 +42481,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {

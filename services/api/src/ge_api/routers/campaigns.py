@@ -20,7 +20,10 @@ from ge_api.deps import (
     ImagePublisher,
     ModelCatalogs,
 )
-from ge_api.routers.round_completion_http import admitted_round_read
+from ge_api.routers.round_completion_http import (
+    ROUND_COMPLETION_ERRORS,
+    admitted_round_read,
+)
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
@@ -100,6 +103,14 @@ async def list_campaigns_route(
     response_model=CampaignJoinRead,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start a campaign and pledge the starter's range",
+    responses={
+        **ROUND_COMPLETION_ERRORS,
+        409: {
+            "description": "A live campaign of this setup exists ({message,"
+            " campaign_id, differences}), or the round to convert is complete, moved,"
+            " held ({reason, campaign_id}) or refused"
+        },
+    },
 )
 async def start_campaign_route(
     principal: CurrentUser,

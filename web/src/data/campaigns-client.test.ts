@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CampaignDuplicateError,
+  CampaignHeldError,
   CampaignRangeError,
   endCampaign,
   fetchCampaign,
@@ -187,6 +188,28 @@ describe("launchCampaignRange", () => {
 
     expect(bodies(fetcher)[0]?.round).toEqual({
       kind: "standard", configuration_id: "sha256:abc", round_number: 2, group_id: GROUP, partition_id: null,
+    });
+  });
+
+  it("names the campaign that holds a round a start would convert", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      { detail: { reason: "a campaign already holds some of this round's tasks; join it instead", campaign_id: CAMPAIGN } },
+      { status: 409 },
+    )));
+
+    const start = launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 0 },
+    });
+
+    await expect(start).rejects.toBeInstanceOf(CampaignHeldError);
+    await expect(start).rejects.toMatchObject({
+      message: "a campaign already holds some of this round's tasks; join it instead",
+      campaignId: CAMPAIGN,
     });
   });
 

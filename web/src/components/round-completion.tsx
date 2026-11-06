@@ -1,20 +1,13 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import {
-  CampaignDuplicateError,
-  CampaignRangeError,
-  type ConvertedRound,
-  launchCampaignRange,
-} from "@/data/campaigns-client";
-import { campaignKeys } from "@/data/campaigns-hooks";
+import { CampaignHeldError, type ConvertedRound } from "@/data/campaigns-client";
+import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
   type DatasetLeaderboardContributor,
@@ -299,6 +292,13 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
+  /** Close the confirm, dropping any re-plan still answering and the version pick. */
+  const cancel = () => {
+    planRead.current += 1;
+    setReplanning(false);
+    setHarnessVersion(null);
+    setState({ step: "idle" });
+  };
   if (state.step === "confirm") {
     const plan = state.plan;
     const shown = plan?.configuration ?? configuration;
@@ -359,7 +359,9 @@ function CompleteRoundAction({
         ) : null}
         {plan?.campaignId ? (
           <p>
-            A campaign is running some of this round&apos;s tasks, so they are left out.{" "}
+            {converting
+              ? "A campaign already holds some of this round's tasks."
+              : "A campaign is running some of this round's tasks, so they are left out."}{" "}
             <Link className="underline" href={`/campaigns/${plan.campaignId}`}>Open campaign</Link>
           </p>
         ) : null}
@@ -420,12 +422,7 @@ function CompleteRoundAction({
             target={converting}
             plan={plan}
             blocked={replanning || (choosingJudge && (judge === null || judgeRefusal !== null))}
-            onCancel={() => {
-              planRead.current += 1;
-              setReplanning(false);
-              setHarnessVersion(null);
-              setState({ step: "idle" });
-            }}
+            onCancel={cancel}
           />
         ) : (
         <div className="flex flex-wrap items-center gap-2">
@@ -470,15 +467,7 @@ function CompleteRoundAction({
           >
             {`Launch ${tasks}`}
           </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              planRead.current += 1;
-              setReplanning(false);
-              setHarnessVersion(null);
-              setState({ step: "idle" });
-            }}
-          >
+          <Button size="sm" onClick={cancel}>
             Cancel
           </Button>
         </div>
@@ -586,9 +575,8 @@ function ConvertRound({
   blocked: boolean;
   onCancel: () => void;
 }) {
-  const router = useRouter();
-  const queryClient = useQueryClient();
   const { identity } = useIdentity();
+  const startCampaign = useStartCampaign(identity.userId);
   const missing = plan?.missingTaskCount ?? 0;
   const [count, setCount] = useState<string | null>(null);
   const [runNow, setRunNow] = useState(false);
@@ -600,11 +588,13 @@ function ConvertRound({
   const pledged = fieldNumber(count ?? String(missing));
   const refusal = plan === null
     ? null
-    : !run
-      ? "Every missing task only needs a regrade, so complete this round instead."
-      : planOnPlatform(plan)
-        ? CONVERT_OWN_ROUTE
-        : null;
+    : plan.campaignId
+      ? "Join that campaign instead: one round fills one campaign."
+      : !run
+        ? "Every missing task only needs a regrade, so complete this round instead."
+        : planOnPlatform(plan)
+          ? CONVERT_OWN_ROUTE
+          : null;
   const countRefusal =
     pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > missing
       ? `Enter a whole number from 1 to ${missing}.`
@@ -615,7 +605,7 @@ function ConvertRound({
     setStarting(true);
     setStopped(null);
     try {
-      const { campaignId } = await launchCampaignRange({
+      const stop = await startCampaign({
         target: { source: target.kind === "dataset" ? datasetSource(target.datasetId) : customBenchmarkSource(target.benchmarkId) },
         fromOrdinal: 0,
         toOrdinal: Math.max((plan.taskCount ?? missing) - 1, 0),
@@ -625,16 +615,11 @@ function ConvertRound({
         run: { wire: run },
         ...(runNow ? { runImmediately: true } : {}),
       });
-      await queryClient.invalidateQueries({ queryKey: campaignKeys.all(identity.userId) });
-      router.push(`/campaigns/${campaignId}`);
+      if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
     } catch (cause) {
-      if (cause instanceof CampaignDuplicateError) {
-        router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
-        return;
-      }
       setStopped({
         message: errorMessage(cause),
-        ...(cause instanceof CampaignRangeError ? { campaignId: cause.campaignId } : {}),
+        ...(cause instanceof CampaignHeldError && cause.campaignId ? { campaignId: cause.campaignId } : {}),
       });
     } finally {
       setStarting(false);

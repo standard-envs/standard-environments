@@ -157,6 +157,7 @@ class CampaignHoldsRound(RoundCompletionRefused):
     """A live campaign holds the round's remaining tasks; the panel links to it."""
 
     def __init__(self, campaign_id: UUID, reason: str) -> None:
+        """Keep the holding campaign the panel links to beside the refusal reason."""
         super().__init__(reason)
         self.campaign_id = campaign_id
 
@@ -275,6 +276,13 @@ class RoundGap:
             and _is_round_model(f"{provider}/{model}", configuration.model_name)
         )
 
+    def launches(self, run: dict[str, Any]) -> bool:
+        """Whether a launch of `run` fills the round as a completion would: an exact
+        row's options, overlay and continuation too, a pooled row's admitted version."""
+        return _launches_round_model(
+            run, self.progress.configuration, self.admitted, self.admitted_models
+        )
+
 
 async def round_completion(
     session: AsyncSession,
@@ -328,31 +336,19 @@ async def complete_gap(
         raise RoundCompletionRefused(
             "this deployment cannot pin a CLI version, so it cannot match the round"
         )
-    in_flight = await _tasks_in_flight(
-        session,
-        principal,
-        gap.source,
-        progress.configuration,
-        admitted=gap.admitted,
-        admitted_models=gap.admitted_models,
-    )
-    if gap.admitted is not None:
-        in_flight = await _held_by_family(
-            session, missing, in_flight, task_range=gap.task_range
-        )
+    in_flight, claimed = await _round_holds(session, principal, gap)
     remaining = [task for task in missing if task not in in_flight]
     if not remaining:
         raise RoundCompletionRefused(
             "a completion of these tasks is still running (run group"
             f" {in_flight[missing[0]]}); it fills the round when it finishes"
         )
-    claimed = await _tasks_in_campaigns(session, progress.configuration, gap)
     remaining = [task for task in remaining if task not in claimed]
-    if not remaining:
+    # One live campaign holds a setup, so any missing task it holds names it.
+    held_by = next((claimed[task] for task in missing if task in claimed), None)
+    if not remaining and held_by is not None:
         raise CampaignHoldsRound(
-            # One live campaign holds a setup, so any held task names it.
-            next(iter(claimed.values())),
-            "a campaign holds these tasks; it fills the round when it ends",
+            held_by, "a campaign holds these tasks; it fills the round when it ends"
         )
     if judge is not None and judge.credential_id is not None:
         # Review 1444: only ownership is checked here; the picker (`JudgeControls`)
@@ -370,9 +366,8 @@ async def complete_gap(
     planned_regrades = [RoundRegrade(task, trial) for task, trial in regrades.items()]
     if not remaining:
         version = progress.configuration.harness_version
-        held_by = next(iter(claimed.values()), None)
         return RoundCompletion(
-            progress, [], planned_regrades, [version], version, held_by
+            progress, [], planned_regrades, [version], version, campaign_id=held_by
         )
     # Keeping the round's judge replays a run graded by one it shows; another overrides.
     shown = progress.configuration.judges if judge is None else None
@@ -430,7 +425,7 @@ async def complete_gap(
         planned_regrades,
         choices,
         configuration.harness_version,
-        next(iter(claimed.values()), None),
+        campaign_id=held_by,
     )
 
 
@@ -690,13 +685,14 @@ async def convertible_round(
                 eligible.c.round_number == progress.round_number,
             )
         )
-        return RoundGap(
+        gap = RoundGap(
             source,
             progress,
             missing,
             frozenset({digest}),
             covered=tuple((task_id, trial_id, None) for task_id, trial_id in covered),
         )
+        return await _unheld(session, principal, gap)
     benchmark = await session.scalar(
         sa.select(CustomBenchmark).where(
             CustomBenchmark.benchmark_id == source.custom_benchmark_id,
@@ -719,6 +715,9 @@ async def convertible_round(
         missing_offset=0,
     )
     groups = uuid_array({group for _, _, group in gap.covered if group is not None})
+    # Review finding shown invalid: `shared_group` also hides a group holding an
+    # unapproved Skill2Env task, but no non-private group on a published benchmark
+    # holds one (0 on 2026-11-06), so `private_group` alone decides what carries.
     public = set(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
@@ -728,7 +727,31 @@ async def convertible_round(
             )
         )
     )
-    return replace(gap, covered=tuple(row for row in gap.covered if row[2] in public))
+    return await _unheld(
+        session,
+        principal,
+        replace(gap, covered=tuple(row for row in gap.covered if row[2] in public)),
+    )
+
+
+async def _unheld(
+    session: AsyncSession, principal: Principal, gap: RoundGap
+) -> RoundGap:
+    """`gap`, refused while a live campaign or the caller's running completion holds a
+    missing task, since a campaign claims open tasks and would run that one again."""
+    in_flight, claimed = await _round_holds(session, principal, gap)
+    if held := [task for task in gap.missing if task in claimed]:
+        raise CampaignHoldsRound(
+            claimed[held[0]],
+            "a campaign already holds some of this round's tasks; join it instead",
+        )
+    if running := [task for task in gap.missing if task in in_flight]:
+        raise RoundCompletionRefused(
+            f"a completion of {len(running)} of this round's missing tasks is still"
+            f" running (run group {in_flight[running[0]]}); convert the round once it"
+            " ends"
+        )
+    return gap
 
 
 async def private_round_gap(
@@ -1663,6 +1686,28 @@ def _launches_round_model(
         )
 
     return any(fills(harness, model) for harness, model in pairs)
+
+
+async def _round_holds(
+    session: AsyncSession, principal: Principal, gap: RoundGap
+) -> tuple[dict[UUID, UUID], dict[UUID, UUID]]:
+    """The round's tasks a running completion of the caller's holds, by run group, and
+    those a starting or live campaign of the round holds, by campaign."""
+    in_flight = await _tasks_in_flight(
+        session,
+        principal,
+        gap.source,
+        gap.progress.configuration,
+        admitted=gap.admitted,
+        admitted_models=gap.admitted_models,
+    )
+    if gap.admitted is not None:
+        in_flight = await _held_by_family(
+            session, gap.missing, in_flight, task_range=gap.task_range
+        )
+    return in_flight, await _tasks_in_campaigns(
+        session, gap.progress.configuration, gap
+    )
 
 
 async def _tasks_in_campaigns(

@@ -434,6 +434,42 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     });
   });
 
+  it("refreshes the campaigns list when a convert stops part-way, and links the campaign", /** The campaign exists after a part-way stop, so the list must show it. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+    });
+    vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
+      new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", "camp-1", 500),
+    );
+    const invalidate = vi.spyOn(QueryClient.prototype, "invalidateQueries");
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    expect(await within(confirm).findByRole("link", { name: "Open campaign" })).toHaveAttribute("href", "/campaigns/camp-1");
+    expect(within(confirm).getByRole("alert")).toHaveTextContent("500 tasks claimed, then: refused");
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: ["campaigns", expect.any(String)] });
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it("offers no convert while a campaign already holds some of the round", /** One round fills one campaign; the converter joins that one. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+      campaignId: "camp-1",
+    });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    expect(within(confirm).getByRole("link", { name: "Open campaign" })).toHaveAttribute("href", "/campaigns/camp-1");
+    expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
+  });
+
   it("says a round planned on platform funding cannot become a campaign", /** A campaign pledge runs on the person's own key or sign-in. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({

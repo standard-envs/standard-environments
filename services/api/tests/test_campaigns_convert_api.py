@@ -4,9 +4,10 @@ start as finished tiles, and the converter pledges the rest on the round's setup
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER
 from test_campaigns_api import _cells, _range
 from test_campaigns_custom_api import _publish
@@ -15,12 +16,13 @@ from test_round_completion_api import (
     OTHER,
     ROUND_DIGEST,
     _completion_url,
+    _held_by_campaign,
     _own_api_key,
     _round_source,
 )
 
 from ge_api.db.tables import Campaign, RunGroup, Trial
-from ge_api.services.campaign_reconcile import _free_abandoned
+from ge_api.services.campaign_reconcile import ABANDONED_AFTER, _free_abandoned
 from ge_api.testing import as_user
 
 LIBRARY_ROUND = {"kind": "dataset", "config_digest": ROUND_DIGEST}
@@ -86,6 +88,8 @@ async def test_a_converted_round_carries_its_scored_task_and_pledges_the_rest(
     await session.refresh(campaign)
     assert (campaign.finished_count, campaign.claimed_count) == (1, 1)
     assert campaign.config_digest == ROUND_DIGEST
+    # The carried tile counts as held, so the pledge of the last open task fires it.
+    assert (campaign.status, campaign.fired_at is not None) == ("open", True)
 
 
 async def test_a_convert_on_another_setup_is_refused(
@@ -111,6 +115,93 @@ async def test_a_convert_on_another_setup_is_refused(
         " same setup"
     )
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
+async def test_a_convert_with_other_agent_options_is_refused(
+    client, session, users, fake_catalogs
+) -> None:
+    """Options beyond the effort are part of the round too: a run that changes one
+    would leave the campaign under two digests, so it starts nothing."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+    run["agent_options"] = {**run.get("agent_options", {}), "web_search": "live"}
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 1, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "this round ran with options reasoning_effort=high; its campaign runs the"
+        " same options, continuation and skill overlay included"
+    )
+    assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
+
+
+async def test_a_convert_waits_for_the_converters_running_completion(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign claims open tasks, so while the converter's own completion still runs
+    a missing task, a convert would pay for it twice and is refused."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs, count=3)
+    await _own_api_key(client, session, OTHER)
+    plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+    assert plan.status_code == 200, plan.text
+    [request] = plan.json()["requests"]
+    launched = await client.post("/run-groups", json=request, headers=as_user(OTHER))
+    assert launched.status_code == 202, launched.text
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            request["run"],
+            0,
+            2,
+            "convert",
+            dataset_id=str(dataset_id),
+            round=LIBRARY_ROUND,
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].startswith(
+        "a completion of 2 of this round's missing tasks is still running"
+    )
+
+
+async def test_a_convert_while_a_campaign_holds_a_missing_task_names_it(
+    client, session, users, fake_catalogs
+) -> None:
+    """A live campaign already filling the round is where the converter joins."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    held_task = children[1].task_id
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+    held = await _held_by_campaign(session, dataset_id, held_task)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 2, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {
+        "reason": (
+            "a campaign already holds some of this round's tasks; join it instead"
+        ),
+        "campaign_id": str(held),
+    }
 
 
 async def test_a_converter_alone_may_end_a_campaign_that_runs(
@@ -155,9 +246,12 @@ async def test_a_carried_tile_whose_trial_was_purged_goes_back_to_the_pool(
     scored_task = children[0].task_id
     assert converted.status_code == 202, converted.text
     campaign_id = converted.json()["campaign_id"]
+    later = datetime.now(UTC) + 2 * ABANDONED_AFTER
+    assert await _free_abandoned(session, later) == set()
     [carried] = [
         t for t in await _cells(session, campaign_id) if t.task_id == scored_task
     ]
+    assert carried.state == "finished"
     carried.trial_id = None
     await session.commit()
 
@@ -259,6 +353,77 @@ async def test_a_community_round_carries_no_trial_of_a_private_group(
             },
         ),
         headers=as_user(USER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    states = {
+        tile.task_id: tile.state
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert states == dict.fromkeys(task_ids, "claimed")
+
+
+async def test_a_pooled_row_carries_only_trials_of_the_campaigns_release(
+    client, session, users, fake_catalogs
+) -> None:
+    """A row pooling two CLI releases converts on one, and a campaign publishes one
+    release, so a task scored on the other release stays open to run again."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    task_ids = [task.task_id for task in tasks]
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Pooled codex",
+                "legacy": False,
+                "task_ids": [str(task_id) for task_id in task_ids],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0", "0.156.1"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(OTHER),
+    )
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+    run = await _plan_run(client, url, {**params, "harness_version": "0.156.1"})
+    assert run["harness_versions"] == {"codex": "0.156.1"}
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round={
+                "kind": "standard",
+                "configuration_id": params["configuration_id"],
+                "round_number": 1,
+                "group_id": group_id,
+            },
+        ),
+        headers=as_user(OTHER),
     )
 
     assert converted.status_code == 202, converted.text

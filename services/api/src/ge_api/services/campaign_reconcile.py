@@ -62,9 +62,8 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
 
 
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Reopen every old claim with no group, an ended campaign's too; a purged group's
-    cell lands here as well, since its key is cleared with it, as does a carried tile
-    whose round trial was purged."""
+    """Reopen every old claim with no group, an ended campaign's too, and a purged
+    group's cell or carried tile, whose key the purge cleared."""
     freed = await session.scalars(
         sa.update(CampaignTask)
         .where(

@@ -129,6 +129,11 @@ const duplicateWireSchema = z.object({
   }),
 });
 
+/** A refusal naming its reason, and the campaign that holds the round when one does. */
+const heldWireSchema = z.object({
+  detail: z.object({ reason: z.string(), campaign_id: z.string().uuid().optional() }),
+});
+
 /** What a campaign locked: every join must resolve to the same. */
 export interface CampaignSetup {
   readonly harness: string;
@@ -234,6 +239,17 @@ export class CampaignDuplicateError extends ApiRequestError {
   }
 }
 
+/** A refused round to convert, naming the campaign that already holds it when one does. */
+export class CampaignHeldError extends ApiRequestError {
+  constructor(
+    message: string,
+    readonly campaignId: string | null,
+  ) {
+    super(message, 409);
+    this.name = "CampaignHeldError";
+  }
+}
+
 /** A refusal after earlier pieces of one range already claimed tasks. */
 export class CampaignRangeError extends Error {
   constructor(
@@ -254,6 +270,10 @@ async function campaignReply(response: Response): Promise<unknown> {
   if (duplicate?.success) {
     const { message, campaign_id: id, differences } = duplicate.data.detail;
     throw new CampaignDuplicateError(message, id, differences);
+  }
+  const held = response.status === 409 ? heldWireSchema.safeParse(payload) : null;
+  if (held?.success) {
+    throw new CampaignHeldError(held.data.detail.reason, held.data.detail.campaign_id ?? null);
   }
   throw new ApiRequestError(requestErrorDetail(payload, response.status, "Campaign"), response.status);
 }
