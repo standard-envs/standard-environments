@@ -95,6 +95,8 @@ async function recordRows(sql) {
 }
 
 /** Name every published table in a hand-written query on a signed-out socket, and fail if a private row arrives or it never connected. */
+// Review (PR 1529, the probe stops at the handler) does not hold: hand-written queries never reach handleRequest;
+// zero-cache refused them ("Legacy queries are disabled") by default and returned no row with ZERO_ALLOW_LEGACY_QUERIES=true.
 async function tables() {
   const legacy = { ...schema, enableLegacyQueries: true };
   const zero = new Zero({ server, schema: legacy, kvStore: "mem" });
