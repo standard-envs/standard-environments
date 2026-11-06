@@ -255,8 +255,10 @@ source finishes. A failed or cancelled source fails the comparison with a retry 
 Cancelling the comparison leaves its source analyses running. The
 orchestrator runs `DatasetPublishWorkflow`, `DatasetImagesWorkflow`,
 `CatalogSyncWorkflow`, `ImageLivenessWorkflow` and `RunnerPublicationWorkflow`
-on the dataset task queue, shared by every deployment on the namespace. A
-dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
+on the dataset task queue, shared by every deployment on the namespace. Like the
+API and the job worker, it names the Analyze rebuild, follow and score drain starters on
+its deployment's queues, so a publish's commit asks for those workflows instead of
+running their work inside it. A dedicated trusted runner-build worker serves `RunnerImageWorkflow` on the separate
 runner-image task queue. Production installs that worker as `ge-runner-image-builder`
 on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
