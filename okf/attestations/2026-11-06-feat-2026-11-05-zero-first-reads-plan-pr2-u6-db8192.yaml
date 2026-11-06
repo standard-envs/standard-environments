@@ -1,0 +1,129 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T09:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stockout and run group paragraphs of both notes against services/run_group_summaries.py, services/run_groups.py and migration e7a2c4b8d15f on this branch; the other sections were not re-read for this change."
+  details: "Stored run group rows: asks, the consumer, the row's own page notice, control routes storing their answer, per-zone stockout marks, and no stockout on a finished group."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T09:51:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stockout and run group paragraphs of both notes against services/run_group_summaries.py, services/run_groups.py and migration e7a2c4b8d15f on this branch; the other sections were not re-read for this change."
+  details: "Stored run group rows: asks, the consumer, the row's own page notice, control routes storing their answer, per-zone stockout marks, and no stockout on a finished group."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the summary consumer paragraph of worker-loop.md against services/worker/src/ge_worker/main.py and run_group_summaries.run_group_summaries, and the stored row section of run-submission.md against run_group_summaries.py SHAPE, _stored_read and the backoff; other sections not re-read."
+  details: "Run group summary consumer added to the worker runbook; shape now carries CALCULATION_VERSION and is checked by readers; a failed group's backoff holds through new asks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the summary consumer paragraph of worker-loop.md against services/worker/src/ge_worker/main.py and run_group_summaries.run_group_summaries, and the stored row section of run-submission.md against run_group_summaries.py SHAPE, _stored_read and the backoff; other sections not re-read."
+  details: "Run group summary consumer added to the worker runbook; shape now carries CALCULATION_VERSION and is checked by readers; a failed group's backoff holds through new asks."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed; searched for stockout, expires_in_seconds, run_group_summar and run_group: and found none. The rest was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_migrations.py gained two JSONB allow rows for run_group_summaries; searched for run_group_summar and summary and found none. The rest was not read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_run_groups_api_replay.py's batching test now calls _run_group_reads; searched for list_run_groups, _run_group_reads and run group list and found none. The rest was not read."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze_rebuild.py gained a four-line review note, no code; searched for run_finished and first pass. analyze-board.md says the first ask runs at once, which the note agrees with. The rest was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:28:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph of the stored run group section against migration e7a2c4b8d15f's _function, _update_function and its insert, delete and update triggers, and results._store_rewards' single executemany; test_a_reward_map_in_one_insert_asks_once failed with 200 asks before and passes after. Other sections not re-read."
+  details: "Inserts and deletes ask once per group per statement through a transition table; updates still ask per row whose read columns moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:35:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph against migration e7a2c4b8d15f's statement and row ask functions and results._ingest_rewards' chunked multi-row insert (REWARD_ROWS_PER_INSERT); test_a_reward_map_asks_once_per_statement failed with 201 asks before the writer change and passes with 2 after. Other sections not re-read."
+  details: "Corrects the writer's name to _ingest_rewards and states the chunked insert: a reward map costs one ask for its delete and one per insert chunk."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:36:30Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for _ingest_rewards, trial_rewards, executemany and reward-row inserts, and re-read the ingest bullet (dataset-loading-pipeline) and the reward-row status table and errored-kind passage (run-outcome-classification) against results._ingest_rewards: the rows and their values are unchanged, only how many statements carry them. Other sections not re-read."
+  details: "Attestation only: _ingest_rewards now sends a reward map as multi-row inserts of up to 4,000 rows instead of one statement per row; no row, status or value these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:36:30Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for _ingest_rewards, trial_rewards, executemany and reward-row inserts, and re-read the ingest bullet (dataset-loading-pipeline) and the reward-row status table and errored-kind passage (run-outcome-classification) against results._ingest_rewards: the rows and their values are unchanged, only how many statements carry them. Other sections not re-read."
+  details: "Attestation only: _ingest_rewards now sends a reward map as multi-row inserts of up to 4,000 rows instead of one statement per row; no row, status or value these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:14:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph against ASK_TABLES in 20261106_run_group_summaries.py, draft_deletion._remove (deletes run_group_task_revisions after the runs are purged) and run_groups.with_task_drafts (a draft runs in its base task's slot); did not re-read the rest of the note."
+  details: "Review #1531: run_group_task_revisions now asks, so a draft delete moves the stored row of a group that ran it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-2026-11-05-zero-first-reads-plan-pr2-u6"
+  at: "2026-11-06T12:15:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for run_group_task_revisions, run_group_summar, ASK_TABLES, summary ask and draft_revision_sequence: one match, worker-loop.md line 427 on the summary consumer, which this change (one more ask table) does not touch. Did not re-read the notes."

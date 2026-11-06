@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round11"
+  at: "2026-11-06T13:29:48Z"
+  kind: reread
+  status: pass
+  method: "Reviewed terminal-safe invalid policy errors and the function-scoped handler import control."

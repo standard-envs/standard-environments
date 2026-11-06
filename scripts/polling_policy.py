@@ -109,8 +109,9 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
             or not runtime_source(site.path)
             or any(char in site.path for char in "*?[")
         ):
+            safe_path = json.dumps(site.path, ensure_ascii=True)
             raise ValueError(
-                f"policy paths must name a supported runtime file: {site.path}"
+                f"policy paths must name a supported runtime file: {safe_path}"
             )
         seen.add(site)
         if (site.kind == "shell-loop-sleep") == (language == "shell") and Path(
@@ -121,7 +122,7 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
 
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
-    """Report new, increased and removed sites against reviewed counts."""
+    """Compare owner counts; equal-count edits still need code review."""
 
     def printable(value: str) -> str:
         """Escape terminal controls in source-derived identity fields."""

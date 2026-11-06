@@ -1,0 +1,12 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round10"
+  at: "2026-11-06T13:21:31Z"
+  kind: reread
+  status: pass
+  method: "Reviewed direct timer aliases, context bindings and exception-handler prefix states against focused controls; dynamic alias analysis remains manual."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round10"
+  at: "2026-11-06T13:22:35Z"
+  kind: reread
+  status: pass
+  method: "Reviewed direct alias and context cases plus owner-count and generator timing limits; occurrence identity and general flow analysis remain outside this inventory."

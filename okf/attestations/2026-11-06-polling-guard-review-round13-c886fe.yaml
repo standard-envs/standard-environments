@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round13"
+  at: "2026-11-06T14:26:59Z"
+  kind: reread
+  status: pass
+  method: "Reviewed Temporal timer candidates and direct syntax controls; dispatcher legacy replay and repeating housekeeping remain distinct."

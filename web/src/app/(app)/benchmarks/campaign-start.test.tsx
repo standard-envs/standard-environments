@@ -122,6 +122,27 @@ describe("CampaignStart", () => {
     expect(launch.mock.calls[0]?.[0]).toMatchObject({ fromOrdinal: 0, toOrdinal: 49 });
   });
 
+  it("runs the starter's range at once when Run immediately is ticked", async () => {
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "c1", claimed: 10 });
+    renderStart();
+    const user = userEvent.setup();
+    expect(screen.getByText(/Pledged tasks wait/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole("checkbox", { name: "Run immediately" }));
+
+    expect(screen.queryByText(/Pledged tasks wait/)).not.toBeInTheDocument();
+    expect(screen.getByText(/start as soon as you press Start campaign/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Start campaign" }));
+    await waitFor(() => expect(launch).toHaveBeenCalled());
+    expect(launch.mock.calls[0]?.[0]).toMatchObject({ runImmediately: true });
+  });
+
+  it("tells each pledger the key and judge are their own", () => {
+    renderStart();
+
+    expect(screen.getByText(/your own API key or sign-in and your own judge/)).toBeInTheDocument();
+  });
+
   it("lands a duplicate on the open campaign, carrying what differs", async () => {
     vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
       new campaignsApi.CampaignDuplicateError("already open", "c2", ["reasoning_effort"]),

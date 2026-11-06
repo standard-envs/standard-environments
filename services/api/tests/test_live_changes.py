@@ -29,6 +29,8 @@ from ge_api.services import live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
+from ge_api.services.run_group_summaries import store_run_group
+from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_core.ports.identity import Role
@@ -461,6 +463,27 @@ async def test_a_run_list_hears_a_group_appear_shrink_and_go(isolated_engine) ->
         )
         await writer.commit()
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+
+async def test_a_moved_stored_row_tells_the_pages_that_read_it(isolated_engine) -> None:
+    """A page re-reads on the job's commit, before the pass moves the row, so the row's
+    own write brings it the new numbers; a pass that changes nothing sends nothing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        group = await _custom_run_group(writer, "owner")
+        await _sent(writer, heard)
+        [read] = await _run_group_reads(writer, (group,))
+
+        await store_run_group(writer, group, read)
+        sent = await _sent(writer, heard)
+        assert sent.count(f"run_group:{group.group_id}") == 1
+        assert sent.count("user_runs:owner") == 1
+
+        await store_run_group(writer, group, read)
+        assert await _sent(writer, heard) == []
 
 
 async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):

@@ -19,6 +19,29 @@ def dotted(node: ast.AST) -> str:
     return ""
 
 
+def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
+    """Resolve direct assignments to recognized timing primitives."""
+    name = dotted(node)
+    first, dot, rest = name.partition(".")
+    target = aliases.get(first, first) + (dot + rest if dot else "")
+    return (
+        target
+        if target.rsplit(".", 1)[-1]
+        in {"call_later", "call_at", "Timer", "TimerHandle"}
+        or target
+        in {
+            "time.sleep",
+            "asyncio.sleep",
+            "asyncio.wait",
+            "asyncio.wait_for",
+            "asyncio.timeout",
+            "asyncio.timeout_at",
+            "concurrent.futures.wait",
+        }
+        else None
+    )
+
+
 def function_bindings(
     node: ast.FunctionDef | ast.AsyncFunctionDef,
 ) -> tuple[set[str], set[str]]:
@@ -126,10 +149,26 @@ def directly_recursive(
             self.generic_visit(call)
 
         def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-            """Skip independently invoked nested functions."""
+            """Visit definition-time expressions, but not the deferred body."""
+            for expression in (
+                *value.decorator_list,
+                *value.args.defaults,
+                *value.args.kw_defaults,
+                value.returns,
+            ):
+                if expression is not None:
+                    self.visit(expression)
 
         def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-            """Skip independently invoked nested async functions."""
+            """Visit async definition-time expressions without its body."""
+            for expression in (
+                *value.decorator_list,
+                *value.args.defaults,
+                *value.args.kw_defaults,
+                value.returns,
+            ):
+                if expression is not None:
+                    self.visit(expression)
 
         def visit_ClassDef(self, value: ast.ClassDef) -> None:
             """Skip nested classes."""
@@ -209,15 +248,35 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_Assign(self, value: ast.Assign) -> None:
         """Discard imports replaced by assignments."""
+        timing = timing_alias(value.value, self.aliases)
         for target in value.targets:
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
+            if timing and isinstance(target, ast.Name):
+                self.aliases[target.id] = timing
 
     def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
         """Discard an import replaced by an annotated assignment."""
         if value.value is not None and isinstance(value.target, ast.Name):
+            timing = timing_alias(value.value, self.aliases)
             self.aliases.pop(value.target.id, None)
+            if timing:
+                self.aliases[value.target.id] = timing
+
+    def visit_With(self, value: ast.With | ast.AsyncWith) -> None:
+        """Context targets replace aliases before visiting the body."""
+        for item in value.items:
+            if item.optional_vars is not None:
+                for name in ast.walk(item.optional_vars):
+                    if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                        self.aliases.pop(name.id, None)
+        for statement in value.body:
+            self.visit(statement)
+
+    def visit_AsyncWith(self, value: ast.AsyncWith) -> None:
+        """Apply the same binding rules to async context managers."""
+        self.visit_With(value)
 
     def branches(self, alternatives: Iterable[Iterable[ast.AST]]) -> None:
         """Prefer possible sleep aliases across mutually exclusive branches.
@@ -261,7 +320,7 @@ class ScopeImports(ast.NodeVisitor):
         """Retain either branch as a possible deferred binding."""
         self.branches([value.body, value.orelse])
 
-    def visit_Try(self, value: ast.Try) -> None:
+    def visit_Try(self, value: ast.Try | ast.TryStar) -> None:
         """Keep try and handler alternatives before the unconditional finally."""
         alternatives = [value.body + value.orelse]
         alternatives.extend(
@@ -272,6 +331,10 @@ class ScopeImports(ast.NodeVisitor):
         self.branches(alternatives)
         for statement in value.finalbody:
             self.visit(statement)
+
+    def visit_TryStar(self, value: ast.TryStar) -> None:
+        """Apply conservative exception branches to exception groups."""
+        self.visit_Try(value)
 
     def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
         """Retain bindings from both an entered and a skipped loop."""
@@ -414,19 +477,52 @@ class PythonSites(ast.NodeVisitor):
         self.visit(node.test)
         self.alternatives([node.body, node.orelse])
 
-    def visit_Try(self, node: ast.Try) -> None:
+    def visit_Try(self, node: ast.Try | ast.TryStar) -> None:
         """Scan try alternatives before the unconditional finally body."""
+        before = self.aliases.copy()
         merged = self.aliases.copy()
         ScopeImports(merged).visit_Try(node)
+        prefix = before.copy()
+        ScopeImports(prefix).branches(
+            node.body[:index] for index in range(len(node.body) + 1)
+        )
+        self.aliases = before.copy()
+        for statement in (*node.body, *node.orelse):
+            self.visit(statement)
         for handler in node.handlers:
+            self.aliases = prefix.copy()
             if handler.type is not None:
                 self.visit(handler.type)
-        self.alternatives(
-            [node.body + node.orelse, *(handler.body for handler in node.handlers)]
-        )
+            for statement in handler.body:
+                self.visit(statement)
+        self.aliases = merged.copy()
         for statement in node.finalbody:
             self.visit(statement)
         self.aliases = merged
+
+    def visit_TryStar(self, node: ast.TryStar) -> None:
+        """Scan exception-group branches using the same prefix logic."""
+        self.visit_Try(node)
+
+    def context_with(self, node: ast.With | ast.AsyncWith) -> None:
+        """Bind context targets before scanning the body."""
+        for item in node.items:
+            self.visit(item.context_expr)
+            if item.optional_vars is not None:
+                self.visit(item.optional_vars)
+                targets = {
+                    part.id
+                    for part in ast.walk(item.optional_vars)
+                    if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
+                }
+                for target in targets:
+                    self.aliases.pop(target, None)
+                self.loop_targets = self.loop_targets | targets
+        for statement in node.body:
+            self.visit(statement)
+
+    visit_With = context_with
+    visit_AsyncWith = context_with
 
     def visit_MatchAs(self, node: ast.MatchAs) -> None:
         """Hide an alias captured by this pattern."""
@@ -699,6 +795,11 @@ class PythonSites(ast.NodeVisitor):
                     else 0,
                 )
             )
+            or (
+                name
+                in {"workflow.wait_condition", "temporalio.workflow.wait_condition"}
+                and timed_argument(node, None)
+            )
         ):
             self.add("loop-timeout")
         if name == "signal.setitimer":
@@ -810,6 +911,7 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         """Inspect assignment targets without treating text literals as settings."""
+        timing = timing_alias(node.value, self.aliases)
         self.visit(node.value)
         for target in node.targets:
             self.config(target, node.value)
@@ -817,15 +919,20 @@ class PythonSites(ast.NodeVisitor):
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
+            if timing and isinstance(target, ast.Name):
+                self.aliases[target.id] = timing
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
+            timing = timing_alias(node.value, self.aliases)
             self.visit(node.value)
             self.config(node.target, node.value)
             self.visit(node.target)
             if isinstance(node.target, ast.Name):
                 self.aliases.pop(node.target.id, None)
+                if timing:
+                    self.aliases[node.target.id] = timing
         self.visit(node.annotation)
 
     def visit_Dict(self, node: ast.Dict) -> None:
