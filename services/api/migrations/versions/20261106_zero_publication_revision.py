@@ -22,15 +22,20 @@ def upgrade() -> None:
         "INSERT INTO public.zero_publication_revisions VALUES ('ge_zero_display', 0)"
     )
     document = load_document()
-    connection = op.get_bind()
-    if connection.scalar(
-        sa.text("SELECT 1 FROM pg_publication WHERE pubname = :name"),
-        {"name": document["publication"]},
-    ):
-        connection.exec_driver_sql(
+    publication = document["publication"].replace("'", "''")
+    role = quote(document["zero_server_db_login"])
+    tag = "$ge_zero_marker$"
+    while tag in publication or tag in role:
+        tag = tag[:-1] + "_$"
+    op.execute(
+        sa.DDL(
+            f"DO {tag} BEGIN "
+            "IF EXISTS (SELECT 1 FROM pg_publication "
+            f"WHERE pubname = '{publication}') THEN "
             "GRANT SELECT (name, generation) ON public.zero_publication_revisions "
-            f"TO {quote(document['zero_server_db_login'])}"
+            f"TO {role}; END IF; END {tag}"
         )
+    )
 
 
 def downgrade() -> None:

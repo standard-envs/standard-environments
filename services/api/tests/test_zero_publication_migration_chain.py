@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from io import StringIO
 from pathlib import Path
 from uuid import uuid4
 
@@ -17,12 +18,18 @@ from ge_api.testing import _create_database, _drop
 
 @pytest.mark.parametrize("publication", ["absent", "active", "missing-role"])
 def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
-    database_url, monkeypatch, publication,
+    database_url,
+    monkeypatch,
+    publication,
 ):
     """Preserve prior schema and grant an existing Zero publication's login."""
     from ge_api.db import zero_publication
 
-    login = "ge_missing_" + uuid4().hex if publication == "missing-role" else "pg_signal_backend"
+    login = (
+        "ge_missing_" + uuid4().hex
+        if publication == "missing-role"
+        else "pg_signal_backend"
+    )
 
     def document():
         """Name the isolated publication and role for the migration."""
@@ -83,20 +90,39 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 dataset_columns = {
                     column["name"]
-                    for column in sa.inspect(connection).get_columns("analyze_dataset_stats")
+                    for column in sa.inspect(connection).get_columns(
+                        "analyze_dataset_stats"
+                    )
                 }
-                indexes = {index["name"] for index in sa.inspect(connection).get_indexes("analyze_dataset_stats")}
-                functions = dict(connection.execute(sa.text(
-                    "SELECT proname, pg_get_functiondef(oid) FROM pg_proc "
-                    "WHERE proname IN ('refresh_stored_page_flags', 'refresh_stored_page_mark_flag')"
-                )).tuples())
+                indexes = {
+                    index["name"]
+                    for index in sa.inspect(connection).get_indexes(
+                        "analyze_dataset_stats"
+                    )
+                }
+                functions = dict(
+                    connection.execute(
+                        sa.text(
+                            "SELECT proname, pg_get_functiondef(oid) FROM pg_proc "
+                            "WHERE proname IN ('refresh_stored_page_flags', "
+                            "'refresh_stored_page_mark_flag')"
+                        )
+                    )
+                    .tuples()
+                    .all()
+                )
                 return columns, triggers, dataset_columns, indexes, functions
 
         before = snapshot()
         assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[2]
         assert "ix_analyze_dataset_stats_page_id" in before[3]
-        assert set(before[4]) == {"refresh_stored_page_flags", "refresh_stored_page_mark_flag"}
-        assert all("analyze_dataset_stats" in definition for definition in before[4].values())
+        assert set(before[4]) == {
+            "refresh_stored_page_flags",
+            "refresh_stored_page_mark_flag",
+        }
+        assert all(
+            "analyze_dataset_stats" in definition for definition in before[4].values()
+        )
         assert {"decided_by", "decided_by_name", "decided_at"} <= before[0]
         assert ("users", "live_change_update") in before[1]
         assert sum(name.startswith("live_user_runs_") for _, name in before[1]) == 4
@@ -119,10 +145,20 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
             with pytest.raises(sa.exc.ProgrammingError, match="does not exist"):
                 command.upgrade(config, "head")
             with engine.connect() as connection:
-                assert connection.scalar(
-                    sa.text("SELECT to_regclass('public.zero_publication_revisions')")
-                ) is None
-                assert connection.scalar(sa.text("SELECT version_num FROM alembic_version")) == "d4f7a1c93e2b"
+                assert (
+                    connection.scalar(
+                        sa.text(
+                            "SELECT to_regclass('public.zero_publication_revisions')"
+                        )
+                    )
+                    is None
+                )
+                assert (
+                    connection.scalar(
+                        sa.text("SELECT version_num FROM alembic_version")
+                    )
+                    == "d4f7a1c93e2b"
+                )
             return
         command.upgrade(config, "head")
         assert snapshot() == before
@@ -130,11 +166,17 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         with engine.connect() as connection:
             for column in ("name", "generation"):
                 assert connection.scalar(
-                    sa.text("SELECT has_column_privilege(:role, 'public.zero_publication_revisions', :column, 'SELECT')"),
+                    sa.text(
+                        "SELECT has_column_privilege(:role, "
+                        "'public.zero_publication_revisions', :column, 'SELECT')"
+                    ),
                     {"role": login, "column": column},
                 ) is (publication == "active")
             assert not connection.scalar(
-                sa.text("SELECT has_table_privilege(:role, 'public.zero_publication_revisions', 'SELECT')"),
+                sa.text(
+                    "SELECT has_table_privilege(:role, "
+                    "'public.zero_publication_revisions', 'SELECT')"
+                ),
                 {"role": login},
             )
             assert (
@@ -156,3 +198,14 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
             with admin.connect() as connection:
                 _drop(connection, name)
         admin.dispose()
+
+
+def test_publication_marker_migration_emits_offline_sql(database_url):
+    """The marker and conditional grant remain available in Alembic SQL output."""
+    config = _alembic_config(database_url)
+    output = StringIO()
+    config.output_buffer = output
+    command.upgrade(config, "d4f7a1c93e2b:b32e4c81a709", sql=True)
+    script = output.getvalue()
+    assert "IF EXISTS (SELECT 1 FROM pg_publication" in script
+    assert "GRANT SELECT (name, generation)" in script

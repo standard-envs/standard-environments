@@ -136,8 +136,10 @@ and shutdown closes the listener before connector sockets. The five-second autho
 revalidation and retransform timers retain their security behavior.
 
 `zero_publication.converge` advances a per-publication generation and queues NOTIFY with
-its ALTER; bootstrap does both with CREATE/ALTER. The Zero login can read the generation
-name and value, and a missing row or privilege fails startup. The marker combines that
+its ALTER; bootstrap does both with CREATE/ALTER. For an existing publication, the marker
+migration grants the configured Zero login SELECT on the generation name and value; a
+failed grant fails the migration. If the publication is absent, bootstrap grants its
+chosen login later. A missing row or privilege fails startup. The marker combines that
 generation with the fingerprint, so an A→B→A change invalidates the old replica even
 after disconnect. A legacy fingerprint resets once. Alembic also compares the same
 publication fingerprint before each transaction commits, because table DDL can change a

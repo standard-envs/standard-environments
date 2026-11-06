@@ -52,8 +52,10 @@ Meanwhile the web client treats `SchemaVersionNotSupported` as "no replica": it 
 
 For the `ge_zero_publication_changed` channel, converge advances the publication's durable generation and queues `pg_notify` in its
 ALTER transaction; the migration hook detects effective column changes from table DDL,
-and bootstrap records the generation and wake before COMMIT. The Zero login receives
-SELECT on the generation's name and value; missing metadata or permission fails startup.
+and bootstrap records the generation and wake before COMMIT. When the publication
+already exists, the marker migration grants SELECT on its name and generation to the
+configured Zero login; a missing role or failed grant fails the migration. First-time
+bootstrap grants its selected login. Missing metadata or permission fails startup.
 Publication reads have no periodic timer; the five-second authorization timers remain.
 Out-of-band publication or published-table DDL must increment the publication's
 `zero_publication_revisions.generation` and queue `pg_notify('ge_zero_publication_changed', 'ge_zero_display')`
