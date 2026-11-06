@@ -90,6 +90,42 @@ def function_bindings(
     return local - declared, global_names
 
 
+def directly_recursive(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, *, method: bool
+) -> bool:
+    """Find direct self-calls without entering nested declarations."""
+
+    class Calls(ast.NodeVisitor):
+        """Collect direct calls made while this function executes."""
+
+        found = False
+
+        def visit_Call(self, call: ast.Call) -> None:
+            """Recognize bare self-calls and self or cls method calls."""
+            name = dotted(call.func)
+            names = {f"self.{node.name}", f"cls.{node.name}"} if method else {node.name}
+            if name in names:
+                self.found = True
+            self.generic_visit(call)
+
+        def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+            """Skip independently invoked nested functions."""
+
+        def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+            """Skip independently invoked nested async functions."""
+
+        def visit_ClassDef(self, value: ast.ClassDef) -> None:
+            """Skip nested classes."""
+
+        def visit_Lambda(self, value: ast.Lambda) -> None:
+            """Skip independently invoked lambdas."""
+
+    visitor = Calls()
+    for statement in node.body:
+        visitor.visit(statement)
+    return visitor.found
+
+
 class PythonSites(ast.NodeVisitor):
     """Find Python wait candidates and retain embedded string literals."""
 
@@ -110,17 +146,45 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
+        aliases = self.module_aliases
+
+        class ModuleBindings(ast.NodeVisitor):
+            """Collect module bindings through blocks, never declaration bodies."""
+
+            def visit_Import(self, value: ast.Import) -> None:
+                """Record imported module names."""
+                for alias in value.names:
+                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+
+            def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+                """Record imported values."""
+                for alias in value.names:
+                    aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
+
+            def visit_Assign(self, value: ast.Assign) -> None:
+                """Discard imports replaced by module assignments."""
+                for target in value.targets:
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name):
+                            aliases.pop(name.id, None)
+
+            def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
+                """Discard an import replaced by an annotated assignment."""
+                if value.value is not None and isinstance(value.target, ast.Name):
+                    aliases.pop(value.target.id, None)
+
+            def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+                """Do not collect declarations nested in a function."""
+
+            def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+                """Do not collect async function bindings."""
+
+            def visit_ClassDef(self, value: ast.ClassDef) -> None:
+                """Do not collect class-local bindings."""
+
+        bindings = ModuleBindings()
         for statement in node.body:
-            if isinstance(statement, ast.Import):
-                for alias in statement.names:
-                    self.module_aliases[alias.asname or alias.name.split(".")[0]] = (
-                        alias.name
-                    )
-            elif isinstance(statement, ast.ImportFrom):
-                for alias in statement.names:
-                    self.module_aliases[alias.asname or alias.name] = (
-                        f"{statement.module}.{alias.name}"
-                    )
+            bindings.visit(statement)
         for declaration in ast.walk(node):
             if (
                 isinstance(
@@ -170,13 +234,16 @@ class PythonSites(ast.NodeVisitor):
             self.class_outer_aliases.append(self.aliases)
             self.aliases = self.aliases.copy()
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            self.loops = 0
+            method = bool(self.owner_classes and self.owner_classes[-1])
+            self.loops = int(directly_recursive(node, method=method))
             local, global_names = function_bindings(node)
             inherited = (
                 self.class_outer_aliases[-1]
                 if self.owner_classes and self.owner_classes[-1]
                 else self.aliases
             )
+            if not self.owners or (len(self.owners) == 1 and self.owner_classes[-1]):
+                inherited = {}
             self.aliases = {
                 name: target
                 for name, target in self.module_aliases.items()
@@ -326,10 +393,10 @@ class PythonSites(ast.NodeVisitor):
                 )
             )
             owner = self.owners[-1] if self.owners else ""
+            method = len(self.owner_classes) > 1 and self.owner_classes[-2]
+            callbacks = {f"self.{owner}", f"cls.{owner}"} if method else {owner}
             recursive = bool(
-                owner
-                and callback is not None
-                and dotted(callback).rsplit(".", 1)[-1] == owner
+                owner and callback is not None and dotted(callback) in callbacks
             )
             if self.loops or recursive:
                 self.add("scheduled-callback")
@@ -399,12 +466,17 @@ class PythonSites(ast.NodeVisitor):
         """Inspect assignment targets without treating text literals as settings."""
         for target in node.targets:
             self.config(target, node.value)
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    self.aliases.pop(name.id, None)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
             self.config(node.target, node.value)
+            if isinstance(node.target, ast.Name):
+                self.aliases.pop(node.target.id, None)
         self.generic_visit(node)
 
     def visit_Dict(self, node: ast.Dict) -> None:

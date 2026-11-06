@@ -142,3 +142,37 @@ def test_nested_package_keeps_direct_relative_and_new_test_readers(
         reader_lookup=lambda _: ["cli/tests/test_direct.py"],
     )
     assert mapped == ["cli/tests/test_direct.py", "services/worker/tests/test_new.py"]
+
+
+def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkeypatch):
+    """Literal pytest plugin arguments link nested plugin modules to their readers."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    files = {
+        "scripts/lanes/rss_budget.py": "VALUE = 1\n",
+        "scripts/lanes/coverage_calls.py": "VALUE = 1\n",
+        "scripts/lanes/runner.py": 'args = ["-p", "rss_budget"]\n',
+        "cli/tests/test_runner.py": "from scripts.lanes.runner import args\n",
+        "cli/tests/test_plugin.py": 'args = ["-p", "coverage_calls"]\n',
+        "cli/tests/test_unrelated.py": 'value = "rss_budget"\n',
+    }
+    for name, content in files.items():
+        target = tmp_path / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    assert gate.import_readers("scripts/lanes/rss_budget.py") == [
+        "cli/tests/test_runner.py"
+    ]
+    assert gate.import_readers("scripts/lanes/coverage_calls.py") == [
+        "cli/tests/test_plugin.py"
+    ]
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    assert (
+        "cli/tests/test_runner.py"
+        in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
+    )
+    assert (
+        "cli/tests/test_plugin.py"
+        in gate.touched_surfaces(["scripts/lanes/coverage_calls.py"])[0]
+    )
