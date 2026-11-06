@@ -135,7 +135,8 @@ class ScopeImports(ast.NodeVisitor):
     def visit_Import(self, value: ast.Import) -> None:
         """Record imported module names."""
         for alias in value.names:
-            self.aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+            top = alias.name.split(".")[0]
+            self.aliases[alias.asname or top] = alias.name if alias.asname else top
 
     def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
         """Record imported values."""
@@ -153,6 +154,51 @@ class ScopeImports(ast.NodeVisitor):
         """Discard an import replaced by an annotated assignment."""
         if value.value is not None and isinstance(value.target, ast.Name):
             self.aliases.pop(value.target.id, None)
+
+    def branches(self, alternatives: list[list[ast.stmt]]) -> None:
+        """Keep possible timing aliases from mutually exclusive branches."""
+        before = self.aliases.copy()
+        merged: dict[str, str] = {}
+        timing = {
+            "time",
+            "asyncio",
+            "signal",
+            "threading",
+            "concurrent.futures",
+            "sleep",
+            "wait",
+            "wait_for",
+            "timeout",
+            "timeout_at",
+        }
+
+        def is_timing(target: str) -> bool:
+            """Prefer timing aliases when alternatives bind the same name."""
+            return target in timing or target.rsplit(".", 1)[-1] in timing
+
+        for statements in alternatives:
+            self.aliases.clear()
+            self.aliases.update(before)
+            for statement in statements:
+                self.visit(statement)
+            for name, target in self.aliases.items():
+                old = merged.get(name, "")
+                if name not in merged or (is_timing(target) and not is_timing(old)):
+                    merged[name] = target
+        self.aliases.clear()
+        self.aliases.update(merged)
+
+    def visit_If(self, value: ast.If) -> None:
+        """Retain either branch as a possible deferred binding."""
+        self.branches([value.body, value.orelse])
+
+    def visit_Try(self, value: ast.Try) -> None:
+        """Keep try and handler alternatives before the unconditional finally."""
+        self.branches(
+            [value.body + value.orelse, *(handler.body for handler in value.handlers)]
+        )
+        for statement in value.finalbody:
+            self.visit(statement)
 
     def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
         """Do not collect nested function bindings."""
@@ -218,7 +264,8 @@ class PythonSites(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         """Keep module aliases such as asyncio as aio visible."""
         for alias in node.names:
-            self.aliases[alias.asname or alias.name] = alias.name
+            top = alias.name.split(".")[0]
+            self.aliases[alias.asname or top] = alias.name if alias.asname else top
 
     def named(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -229,6 +276,11 @@ class PythonSites(ast.NodeVisitor):
             for expression in (*node.decorator_list, node.returns):
                 if expression is not None:
                     self.visit(expression)
+        else:
+            for expression in (*node.decorator_list, *node.bases):
+                self.visit(expression)
+            for keyword in node.keywords:
+                self.visit(keyword.value)
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
@@ -274,11 +326,8 @@ class PythonSites(ast.NodeVisitor):
         self.owner_classes.append(is_class)
         self.lexical_aliases.append(future)
         self.recursive_names.append(recursive_names)
-        if is_class:
-            self.generic_visit(node)
-        else:
-            for statement in node.body:
-                self.visit(statement)
+        for statement in node.body:
+            self.visit(statement)
         self.owners.pop()
         self.owner_classes.pop()
         self.lexical_aliases.pop()

@@ -853,6 +853,9 @@ def _pytest_plugin_importers(tree: str) -> dict[str, frozenset[str]]:
     for candidate in _tracked_python_files(tree):
         if candidate.startswith("scripts/"):
             plugins.setdefault(Path(candidate).stem, []).append(candidate)
+            for name in _dotted_names(candidate):
+                if "." in name:
+                    plugins.setdefault(name, []).append(candidate)
     importers: dict[str, set[str]] = {}
     for path in _import_names(tree):
         for plugin in _pytest_plugins(_read(tree, path)):

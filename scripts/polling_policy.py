@@ -7,6 +7,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tokenize
 from collections import Counter
 from pathlib import Path
 
@@ -58,13 +59,14 @@ def inventory(root: Path) -> Counter[Site]:
     """Count Python candidates in tracked runtime files."""
     sites: Counter[Site] = Counter()
     for path in tracked_sources(root):
-        sites.update(scan_source(path, (root / path).read_text()))
+        with tokenize.open(root / path) as source:
+            sites.update(scan_source(path, source.read()))
     return sites
 
 
 def read_policy(path: Path) -> dict[Site, int]:
     """Read reviewed Python rows and reject invalid or duplicate entries."""
-    payload = json.loads(path.read_text())
+    payload = json.loads(path.read_text(encoding="utf-8"))
     if type(payload.get("version")) is not int or payload["version"] != 1:
         raise ValueError("unsupported polling policy version")
     rows: dict[Site, int] = {}

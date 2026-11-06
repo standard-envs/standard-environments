@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round5"
+  at: "2026-11-06T10:39:40Z"
+  kind: reread
+  status: pass
+  method: "Reviewed pinned watchfiles values, Python encoding and binding branches, class execution order and dotted plugin readers against focused controls."

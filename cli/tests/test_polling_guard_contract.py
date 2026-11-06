@@ -169,6 +169,17 @@ def test_inventory_uses_index_and_ignores_untracked_scratch(tmp_path):
     )
 
 
+def test_inventory_honors_python_source_encoding_cookie(tmp_path):
+    """Python source coding cookies work independently of the host locale."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    path = tmp_path / "scripts/source.py"
+    path.parent.mkdir()
+    source = "# coding: latin-1\n# café\nwhile True:\n time.sleep(1)\n"
+    path.write_bytes(source.encode("latin-1"))
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert sum(policy.inventory(tmp_path).values()) == 1
+
+
 def test_python_inventory_excludes_untracked_and_non_python_sources(tmp_path):
     """The first stage does not claim JavaScript or shell coverage."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
