@@ -130,7 +130,8 @@ module readers, including tests launching a declaring helper, even when the plug
 was deleted; those readers also admit a source
 without a recorded map entry. A tracked root conftest or literal root pyproject
 pytest `addopts` selects every affected test root. Other pytest configuration
-sources and dynamic options require manual review. A bare plugin declaration string may contain comma-separated names; literal
+sources, dynamic options and pytest entry-point aliases require manual review.
+A bare plugin declaration string may contain comma-separated names; literal
 list and tuple extensions are included, while sequence elements and `-p` arguments
 remain individual names. A runnable test declared as a plugin selects its literal
 consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check

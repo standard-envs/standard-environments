@@ -463,6 +463,46 @@ def test_literal_child_script_reference_selects_its_launcher(
 
 
 @pytest.mark.parametrize(
+    "arguments,expected",
+    [
+        ('"-I", "task.py"', True),
+        ('"-I", "-B", "task.py"', True),
+        ('"-I", "-W", "ignore", "task.py"', True),
+        ('"-I", "-X", "dev", "task.py"', True),
+        ('"-c", "pass", "task.py"', False),
+        ('"-m", "module", "task.py"', False),
+        ('dynamic_option, "task.py"', False),
+        ('"-unknown", "task.py"', False),
+    ],
+)
+@pytest.mark.parametrize("deleted", [False, True])
+def test_literal_child_script_after_interpreter_options(
+    tmp_path, monkeypatch, arguments, expected, deleted
+):
+    """Only supported literal interpreter options precede the script operand."""
+    path = "scripts/example_package/task.py"
+    reader = "services/worker/tests/test_launch.py"
+    _index_fixture(
+        tmp_path,
+        {
+            path: "VALUE = 1\n",
+            reader: (
+                "import subprocess, sys\nfrom pathlib import Path\n"
+                "ROOT = Path('.')\nPACKAGE = get_package()\n"
+                f"subprocess.run([sys.executable, {arguments}], "
+                'cwd=ROOT / "scripts" / PACKAGE)\n'
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", path], check=True)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert (reader in roots) is expected
+
+
+@pytest.mark.parametrize(
     "sequence", ['["scripts.lanes.extra"]', '("scripts.lanes.extra",)']
 )
 def test_literal_augmented_pytest_plugin_declaration_selects_reader(

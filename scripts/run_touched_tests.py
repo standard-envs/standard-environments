@@ -626,18 +626,43 @@ def _child_entries(text: str) -> set[str]:
             entries.add(f"scripts.{Path(constant).stem}")
         if not isinstance(node, ast.List | ast.Tuple):
             continue
-        for executable, argument in zip(node.elts, node.elts[1:], strict=False):
+        for index, executable in enumerate(node.elts):
             if (
                 isinstance(executable, ast.Attribute)
                 and isinstance(executable.value, ast.Name)
                 and executable.value.id == "sys"
                 and executable.attr == "executable"
-                and isinstance(argument, ast.Constant)
-                and isinstance(argument.value, str)
-                and argument.value.endswith(".py")
-                and Path(argument.value).name == argument.value
             ):
-                entries.add(f"@script:{argument.value}")
+                arguments = node.elts[index + 1 :]
+                offset = 0
+                while offset < len(arguments):
+                    argument = arguments[offset]
+                    if not isinstance(argument, ast.Constant) or not isinstance(
+                        argument.value, str
+                    ):
+                        break
+                    option = argument.value
+                    if re.fullmatch(
+                        r"-(?:B|E|I|O{1,2}|P|s|S|u|b{1,2}|d|q|v{1,2})", option
+                    ):
+                        offset += 1
+                        continue
+                    if option in {"-W", "-X"}:
+                        if offset + 1 >= len(arguments):
+                            break
+                        parameter = arguments[offset + 1]
+                        if not isinstance(parameter, ast.Constant) or not isinstance(
+                            parameter.value, str
+                        ):
+                            break
+                        offset += 2
+                        continue
+                    if option.startswith(("-W", "-X")) and len(option) > 2:
+                        offset += 1
+                        continue
+                    if option.endswith(".py") and Path(option).name == option:
+                        entries.add(f"@script:{option}")
+                    break
         for flag, value in zip(node.elts, node.elts[1:], strict=False):
             if not (isinstance(flag, ast.Constant) and flag.value in {"-m", "-c"}):
                 continue
@@ -923,6 +948,9 @@ def _pytest_plugins(text: str) -> set[str]:
 
 # Plugin readers share the selector's tracked-module and import caches;
 # keeping the graph together keeps selection and admission consistent.
+
+
+# Pytest entry-point aliases require manual resolution, not module-name matching.
 def _pytest_plugin_sources(tree: str) -> tuple[str, ...]:
     """Include tracked root pytest configuration in plugin discovery."""
     sources = list(_import_names(tree))

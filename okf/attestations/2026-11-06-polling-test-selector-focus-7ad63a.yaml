@@ -46,3 +46,9 @@
   kind: reread
   status: pass
   method: "Read rename admission and root pytest addopts reader scope against the selector, actual pytest behavior and focused tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T18:32:59Z"
+  kind: reread
+  status: pass
+  method: "Read child Python and pytest entry-point scope against the selector, tracked package manifests and focused tests; other sections were not re-read."
