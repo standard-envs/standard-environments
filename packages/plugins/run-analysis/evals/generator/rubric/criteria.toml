@@ -39,6 +39,15 @@ source = "TASK-BRIEF sections 3 and 7"
 description = "Each round's account says what the agent actually did, step by step, and the 'what changed between rounds' text explains why the result moved or did not, instead of restating the scores."
 levels = ["rounds are summarized from the scores only", "some rounds say what the agent did", "most rounds do, and changes are explained", "every round does, and every change is explained"]
 
+[decisive-difference]
+dimension = "analysis"
+type = "rubric"
+weight = 1.0
+applies = "always"
+source = "TASK-BRIEF summary section 4; GROUP-BRIEF 'Same task, other configurations'; contrast-rubric plan 2026-11-06"
+description = "For each task whose attempts or configurations differ in reward, the report names what the lower ones missed that the higher ones passed, where in the run each miss happened, and who owns it (agent, harness, task, grader or platform). Score the top level when no task's results differ."
+levels = ["no difference is named, or it is named wrongly", "a difference is named without where or who", "most tasks whose results differ get the difference with where and who", "every task whose results differ gets the difference with where and who"]
+
 [partial-credit]
 dimension = "analysis"
 type = "rubric"

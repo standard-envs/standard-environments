@@ -182,6 +182,13 @@ def test_criteria_apply_by_what_the_case_stages() -> None:
     assert "verdicts" in names("recommendations", previous=True)
 
 
+def test_every_case_grades_whether_the_report_finds_the_decisive_difference() -> None:
+    """The analysis judge of a case that stages nothing extra scores decisive-difference."""
+    judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
+    assert 'name = "decisive-difference"' in judge["rubric/analysis/judge.toml"]
+    assert ROWS["decisive-difference"]["applies"] == "always"
+
+
 def test_every_case_grades_whether_a_shared_cause_is_filed_once() -> None:
     """The recommendations judge of a case that stages nothing extra still scores shared-cause."""
     judge = generate.rubric_files(BUNDLE, ROWS, previous=False, keyed=False, multi_step=False)
@@ -1136,6 +1143,38 @@ def test_a_report_of_another_comparison_is_not_this_cases_oracle() -> None:
     assert snapshot.same_target(spec(), spec())
     assert not snapshot.same_target(spec(), spec(analysis_ids=(uuid4(),)))
     assert not snapshot.same_target(spec(), spec(baseline_id=uuid4()))
+
+
+def test_a_jobs_case_is_staged_as_the_named_jobs_one_submitter(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`snapshot.py --jobs` builds a jobs target from exactly the named jobs, read as their
+    submitter, and refuses jobs from two submitters, since a case is staged as one principal."""
+    from types import SimpleNamespace
+    from uuid import uuid4
+
+    snapshot = _snapshot_module()
+    first, second, other = uuid4(), uuid4(), uuid4()
+    rows = {
+        "a": SimpleNamespace(job_id=first, submitted_by="u1"),
+        "b": SimpleNamespace(job_id=second, submitted_by="u1"),
+        "c": SimpleNamespace(job_id=other, submitted_by="u2"),
+    }
+
+    async def one(model, column, prefix):
+        """The job row a prefix names."""
+        return rows[prefix]
+
+    async def submitter(user_id):
+        """The submitter as the app reads them, without a database."""
+        return snapshot.Principal(user_id=user_id, role=snapshot.Role.CONTRIBUTOR)
+
+    monkeypatch.setattr(snapshot, "_one", one)
+    monkeypatch.setattr(snapshot, "_submitter", submitter)
+    target = asyncio.run(snapshot.jobs_target(["a", "b"]))
+    assert target.spec.kind is snapshot.AnalysisTarget.JOBS and target.spec.job_ids == (first, second)
+    assert target.principal.user_id == "u1"
+    assert snapshot.target_ids(target, None) == [str(first), str(second)]
+    with pytest.raises(SystemExit, match="submitters"):
+        asyncio.run(snapshot.jobs_target(["a", "c"]))
 
 
 def test_a_snapshot_without_a_report_drops_the_earlier_oracle(tmp_path: Path) -> None:

@@ -61,6 +61,17 @@ def test_every_brief_carries_cost_tokens_and_time_per_target(analyzed, out, caps
     assert any(f"${priced[0]['cost_usd']:.2f}" in g for g in groups)
 
 
+def test_group_briefs_compare_configurations_and_the_master_names_broken_tasks(analyzed, out, capsys):
+    """Each group brief sets one task's configurations side by side, and the master brief names
+    every task or grader fault so a broken task is not read as a model weakness."""
+    assert ra_plan.main(["--out", str(out), "--json"]) == 0
+    _reports(out, capsys, {"suggestions": [], "verdicts": []})
+    master = Path(out / "briefs" / "master.md").read_text()
+    groups = [p.read_text() for p in (out / "briefs").glob("group-*.md")]
+    assert groups and all("## Same task, other configurations" in g for g in groups)
+    assert "no broken task is read as a model weakness" in master
+
+
 def test_metrics_exist_before_the_briefs_and_the_master_may_open_every_report_file(analyzed, out, capsys):
     """metrics.json is written when the briefs are, so the summary agents can read it, and the master
     brief lists the group analyses, the task analyses and the per-execution files beside the summaries."""

@@ -2,7 +2,7 @@
 
 Eval tasks for this plugin, one Harbor task folder each under `tasks/`, generated from the cases in
 `generator/cases/` by `generator/generate.py`; never edit a task by hand. Each case is one recorded
-GE Analyze analysis (`generator/snapshot.py`), and each task is multi-step: one step per agent the
+GE Analyze analysis, or a set of named jobs keyed by hand (`generator/snapshot.py --jobs`), and each task is multi-step: one step per agent the
 skill's plan names for the case's inputs, the last step's report graded on `generator/rubric/criteria.toml`
 plus the case's own rows. `okf/architectures/run-analysis-evals.md` describes the whole flow.
 

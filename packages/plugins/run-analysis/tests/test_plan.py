@@ -371,6 +371,18 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     assert not [name for name in ("sonnet", "opus", "haiku", "fable") if name in text.lower()]
 
 
+def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
+    """The brief sets low attempts beside high ones, sends the analyst to the grader's own output
+    when rewards differ or an attempt scored zero, and allows only counts whose items it lists."""
+    fetch(out, EARLY, RERUN)
+    text = Path(plan(out, capsys)["briefs"][0]).read_text()
+    assert "set the lower\n   attempts beside the higher ones" in text
+    assert "confirm in the grader's own output that it graded" in text
+    assert "Say who owns each difference" in text
+    assert "a lead to check, never the cause" in text
+    assert "a count whose every item you list with its file" in text
+
+
 def test_digest_of_an_execution_whose_download_failed_says_so(api, out, capsys):
     """Digest of an execution whose download failed says so."""
     api.world[f"/trials/{TRIAL_PASSED_ONCE}/files"] = {"__status__": 500}
