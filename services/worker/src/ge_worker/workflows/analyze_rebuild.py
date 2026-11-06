@@ -20,6 +20,8 @@ PASSES_PER_EXECUTION = 100
 REBUILD_GAP = timedelta(seconds=30)
 #: Runs begun before the gap replay the path they took, with no timer.
 GAPPED_PASSES = "analyze-rebuild-gap"
+#: Older gapped histories cleared a start signal before the first pass.
+INITIAL_FINISH = "analyze-rebuild-initial-finish"
 
 
 @dataclass(frozen=True)
@@ -60,9 +62,11 @@ class AnalyzeBoardRebuildWorkflow:
         """Rebuild the owner's marked boards until a pass and its gap saw no mark and no
         ask."""
         gapped = workflow.patched(GAPPED_PASSES)
-        for _ in range(PASSES_PER_EXECUTION):
+        preserve_initial_finish = workflow.patched(INITIAL_FINISH)
+        for pass_number in range(PASSES_PER_EXECUTION):
             self.asked = False
-            self.run_finished = False
+            if not preserve_initial_finish or pass_number:
+                self.run_finished = False
             try:
                 again = await workflow.execute_activity(
                     "analyze_rebuild_pass",

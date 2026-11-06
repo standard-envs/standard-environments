@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import timedelta
 from uuid import uuid4
 
@@ -163,6 +163,16 @@ async def test_a_run_finishing_skips_the_gap() -> None:
     assert len(passes.calls) == 2
 
 
+async def test_a_run_finishing_with_the_start_skips_the_first_gap() -> None:
+    """A start signal arriving before the first pass still ends its gap."""
+    passes = Passes([True, False])
+    async with _running(passes) as client:
+        handle = await _start(client, str(uuid4()), run_finished=True)
+        await _passes_reach(passes, 2)
+        await handle.result()
+    assert len(passes.calls) == 2
+
+
 async def test_a_run_finishing_during_a_pass_runs_the_next_at_once() -> None:
     """The flag outlives the pass it arrived during."""
     passes = Passes([])
@@ -206,6 +216,64 @@ class GaplessRebuildWorkflow:
             )
             if not (again or self.asked):
                 return
+
+
+@workflow.defn(name="AnalyzeBoardRebuildWorkflow", sandboxed=False)
+class GappedRebuildWorkflow:
+    """The gapped workflow before start signals survived its first pass."""
+
+    def __init__(self) -> None:
+        """No ask has arrived yet."""
+        self.asked = False
+        self.run_finished = False
+
+    @workflow.signal
+    def ask(self, run_finished: bool = False) -> None:
+        """Remember an ask and whether a run finished."""
+        self.asked = True
+        self.run_finished = self.run_finished or run_finished
+
+    @workflow.run
+    async def run(self, request: AnalyzeRebuildInput) -> None:
+        """Run the old gapped path, clearing the initial signal before the pass."""
+        from ge_worker.workflows.retry import THREE_ATTEMPTS
+
+        workflow.patched("analyze-rebuild-gap")
+        while True:
+            self.asked = False
+            self.run_finished = False
+            again = await workflow.execute_activity(
+                "analyze_rebuild_pass",
+                request,
+                start_to_close_timeout=timedelta(minutes=30),
+                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                retry_policy=THREE_ATTEMPTS,
+                result_type=bool,
+            )
+            with suppress(TimeoutError):
+                await workflow.wait_condition(
+                    lambda: self.run_finished, timeout=timedelta(seconds=30)
+                )
+            if not (again or self.asked):
+                return
+
+
+async def test_a_gapped_run_with_a_start_signal_replays_its_recorded_timer() -> None:
+    """The new signal rule preserves an older gapped run's timer history."""
+    passes = Passes([True, False])
+    async with (
+        await WorkflowEnvironment.start_time_skipping() as env,
+        Worker(
+            env.client,
+            task_queue=QUEUE,
+            workflows=[GappedRebuildWorkflow],
+            activities=[passes.run],
+        ),
+    ):
+        handle = await _start(env.client, str(uuid4()), run_finished=True)
+        await handle.result()
+        history = await handle.fetch_history()
+    await Replayer(workflows=[AnalyzeBoardRebuildWorkflow]).replay_workflow(history)
 
 
 async def test_a_run_begun_before_the_gap_replays_without_it() -> None:

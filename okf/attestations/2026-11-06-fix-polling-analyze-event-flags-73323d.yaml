@@ -1,0 +1,26 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T12:07:43Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild gap and stored page privacy passages against the workflow and dataset read path; the rest of the note was not re-read."
+  details: "A finishing start signal ends the first gap, and a private covered task is checked before a stored dataset page is served."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T12:07:43Z"
+  kind: reread
+  status: pass
+  method: "Read the REST follower passage against useRestFollowsStoredRow and its replica tests; the rest of the note was not re-read."
+  details: "A stale flag change refreshes an unsupported REST page even while updating remains set."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T12:07:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the impact graph for dependencies of analyze-board and zero-display-sync; neither dependent note was read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/polling-analyze-event-flags"
+  at: "2026-11-06T12:07:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the impact graph for dependencies of analyze-board and zero-display-sync; neither dependent note was read."

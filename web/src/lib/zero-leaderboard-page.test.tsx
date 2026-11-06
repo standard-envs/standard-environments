@@ -123,6 +123,25 @@ it.each([["updating", { scoresUpdating: true }], ["quiet", {}]])(
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
+it("re-reads when stale clears while updating remains set, then ignores an updating-only change", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true, scoresStale: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  act(() => replica.publish((args) => pageRow(args, { scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+});
+
 it("re-reads REST once when the first stored row arrives after REST answered a page Zero cannot cut", () => {
   const replica = pageReplica(() => undefined);
   synced.zero = replica;

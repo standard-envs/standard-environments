@@ -68,8 +68,8 @@ shared 30-second fallback timer are gone; while Zero does not show the page, the
 is not re-read on a timer (2026-11-03, `okf/architectures/live-events.md`). When Zero holds the
 row but cannot cut it (two sort keys, a column with no stored order), `useRestFollowsStoredRow`
 re-reads the REST page each time that row's `computed_at` moves, and once when a pass that
-changed no number clears its `scores_updating` or `scores_stale` flag or a failed pass sets
-`scores_stale`. An `updating` mark alone reads nothing.
+changed no number clears its flags, and whenever `scores_stale` changes even while
+`scores_updating` remains set. An `updating` mark alone reads nothing.
 On the row's first arrival it re-reads only
 when REST's answer, given or still in flight, carries a `computed_at` older than the row's; a
 named revision's page is not re-read,

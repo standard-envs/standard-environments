@@ -821,7 +821,7 @@ share one run. The first ask runs at once. After each pass the run stays open fo
 (30 s), so the asks of a run's job ends share the next pass, and a mark or an ask that arrived
 by then runs it. A job whose commit leaves its run with nothing going says so (`run_finished`,
 which reads `unsettled` with no lock, so job ends never queue on one another), and that ask ends
-the gap at once; two last jobs that miss each other cost one gap, and a job in no run never
+the gap at once, including when the ask starts the workflow; two last jobs that miss each other cost one gap, and a job in no run never
 skips it. Passes for one owner never overlap: 207 production passes on RandomBench took a median
 36 s and at most 272 s (2026-11-06), so a trial landing just after a pass starts reaches its page
 in about 100 s there, and a median owner's in under 60 s.
