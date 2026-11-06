@@ -188,6 +188,40 @@ def test_context_target_rebinds_alias_before_deferred_function(keyword):
     assert not scan_python("scripts/example.py", source).sites
 
 
+@pytest.mark.parametrize("declaration", ["def first():", "class First:"])
+@pytest.mark.parametrize(
+    "timer_import", ["from time import *", "from time import sleep"]
+)
+def test_context_target_does_not_leak_into_later_declaration(declaration, timer_import):
+    """An earlier declaration's context target cannot mask a later timer."""
+    source = (
+        f"{timer_import}\nfrom contextlib import nullcontext as manager\n"
+        f"{declaration}\n with manager() as sleep:\n  pass\n"
+        "def poll():\n while ready():\n  sleep(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_context_target_stays_bound_through_its_function():
+    """A with target masks a timer inside and after the context block."""
+    source = (
+        "from time import sleep\nfrom contextlib import nullcontext as manager\n"
+        "def poll():\n with manager() as sleep:\n  while ready():\n   sleep(1)\n"
+        " while ready():\n  sleep(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_context_target_stays_bound_in_nested_function():
+    """A nested function retains the parent function's context target."""
+    source = (
+        "from time import sleep\nfrom contextlib import nullcontext as manager\n"
+        "def outer():\n with manager() as sleep:\n  pass\n"
+        " def poll():\n  while ready():\n   sleep(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
 @pytest.mark.parametrize(
     "binding",
     ["import time\npause = time.sleep\n", "from asyncio import sleep\npause = sleep\n"],

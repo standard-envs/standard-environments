@@ -33,3 +33,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against recursion and alias handling after merging main; the remaining architecture was not reread."
   details: "Confirm the supported scanner cut and manual-review boundaries."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:50:45Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against context-target and declaration handling; the remaining architecture was not reread."
+  details: "Confirm bounded scope hints after preserving declaration-local target state."

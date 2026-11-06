@@ -278,6 +278,7 @@ class PythonSites(ast.NodeVisitor):
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
+        old_targets = self.loop_targets
         is_class = isinstance(node, ast.ClassDef)
         inherited = self.lexical_aliases[-1] if self.lexical_aliases else {}
         recursive_names: set[str] = set()
@@ -334,6 +335,7 @@ class PythonSites(ast.NodeVisitor):
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
+        self.loop_targets = old_targets
         self.aliases.pop(node.name, None)
 
     visit_ClassDef = named
