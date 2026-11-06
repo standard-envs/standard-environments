@@ -185,6 +185,7 @@ def record(ref: str) -> int:
 def _record_commit(commit: str, destination: Path) -> int:
     """Run every Python suite on *commit* in bounded chunks and write the map; a
     chunk that ends any way but passing or failing leaves the last map in place."""
+    budget = bounded_suite.limited_budget(bounded_suite.BUDGETS["recording"])
     scratch = Path(make_gate_temp_dir("coverage-map"))
     with tempfile.TemporaryDirectory(prefix="ge-coverage-map-", dir=scratch) as parent:
         tree = Path(parent) / "tree"
@@ -213,7 +214,6 @@ def _record_commit(commit: str, destination: Path) -> int:
                 for root in test_roots(tree)
                 for chunk in bounded_suite.chunks([str(root)])
             ]
-            budget = bounded_suite.BUDGETS["recording"]
             # Exit 1 still maps: a failing test ran its code until it failed, and
             # main carries red tests, so refusing it would never write a map.
             suite = SuiteLock()
@@ -255,7 +255,12 @@ def main() -> int:
     show_parser.add_argument("path")
     args = parser.parse_args()
     if args.command == "record":
-        bounded_suite.enter(bounded_suite.BUDGETS["recording"])
+        try:
+            budget = bounded_suite.limited_budget(bounded_suite.BUDGETS["recording"])
+        except ValueError as exc:
+            print(f"coverage-map: {exc}", file=sys.stderr)
+            return 2
+        bounded_suite.enter(budget)
         return record(args.ref)
     current = load(map_path())
     if current is None:

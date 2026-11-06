@@ -13,15 +13,22 @@ async function findManaged(name: string) {
   return screen.findByRole("button", { name });
 }
 
+/** Open the editor from the management panel, once its choices have arrived. */
+async function openEditor(name: string) {
+  fireEvent.click(await findManaged(name));
+  await waitFor(/** Wait out the choices read. */ () => expect(screen.queryByText("Loading model group choices…")).not.toBeInTheDocument());
+}
+
 const ID = "11111111-0000-4000-8000-0000000000aa";
 const GROUP = "11111111-0000-4000-8000-0000000000bb";
 const SECOND = "11111111-0000-4000-8000-0000000000cc";
+const SETUP = "22222222-0000-4000-8000-0000000000aa";
 const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effort: "high" };
 const saved = { group_id: GROUP, name: "Reliable model", ...model, task_version_from: 2, task_version_to: 3, harness_versions: { codex: ["1"] } };
 
 /** Match production settings, including exact reasoning and version choices. */
 function settings(overrides: Record<string, unknown> = {}) {
-  return { version: "v1", groups: [saved], task_ids: [ID], archived: false, editable: true, unavailable: false,
+  return { settings_id: SETUP, version: "v1", groups: [saved], task_ids: [ID], archived: false, editable: true, unavailable: false, task_count: 2,
     tasks: [{ task_id: ID, task_name: "Task A", org: "ge", versions: [2, 3] }, { task_id: SECOND, task_name: "Task B", org: "ge", versions: [2, 3] }],
     task_versions: [2, 3], harness_versions: { codex: ["1", "2"] }, models: [model, { ...model, reasoning_effort: null }], ...overrides };
 }
@@ -39,12 +46,13 @@ function page(overrides: Record<string, unknown> = {}) {
 }
 
 /** The opening-view answer, as the API's `/default` read returns it. */
-let opening: object = { audience: "custom" };
+let opening: object = { audience: "custom", settings_ids: { custom: SETUP, public: SETUP } };
 
 /** Mount either public or custom owners against observable production-shaped REST responses. */
 function mount(handler: (url: string, init?: RequestInit) => object | Promise<object> = /** Return the default model settings or aggregate page. */ (url) => url.includes("/settings") ? settings() : page(), ownerKind: "custom" | "dataset" = "custom", isAdmin = false, canEdit = true, retry: boolean | number = false) {
   const fetch = vi.fn(/** Preserve HTTP errors and delayed responses from the fixture handler. */ async (url: string, init?: RequestInit) => {
-    const result = String(url).endsWith("/default") ? opening : await handler(String(url), init);
+    // The summary is the settings answer without its choices, so one fixture feeds both reads.
+    const result = String(url).endsWith("/default") ? opening : await handler(String(url).replace("/summary", "/settings"), init);
     return result instanceof Response ? result : new Response(JSON.stringify(result));
   });
   vi.stubGlobal("fetch", fetch);
@@ -68,7 +76,7 @@ function navigateHistory(direction: "back" | "forward") {
   return navigation;
 }
 
-afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); opening = { audience: "custom" }; });
+afterEach(/** Reset mounted views, browser state and mocked requests. */ () => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); window.history.replaceState(null, "", "/"); opening = { audience: "custom", settings_ids: { custom: SETUP, public: SETUP } }; });
 
 /** Count requests other than the opening-view read. */
 function setupReads(fetch: ReturnType<typeof vi.fn>) { return fetch.mock.calls.filter(/** Skip the opening-view read. */ ([url]) => !String(url).endsWith("/default")); }
@@ -86,7 +94,7 @@ it("opens Model groups without a grouping in the URL once the benchmark has a sa
   expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
 });
 
-it.each([["no model group is saved", { audience: null }], ["the opening read fails", new Response(JSON.stringify({ detail: "offline" }), { status: 500 })]] as const)("opens Standard when %s", /** Keep Standard as the view when there is nothing to open on or the read fails. */ async (_case, answer) => {
+it.each([["no model group is saved", { audience: null, settings_ids: {} }], ["the opening read fails", new Response(JSON.stringify({ detail: "offline" }), { status: 500 })]] as const)("opens Standard when %s", /** Keep Standard as the view when there is nothing to open on or the read fails. */ async (_case, answer) => {
   opening = answer;
   const { fetch } = mount();
   expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
@@ -95,14 +103,14 @@ it.each([["no model group is saved", { audience: null }], ["the opening read fai
 });
 
 it("decides the opening view again when a card remounts while its answer is still cached", /** Under the app's 30-second freshness, a remount still re-reads: groups removed while unmounted open Standard. */ async () => {
-  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : url.includes("/settings") ? settings() : page()))));
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : /\/(settings|summary)/.test(url) ? settings() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000, refetchOnWindowFocus: false, retry: false } } });
   /** One leaderboard card under the shared client. */
   const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
   const first = render(card());
   await screen.findByRole("table", { name: "Ranked configurations" });
   first.unmount();
-  opening = { audience: null };
+  opening = { audience: null, settings_ids: {} };
   render(card());
   expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
@@ -122,8 +130,8 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
     if (init?.method === "PUT") groups = [];
     return url.includes("/settings") ? settings({ groups }) : page();
   });
-  fireEvent.click(await findManaged("Edit Reliable model"));
-  opening = { audience: null };
+  await openEditor("Edit Reliable model");
+  opening = { audience: null, settings_ids: {} };
   fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
   await waitFor(/** Wait for the saved deletion to close the editor. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
@@ -133,7 +141,7 @@ it("keeps the opening Model groups view after its last group is deleted", /** De
 
 it.each([false, true])("opens a dataset on public groups when the viewer has none (remembered Model groups %s), and writes an explicit audience choice", /** Show the audience that holds groups unless the URL names one. */ async (remembered) => {
   if (remembered) modelUrl();
-  opening = { audience: "public" };
+  opening = { audience: "public", settings_ids: { custom: SETUP, public: SETUP } };
   const { fetch } = mount(/** Return distinct public and personal pages. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ model_group_name: url.includes("kind=public") ? "Public model" : "Personal model" })] }), "dataset");
   expect(await screen.findByText("Public model")).toBeInTheDocument();
   expect(screen.getByLabelText("Model group audience")).toHaveValue("public");
@@ -163,7 +171,7 @@ it("keeps model sort independent and preserves Standard sort and group URL state
 
 it("reopens the viewer's last grouping choice after leaving, without writing it to the URL", /** Keep the choice per viewer and owner, so a return or reload never falls back to the saved setup's opening view. */ async () => {
   window.history.replaceState(null, "", "/?view=leaderboard");
-  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : url.includes("/settings") ? settings() : page()))));
+  vi.stubGlobal("fetch", vi.fn(/** Answer the opening read, settings and page. */ async (url: string) => new Response(JSON.stringify(String(url).endsWith("/default") ? opening : /\/(settings|summary)/.test(url) ? settings() : page()))));
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   /** One leaderboard card under the shared client. */
   const card = () => <QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" standard={<p>Original Standard leaderboard</p>} /></QueryClientProvider>;
@@ -304,12 +312,12 @@ it("keeps management behind one control that is closed with groups, open without
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
-  expect(screen.getByRole("region", { name: "Model group editor" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Model group editor" })).toBeInTheDocument();
   expect(toggle).toBeDisabled(); expect(toggle).toHaveAttribute("aria-expanded", "true");
 });
 
 it("opens the management panel by default when the setup has no group yet", /** Give a first-time user the Create action without an extra click. */ async () => {
-  modelUrl(); mount(/** Return an empty setup. */ (url) => url.includes("/settings") ? settings({ groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
+  modelUrl(); mount(/** Return an empty setup. */ (url) => url.includes("/settings") ? settings({ settings_id: null, groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
   expect(await screen.findByRole("button", { name: "Create model group" })).toBeEnabled();
   expect(screen.getByRole("button", { name: /Manage model groups/ })).toHaveAttribute("aria-expanded", "true");
 });
@@ -348,7 +356,7 @@ it("reopens a collapsed panel with no group when its saved tasks become unavaila
 
 it("starts each dataset audience's panel from its own default", /** Keep a panel choice made on one audience from hiding another audience's setup. */ async () => {
   modelUrl();
-  mount(/** Return an empty personal setup and a public setup with one group. */ (url) => url.includes("/settings") ? (url.includes("kind=public") ? settings() : settings({ groups: [], task_ids: [] })) : page(), "dataset");
+  mount(/** Return an empty personal setup and a public setup with one group. */ (url) => url.includes("/settings") ? (url.includes("kind=public") ? settings() : settings({ settings_id: null, groups: [], task_ids: [] })) : page(), "dataset");
   const toggle = /** Read the current panel toggle. */ () => screen.getByRole("button", { name: /Manage model groups/ });
   await screen.findByRole("button", { name: "Create model group" });
   expect(toggle()).toHaveAttribute("aria-expanded", "true");
@@ -363,13 +371,13 @@ it("starts each dataset audience's panel from its own default", /** Keep a panel
 
 it("refreshes mounted Task QA choices after a model group save", /** Task QA's Model groups choice is built from these groups, so a save reads it again. */ async () => {
   modelUrl();
-  const { client } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
+  const { client } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { settings_id: null, groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
   const inventory = vi.fn(async () => ({ groups: [], executions: [] }));
   const observer = new QueryObserver(client, { queryKey: qaEvidenceChoicesKey("owner", ID), queryFn: inventory, staleTime: Infinity });
   const unsubscribe = observer.subscribe(() => {});
   try {
     await waitFor(() => expect(inventory).toHaveBeenCalledTimes(1));
-    fireEvent.click(await findManaged("Create model group"));
+    await openEditor("Create model group");
     const editor = screen.getByRole("region", { name: "Model group editor" });
     fireEvent.change(within(editor).getByLabelText("Group name"), { target: { value: "First model" } });
     fireEvent.click(within(editor).getByRole("button", { name: "Save model groups" }));
@@ -379,8 +387,8 @@ it("refreshes mounted Task QA choices after a model group save", /** Task QA's M
 
 it("captures all current task families and explicit versions on the first setup save", /** Freeze the first setup's current task and version choices. */ async () => {
   modelUrl();
-  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
-  fireEvent.click(await findManaged("Create model group"));
+  const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url, init) => url.includes("/settings") ? settings(init?.method === "PUT" ? {} : { settings_id: null, groups: [], task_ids: [] }) : page({ items: [], total: 0 }));
+  await openEditor("Create model group");
   const editor = screen.getByRole("region", { name: "Model group editor" });
   expect(within(editor).getByLabelText("Task A")).toBeChecked(); expect(within(editor).getByLabelText("Task B")).toBeChecked();
   fireEvent.change(within(editor).getByLabelText("Group name"), { target: { value: "First model" } });
@@ -393,7 +401,7 @@ it("captures all current task families and explicit versions on the first setup 
 
 it("edits saved closed version rules and previews without changing Standard settings", /** Preview the exact unsaved model tuple without persisting it. */ async () => {
   modelUrl(); const { fetch } = mount();
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   expect(screen.getByLabelText("codex 2")).not.toBeChecked();
   fireEvent.change(screen.getByLabelText("Model and reasoning"), { target: { value: "1" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -405,8 +413,8 @@ it("edits saved closed version rules and previews without changing Standard sett
 
 it.each([null, "adaptive"] as const)("creates and previews an unobserved exact identity with reasoning %s before the first model run", /** Submit a manually entered future identity with the first setup's captured rules. */ async (reasoning) => {
   modelUrl();
-  const { fetch } = mount(/** Return the empty model and harness catalogs before the first run. */ (url) => url.includes("/settings") ? settings({ groups: [], task_ids: [], models: [], harness_versions: {} }) : page({ items: [], total: 0 }));
-  fireEvent.click(await findManaged("Create model group"));
+  const { fetch } = mount(/** Return the empty model and harness catalogs before the first run. */ (url) => url.includes("/settings") ? settings({ settings_id: null, groups: [], task_ids: [], models: [], harness_versions: {} }) : page({ items: [], total: 0 }));
+  await openEditor("Create model group");
   expect(screen.getByLabelText("Model provider")).toHaveValue("");
   expect(screen.getByLabelText("Model name")).toHaveValue("");
   expect(screen.getByLabelText("Reasoning setting (optional)")).toHaveValue("");
@@ -442,7 +450,7 @@ it("edits an unobserved saved identity and can return to an observed exact tuple
   modelUrl();
   const unknown = { ...saved, model_provider: "future-provider", model_name: "future/model-v1", reasoning_effort: "adaptive" };
   const { fetch } = mount(/** Keep the saved identity outside the observed model catalog. */ (url) => url.includes("/settings") ? settings({ groups: [unknown] }) : page());
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   expect(screen.getByLabelText("Model and reasoning")).toHaveDisplayValue("future-provider / future/model-v1 · adaptive");
   expect(screen.getByLabelText("Model provider")).toHaveValue(unknown.model_provider);
   expect(screen.getByLabelText("Model name")).toHaveValue(unknown.model_name);
@@ -465,14 +473,14 @@ it("edits an unobserved saved identity and can return to an observed exact tuple
 
 it("duplicates exact saved rules with a new identity and deletes only the chosen dedicated group", /** Keep copy and delete operations scoped to the selected model group. */ async () => {
   modelUrl(); const { fetch } = mount();
-  fireEvent.click(await findManaged("Duplicate Reliable model"));
+  await openEditor("Duplicate Reliable model");
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
   const copy = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
   expect(copy.groups).toHaveLength(2); expect(copy.groups[1]).toMatchObject({ ...saved, group_id: expect.any(String), name: "Reliable model copy" });
   expect(copy.groups[1].group_id).not.toBe(GROUP);
   await waitFor(/** Wait for the saved editor to close. */ () => expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument());
-  fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
+  await openEditor("Edit Reliable model");
   fireEvent.click(screen.getByRole("button", { name: "Delete model group" }));
   fireEvent.click(screen.getByRole("button", { name: "Confirm delete model group" }));
   await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.filter(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toHaveLength(2));
@@ -485,7 +493,7 @@ it("names a repeat duplicate so the draft can be saved unchanged", /** Skip take
   const long = { ...saved, group_id: SECOND, name: "x".repeat(200) };
   const groups = [saved, { ...saved, group_id: ID, name: " reliable MODEL copy " }, long];
   mount(/** Return settings that already hold a copy and a full-length name. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
-  fireEvent.click(await findManaged("Duplicate Reliable model"));
+  await openEditor("Duplicate Reliable model");
   expect(screen.getByLabelText("Group name")).toHaveValue("Reliable model copy 2");
   fireEvent.click(screen.getByRole("button", { name: `Duplicate ${long.name}` }));
   expect(screen.getByLabelText("Group name")).toHaveValue(`${"x".repeat(195)} copy`);
@@ -493,7 +501,7 @@ it("names a repeat duplicate so the draft can be saved unchanged", /** Skip take
 
 it("keeps a failed draft and exposes retry and reload actions", /** Preserve unsaved input after an optimistic settings conflict. */ async () => {
   modelUrl(); mount(/** Reject writes while preserving readable settings. */ (url, init) => { if (init?.method === "PUT") throw new Error("Settings changed; reload"); return url.includes("/settings") ? settings() : page(); });
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved edit" } });
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("Settings changed; reload");
@@ -516,7 +524,7 @@ it.each([
     if (saving && boundary === "refresh" && !held && url.includes("/settings")) { held = true; return pending; }
     return url.includes("/settings") ? settings() : page();
   }, ownerKind, true);
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Earlier saved name" } });
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   await waitFor(/** Wait until the requested save boundary is in flight. */ () => expect(held).toBe(true));
@@ -525,7 +533,7 @@ it.each([
     expect(screen.queryByRole("region", { name: "Model group editor" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Model group audience"), { target: { value: audience } });
   }
-  fireEvent.click(await findManaged("Create model group"));
+  await openEditor("Create model group");
   expect(screen.getByLabelText("Group name")).toHaveValue("Model group 2");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "New unsaved draft" } });
   await act(/** Deliver the earlier editor's completion after the replacement mounts. */ async () => { release(settings()); });
@@ -538,6 +546,21 @@ it("reports aggregate and settings read errors with separate retry actions", /**
   modelUrl(); mount(/** Fail both model-group reads. */ () => { throw new Error("offline"); });
   expect(await screen.findByRole("button", { name: "Retry model group leaderboard" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Retry model group settings" })).toBeInTheDocument();
+});
+
+it("retries the saved setup's own read, not the editor's choices", async () => {
+  modelUrl();
+  let summaryUp = false;
+  // `mount` hands this handler a summary read under the settings URL.
+  const { fetch } = mount((url) => {
+    if (url.includes("/settings") && !summaryUp) throw new Error("offline");
+    return url.includes("/settings") ? settings() : page();
+  });
+  const retry = await screen.findByRole("button", { name: "Retry model group settings" });
+  summaryUp = true;
+  fireEvent.click(retry);
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Retry model group settings" })).not.toBeInTheDocument());
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/settings"))).toEqual([]);
 });
 
 it("uses the public dataset model-group trial and omits its pooled run link", /** Link public evidence to its original trial and restrict public edits. */ async () => {
@@ -568,7 +591,7 @@ it("refreshes a mounted model leaderboard through owner-scoped invalidation", /*
 it("removes an unchecked harness key while retaining other explicit allowed versions", /** Remove an empty harness selection without changing other allowed versions. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, harness_versions: { codex: ["1"], other: ["5"] } }], harness_versions: { codex: ["1"], other: ["5"] } }) : page());
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.click(screen.getByLabelText("codex 1")); fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
   expect(JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string).groups[0].harness_versions).toEqual({ other: ["5"] });
@@ -577,7 +600,7 @@ it("removes an unchecked harness key while retaining other explicit allowed vers
 it("preserves saved group order when editing an earlier group", /** Replace an edited group at its original position. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ groups: [saved, { ...saved, group_id: SECOND, name: "Later model" }] }) : page());
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Renamed model" } });
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
@@ -590,7 +613,7 @@ it("reads the saved setup once when Model groups opens", /** The page's first an
   modelUrl(); const { fetch } = mount();
   await screen.findAllByText("0.4200");
   await act(/** Let any effect the first answer starts make its read. */ async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
-  expect(setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT")).toHaveLength(1);
+  expect(setupReads(fetch).filter(/** Count summary reads. */ ([url]) => String(url).includes("/summary"))).toHaveLength(1);
 });
 
 it("reads the saved setup again when the shown page changes after another editor's save", /** Follow Standard, which re-reads its groups summary whenever the shown page changes. */ async () => {
@@ -607,7 +630,7 @@ it("reads the saved setup again when the shown page is refused after a saved tas
     : hidden ? new Response(JSON.stringify({ detail: "saved tasks unavailable" }), { status: 409 }) : page());
   await screen.findAllByText("0.4200");
   /** How many times the panel has read the saved setup so far, writes left out. */
-  const reads = () => setupReads(fetch).filter(/** Count settings reads, not writes. */ ([url, init]) => String(url).includes("/settings") && init?.method !== "PUT").length;
+  const reads = () => setupReads(fetch).filter(/** Count summary reads. */ ([url]) => String(url).includes("/summary")).length;
   const before = reads(); hidden = true;
   await act(/** Deliver only the page read, as Zero dropping the row does. */ async () => { await client.invalidateQueries({ queryKey: [...modelGroupKey("custom", "owner", ID, "custom"), "page"] }); });
   await waitFor(/** Wait for the settings to be read again. */ () => expect(reads()).toBeGreaterThan(before));
@@ -616,7 +639,7 @@ it("reads the saved setup again when the shown page is refused after a saved tas
 it("keeps the editor's original token when live settings update beneath an unsaved draft", /** Submit an open draft with the token it originally read. */ async () => {
   modelUrl(); let version = "v1";
   const { fetch, client } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ version }) : page());
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   version = "v2";
   await act(/** Deliver owner-scoped settings invalidation. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
@@ -624,10 +647,57 @@ it("keeps the editor's original token when live settings update beneath an unsav
   expect(JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string).version).toBe("v1");
 });
 
+it("edits the saved group from the read that carries the save token, not the panel's older copy", /** A draft mixing an older group with a newer token would undo another editor's save. */ async () => {
+  modelUrl(); let name = saved.name, version = "v1";
+  const { fetch } = mount(/** Answer the setup as it stands, and accept the write. */ (url, init) => init?.method === "PUT" || url.includes("/settings") ? settings({ version, groups: [{ ...saved, name }] }) : page());
+  const edit = await findManaged(`Edit ${saved.name}`);
+  name = "Renamed elsewhere"; version = "v2";
+  fireEvent.click(edit);
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Renamed elsewhere");
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const body = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(body.version).toBe("v2"); expect(body.groups[0].name).toBe("Renamed elsewhere");
+});
+
+it("copies the saved group from the read that carries the save token, not the panel's older copy", /** Standard's duplicate reads the fresh snapshot too. */ async () => {
+  modelUrl(); let name = saved.name;
+  mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, name }] }) : page());
+  const copy = await findManaged(`Duplicate ${saved.name}`);
+  name = "Renamed elsewhere";
+  fireEvent.click(copy);
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Renamed elsewhere copy");
+});
+
+it.each(["Edit", "Duplicate"])("says the group was removed and refreshes the list when another save took it before %s opened", /** As Standard does: saving the panel's copy would bring the deleted group back. */ async (action) => {
+  modelUrl(); let groups = [saved];
+  mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  const open = await findManaged(`${action} ${saved.name}`);
+  groups = [];
+  fireEvent.click(open);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This group was removed. Choose another group from the refreshed list.");
+  expect(screen.queryByRole("button", { name: "Save model groups" })).not.toBeInTheDocument();
+  await waitFor(/** Wait for the panel to drop the group. */ () => expect(screen.queryByRole("button", { name: `Edit ${saved.name}` })).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps an open draft when a later save removes its group", /** An open draft stays intact until its save reports the conflict. */ async () => {
+  modelUrl(); let groups = [saved];
+  const { client } = mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  await openEditor("Edit Reliable model");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved edit" } });
+  groups = [];
+  await act(/** Deliver the later save's settings. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  await waitFor(/** Wait for the panel to drop the group. */ () => expect(screen.queryByRole("button", { name: `Edit ${saved.name}` })).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved edit");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("recovers unavailable saved tasks by explicitly replacing them with current visible families", /** Recover saved membership only through an explicit visible-task selection. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ unavailable: true, task_ids: [] }) : page());
-  fireEvent.click(await findManaged("Edit shared tasks"));
+  await openEditor("Edit shared tasks");
   expect(screen.getByText(/includes unavailable tasks/)).toBeInTheDocument();
   expect(screen.getByLabelText("Task A")).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Select all current tasks" }));
@@ -670,7 +740,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
   const standard = { scores: "Standard saved scores" };
   client.setQueryData(standardKey, standard);
   client.setQueryData(previousPageKey, page());
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   await screen.findByRole("heading", { name: "Preview" });
@@ -681,7 +751,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
   await act(/** Start both owner reads without resolving the delayed response. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });
   try {
     await waitFor(/** Wait for the first scope response to remove both scored tables. */ () => {
-      if (first === "settings") expect(client.getQueryData([...ownerKey, "settings"])).toMatchObject({ unavailable: true });
+      if (first === "settings") expect(client.getQueryData([...ownerKey, "summary"])).toMatchObject({ unavailable: true });
       else expect(client.getQueryState(currentPageKey)?.error).toMatchObject({ status: 409 });
       expect(screen.queryAllByRole("table", { name: "Ranked configurations" })).toHaveLength(0);
     });
@@ -694,7 +764,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
     expect(client.getQueryState(standardKey)?.isInvalidated).toBe(false);
     expect(client.getQueryData(currentPageKey)).toBeUndefined();
     expect(client.getQueryData(previousPageKey)).toBeUndefined();
-    expect(fetch.mock.calls.filter(/** Count aggregate reads without settings or preview requests. */ ([url]) => !url.includes("/settings") && !url.includes("/preview"))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(/** Count aggregate reads without setup or preview requests. */ ([url]) => !/\/(settings|summary|default)/.test(url) && !url.includes("/preview"))).toHaveLength(2);
     await act(/** Revisit the earlier cached sort through browser history. */ async () => { await navigateHistory("back"); });
     expect(screen.queryAllByRole("table", { name: "Ranked configurations" })).toHaveLength(0);
     expect(screen.queryAllByRole("link", { name: "Trial" })).toHaveLength(0);
@@ -703,7 +773,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
   }
   fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
   fireEvent.click(screen.getByRole("button", { name: "Edit shared tasks" }));
-  expect(screen.getByRole("region", { name: "Model group tasks" })).toBeInTheDocument();
+  expect(await screen.findByRole("region", { name: "Model group tasks" })).toBeInTheDocument();
   expect(screen.queryByLabelText("Task A")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Task B")).not.toBeChecked();
   fireEvent.click(screen.getByRole("button", { name: "Select all current tasks" }));
@@ -732,7 +802,7 @@ it("hides a denied aggregate immediately while the production retry is waiting",
       expect(client.getQueryData(pageKey)).toBeUndefined();
       expect(client.getQueryState(pageKey)?.error).toMatchObject({ status: 409 });
     });
-    expect(fetch.mock.calls.filter(/** Count only aggregate requests. */ ([url]) => !url.includes("/settings"))).toHaveLength(2);
+    expect(fetch.mock.calls.filter(/** Count only aggregate requests. */ ([url]) => !/\/(settings|summary|default)/.test(url))).toHaveLength(2);
   } finally {
     await act(/** Release any remaining retry timer before leaving the test. */ async () => { await client.cancelQueries({ queryKey: ownerKey }); await refresh; });
   }
@@ -746,7 +816,7 @@ it("discards a preview when its task loses access while the saved task selection
     return page();
   });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
   fireEvent.click(screen.getByLabelText("Task A")); fireEvent.click(screen.getByLabelText("Task B"));
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -779,7 +849,7 @@ it("ignores pre-revocation preview responses after recovery and permits newly au
     return unavailable ? new Response(JSON.stringify({ detail: "saved model-group tasks are unavailable; choose visible tasks" }), { status: 409 }) : page();
   });
   const ownerKey = modelGroupKey("custom", "owner", ID, "custom");
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved name" } });
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   await screen.findByText("0.1100");
@@ -816,7 +886,7 @@ it.each(["offline", 500] as const)("keeps cached evidence after an ordinary %s r
     if (failure === "offline") throw new Error("offline");
     return new Response(JSON.stringify({ detail: "temporary server failure" }), { status: failure });
   });
-  fireEvent.click(await findManaged("Edit Reliable model"));
+  await openEditor("Edit Reliable model");
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   await screen.findByRole("heading", { name: "Preview" });
   screen.getAllByText("Details", { selector: "summary" }).forEach(/** Open original trial links in both saved results. */ (summary) => fireEvent.click(summary));

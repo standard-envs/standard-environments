@@ -1,0 +1,56 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1ce49a2d to 1924151c). Searched each body for 1ce49a2d (no hits) and for harbor (one to four passing mentions each, none naming this commit). The notes were not re-read otherwise."
+  details: "Harbor pin move to 1924151c; no text changes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1ce49a2d to 1924151c). Searched each body for 1ce49a2d (no hits) and for harbor (one to four passing mentions each, none naming this commit). The notes were not re-read otherwise."
+  details: "Harbor pin move to 1924151c; no text changes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1ce49a2d to 1924151c). Searched each body for 1ce49a2d (no hits) and for harbor (one to four passing mentions each, none naming this commit). The notes were not re-read otherwise."
+  details: "Harbor pin move to 1924151c; no text changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1ce49a2d to 1924151c). Searched each body for 1ce49a2d (no hits) and for harbor (one to four passing mentions each, none naming this commit). The notes were not re-read otherwise."
+  details: "Harbor pin move to 1924151c; no text changes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by uv.lock, whose diff moves only the harbor and harbor-rewardkit git revisions (1ce49a2d to 1924151c). Searched each body for 1ce49a2d (no hits) and for harbor (one to four passing mentions each, none naming this commit). The notes were not re-read otherwise."
+  details: "Harbor pin move to 1924151c; no text changes."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-05 section against harbor-patches 1924151c (antigravity_cli.py install paths, agy_mcp_relay.py, base.py SETUP_EXEC_ENV and setup(), environments/base.py _merge_env) and the two new pin tests; read harness-library's pin sentence against both pyproject pin lines and uv.lock; read the release-catalog sentence against the same install code. The rest of the three notes was not re-read."
+  details: "Harbor pin move to 1924151c: agy's pinned release is fetched on the host, setup clears a task's LD_PRELOAD, and agy reaches Streamable HTTP servers through a stdio relay."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-05 section against harbor-patches 1924151c (antigravity_cli.py install paths, agy_mcp_relay.py, base.py SETUP_EXEC_ENV and setup(), environments/base.py _merge_env) and the two new pin tests; read harness-library's pin sentence against both pyproject pin lines and uv.lock; read the release-catalog sentence against the same install code. The rest of the three notes was not re-read."
+  details: "Harbor pin move to 1924151c: agy's pinned release is fetched on the host, setup clears a task's LD_PRELOAD, and agy reaches Streamable HTTP servers through a stdio relay."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/chore-harbor-pin-agy-relay"
+  at: "2026-11-06T04:35:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-05 section against harbor-patches 1924151c (antigravity_cli.py install paths, agy_mcp_relay.py, base.py SETUP_EXEC_ENV and setup(), environments/base.py _merge_env) and the two new pin tests; read harness-library's pin sentence against both pyproject pin lines and uv.lock; read the release-catalog sentence against the same install code. The rest of the three notes was not re-read."
+  details: "Harbor pin move to 1924151c: agy's pinned release is fetched on the host, setup clears a task's LD_PRELOAD, and agy reaches Streamable HTTP servers through a stdio relay."

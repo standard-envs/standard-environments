@@ -1541,10 +1541,58 @@ def test_api_and_dependency_changes_retain_contracts() -> None:
     assert "contracts-terraform" in targets.split()
 
 
-def test_gate_definition_changes_retain_all_contracts_and_languages() -> None:
-    """Editing the selector itself uses the full static safety net."""
-    targets, _ = gate.production_gate(["scripts/run_touched_tests.py"])
-    assert targets.split() == ["contracts", "lint-py", "type-py", "lint-web"]
+@pytest.mark.parametrize(
+    "paths,expected",
+    [
+        (["scripts/run_touched_tests.py"], ["contracts", "lint-py", "type-py"]),
+        (["Makefile"], ["contracts", "lint-py", "type-py", "lint-web"]),
+        (
+            ["scripts/run_touched_tests.py", "web/src/app.tsx"],
+            ["contracts", "lint-py", "type-py", "lint-web"],
+        ),
+        (
+            ["scripts/another_tool.py"],
+            ["contracts-okf", "contracts-temp", "lint-py", "type-py"],
+        ),
+        (
+            ["services/api/src/ge_api/main.py"],
+            [
+                "contracts-okf",
+                "contracts-temp",
+                "contracts-openapi",
+                "contracts-schema",
+                "lint-py",
+                "type-py",
+            ],
+        ),
+        (
+            ["services/worker/src/ge_worker/main.py"],
+            ["contracts-okf", "contracts-temp", "lint-py", "type-py"],
+        ),
+        (["web/src/app.tsx"], ["contracts-okf", "contracts-temp", "lint-web"]),
+        (
+            ["pyproject.toml"],
+            [
+                "contracts-okf",
+                "contracts-temp",
+                "contracts-policy",
+                "contracts-locks",
+                "contracts-openapi",
+                "contracts-schema",
+                "lint-py",
+                "type-py",
+            ],
+        ),
+        (["ruff.toml"], ["contracts-okf", "contracts-temp", "lint-py", "type-py"]),
+    ],
+)
+def test_gate_definition_changes_retain_contracts_and_affected_languages(
+    paths: list[str],
+    expected: list[str],
+) -> None:
+    """Selector edits retain Python and shared contracts; Makefile owns all recipes."""
+    targets, _ = gate.production_gate(paths)
+    assert targets.split() == expected
 
 
 def test_reader_with_a_directory_constant_remains_selected(
@@ -1718,10 +1766,14 @@ def test_execute_gate_detects_real_contract_rules(
     (tmp_path / "Makefile").write_text(makefile)
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
-    monkeypatch.setattr(gate, "_run_shared_contracts", lambda: None)
+    monkeypatch.setattr(gate, "_run_shared_contracts", lambda completion: None)
     monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
     gate.execute_gate(["okf/attestations/change.yaml"])
-    assert commands == [["make", *expected]]
+    (command,) = commands
+    assert command[:-1] == ["make", *expected]
+    variable, completion = command[-1].split("=", 1)
+    assert variable == "GE_PRE_PUSH_TEMP_GUARD_DONE"
+    assert not Path(completion).parent.exists()
 
 
 @pytest.mark.parametrize(
@@ -1891,7 +1943,7 @@ def test_execute_gate_runs_the_landing_check_and_tests(
     monkeypatch.chdir(tmp_path)
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
-    monkeypatch.setattr(gate, "_run_shared_contracts", lambda: None)
+    monkeypatch.setattr(gate, "_run_shared_contracts", lambda completion: None)
     monkeypatch.setattr(gate, "execute", lambda *args, **kwargs: None)
     gate.execute_gate(["landing/worker/contact.ts"])
     assert commands[-3:] == [

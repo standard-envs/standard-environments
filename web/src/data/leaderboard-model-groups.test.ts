@@ -84,6 +84,7 @@ const freshSettings: ModelGroupSettings = {
   archived: false,
   editable: true,
   unavailable: false,
+  task_count: 2,
   tasks: [
     { task_id: "06d5bf3a-39f2-409f-8dd0-ff730e9fb7b1", task_name: "t-e45e97", org: "dev-contributor", versions: [1] },
     { task_id: "87864143-b8bb-468b-93e8-e0f9ee46c5df", task_name: "t-36c159", org: "dev-contributor", versions: [1] },

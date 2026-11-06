@@ -1126,7 +1126,7 @@ three are eligible, as are unstamped and `legacy_unverified` rows; only a
 cancelled (`absent`) trial is left out (`counted_evidence`).
 
 While the benchmark Tasks view is visible, membership grade counts and the open
-graded-results pages re-read when the viewer's runs change (a `user:` live event), and,
+graded-results pages re-read when the viewer's runs finish or go (a `user_runs:` live event), and,
 while scores are being stored, when that drain lands (`scores`), including initially empty
 results. This opt-in listening stops while Tasks is hidden or unmounted; hidden history
 also pauses older-page refresh and continuation reads. Taxonomy, corpus and other
@@ -1927,8 +1927,13 @@ originating invalidation without clearing another tab's fresh results. Unrelated
 without a benchmark invalidation leave the cache intact. Generation checks
 reject network responses, writes and restores from reads that started before invalidation. Identity
 changes and logout clear stored results; cached data never authorizes an API call.
-A tab receiving another account's identity change hides its benchmark content and
-requires Reload to resolve the current authenticated identity.
+The authenticated shell stays available while the benchmark cache opens; routed
+benchmark content waits for initialization. The account-change listener is active
+during cache opening. A tab receiving another account's identity change removes
+private route content, documentation and operator controls, closes its Zero replica
+and live-event connection, and requires Reload
+to resolve the current authenticated identity. Its static navigation remains visible.
+A late cache-open completion cannot reopen private content for that tab.
 Logout also clears storage when worker setup is pending or unavailable. Successful
 API responses remain usable if writing their cache entry fails. Storage read failures
 fall back to direct API reads; failed cache clients cannot block invalidation or

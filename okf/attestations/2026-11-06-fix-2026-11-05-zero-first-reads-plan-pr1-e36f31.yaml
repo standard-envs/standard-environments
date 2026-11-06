@@ -1,0 +1,182 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:00Z"
+  kind: reread
+  status: pass
+  method: "Read the user_runs kinds row and the migration paragraph against live_changes.py (LIVE_KINDS), 20261106_live_user_runs.py (USER_RUN_TABLES, live_user_runs) and the moved hooks in runs-hooks.ts, hooks.ts and run-groups-hooks.ts. The rest of the note was not re-read."
+  details: "user_runs subject (2026-11-06): a run appearing, finishing or going notifies its owner; run lists subscribe to it and keep job: and run_group: subjects for rows still moving."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:02Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraph against leaderboard-model-groups.tsx (settingsId, restQuery, shown, settingsQuery), routers/leaderboard_model_groups.py (summary routes, _opening) and read_model_summary. The rest of the note was not re-read."
+  details: "Model groups opens from /default and /summary with no settings read (2026-11-06); /settings runs when the editor opens."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences on the settle refresh and /default against useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, useCustomBenchmarkRounds and routers/leaderboard_model_groups.py (_opening, saved_setup_ids). The rest of each note was not re-read."
+  details: "Only a group seen settling after the first answer refreshes members; /default names each audience's saved setup (2026-11-06)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences on the settle refresh and /default against useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, useCustomBenchmarkRounds and routers/leaderboard_model_groups.py (_opening, saved_setup_ids). The rest of each note was not re-read."
+  details: "Only a group seen settling after the first answer refreshes members; /default names each audience's saved setup (2026-11-06)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against useBenchmarkTaskNames, useTaskRunBatch and usePlatformRun in hooks.ts and runs-hooks.ts. The rest of each note was not re-read."
+  details: "Graded-results pages and workbench run discovery listen on user_runs (2026-11-06)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against useBenchmarkTaskNames, useTaskRunBatch and usePlatformRun in hooks.ts and runs-hooks.ts. The rest of each note was not re-read."
+  details: "Graded-results pages and workbench run discovery listen on user_runs (2026-11-06)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Browser paragraph against rerun, gate, reread and failed in live-events.tsx, and the user_runs paragraph against 20261106_live_user_runs.py and runListSubject in runs-hooks.ts. The rest of the note was not re-read."
+  details: "One gate per key, a heartbeat skips a running retry, user_runs is harbor runs only, and a list filtered to an active status stays on user (2026-11-06)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Metrics paragraph's three settings sentences against modelSummaryKey, fetchModelGroupSummary and the Refresh path in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads the setup's /summary, not /settings (2026-11-06)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:34Z"
+  kind: reread
+  status: pass
+  method: "Read the migration sentence against schema_revision.py, which now names 8494e917aa03, and the docs creation migration. The rest of the note was not re-read."
+  details: "09c37f5a812d is named as the runtime revision when the migration landed (2026-11-06)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:04:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraph (lines 70-90) against leaderboard-model-groups.tsx (savedGroup, missingGroup, draftGroup, takenOver) and leaderboard-model-group-editor.tsx (removed), and against Standard's prepareEditor in leaderboard-group-bar.tsx. Did not re-read the rest of the note."
+  details: "An edit or duplicate takes its group from the /settings answer by group_id, a missing group is reported and /summary re-read, and a stored row computed after /summary was read counts as a change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:20:16Z"
+  kind: reread
+  status: pass
+  method: "Read the gate sentence in live-events.md against LiveEvents.gate and oneAtATime in live-events.tsx, and the settle paragraph in custom-benchmarks.md against useMembersRefreshOnSettle and the read of members, rounds and the leaderboard. Did not re-read the rest of either note."
+  details: "A gate is held only while a re-read runs or waits, and a group settling between a page's first reads and its first group answer can leave run counts behind."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:20:16Z"
+  kind: reread
+  status: pass
+  method: "Read the gate sentence in live-events.md against LiveEvents.gate and oneAtATime in live-events.tsx, and the settle paragraph in custom-benchmarks.md against useMembersRefreshOnSettle and the read of members, rounds and the leaderboard. Did not re-read the rest of either note."
+  details: "A gate is held only while a re-read runs or waits, and a group settling between a page's first reads and its first group answer can leave run counts behind."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:42:38Z"
+  kind: reread
+  status: pass
+  method: "read against the code changed in review round 3"
+  details: "Read leaderboard-model-groups.tsx (noPage, settingsId, restQuery enabled), leaderboard_groups.py visible_benchmark_group_tasks and benchmark_evidence, leaderboard_model_groups.py model_group_context, runs-hooks.ts runListSubject and live-events.tsx gate, reread and oneAtATime against the edited paragraphs."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:42:38Z"
+  kind: reread
+  status: pass
+  method: "read against the code changed in review round 3"
+  details: "Read leaderboard-model-groups.tsx (noPage, settingsId, restQuery enabled), leaderboard_groups.py visible_benchmark_group_tasks and benchmark_evidence, leaderboard_model_groups.py model_group_context, runs-hooks.ts runListSubject and live-events.tsx gate, reread and oneAtATime against the edited paragraphs."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:49:49Z"
+  kind: reread
+  status: pass
+  method: "read against the editor's waiting and failed states"
+  details: "Read leaderboard-model-groups.tsx closeEditor and the two choices states, and leaderboard-model-group-manager.tsx disabled={editorOpen}, against the edited sentence."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:54:46Z"
+  kind: reread
+  status: pass
+  method: "read against the setup store and the panel"
+  details: "Read store_model_setup and refresh_model_group_settings (no groups means no page, and the row is deleted) and leaderboard-model-groups.tsx noPage and firstRow against the corrected sentence."

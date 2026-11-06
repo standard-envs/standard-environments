@@ -2,12 +2,12 @@
 
     python3 finish.py --artifacts DIR --tests DIR --out DIR --work DIR
 
-A report that failed the plugin's own check (`check.json` from the collect hook) scores 0.0 on
-every dimension with no judge call. Otherwise the judges read one workspace holding the report,
-the trusted run files it cites and, on a keyed case, the hidden criteria; Reward Kit's weighted
-mean over the rubric's dimensions (one folder each) is the reward. A judge error writes no
-reward, so Harbor runs the attempt again. Standard library only: it runs in the grader image
-beside Reward Kit.
+A trial with no report scores 0.0 on every dimension with no judge call. Any other report goes
+to the judges, and the plugin's own check (`check.json` from the collect hook) is recorded beside
+the reward as `check`, never instead of it. The judges read one workspace holding the report, the
+trusted run files it cites and, on a keyed case, the hidden criteria; Reward Kit's weighted mean
+over the rubric's dimensions (one folder each) is the reward. A judge error writes no reward, so
+Harbor runs the attempt again. Standard library only: it runs in the grader image beside Reward Kit.
 """
 
 from __future__ import annotations
@@ -35,6 +35,11 @@ def report_markdown(report: Path) -> str:
         rel = path.relative_to(report)
         parts.append(f"<!-- file: {rel} -->\n{path.read_text(encoding='utf-8', errors='replace')}")
     return "\n\n".join(parts) + "\n"
+
+
+def has_report(artifacts: Path) -> bool:
+    """Whether the collect hook left a report to judge; test.sh asks the same to pick a judge."""
+    return (artifacts / "report" / "SUMMARY.md").is_file()
 
 
 def workspace_for(artifacts: Path, tests: Path, work: Path) -> Path:
@@ -74,6 +79,11 @@ def _write(out: Path, reward: dict, details: dict) -> None:
     (out / "reward.json").write_text(json.dumps(reward) + "\n")
 
 
+def check_detail(verdict: dict, note: str) -> dict:
+    """The check's reward-details entry when it failed, so a reader sees what it said."""
+    return {"check": {"score": 0.0, "criteria": [], "note": note, "steps": verdict.get("steps", {})}}
+
+
 def judge_errors(details: dict) -> list[str]:
     """Every criterion the judges failed to score, as `name: error`."""
     found: list[str] = []
@@ -102,10 +112,8 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
         print("finish: no check.json; the collect hook did not finish", file=sys.stderr)
         return 1
     verdict = json.loads(check.read_text())
-    if not verdict.get("passed"):
-        reward = {"reward": 0.0, "check": 0.0} | dict.fromkeys(names, 0.0)
-        _write(out, reward, {"check": {"score": 0.0, "criteria": [], "note": "the plugin's check failed",
-                                       "steps": verdict.get("steps", {})}})  # fmt: skip
+    if not has_report(artifacts):
+        _write(out, {"reward": 0.0, "check": 0.0} | dict.fromkeys(names, 0.0), check_detail(verdict, "no report"))
         return 0
     workspace = workspace_for(artifacts, tests, work)
     output = work / "reward.json"
@@ -124,9 +132,10 @@ def finish(artifacts: Path, tests: Path, out: Path, work: Path,
         print(f"finish: Reward Kit wrote no {missing} score: {scores}", file=sys.stderr)
         return 1
     # Reward Kit's weighted mean of the dimensions, already within 0 to 1.
-    reward = {"reward": float(scores["reward"]), "check": 1.0}
+    passed = bool(verdict.get("passed"))
+    reward = {"reward": float(scores["reward"]), "check": float(passed)}
     reward |= {name: float(scores[name]) for name in names}
-    _write(out, reward, details)
+    _write(out, reward, details if passed else details | check_detail(verdict, "the plugin's check failed"))
     return 0
 
 

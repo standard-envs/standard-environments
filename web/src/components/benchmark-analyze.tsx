@@ -10,7 +10,7 @@ import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components
 import { boardRowId } from "@/components/analyze-board/board-model";
 import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
-import { fetchModelGroupPage, fetchModelGroupSettings, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { fetchModelGroupPage, fetchModelGroupSummary, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
 import { analyzeBoardKey, boardSourceKey, type BoardConfiguration, type BoardSource } from "@/data/analyze-board";
 import { buildExport } from "@/data/analysis-export";
@@ -22,7 +22,7 @@ import { runTracesQuery } from "@/data/run-traces-query";
 import { AnalyzeControl } from "@/components/analyze-control";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { Button } from "@/components/ui/button";
-import { analyzedTarget, fetchAnalyses, fetchAnalysis, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
+import { analyzedTarget, fetchAnalyses, fetchAnalysis, launchAnalysis, launchComparison, type Analysis, type AnalysisTarget } from "@/data/analyses-client";
 import { fetchAllDatasetLeaderboard } from "@/data/dataset-client";
 import { fetchRunGroup, fetchRunGroups, type RunGroup, type BenchmarkSource } from "@/data/run-groups-client";
 import { analyzeReportKey } from "@/lib/comparison-query-keys";
@@ -37,7 +37,7 @@ import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
-import { analysesQuery, analysisQuery } from "@/data/analysis-queries";
+import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 
@@ -517,20 +517,20 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
   const modelMetrics = workspace === "metrics" && modelView;
-  // The Leaderboard's own settings read, under its key, so both views share one answer.
-  const modelSettingsKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "settings"];
-  const modelSettings = useBenchmarkQuery({
-    queryKey: modelSettingsKey,
-    queryFn: ({ signal }) => fetchModelGroupSettings(ownerKind, source.id, grouping.audience, signal),
+  // The Leaderboard's own summary read, under its key, so both views share one answer.
+  const modelSummaryKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "summary"];
+  const modelSummary = useBenchmarkQuery({
+    queryKey: modelSummaryKey,
+    queryFn: ({ signal }) => fetchModelGroupSummary(ownerKind, source.id, grouping.audience, signal),
     // A dataset's audience comes from its saved opening view, so the setup is not read until that answers.
     enabled: modelView && !grouping.waiting,
   });
-  const shownSetup = modelSettings.data?.groups.length && !modelSettings.data.unavailable ? modelSettings.data : null;
+  const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
   const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
-  const modelFallback = !modelView || modelSettings.isPending ? null : modelFallbackReason(modelSettings, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
-  const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSettings.isPending));
+  const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
+  const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
@@ -616,7 +616,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const unresolvedSelection = custom && selected.some((id) => !available.some((candidate) => candidate.id === id)) && !allPagesLoaded;
   // Rows ticked on pages not loaded yet still count as selected.
   const selectionCount = unresolvedSelection ? selected.length : available.length;
-  const options = useQuery({ queryKey: ["analyze-launch-options", identity.userId], queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal) });
+  const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
 
   // Custom GE Analyze shows only the row whose View analysis was clicked; the selection stays Metrics' and Task QA's.
   const chosen = analyzeRows ? flat.filter((c) => c.id === viewedId).map(withOwner)

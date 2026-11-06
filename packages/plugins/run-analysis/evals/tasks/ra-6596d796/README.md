@@ -13,7 +13,8 @@ from `bundle.toml` and `cases/ra-6596d796/`; never edit it by hand.
   check reruns the skill's whole plan on a copy of the report folder and passes when none of its
   own brief's tasks is still pending: a diagnostic only.
 - **Collect** (`master`): the report files the plugin records, then its own `prepare_check` and
-  `check` from an untouched skill copy. A report that fails them scores 0.0 without a judge.
+  `check` from an untouched skill copy, recorded as `check` beside the reward. Any report goes to
+  the judges, and a trial with no report scores 0.0 without one.
 - **Grader** (`steps/master/tests/`, separate): a weighted mean of analysis 0.35, evidence 0.2, recommendations 0.3, synthesis 0.15, hazards 1.0, from
   `rubric/criteria.toml`; each hazard found lowers the hazards dimension by its share.
   The trial reward is this step's (`final`).

@@ -1,12 +1,5 @@
-"""Rebuild usage records for compute that ran before metering, then split it (KTD16).
-
-Every record is written with the live key its launch path would have used, so a rerun,
-or an overlap with live records, writes nothing twice. What history cannot say is
-named on the record: a job-level machine type, the plugin job's current template
-shape, a Task QA session's start and terminal or legacy activity close.
-
-Run once after deploy: `uv run python -m ge_worker.usage_backfill`.
-"""
+"""Rebuild deduplicated historical compute usage with recorded uncertainty.
+Run once after deploy: `uv run python -m ge_worker.usage_backfill`."""
 
 from __future__ import annotations
 
@@ -227,15 +220,8 @@ async def backfill_task_qa(
         )
         .where(
             TaskQaSession.generation > 0,
-            sa.or_(
-                TaskQaSession.execution_ended_at.is_not(None),
-                TaskQaSession.heartbeat_at.is_not(None),
-            ),
-            # A terminal timestamp alone does not prove this generation launched.
-            sa.or_(
-                TaskQaSession.execution.is_not(None),
-                TaskQaSession.heartbeat_at.is_not(None),
-            ),
+            # Execution names and pre-run records do not prove the container started.
+            TaskQaSession.heartbeat_at.is_not(None),
             # A live generation is closed by its own finish, never at a heartbeat.
             TaskQaSession.status.not_in(("starting", "running")),
             TaskQaSession.created_at >= since,

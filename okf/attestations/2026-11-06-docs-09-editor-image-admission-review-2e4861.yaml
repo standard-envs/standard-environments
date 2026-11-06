@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T04:20:52Z"
+  kind: reread
+  status: pass
+  method: "Traced BlockNote 0.56 image nodes and tested shared reader/editor admission, retries, resize and cancellation."
+  details: "Native editor images use the existing shared queue and retry policy without blob URLs."

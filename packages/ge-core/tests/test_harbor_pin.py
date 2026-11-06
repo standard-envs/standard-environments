@@ -584,6 +584,37 @@ async def test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output() -
         await Verifier._hold_judge_cli_to_minimum(verifier, None)
 
 
+def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay(
+    tmp_path: Path,
+) -> None:
+    """agy waits on a GET a buffering MCP server never answers, so WildAWM trials hung
+    with no error; fail on the pin move instead of as a stuck trial."""
+    from harbor.agents.installed import antigravity_cli
+    from harbor.models.task.config import MCPServerConfig
+
+    url = "http://localhost:18080/email/mcp"
+    server = MCPServerConfig(name="email", transport="streamable-http", url=url)
+
+    agent = antigravity_cli.AntigravityCli(logs_dir=tmp_path, mcp_servers=[server])
+    agent._mcp_relay_ready = True
+
+    for entry in (
+        agent._build_mcp_config()["mcpServers"]["email"],
+        agent._build_settings_config()["mcpServers"]["email"],
+    ):
+        assert entry["command"] == "python3"
+        assert entry["args"][-1] == url
+    assert Path(antigravity_cli.__file__).with_name("agy_mcp_relay.py").is_file()
+
+
+def test_the_pin_runs_setup_clear_of_a_task_preload() -> None:
+    """A task's frozen clock failed apt and TLS during Grok's setup; it is meant for the
+    agent's run, so a replay that loses the clear fails on the pin move."""
+    from harbor.agents.installed.base import SETUP_EXEC_ENV
+
+    assert SETUP_EXEC_ENV == {"LD_PRELOAD": ""}
+
+
 def _codex_cli(directory: Path, version: str) -> Path:
     """A codex that prints its version line the way the real one does."""
     directory.mkdir(parents=True, exist_ok=True)

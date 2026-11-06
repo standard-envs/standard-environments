@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T06:41:17Z"
+  kind: reread
+  status: pass
+  method: "Read only the same-group expiry timing paragraph against the proof assertion, the earlier local groups.log and round8 real group output. The earlier run recorded 0 ms and the later barrier run recorded 103 ms; the proof requires a close at or after expiry and in less than 1000 ms. Other sections were not reread; no hosted timing is attested."
+  details: "State measured expiry delays and the actual less-than-one-second proof threshold."

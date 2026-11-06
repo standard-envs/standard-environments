@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-events"
+  at: "2026-11-06T02:31:01Z"
+  kind: reread
+  status: pass
+  method: "Read only the invalid-expiry sentences in the server authorization experiment against the proof fixture response, raw socket assertions and pinned patch deadline guard; no other section was reread for this stamp. The valid-response negative control failed as intended without altering the guard, and the local group proof rejected missing, unsafe and past metadata with HTTP 200 validation, guard errors and no rows. Eleven focused Node tests and project/proof TypeScript passed; this does not attest hosted acceptance or production timer removal."
+  details: "Exercise invalid server expiry metadata against the isolated proof guard."

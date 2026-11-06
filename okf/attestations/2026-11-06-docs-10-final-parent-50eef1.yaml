@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-final-parent"
+  at: "2026-11-06T01:57:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged reader and toggle/list renderer controls; ran 85 focused contribution, feedback, reader, block and context tests plus the toggle-control check, scoped ESLint and TypeScript."
+  details: "Preserved draft access, query-aware navigation and toggle headings alongside passage discussion and deferred suggestions."

@@ -1,0 +1,49 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:38:22Z"
+  kind: reread
+  status: pass
+  method: "Read proposal admission, decision code and audit migration against the proposal section and migration boundary; other sections were not reverified."
+  details: "Added proposal API and decision attribution."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/docs-proposals"
+  at: "2026-11-05T22:40:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by the generated OpenAPI dependency: compared every pre-existing path and schema to the previous commit and found no changes; these notes were not read."
+  details: "Only proposal paths and their schemas were added."

@@ -1,0 +1,298 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { ApiRequestError } from "@/data/client";
+import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
+import { useDocs } from "@/lib/docs-context";
+import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
+import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
+import { useIdentity } from "@/lib/identity";
+import { useLiveSubjects } from "@/lib/live-events";
+import { DocsBlocks, docsInlineText } from "./docs-blocks";
+import { DocsDiscussion } from "./docs-discussion";
+import type { DocsAnchor } from "./docs-discussions-client";
+import { DocsFeedbackQueue, DocsProposalForm, DocsProposals } from "./docs-feedback";
+import styles from "./docs-reader.module.css";
+
+/** Observe app fragment changes so shared section links stay current. */
+function subscribeHash(changed: () => void) {
+  window.addEventListener("hashchange", changed);
+  return /** Remove the fragment listener. */ () => window.removeEventListener("hashchange", changed);
+}
+/** Read the current app fragment. */
+function currentHash() { return window.location.hash; }
+/** Supply a deterministic server fragment. */
+function serverHash() { return ""; }
+
+/** Fetch the complete hierarchy through bounded pages rather than truncating the tree. */
+export async function fetchDocsTree(view: DocsView, signal?: AbortSignal): Promise<DocsPageSummary[]> {
+  const pages: DocsPageSummary[] = [];
+  let offset = 0;
+  while (true) {
+    const part = await fetchDocsPages(view, signal, offset);
+    pages.push(...part.items);
+    offset += part.items.length;
+    if (offset >= part.total || !part.items.length) return pages;
+  }
+}
+
+/** Flatten the block hierarchy once for section navigation. */
+function docsOutline(blocks: DocsBlock[]): DocsBlock[] {
+  return blocks.flatMap(/** Include each block and its descendants. */ (block) => [block, ...docsOutline(block.children ?? [])]);
+}
+
+/** Preserve browser behavior for modified or non-primary link clicks. */
+function ordinaryClick(event: React.MouseEvent<HTMLAnchorElement>): boolean {
+  return !event.defaultPrevented && event.button === 0 && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
+/** Capture only a single document block so quote offsets remain unambiguous. */
+export function selectedDocsAnchor(container: HTMLElement, selection: Selection | null): DocsAnchor | undefined {
+  if (!selection || selection.isCollapsed || !selection.rangeCount) return undefined;
+  const range = selection.getRangeAt(0);
+  const start = range.startContainer.nodeType === Node.ELEMENT_NODE ? range.startContainer as Element : range.startContainer.parentElement;
+  const end = range.endContainer.nodeType === Node.ELEMENT_NODE ? range.endContainer as Element : range.endContainer.parentElement;
+  const block = start?.closest<HTMLElement>("[data-doc-block-id]");
+  if (!block || !container.contains(block) || end?.closest("[data-doc-block-id]") !== block) return undefined;
+  const content = start?.closest<HTMLElement>("[data-doc-block-content]");
+  if (!content || !content.contains(range.endContainer)) return undefined;
+  const before = range.cloneRange();
+  before.selectNodeContents(content);
+  before.setEnd(range.startContainer, range.startOffset);
+  const offset = Array.from(before.toString()).length;
+  return { block_id: block.dataset.docBlockId, quote: selection.toString(), start: offset, end: offset + Array.from(selection.toString()).length };
+}
+
+/** Render hierarchical documentation links within the reader. */
+function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; selected?: string; onSelect: (slug: string) => void }) {
+  const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
+  /** Render one subtree in stored position order. */
+  function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
+    return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
+      {pages.filter(/** Keep children of this parent or top-level pages. */ (page) => parent ? page.parent_id === parent : !page.parent_id || !ids.has(page.parent_id))
+        .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => <li key={page.id}>
+          <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
+            className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
+            onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); onSelect(page.slug); } }}>{page.title}</Link>
+          {pages.some(/** Detect whether this page has children. */ (item) => item.parent_id === page.id) && subtree(page.id, new Set([...ancestors, page.id]))}
+        </li>)}
+    </ul>;
+  }
+  return <nav aria-label="Documentation pages">{subtree(null, new Set())}</nav>;
+}
+
+/** Read published guides with direct section links. */
+export function DocsReader({ slug }: { slug?: string }) {
+  const docs = useDocs();
+  const pathname = usePathname();
+  const appSearch = useSearchParams();
+  const appHash = useSyncExternalStore(subscribeHash, currentHash, serverHash);
+  const { identity, capabilities } = useIdentity();
+  const isAdmin = capabilities?.isAdmin === true;
+  const [query, setQuery] = useState("");
+  const [search, setSearch] = useState("");
+  const [feedback, setFeedback] = useState(false);
+  const [discussionPage, setDiscussionPage] = useState<string>();
+  const [anchorSelection, setAnchorSelection] = useState<{ slug: string; revisionId?: string; anchor: DocsAnchor }>();
+  const [searchError, setSearchError] = useState(false);
+  const [showDrafts, setShowDrafts] = useState(false);
+  const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
+  const article = useRef<HTMLDivElement>(null);
+  const pendingReveal = useRef<{ slug: string; blockId?: string } | undefined>(undefined);
+  const scrolledSlug = useRef<string | undefined>(undefined);
+  const treeKey = [...docsKeys.pages(), identity.userId];
+  const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
+  const [knownTree, setKnownTree] = useState<DocsPageSummary[] | undefined>();
+  const [defaultSlug, setDefaultSlug] = useState<string | undefined>();
+  if (tree.data && tree.data !== knownTree) {
+    setKnownTree(tree.data);
+    if (!tree.data.some(/** Keep the previously inferred guide if it still exists. */ (item) => item.slug === defaultSlug)) setDefaultSlug(tree.data[0]?.slug);
+  }
+  useLiveSubjects(["docs"], treeKey);
+  const draftKey = [...docsKeys.pages("draft"), identity.userId];
+  const drafts = useQuery({ queryKey: draftKey, queryFn: /** Read private draft pages on demand. */ ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && (showDrafts || feedback) });
+  useLiveSubjects([capabilities.isAdmin && (showDrafts || feedback) && "docs_drafts"], draftKey);
+  const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data.find(/** Preserve the inferred guide across hierarchy refreshes. */ (item) => item.slug === defaultSlug)?.slug ?? tree.data[0]?.slug : undefined);
+  const editorReturn = docsEditorReturn(pathname, appSearch.toString(), appHash, selectedSlug, docs.blockId);
+  const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
+  const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
+  useLiveSubjects(["docs"], pageKey);
+  const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
+  if (pageData && anchorSelection && !anchorSelection.revisionId && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData.slug)) {
+    setAnchorSelection(docsOutline(pageData.blocks).some(/** Confirm the linked block exists in this revision. */ (block) => block.id === anchorSelection.anchor.block_id) ? { ...anchorSelection, revisionId: pageData.revision_id } : undefined);
+  }
+  const anchorStale = Boolean(anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId !== pageData?.revision_id);
+  const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId === pageData?.revision_id ? anchorSelection.anchor : undefined;
+  const searchKey = ["docs", "search", search, identity.userId];
+  const results = useQuery({
+    queryKey: searchKey, enabled: Boolean(search),
+    queryFn: /** Read matching documentation search results. */ async ({ signal }) => searchDocs(search, signal),
+  });
+  useLiveSubjects([Boolean(search) && "docs"], searchKey);
+  /** Capture keyboard or pointer highlights and clear invalid cross-block selections. */
+  const captureSelection = useCallback(/** Read a selection that touches this article. */ () => {
+    const selection = window.getSelection();
+    if (!article.current || !pageData || !selection || selection.isCollapsed || !selection.rangeCount) return;
+    const range = selection.getRangeAt(0);
+    if (!article.current.contains(range.startContainer) && !article.current.contains(range.endContainer)) return;
+    const selected = selectedDocsAnchor(article.current, selection);
+    setAnchorSelection(selected ? { slug: pageData.slug, revisionId: pageData.revision_id, anchor: selected } : undefined);
+  }, [pageData]);
+  useEffect(/** Observe caret-browsing selections even when focus is outside the article. */ () => {
+    document.addEventListener("selectionchange", captureSelection);
+    return /** Remove the selection listener. */ () => document.removeEventListener("selectionchange", captureSelection);
+  }, [captureSelection]);
+
+  const showInApp = docs.showInApp;
+  const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (binding.key !== "task-qa" || isAdmin) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
+    const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
+    const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+    if (registered) showInApp(registered.key, "automatic");
+  }, [showInApp, isAdmin]);
+  /** Navigate within the reader while preserving the app beneath it. */
+  function select(nextSlug: string, blockId?: string) {
+    setFeedback(false);
+    const currentPage = pageData && (nextSlug === selectedSlug || nextSlug === pageData.slug) ? pageData : undefined;
+    const exists = !currentPage || docsOutline(currentPage.blocks).some(/** Check that a selected passage exists. */ (block) => block.id === blockId);
+    setAnchorSelection(blockId && exists ? { slug: nextSlug, revisionId: currentPage?.revision_id, anchor: { block_id: blockId } } : undefined);
+    pendingReveal.current = undefined;
+    if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
+    docs.select(nextSlug, blockId);
+    if (docs.follow) {
+      const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (pageData?.slug === nextSlug ? pageData : undefined);
+      if (selectedPage) revealPageTarget(selectedPage, blockId);
+      else pendingReveal.current = { slug: nextSlug, blockId };
+    }
+  }
+  useEffect(/** Reveal a renamed guide's target once its page has resolved. */ () => {
+    const pending = pendingReveal.current;
+    if (!pending) return;
+    if (!docs.follow || selectedSlug !== pending.slug || page.error) { pendingReveal.current = undefined; return; }
+    if (pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
+  }, [docs.follow, page.error, pageData, revealPageTarget, selectedSlug]);
+  /** Resolve followed and opening contexts only from published bindings. */
+  useEffect(/** Follow the latest app target after bindings load. */ () => {
+    const pending = docs.followedTarget;
+    if (pending && !docsTargetHostsPath(pending.key, pathname) && (pending.arrived || pathname !== pending.source)) return;
+    const key = pending?.key ?? docs.contextTarget;
+    if (!key || !tree.data) return;
+    const targetPage = tree.data.find(/** Find the page bound to the app target. */ (item) => item.targets.some(/** Check whether this target is registered. */ (target) => target.key === key));
+    const target = targetPage?.targets.find(/** Find this page's binding for the target. */ (item) => item.key === key);
+    if (pending) docs.clearFollowedTarget();
+    if (targetPage && target) docs.select(targetPage.slug, target.block_id ?? undefined, "replace");
+  }, [docs, pathname, tree.data]);
+  /** Reveal a passage in the documentation pane. */
+  function scrollToBlock(id: string) {
+    const target = Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id);
+    for (let parent = target?.parentElement; parent && parent !== article.current; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    target?.scrollIntoView({ block: "start", behavior: "smooth" });
+  }
+  /** Handle ordinary links to published guides without remounting the workspace. */
+  function followArticleLink(event: React.MouseEvent<HTMLDivElement>) {
+    if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
+    if (!anchor || !article.current?.contains(anchor) || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
+    const url = new URL(anchor.href, window.location.href);
+    if (anchor.getAttribute("href")?.startsWith("#") && url.hash && pageData) {
+      try { const blockId = decodeURIComponent(url.hash.slice(1)); event.preventDefault(); select(pageData.slug, blockId); } catch { /* Leave malformed fragments to the browser. */ }
+      return;
+    }
+    const match = url.pathname.match(/^\/docs\/([a-z0-9]+(?:-[a-z0-9]+)*)\/?$/);
+    if (url.origin !== window.location.origin || !match) return;
+    let blockId = url.searchParams.get("docsBlock") || undefined;
+    try { if (url.hash) blockId = decodeURIComponent(url.hash.slice(1)); } catch { return; }
+    event.preventDefault();
+    select(match[1]!, blockId);
+  }
+  useEffect(/** Reveal the selected passage or reset a newly selected guide. */ () => {
+    if (!pageData) return;
+    const id = docs.slug === selectedSlug ? docs.blockId : undefined;
+    if (id) scrollToBlock(id);
+    else if (scrolledSlug.current !== selectedSlug) {
+      const container = article.current?.closest<HTMLElement>("[data-docs-scroll]");
+      if (container) container.scrollTop = 0;
+    }
+    scrolledSlug.current = selectedSlug;
+  }, [docs.blockId, docs.slug, pageData, selectedSlug]);
+  /** Preserve the current app view in a shareable section link. */
+  function sectionHref(pageSlug: string, blockId: string) {
+    const params = new URLSearchParams(appSearch.toString());
+    params.set("docs", pageSlug); params.set("docsBlock", blockId);
+    const hash = !appSearch.has("docs") || appSearch.has("docsBlock") ? appHash : "";
+    return `?${params}${hash}`;
+  }
+  const headings = docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
+    <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
+      <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={/** Toggle and remember the navigation state. */ () => { const next = !navigationCollapsed; setNavigationCollapsed(next); try { localStorage.setItem("ge.docs.navigationCollapsed", String(next)); } catch { /* Navigation still works without storage. */ } }}>
+        {navigationCollapsed ? <ChevronRight aria-hidden="true" size={16} /> : <ChevronLeft aria-hidden="true" size={16} />}
+      </button>
+      <div id="docs-guide-navigation" className={styles.sidebarContent} hidden={navigationCollapsed}>
+      <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={/** Validate and submit the search query. */ (event) => { event.preventDefault(); const value = query.trim(); const length = Array.from(value).length; if (length < 2 || length > 200) { setSearch(""); setSearchError(true); } else { setSearchError(false); setSearch(value); } }}>
+        <Search aria-hidden="true" size={15} className="shrink-0 text-muted" />
+        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={/** Update the query and clear stale search errors. */ (event) => { setQuery(event.target.value); setSearchError(false); if (!event.target.value) setSearch(""); }} />
+        <button type="submit" aria-label="Search" className="rounded px-1 text-xs text-muted hover:text-accent">↵</button>
+      </form>
+      {searchError && <p role="alert" className="text-xs text-err">Enter 2 to 200 characters to search.</p>}
+      {search ? <div className="space-y-2" aria-label="Documentation search results">
+        {results.isPending && <p className="text-xs text-muted">Searching…</p>}
+        {results.error && <p role="alert" className="text-xs text-err">{results.error.message}</p>}
+        {results.data?.items.map(/** Render a search result. */ (item) => <button key={item.id} className="block w-full rounded p-2 text-left text-sm hover:bg-elev" onClick={/** Select this documentation passage. */ () => select(item.slug)}><span className="text-accent">{item.title}</span>{" "}<span className="mt-1 block text-xs text-muted">{item.excerpt}</span></button>)}
+        {results.data?.total === 0 && <p className="text-xs text-muted">No matching documentation.</p>}
+        {results.data && results.data.total > results.data.items.length && <p className="text-xs text-muted">Showing the first {results.data.items.length} matches. Refine your search.</p>}
+        <Button size="sm" variant="ghost" onClick={/** Clear the query and search results. */ () => { setSearch(""); setQuery(""); }}>Clear search</Button>
+      </div> : <div className={styles.navigation}>
+        <div className={styles.tree}>
+        {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
+        {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
+        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} onSelect={select} />}
+        {headings.length > 0 && !feedback && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(pageData!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(pageData!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
+        <button type="button" className="mt-4 block px-2 text-xs text-muted hover:text-accent" onClick={/** Toggle the feedback queue. */ () => setFeedback(!feedback)}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
+        {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
+          <Link className="block text-muted hover:text-accent" href={docsEditorHref("/docs/new/edit", editorReturn)}>Create page</Link>
+          <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
+          {showDrafts && <div className="mt-2 space-y-2">
+            {drafts.isPending && <p>Loading drafts…</p>}
+            {drafts.error && <p role="alert" className="text-err">{drafts.error.message}</p>}
+            {drafts.data?.length === 0 && <p>No drafts yet.</p>}
+            {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(draft.id)}/edit`, editorReturn)}>{draft.title}</Link>)}
+          </div>}
+        </div>}
+        </div>
+      </div>}
+      </div>
+    </aside>
+    <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
+      {feedback ? capabilities.isAdmin ? drafts.isPending ? <p className="text-sm text-muted">Loading drafts…</p> : drafts.error ? <p role="alert" className="text-err">{drafts.error.message}</p> : <DocsFeedbackQueue pages={drafts.data ?? []} publishedPages={tree.data} returnTo={editorReturn} /> : <><DocsProposals pages={tree.data} returnTo={editorReturn} /><DocsProposalForm /></> : <>
+        {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
+        {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
+        {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
+        {pageData && <div key={pageData.id} className="space-y-4">
+          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
+            {capabilities.isAdmin && <Link className="hover:text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(pageData.id)}/edit`, editorReturn)}>Edit draft</Link>}
+          </div></header>
+          <div ref={article} onClick={followArticleLink} onMouseUp={captureSelection} onKeyUp={captureSelection}>
+            <DocsBlocks blocks={pageData.blocks} selectedBlockId={anchor?.block_id} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: pageData!.slug, revisionId: pageData!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(pageData!.id); }} />
+          </div>
+          {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {
+            const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
+            return registered && (registered.key !== "task-qa" || isAdmin) && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
+          })}</div>}
+          {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
+          <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>
+            <DocsProposalForm key={`proposal-${pageData.id}`} page={pageData} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${pageData.id}`} page={pageData} visible={discussionPage === pageData.id} returnTo={editorReturn} />
+          </DocsDiscussion>
+        </div>}
+      </>}
+    </div></section>
+  </div></div>;
+}

@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/docs-stack-11-guides"
+  at: "2026-11-05T22:51:32Z"
+  kind: reread
+  status: pass
+  method: "Read all seven guides and their existing OKF references, import service, route, API tests and editor handoff against this note. Three API and 21 web tests passed; mypy, ruff, tsc, eslint and strict OKF validation passed. No guides were published or production data changed."

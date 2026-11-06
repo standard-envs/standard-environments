@@ -49,6 +49,7 @@ from ge_core.run_plugins import plugin, plugins_root
 from ge_core.thread_work import shielded_thread
 
 SESSION_ORDER_ENV = "GE_PLUGIN_SESSION_ORDER"
+SESSION_LIFETIME_SECONDS = 6600
 
 
 class SessionOrder(BaseModel):
@@ -461,7 +462,9 @@ async def _watch_interrupt(
     harness: ConversationHarness, broker: Broker, turn_id: str
 ) -> None:
     """Deliver Stop only to the active turn named by an authorized command."""
-    state = await broker.wait_command(time.monotonic() + 6600, turn_id=turn_id)
+    state = await broker.wait_command(
+        time.monotonic() + SESSION_LIFETIME_SECONDS, turn_id=turn_id
+    )
     if state is not None:
         await harness.turn_ready.wait()
         await asyncio.wait_for(harness.interrupt(), timeout=10)
@@ -752,8 +755,10 @@ async def run_session(
         )
         harness.usage = dict(order.token_totals)
         idle_since, started = time.monotonic(), time.monotonic()
-        while time.monotonic() - started < 6600:
-            deadline = min(idle_since + order.idle_seconds, started + 6600)
+        while time.monotonic() - started < SESSION_LIFETIME_SECONDS:
+            deadline = min(
+                idle_since + order.idle_seconds, started + SESSION_LIFETIME_SECONDS
+            )
             if await broker.wait_command(deadline) is None:
                 break
             next_turn = await broker.post("next")
@@ -769,7 +774,7 @@ async def run_session(
                 continue
 
             previous = await _read_native_digests(home, order.cli, refresh_material())
-            remaining = 6600 - (time.monotonic() - started)
+            remaining = SESSION_LIFETIME_SECONDS - (time.monotonic() - started)
             if remaining <= 0:
                 raise TimeoutError("Conversation lifetime expired before claimed turn")
             await _run_turn(
