@@ -11,11 +11,23 @@ export interface DocsInline {
   content?: DocsInline[];
 }
 
+/** The inline or structured cell stored in a documentation table. */
+export type DocsTableCell = DocsInline[] | { type?: string; content: DocsInline[]; props?: Record<string, unknown> };
+
+/** Table geometry and cells returned by the documentation API. */
+export interface DocsTableContent {
+  type: string;
+  columnWidths?: (number | null)[];
+  headerRows?: number;
+  headerCols?: number;
+  rows: { cells: DocsTableCell[] }[];
+}
+
 export interface DocsBlock {
   id: string;
   type: string;
   props?: Record<string, unknown>;
-  content?: DocsInline[] | { type: string; columnWidths?: (number | null)[]; headerRows?: number; headerCols?: number; rows: { cells: (DocsInline[] | { type?: string; content: DocsInline[]; props?: Record<string, unknown> })[] }[] };
+  content?: DocsInline[] | DocsTableContent;
   children?: DocsBlock[];
 }
 
@@ -24,9 +36,18 @@ const inlineSchema: z.ZodType<DocsInline> = z.lazy(/** Resolve recursive inline 
   styles: z.record(z.string(), z.union([z.string(), z.boolean()])).optional(),
   content: z.array(inlineSchema).optional(),
 }));
+const tableCellSchema: z.ZodType<DocsTableCell> = z.union([
+  z.array(inlineSchema),
+  z.object({ type: z.string().optional(), content: z.array(inlineSchema).default([]), props: z.record(z.string(), z.unknown()).optional() }),
+]);
+const tableContentSchema: z.ZodType<DocsTableContent> = z.object({
+  type: z.string(), columnWidths: z.array(z.number().nullable()).optional(),
+  headerRows: z.number().optional(), headerCols: z.number().optional(),
+  rows: z.array(z.object({ cells: z.array(tableCellSchema) })),
+});
 export const docsBlockSchema: z.ZodType<DocsBlock> = z.lazy(/** Resolve recursive child blocks. */ () => z.object({
   id: z.string().min(1), type: z.string().min(1), props: z.record(z.string(), z.unknown()).optional(),
-  content: z.union([z.array(inlineSchema), z.object({ type: z.string(), columnWidths: z.array(z.number().nullable()).optional(), headerRows: z.number().optional(), headerCols: z.number().optional(), rows: z.array(z.object({ cells: z.array(z.union([z.array(inlineSchema), z.object({ type: z.string().optional(), content: z.array(inlineSchema), props: z.record(z.string(), z.unknown()).optional() })])) })) })]).optional(),
+  content: z.union([z.array(inlineSchema), tableContentSchema]).optional(),
   children: z.array(docsBlockSchema).optional(),
 }));
 const targetSchema = z.object({ key: z.string(), block_id: z.string().nullable() });

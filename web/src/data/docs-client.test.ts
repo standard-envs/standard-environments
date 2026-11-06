@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import blocks from "@/components/docs/docs-editor-blocknote.fixture.json";
-import { docsBlockSchema, fetchDocsPages } from "./docs-client";
+import { docsBlockSchema, fetchDocsPage, fetchDocsPages } from "./docs-client";
 
 describe("documentation API contract", /** Check serialized blocks and metadata envelopes. */ () => {
   it("preserves the actual BlockNote 0.56 editor output, including table geometry", /** Check the editor fixture round-trips through the schema. */ () => {
@@ -13,4 +13,18 @@ describe("documentation API contract", /** Check serialized blocks and metadata 
     expect((await fetchDocsPages("draft")).items).toEqual([page]);
   });
 
+  it("loads API-valid empty table cells and forwards the page request", /** Check an omitted cell body defaults to empty content. */ async () => {
+    const page = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "rev", published_revision_id: "rev", targets: [], updated_at: "2026-11-05T12:00:00Z", blocks: [{ id: "table", type: "table", content: { type: "tableContent", rows: [{ cells: [{ type: "tableCell", props: {} }] }] } }] };
+    const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(page)));
+    const controller = new AbortController();
+    const result = await fetchDocsPage("guide/part", "draft", controller.signal);
+    expect(fetcher.mock.calls.at(-1)?.[0]).toContain("/docs/pages/guide%2Fpart?view=draft");
+    expect(fetcher.mock.calls.at(-1)?.[1]).toMatchObject({ signal: controller.signal });
+    expect(result.blocks[0].content).toEqual({ type: "tableContent", rows: [{ cells: [{ type: "tableCell", props: {}, content: [] }] }] });
+  });
+  it("rejects a page missing its required block body", /** Check a malformed response cannot enter the reader cache. */ async () => {
+    const page = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "rev", published_revision_id: "rev", targets: [], updated_at: "2026-11-05T12:00:00Z" };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify(page)));
+    await expect(fetchDocsPage("guide")).rejects.toThrow();
+  });
 });
