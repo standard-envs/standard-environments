@@ -1,0 +1,156 @@
+"""Direct tests for bounded JavaScript lexical helpers."""
+
+import pytest
+
+from scripts.polling_guard.javascript import (
+    astro_code,
+    javascript_owners,
+    mask_javascript,
+    mask_template_text,
+    shadowed_name,
+)
+
+
+def test_regex_after_typeof_keeps_template_interpolation_open() -> None:
+    """A regex brace cannot terminate an interpolation."""
+    source = "`${typeof /[}]/ && setInterval(run, 1)}`"
+    masked = mask_javascript(source)
+    assert "setInterval(run, 1)" in masked
+    assert len(masked) == len(source)
+
+
+def test_jsx_fragment_text_is_masked_but_expression_kept() -> None:
+    """Fragment display text is not executable JavaScript."""
+    source = '<>setInterval(fake, 1) {check("}") && setInterval(real, 1)}</>'
+    masked = mask_javascript(source)
+    assert "setInterval(fake, 1)" not in masked
+    assert "setInterval(real, 1)" in masked
+    assert len(masked) == len(source)
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class Client { poll = () => { setTimeout(run, 1); } }",
+        "const client = { poll: () => { setTimeout(run, 1); } };",
+        "class Client { poll = () => setTimeout(run, 1); }",
+        "const client = { poll: () => setTimeout(run, 1) };",
+    ],
+)
+def test_property_arrow_has_owner(source: str) -> None:
+    """Class and object property arrows own their executable bodies."""
+    timer = source.index("setTimeout")
+    assert any(
+        o.symbol == "poll" and o.start <= timer < o.end
+        for o in javascript_owners(source)
+    )
+
+
+def test_jsx_strings_and_comments_keep_expression_boundaries() -> None:
+    """A brace in a string or comment cannot end a JSX expression."""
+    source = '<div>{check("}") && /* } */ setInterval(real, 1)}</div>'
+    masked = mask_javascript(source)
+    assert "setInterval(real, 1)" in masked
+    assert "check(" in masked
+    assert len(masked) == len(source)
+
+
+def test_jsx_closing_tag_does_not_mask_code_between_elements() -> None:
+    """Closing tags do not create regular expressions over intervening code."""
+    source = (
+        "const a = <div>{value}</div>; setInterval(real, 1); const b = <div>text</div>;"
+    )
+    assert "setInterval(real, 1)" in mask_javascript(source)
+
+
+def test_nested_templates_keep_interpolations_and_offsets() -> None:
+    """Nested template expressions retain code without their displayed text."""
+    source = "`hello ${call(`inner ${run()}`)} world`"
+    masked = mask_template_text(source)
+    assert "hello" not in masked and "inner" not in masked
+    assert "call(" in masked and "run()" in masked
+    assert len(masked) == len(source)
+
+
+def test_shadow_lookup_respects_block_scope() -> None:
+    """Closed lexical blocks do not shadow the owner at the later call."""
+    source = "function poll() { { const poll = other; } setTimeout(poll, 1); }"
+    owner = next(o for o in javascript_owners(source) if o.symbol == "poll")
+    assert not shadowed_name(source, owner, "poll", source.index("setTimeout"))
+
+
+def test_astro_selects_executable_blocks() -> None:
+    """Frontmatter and executable scripts retain their source positions."""
+    source = (
+        '---\nconst a = 1;\n---\n<script type="application/json">hidden</script>\n'
+        "<script>run()</script>"
+    )
+    code = astro_code(source)
+    assert "const a = 1" in code and "run()" in code and "hidden" not in code
+    assert len(code) == len(source)
+
+
+@pytest.mark.parametrize(
+    "source, visible",
+    [
+        ("const x = `${setInterval(read, 1)}`;", True),
+        ("const x = `outer ${`inner ${setInterval(read, 1)}`}`;", True),
+        ('const x = `outer ${{text: "}", id: setInterval(read, 1)}.id}`;', True),
+        ("const x = `setInterval(read, 1)`;", False),
+        (r"const x = `\${setInterval(read, 1)}`;", False),
+        ('const x = `${"setInterval(read, 1)"}`;', False),
+        ("const x = `${/* setInterval(read, 1) */ value}`;", False),
+    ],
+)
+def test_template_literals_only_keep_executable_code(
+    source: str, visible: bool
+) -> None:
+    """Template text, strings and comments do not become code."""
+    masked = mask_javascript(source)
+    assert ("setInterval(read, 1)" in masked) is visible
+    assert len(masked) == len(source)
+
+
+@pytest.mark.parametrize(
+    "source, visible",
+    [
+        ('const x = <div>{flag ? "}" : setInterval(read, 1)}</div>;', True),
+        ('const x = <div>{flag ? "setInterval(read, 1)" : value}</div>;', False),
+        ("const x = <p>{flag ? `}` : setInterval(read, 1)}</p>;", True),
+        ('const a = "<p>"; setInterval(read, 1); const b = "</p>";', True),
+        ('const prefix = "<p>"; const help = <p>setInterval(read, 1)</p>;', False),
+        ("const x = <p>You can't do this</p>\nsetInterval(read, 1)", True),
+    ],
+)
+def test_jsx_literals_and_expressions(source: str, visible: bool) -> None:
+    """Mask displayed examples while preserving executable expressions."""
+    assert ("setInterval(read, 1)" in mask_javascript(source)) is visible
+
+
+@pytest.mark.parametrize("param", ["poll", "(poll)"])
+def test_arrow_parameter_shadows_owner(param: str) -> None:
+    """An arrow parameter hides the matching outer name."""
+    source = f"const poll = {param} => {{ setTimeout(poll, 1); }}"
+    owner = next(o for o in javascript_owners(source) if o.symbol == "poll")
+    assert shadowed_name(source, owner, "poll", source.index("setTimeout"))
+
+
+def test_type_declarations_are_masked_but_runtime_option_is_kept() -> None:
+    """Mask simple interface and type bodies without masking object literals."""
+    from scripts.polling_guard.javascript import mask_types
+
+    source = (
+        "interface Options { refetchInterval: number }\n"
+        "type Settings = { refetchInterval: number };\n"
+        "const value = { refetchInterval: 1000 };"
+    )
+    assert mask_types(source, mask_javascript(source)).count("refetchInterval") == 1
+
+
+def test_expression_arrow_stops_before_next_owner() -> None:
+    """A newline-separated arrow belongs to its own following declaration."""
+    source = "const identity = (x) => x\nconst poll = () => { setTimeout(poll, 1) }"
+    owners = javascript_owners(source)
+    first = next(o for o in owners if o.symbol == "identity")
+    second = next(o for o in owners if o.symbol == "poll")
+    assert first.end < second.start < source.index("setTimeout") < second.end

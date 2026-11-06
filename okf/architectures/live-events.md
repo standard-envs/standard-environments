@@ -32,6 +32,7 @@ sources:
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
+  - resource: "scripts/polling_guard/javascript.py"
 covers:
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
@@ -118,6 +119,7 @@ covers:
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
+  - "scripts/polling_guard/javascript.py"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -405,6 +407,13 @@ re-reads an unchanged load.
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
 classification, configuration literal rules and matching for masked delimiters. It
 does not scan inputs or enforce the polling rule on its own.
+
+`scripts/polling_guard/javascript.py` masks JavaScript literals, comments, paired
+JSX elements and fragments, preserving offsets and executable brace expressions.
+It finds named function and arrow owners, direct class and object property arrows,
+simple lexical shadows, TypeScript type bodies and executable Astro script blocks.
+These helpers recognize bounded syntax patterns rather than parsing all JavaScript;
+they do not identify polling sites or enforce a ledger.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
