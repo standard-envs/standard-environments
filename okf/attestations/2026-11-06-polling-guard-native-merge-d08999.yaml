@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-native-merge"
+  at: "2026-11-06T01:29:57Z"
+  kind: reread
+  status: pass
+  method: "Compared the prior and merged VmLivePublication.run with the exact inventory delta and inspected both current timeout branches. Other native-file behavior and deployment were not reverified."
+  details: "The old periodic wait is gone; the two current timeouts are failure-only publication retry and a one-second batch after a native change."
