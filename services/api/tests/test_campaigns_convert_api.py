@@ -9,8 +9,10 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from leaderboard_groups_support import store_groups
 from run_groups_api_support import USER
+from test_campaign_cells import _grading, _land
 from test_campaigns_api import _cells, _range
 from test_campaigns_custom_api import _publish
+from test_custom_benchmark_publishing import _awaiting_review
 from test_private_round_completion_api import _private_source, _standard_url
 from test_round_completion_api import (
     OTHER,
@@ -19,9 +21,17 @@ from test_round_completion_api import (
     _held_by_campaign,
     _own_api_key,
     _round_source,
+    _score,
 )
 
-from ge_api.db.tables import Campaign, RunGroup, Trial
+from ge_api.db.tables import (
+    Campaign,
+    CustomBenchmarkTask,
+    JobSubmission,
+    RunGroup,
+    RunGroupJob,
+    Trial,
+)
 from ge_api.services.campaign_reconcile import ABANDONED_AFTER, _free_abandoned
 from ge_api.testing import as_user
 
@@ -265,6 +275,34 @@ async def test_a_carried_tile_whose_trial_was_purged_goes_back_to_the_pool(
     assert (reopened.state, reopened.contributor_user_id) == ("open", None)
 
 
+async def test_a_carried_tile_follows_a_regrade_of_its_trial(
+    client, session, users, fake_catalogs
+) -> None:
+    """A regrade moves a group's tile onto its new grade, and a carried tile follows
+    its trial the same way, so the campaign's score matches the round's."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    scored_task, scored_job = children[0].task_id, children[0]
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == scored_job.job_id)
+    )
+
+    regrade = await _grading(session, scored_job, original)
+    regrade_job = regrade.job_id
+    regraded = (await _land(session, regrade, reward=0.75, version="0.155.0")).trial_id
+
+    [carried] = [
+        tile
+        for tile in await _cells(session, converted.json()["campaign_id"])
+        if tile.task_id == scored_task
+    ]
+    assert (carried.state, carried.trial_id, carried.job_id, carried.reward) == (
+        "finished",
+        regraded,
+        regrade_job,
+        0.75,
+    )
+
+
 async def _convert_community(client, session, fake_catalogs) -> tuple:
     """A published benchmark's Standard row whose first task scored, converted by
     another user over both tasks."""
@@ -432,3 +470,242 @@ async def test_a_pooled_row_carries_only_trials_of_the_campaigns_release(
         for tile in await _cells(session, converted.json()["campaign_id"])
     }
     assert states == dict.fromkeys(task_ids, "claimed")
+
+
+async def test_a_saved_comparisons_round_pledges_its_own_missing_task(
+    client, session, users, fake_catalogs
+) -> None:
+    """A saved comparison may hold fewer tasks than its benchmark, so the converter's
+    pledge goes to the task the round misses, never a lower task outside it."""
+    benchmark, tasks, _, _ = await _private_source(
+        client, session, fake_catalogs, count=3
+    )
+    scored, outside, missing = (task.task_id for task in tasks)
+    inside = [tasks[0], tasks[2]]
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Terra",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in inside],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in inside
+                },
+            }
+        ],
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(OTHER),
+    )
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+    plan = await client.get(url, params=params, headers=as_user(OTHER))
+    assert plan.status_code == 200, plan.text
+    assert (row["covered_tasks"], plan.json()["progress"]["task_count"]) == (1, 2)
+    run = plan.json()["requests"][0]["run"]
+
+    # The range the round's two tasks give, which names benchmark tasks 0 and 1.
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            max_tasks=1,
+            round={
+                "kind": "standard",
+                "configuration_id": params["configuration_id"],
+                "round_number": 1,
+                "group_id": group_id,
+            },
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    states = {
+        tile.task_id: tile.state
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert (states[scored], states[missing]) == ("finished", "claimed")
+    assert states.get(outside, "open") == "open"
+
+
+def _standard_round(params: dict, group_id: str | None = None) -> dict:
+    """The Standard round identity the row's panel sends for `params`."""
+    return {
+        "kind": "standard",
+        "configuration_id": params["configuration_id"],
+        "round_number": params.get("round_number", 1),
+        **({"group_id": group_id} if group_id else {}),
+    }
+
+
+async def test_a_pooled_row_carries_only_trials_of_the_campaigns_options(
+    client, session, users, fake_catalogs
+) -> None:
+    """A saved comparison pools runs whose options differ, and a campaign publishes one
+    setup, so only the trial run on the converter's options carries."""
+    benchmark, tasks, _, request = await _private_source(
+        client, session, fake_catalogs, count=3
+    )
+    plain, searched, missing = (task.task_id for task in tasks)
+    body = request(
+        "private-round-searched",
+        run={
+            "harness_versions": {"codex": "0.155.0"},
+            "agent_options": {"reasoning_effort": "high", "web_search": "live"},
+        },
+    )
+    del body["dataset_id"]
+    body["custom_benchmark_id"] = str(benchmark.benchmark_id)
+    launched = await client.post("/run-groups", json=body, headers=as_user(USER))
+    assert launched.status_code == 202, launched.text
+    group = UUID(launched.json()["group_id"])
+    [child] = [
+        job
+        for job in await session.scalars(
+            sa.select(JobSubmission)
+            .join(RunGroupJob, RunGroupJob.job_id == JobSubmission.job_id)
+            .where(RunGroupJob.group_id == group)
+        )
+        if job.task_id == searched
+    ]
+    child_job = child.job_id
+    await _score(session, child, harness_version="0.155.0", digest="sha256:" + "5" * 64)
+    # Ingest records the launch's options, so this trial ran web search.
+    trial = await session.scalar(sa.select(Trial).where(Trial.job_id == child_job))
+    trial.evaluation_config = {
+        **trial.evaluation_config,
+        "agent_options": {"reasoning_effort": "high", "web_search": "live"},
+    }
+    await session.flush()
+    group_id = str(uuid4())
+    await store_groups(
+        session,
+        benchmark,
+        [
+            {
+                "group_id": group_id,
+                "name": "Pooled options",
+                "legacy": False,
+                "task_ids": [str(task.task_id) for task in tasks],
+                "run_group_ids": None,
+                "task_version_from": 1,
+                "task_version_to": 1,
+                "harness_versions": {"codex": ["0.155.0"]},
+                "task_versions": "combine",
+                "harnesses": "combine",
+                "harness_version_mode": "combine",
+                "task_families": {
+                    str(task.task_id): [task.org, task.name] for task in tasks
+                },
+            }
+        ],
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    page = await client.get(
+        f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard",
+        params={"group_id": group_id},
+        headers=as_user(OTHER),
+    )
+    [row] = [*page.json()["items"], *page.json()["incomplete"]]
+    assert row["covered_tasks"] == 2
+    url, params = _standard_url(
+        benchmark, configuration_id=row["configuration_id"], group_id=group_id
+    )
+    run = await _plan_run(client, url, params)
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            2,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round=_standard_round(params, group_id),
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    states = {
+        tile.task_id: tile.state
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    ran, other = (
+        (searched, plain)
+        if run.get("agent_options", {}).get("web_search") == "live"
+        else (plain, searched)
+    )
+    assert (states[ran], states[other], states[missing]) == (
+        "finished",
+        "claimed",
+        "claimed",
+    )
+
+
+async def test_a_group_holding_an_unreviewed_task_carries_no_trial(
+    client, session, users, fake_catalogs
+) -> None:
+    """A group that still holds a replaced task awaiting review is withheld from other
+    readers, so even its owner's convert does not put its trial on the public board."""
+    benchmark, tasks, children, _ = await _private_source(
+        client, session, fake_catalogs, count=3
+    )
+    scored, missing, replaced = (task.task_id for task in tasks)
+    await _awaiting_review(session, tasks[2], children[2])
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == replaced,
+        )
+    )
+    await session.commit()
+    await _publish(client, str(benchmark.benchmark_id))
+    url, params = _standard_url(benchmark)
+    plan = await client.get(url, params=params, headers=as_user(USER))
+    assert plan.status_code == 200, plan.text
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            plan.json()["requests"][0]["run"],
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            round=_standard_round(params),
+        ),
+        headers=as_user(USER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    states = {
+        tile.task_id: tile.state
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert (states[scored], states[missing]) == ("claimed", "claimed")

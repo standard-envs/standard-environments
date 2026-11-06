@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { CampaignHeldError, type ConvertedRound } from "@/data/campaigns-client";
+import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, type ConvertedRound } from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
@@ -53,7 +53,6 @@ type CompletionPlan = {
   readonly regrades: readonly RoundRegrade[];
   readonly harnessVersions?: readonly string[];
   readonly harnessVersion?: string | null;
-  readonly taskCount?: number;
   readonly campaignId?: string;
   readonly configuration?: DatasetLeaderboardProgressConfiguration;
   readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
@@ -578,6 +577,8 @@ function ConvertRound({
   const { identity } = useIdentity();
   const startCampaign = useStartCampaign(identity.userId);
   const missing = plan?.missingTaskCount ?? 0;
+  // One start is one launch; the round's further tasks are joined from the campaign.
+  const most = Math.min(missing, CAMPAIGN_LAUNCH_TASKS);
   const [count, setCount] = useState<string | null>(null);
   const [runNow, setRunNow] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -585,7 +586,7 @@ function ConvertRound({
   // One key per open confirm, so a second click replays the first start.
   const key = useRef(`convert:${crypto.randomUUID()}`);
   const run = plan?.requests[0]?.run as Record<string, unknown> | undefined;
-  const pledged = fieldNumber(count ?? String(missing));
+  const pledged = fieldNumber(count ?? String(most));
   const refusal = plan === null
     ? null
     : plan.campaignId
@@ -596,10 +597,11 @@ function ConvertRound({
           ? CONVERT_OWN_ROUTE
           : null;
   const countRefusal =
-    pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > missing
-      ? `Enter a whole number from 1 to ${missing}.`
+    pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > most
+      ? `Enter a whole number from 1 to ${most}.`
       : null;
-  /** Start the campaign on the full range, claiming the first `pledged` open tasks. */
+  /** Start the campaign as one launch; the server claims `pledged` of the round's missing
+   *  tasks by id, since a saved comparison's tasks are not the benchmark's ordinals. */
   const start = async () => {
     if (!plan || !run || pledged === null) return;
     setStarting(true);
@@ -608,7 +610,7 @@ function ConvertRound({
       const stop = await startCampaign({
         target: { source: target.kind === "dataset" ? datasetSource(target.datasetId) : customBenchmarkSource(target.benchmarkId) },
         fromOrdinal: 0,
-        toOrdinal: Math.max((plan.taskCount ?? missing) - 1, 0),
+        toOrdinal: most - 1,
         maxTasks: pledged,
         round: target,
         idempotencyKey: key.current,
@@ -635,9 +637,9 @@ function ConvertRound({
             <input
               type="number"
               min={1}
-              max={missing}
+              max={most}
               step={1}
-              value={count ?? String(missing)}
+              value={count ?? String(most)}
               aria-label="Tasks to pledge"
               className="input w-20"
               onChange={(event) => setCount(event.target.value)}

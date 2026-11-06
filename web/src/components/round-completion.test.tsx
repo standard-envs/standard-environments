@@ -408,7 +408,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     const user = userEvent.setup();
     const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.155.0" } };
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [],
+      kind: "ready", missingTaskCount: 1, regrades: [],
       requests: [{ idempotency_key: "complete-round:private", selection: { mode: "subset", task_ids: [TASK] }, run }],
       missingTasks: [{ taskId: TASK, name: "task-1", taskVersion: 1 }],
     });
@@ -425,7 +425,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(launch).toHaveBeenCalledWith({
       target: { source: { kind: "custom", id: "bm-1" } },
       fromOrdinal: 0,
-      toOrdinal: 3,
+      toOrdinal: 0,
       maxTasks: 1,
       round: standard(1),
       idempotencyKey: expect.stringMatching(/^convert:/),
@@ -434,10 +434,33 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     });
   });
 
+  it("pledges at most one launch, which the server fills with the round's own missing tasks", /** Ordinals cannot name a saved comparison's missing tasks, so a convert is one start. */ async () => {
+    const user = userEvent.setup();
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 600, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 500 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    const pledge = within(confirm).getByRole("spinbutton", { name: "Tasks to pledge" });
+    expect(pledge).toHaveValue(500);
+    await user.clear(pledge);
+    await user.type(pledge, "501");
+    expect(within(confirm).getByText("Enter a whole number from 1 to 500.")).toBeInTheDocument();
+    await user.clear(pledge);
+    await user.type(pledge, "500");
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({ fromOrdinal: 0, toOrdinal: 499, maxTasks: 500 }));
+  });
+
   it("refreshes the campaigns list when a convert stops part-way, and links the campaign", /** The campaign exists after a part-way stop, so the list must show it. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
     });
     vi.spyOn(campaignsApi, "launchCampaignRange").mockRejectedValue(
       new campaignsApi.CampaignRangeError("500 tasks claimed, then: refused", "camp-1", 500),
@@ -458,7 +481,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
   it("offers no convert while a campaign already holds some of the round", /** One round fills one campaign; the converter joins that one. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{ run: { credential_id: "cred-1" } }],
       campaignId: "camp-1",
     });
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
@@ -473,7 +496,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
   it("says a round planned on platform funding cannot become a campaign", /** A campaign pledge runs on the person's own key or sign-in. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [],
+      kind: "ready", missingTaskCount: 1, regrades: [],
       requests: [{ run: { agents: ["codex"], gateway: "litellm" } }],
     });
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)), true);
@@ -514,7 +537,7 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
   it("links a plan that skips a live campaign's tasks to that campaign", /** The confirm says why fewer tasks are planned. */ async () => {
     const user = userEvent.setup();
     vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-      kind: "ready", missingTaskCount: 1, taskCount: 4, regrades: [], requests: [{}], campaignId: "camp-1",
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{}], campaignId: "camp-1",
     });
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
 

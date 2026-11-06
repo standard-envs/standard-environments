@@ -237,7 +237,7 @@ it("shows an unfinished group's figures so far in the lighter font, with no rank
 it("offers the closest partly covered group round under the group's name and completes it as that group", /** Model groups pick up a group's round, as Standard picks up a setup's. */ async () => {
   modelUrl();
   const unfinished = row({ model_group_id: SECOND, model_group_name: "So far", rank: null, mean_score: 0.5, completed_rounds: 0, covered_tasks: 1, next_round_covered_tasks: 1, pass_at_k: {}, unfinished: true });
-  const { fetch } = mount(/** Return one ranked and one unfinished group, and the group's plan. */ (url) => url.includes("/settings") ? settings() : url.includes("/completion") ? { progress: { missing_task_total: 1, task_count: 4 }, requests: [{}] } : page({ items: [row({ next_round_covered_tasks: 0 }), unfinished], total: 2, incomplete: [unfinished] }));
+  const { fetch } = mount(/** Return one ranked and one unfinished group, and the group's plan. */ (url) => url.includes("/settings") ? settings() : url.includes("/completion") ? { progress: { missing_task_total: 1 }, requests: [{}] } : page({ items: [row({ next_round_covered_tasks: 0 }), unfinished], total: 2, incomplete: [unfinished] }));
   const round = await screen.findByRole("region", { name: "Incomplete benchmark round" });
   expect(within(round).getByRole("heading")).toHaveTextContent("Closest incomplete round · So far");
   expect(round).toHaveTextContent("1/2 tasks complete · 1 remaining");

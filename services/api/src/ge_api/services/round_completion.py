@@ -58,7 +58,7 @@ from ge_api.schemas import (
     SandboxSelection,
 )
 from ge_api.services.agents import gateway_selection_id
-from ge_api.services.benchmark_access import private_group
+from ge_api.services.benchmark_access import private_group, unapproved_group
 from ge_api.services.campaigns import CampaignSource
 from ge_api.services.custom_benchmark_leaderboard import benchmark_leaderboard
 from ge_api.services.custom_benchmarks import CustomBenchmarkConflict, require_live
@@ -72,8 +72,9 @@ from ge_api.services.dataset_leaderboard import (
 )
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
-    SKILL_OVERLAY_OPTION,
+    launch_options,
     reasoning_effort_kwarg,
+    same_options,
 )
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.harness_releases import freeze_launch_versions
@@ -108,7 +109,6 @@ from ge_core.harbor.continuation import (
     split_continuation_kwargs,
 )
 from ge_core.harbor.harness_releases import harness_release
-from ge_core.harbor.launch_options import user_facing_launch_options
 from ge_core.harbor.regrade_policy import agent_outputs_recorded
 from ge_core.models.credential import (
     CredentialKind,
@@ -275,6 +275,10 @@ class RoundGap:
             and provider == configuration.model_provider
             and _is_round_model(f"{provider}/{model}", configuration.model_name)
         )
+
+    def tasks(self) -> frozenset[UUID]:
+        """Every task in the round: a converted start claims those it does not carry."""
+        return frozenset(self.missing) | {task for task, _, _ in self.covered}
 
     def launches(self, run: dict[str, Any]) -> bool:
         """Whether a launch of `run` fills the round as a completion would: an exact
@@ -715,22 +719,25 @@ async def convertible_round(
         missing_offset=0,
     )
     groups = uuid_array({group for _, _, group in gap.covered if group is not None})
-    # Review finding shown invalid: `shared_group` also hides a group holding an
-    # unapproved Skill2Env task, but no non-private group on a published benchmark
-    # holds one (0 on 2026-11-06), so `private_group` alone decides what carries.
+    # Only what every signed-in reader sees carries, as `shared_group` shares it; a
+    # task whose trials are all withheld is the campaign's to run.
     public = set(
         await session.scalars(
             sa.select(RunGroup.group_id).where(
                 RunGroup.group_id == sa.any_(groups),
                 RunGroup.custom_benchmark_id == benchmark.benchmark_id,
                 ~private_group(),
+                ~unapproved_group(),
             )
         )
     )
+    kept = tuple(row for row in gap.covered if row[2] in public)
+    shown = {task for task, _, _ in kept}
+    withheld = {task for task, _, _ in gap.covered} - shown - set(gap.missing)
     return await _unheld(
         session,
         principal,
-        replace(gap, covered=tuple(row for row in gap.covered if row[2] in public)),
+        replace(gap, covered=kept, missing=[*gap.missing, *sorted(withheld)]),
     )
 
 
@@ -1633,9 +1640,7 @@ def _launches_round_model(
         ]
     )
     pins = run.get("harness_versions") or {}
-    options = dict(run.get("agent_options") or {})
-    if run.get("continue_until_budget") is True:
-        options[TASK_CONTINUATION_KEY] = True
+    options = launch_options(run)
 
     def fills(harness: str | None, model: str | None) -> bool:
         """Whether this launch's `harness` and `model` count toward the row."""
@@ -1668,21 +1673,10 @@ def _launches_round_model(
                 )
                 and (effort is None or str(effort) == configuration.reasoning_effort)
             )
-        # Review 1444: compaction is not compared; production (2026-11-03) has no model
-        # and CLI version scored both with and without `compact_at`, and a false match
-        # only waits for the running completion to end, never pays twice.
-        names = {option.name for option in user_facing_launch_options(harness)}
-        names.add(TASK_CONTINUATION_KEY)
         return (
             harness == configuration.harness
             and pinned in (None, configuration.harness_version)
-            and overlay == (configuration.agent_options.get(SKILL_OVERLAY_OPTION) or "")
-            and {key: value for key, value in options.items() if key in names}
-            == {
-                key: value
-                for key, value in configuration.agent_options.items()
-                if key in names
-            }
+            and same_options(harness, options, overlay, configuration.agent_options)
         )
 
     return any(fills(harness, model) for harness, model in pairs)

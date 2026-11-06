@@ -49,7 +49,11 @@ from ge_api.schemas import (
 from ge_api.services.campaign_cells import carried_tile, open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.evaluation_config import campaign_judge_refusal
+from ge_api.services.evaluation_config import (
+    campaign_judge_refusal,
+    launch_options,
+    same_options,
+)
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -167,6 +171,8 @@ class _Join:
     run: RunGroupLaunchRequest
     #: The count a join's form showed, or the tasks a start asks for at most.
     max_tasks: int | None = None
+    #: A converted round's tasks, the only ones its start may claim.
+    only: frozenset[UUID] | None = None
 
 
 def _launch_target(run: RunGroupLaunchRequest) -> tuple[str, str]:
@@ -460,10 +466,17 @@ async def _claim(
         "join_key": sa.literal(join.key),
         "claimed_at": sa.literal(now, sa.DateTime(timezone=True)),
     }
+    # A saved comparison's round may hold fewer tasks than the benchmark, so ordinals
+    # cannot name its open ones; a converted start claims the round's tasks by id.
+    wanted_here = (
+        members.c.task_id == sa.any_(uuid_array(join.only))
+        if join.only is not None
+        else members.c.ordinal.between(join.from_ordinal, join.to_ordinal)
+    )
     open_tasks = (
         sa.select(*fields.values())
         .select_from(members)
-        .where(members.c.ordinal.between(join.from_ordinal, join.to_ordinal), ~taken)
+        .where(wanted_here, ~taken)
         .order_by(members.c.ordinal)
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
@@ -707,8 +720,9 @@ async def _carry(
     covered: Sequence[tuple[UUID, UUID, UUID | None]],
     harness: str,
     version: str,
+    options: Mapping[str, Any],
 ) -> None:
-    """Write each scored task as a finished tile on a trial of the campaign's release,
+    """Write each scored task as a finished tile on a trial of this campaign's setup,
     credited to its submitter; a pinned open tile is filled, a task it lacks skipped."""
     trial_tasks = {trial_id: task_id for task_id, trial_id, _ in covered}
     if not trial_tasks:
@@ -731,22 +745,25 @@ async def _carry(
             TrialOutcome.finished_at,
             TrialOutcome.contributor_user_id,
             User.display_name,
+            config["agent_options"],
         )
         .join(User, User.user_id == TrialOutcome.contributor_user_id)
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .where(
             TrialOutcome.trial_id == sa.any_(uuid_array(trial_tasks)),
             TrialOutcome.score_reward.is_not(None),
-            # A pooled row admits several releases, and a campaign publishes only one.
+            # A pooled row admits several releases and options; a campaign runs one.
             config["harness"].astext == harness,
             config["harness_version"].astext == version,
         )
         .order_by(TrialOutcome.finished_at, TrialOutcome.trial_id)
     )
     tiles: dict[UUID, dict[str, Any]] = {}
-    for trial_id, job_id, reward, finished_at, user_id, display_name in outcomes:
+    for trial_id, job_id, reward, finished_at, user_id, name, recorded in outcomes:
         task_id = trial_tasks[trial_id]
-        if task_id not in listed or task_id in tiles:
+        # A campaign runs no overlay, so a trial recording one is another setup.
+        fits = same_options(harness, options, "", recorded or {})
+        if task_id not in listed or task_id in tiles or not fits:
             continue
         ordinal, name = listed[task_id]
         tiles[task_id] = {
@@ -757,7 +774,7 @@ async def _carry(
             "state": "finished",
             "contributor_user_id": user_id,
             "contributor_ref": contributor_ref(join.campaign_id, user_id),
-            "contributor_label": contributor_label(display_name, attributed=True),
+            "contributor_label": contributor_label(name, attributed=True),
             "trial_id": trial_id,
             "job_id": job_id,
             "reward": reward,
@@ -832,9 +849,8 @@ async def start_campaign(
             f" {shown.harness_version} at {shown.reasoning_effort}; its campaign runs"
             " the same setup"
         )
-    if converting is not None and not converting.launches(
-        body.run.model_dump(mode="json", exclude_none=True)
-    ):
+    launched = body.run.model_dump(mode="json", exclude_none=True)
+    if converting is not None and not converting.launches(launched):
         options = converting.progress.configuration.agent_options
         shown_options = ", ".join(f"{k}={v}" for k, v in sorted(options.items()))
         raise CampaignRefused(
@@ -866,6 +882,7 @@ async def start_campaign(
         model=model,
         run=body.run,
         max_tasks=body.max_tasks,
+        only=converting.tasks() if converting is not None else None,
     )
     try:
         # The launch locks the published benchmark FOR SHARE, so an unpublish either
@@ -873,7 +890,14 @@ async def start_campaign(
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         if converting is not None:
-            await _carry(session, join, converting.covered, harness, version)
+            await _carry(
+                session,
+                join,
+                converting.covered,
+                harness,
+                version,
+                launch_options(launched),
+            )
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
         now = datetime.now(UTC)
         await session.execute(

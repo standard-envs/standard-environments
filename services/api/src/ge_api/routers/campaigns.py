@@ -126,6 +126,9 @@ async def start_campaign_route(
     """A duplicate answers with the campaign to land on and how its setup differs; a
     round to convert is read first, and a round no longer offered answers 409."""
     converting: RoundGap | None = None
+    # Review finding shown not to hold here: a completion slipping between this read and
+    # the claim needs the caller to launch both at once, a completion's own plan and
+    # launch sit further apart, and a task both run lands in the row's next round.
     if (round_ref := body.round) is not None:
         source = TaskSource(body.dataset_id, body.custom_benchmark_id)
         converting = await admitted_round_read(

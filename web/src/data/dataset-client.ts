@@ -780,8 +780,6 @@ export type RoundCompletion =
       /** CLI versions that fill the round, newest first, and the one planned. */
       readonly harnessVersions?: readonly string[];
       readonly harnessVersion?: string | null;
-      /** The round's whole task count, which a campaign's range runs over. */
-      readonly taskCount?: number;
       /** A live campaign holding some of the missing tasks, which these requests skip. */
       readonly campaignId?: string;
       /** The planned configuration and missing tasks, when the server sent them. */
@@ -852,7 +850,6 @@ function roundRoute(target: RoundTarget, leaf: "completion" | "round-gap"): { pa
 const roundCompletionWireSchema = z.object({
   progress: z.object({
     missing_task_total: z.number().int().positive(),
-    task_count: z.number().int().positive(),
     configuration: datasetLeaderboardProgressConfigurationWireSchema.optional(),
     missing_tasks: datasetLeaderboardProgressWireSchema.shape.missing_tasks.optional(),
   }),
@@ -918,7 +915,6 @@ export async function fetchRoundCompletion(
     })),
     harnessVersions: wire.harness_versions,
     harnessVersion: wire.harness_version,
-    taskCount: wire.progress.task_count,
     ...(wire.campaign_id ? { campaignId: wire.campaign_id } : {}),
     ...(wire.progress.configuration
       ? { configuration: leaderboardProgressConfigurationFromWire(wire.progress.configuration) }
