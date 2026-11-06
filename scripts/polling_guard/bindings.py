@@ -87,6 +87,17 @@ def function_bindings(
                 *node.decorator_list,
                 *node.args.defaults,
                 *node.args.kw_defaults,
+                *(
+                    arg.annotation
+                    for arg in (
+                        *node.args.posonlyargs,
+                        *node.args.args,
+                        *node.args.kwonlyargs,
+                    )
+                ),
+                node.args.vararg.annotation if node.args.vararg else None,
+                node.args.kwarg.annotation if node.args.kwarg else None,
+                node.returns,
             ):
                 if value is not None:
                     self.visit(value)
@@ -104,7 +115,10 @@ def function_bindings(
                 self.visit(keyword.value)
 
         def visit_Lambda(self, value: ast.Lambda) -> None:
-            """Leave lambda bindings in their own scope."""
+            """Visit defaults, leaving the lambda body in its own scope."""
+            for default in (*value.args.defaults, *value.args.kw_defaults):
+                if default is not None:
+                    self.visit(default)
 
         def visit_ExceptHandler(self, value: ast.ExceptHandler) -> None:
             """Record an exception target and visit its body."""
@@ -141,14 +155,17 @@ def function_bindings(
     return local - declared, global_names
 
 
+def irrefutable_pattern(pattern: ast.pattern) -> bool:
+    """Recognize wildcard and capture patterns, including nested as patterns."""
+    return isinstance(pattern, ast.MatchAs) and (
+        pattern.pattern is None or irrefutable_pattern(pattern.pattern)
+    )
+
+
 def exhaustive_match(node: ast.Match) -> bool:
     """Recognize a terminal unguarded capture or wildcard."""
     case = node.cases[-1]
-    return (
-        case.guard is None
-        and isinstance(case.pattern, ast.MatchAs)
-        and case.pattern.pattern is None
-    )
+    return case.guard is None and irrefutable_pattern(case.pattern)
 
 
 def direct_break(statements: list[ast.stmt]) -> bool:
@@ -164,13 +181,17 @@ def direct_break(statements: list[ast.stmt]) -> bool:
             self.found = True
 
         def visit_For(self, value: ast.For | ast.AsyncFor | ast.While) -> None:
-            """Do not inspect nested loop bodies."""
+            """Skip nested loop bodies but inspect their else suites."""
+            for statement in value.orelse:
+                self.visit(statement)
 
         def visit_AsyncFor(self, value: ast.AsyncFor) -> None:
-            """Do not inspect nested async loop bodies."""
+            """Inspect only a nested async loop's else suite."""
+            self.visit_For(value)
 
         def visit_While(self, value: ast.While) -> None:
-            """Do not inspect nested while loop bodies."""
+            """Inspect only a nested while loop's else suite."""
+            self.visit_For(value)
 
         def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
             """Do not inspect nested functions."""
@@ -202,11 +223,22 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
         """Record imported values."""
+        prefix = "." * value.level + (value.module or "")
         for alias in value.names:
-            self.aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
+            if alias.name != "*":
+                separator = "" if prefix.endswith(".") else "."
+                self.aliases[alias.asname or alias.name] = (
+                    f"{prefix}{separator}{alias.name}"
+                )
+
+    def visit_Name(self, value: ast.Name) -> None:
+        """Discard aliases rebound or deleted by a target."""
+        if isinstance(value.ctx, (ast.Store, ast.Del)):
+            self.aliases.pop(value.id, None)
 
     def visit_Assign(self, value: ast.Assign) -> None:
         """Discard imports replaced by assignments."""
+        self.visit(value.value)
         timing = timing_alias(value.value, self.aliases)
         for target in value.targets:
             for name in ast.walk(target):
@@ -217,11 +249,17 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
         """Discard an import replaced by an annotated assignment."""
-        if value.value is not None and isinstance(value.target, ast.Name):
+        if value.value is not None:
+            self.visit(value.value)
             timing = timing_alias(value.value, self.aliases)
-            self.aliases.pop(value.target.id, None)
-            if timing:
+            self.visit(value.target)
+            if timing and isinstance(value.target, ast.Name):
                 self.aliases[value.target.id] = timing
+
+    def visit_AugAssign(self, value: ast.AugAssign) -> None:
+        """Discard aliases replaced by an augmented assignment."""
+        self.visit(value.value)
+        self.visit(value.target)
 
     def visit_NamedExpr(self, value: ast.NamedExpr) -> None:
         """Record a timing alias bound by an assignment expression."""
@@ -234,6 +272,7 @@ class ScopeImports(ast.NodeVisitor):
     def visit_With(self, value: ast.With | ast.AsyncWith) -> None:
         """Context targets replace aliases before visiting the body."""
         for item in value.items:
+            self.visit(item.context_expr)
             if item.optional_vars is not None:
                 for name in ast.walk(item.optional_vars):
                     if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
@@ -248,6 +287,7 @@ class ScopeImports(ast.NodeVisitor):
     def branches(self, alternatives: Iterable[Iterable[ast.AST]]) -> None:
         """Prefer possible sleep aliases across mutually exclusive branches.
         Review other mixed timer targets manually."""
+        # Return, raise, and nested early exits are not modeled as a control-flow graph.
         before = self.aliases.copy()
         merged: dict[str, str] = {}
         timing = {
@@ -290,9 +330,9 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_Try(self, value: ast.Try | ast.TryStar) -> None:
         """Keep try and handler alternatives before the unconditional finally."""
-        alternatives = [value.body + value.orelse]
+        alternatives: list[list[ast.AST]] = [[*value.body, *value.orelse]]
         alternatives.extend(
-            value.body[:index] + handler.body
+            [*value.body[:index], handler]
             for handler in value.handlers
             for index in range(len(value.body) + 1)
         )
@@ -300,18 +340,34 @@ class ScopeImports(ast.NodeVisitor):
         for statement in value.finalbody:
             self.visit(statement)
 
+    def visit_ExceptHandler(self, value: ast.ExceptHandler) -> None:
+        """Mask an exception target during its body and clear it afterward."""
+        if value.type is not None:
+            self.visit(value.type)
+        if value.name:
+            self.aliases.pop(value.name, None)
+        for statement in value.body:
+            self.visit(statement)
+        if value.name:
+            self.aliases.pop(value.name, None)
+
     def visit_TryStar(self, value: ast.TryStar) -> None:
         """Apply conservative exception branches to exception groups."""
         self.visit_Try(value)
 
     def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
         """Retain bindings from both an entered and a skipped loop."""
-        # This summarizes exits; callers mask loop targets while scanning the body.
+        self.visit(value.iter)
+        # A skipped loop retains the old alias; an entered loop binds its target.
         self.branches(
             [
                 value.orelse,
-                value.body + value.orelse,
-                *([value.body] if direct_break(value.body) else []),
+                [value.target, *value.body, *value.orelse],
+                *(
+                    [value.target, *value.body[: index + 1]]
+                    for index, statement in enumerate(value.body)
+                    if direct_break([statement])
+                ),
             ]
         )
 
@@ -321,11 +377,16 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_While(self, value: ast.While) -> None:
         """Retain bindings from both an entered and a skipped loop."""
+        self.visit(value.test)
         self.branches(
             [
                 value.orelse,
                 value.body + value.orelse,
-                *([value.body] if direct_break(value.body) else []),
+                *(
+                    value.body[: index + 1]
+                    for index, statement in enumerate(value.body)
+                    if direct_break([statement])
+                ),
             ]
         )
 
@@ -348,24 +409,67 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_Match(self, value: ast.Match) -> None:
         """Retain possible bindings from each case and the no-match path."""
-        alternatives: list[list[ast.AST]] = [
-            [
-                case.pattern,
-                *([case.guard] if case.guard is not None else []),
-                *case.body,
-            ]
-            for case in value.cases
-        ]
-        self.branches([*([[]] if not exhaustive_match(value) else []), *alternatives])
+        self.visit(value.subject)
+        alternatives: list[list[ast.AST]] = []
+        prefix: list[ast.AST] = []
+        for case in value.cases:
+            alternatives.append(
+                [
+                    *prefix,
+                    case.pattern,
+                    *([case.guard] if case.guard else []),
+                    *case.body,
+                ]
+            )
+            if case.guard is not None and irrefutable_pattern(case.pattern):
+                prefix.extend([case.pattern, case.guard])
+        if not exhaustive_match(value):
+            alternatives.append(prefix)
+        # Refutable guard failures and branch termination retain conservative paths.
+        self.branches(alternatives)
 
-    def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-        """A declaration replaces the alias but its body has another scope."""
+    def visit_FunctionDef(self, value: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        """Visit definition-time expressions without entering the body."""
+        for expression in (
+            *value.decorator_list,
+            *value.args.defaults,
+            *value.args.kw_defaults,
+            *(
+                arg.annotation
+                for arg in (
+                    *value.args.posonlyargs,
+                    *value.args.args,
+                    *value.args.kwonlyargs,
+                )
+            ),
+            value.args.vararg.annotation if value.args.vararg else None,
+            value.args.kwarg.annotation if value.args.kwarg else None,
+            value.returns,
+        ):
+            if expression is not None:
+                self.visit(expression)
         self.aliases.pop(value.name, None)
 
     def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-        """An async declaration also rebinds its name."""
-        self.aliases.pop(value.name, None)
+        """Apply definition-time rules to async functions."""
+        self.visit_FunctionDef(value)
 
     def visit_ClassDef(self, value: ast.ClassDef) -> None:
-        """A class declaration binds its name without exposing its body."""
+        """Visit class definition expressions without entering its body."""
+        for expression in (*value.decorator_list, *value.bases):
+            self.visit(expression)
+        for keyword in value.keywords:
+            self.visit(keyword.value)
         self.aliases.pop(value.name, None)
+
+    def visit_comprehension(self, value: ast.comprehension) -> None:
+        """Visit evaluated expressions without rebinding comprehension targets."""
+        self.visit(value.iter)
+        for condition in value.ifs:
+            self.visit(condition)
+
+    def visit_Lambda(self, value: ast.Lambda) -> None:
+        """Visit lambda defaults without entering the deferred body."""
+        for default in (*value.args.defaults, *value.args.kw_defaults):
+            if default is not None:
+                self.visit(default)
