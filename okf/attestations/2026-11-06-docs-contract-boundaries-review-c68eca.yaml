@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-contract-boundaries"
+  at: "2026-11-06T01:50:07Z"
+  kind: reread
+  status: pass
+  method: "Read the content-contract paragraph against PageIn validation and its focused tests; routes and browser behavior were not rechecked."
+  details: "Document and test blank-title rejection and the source-reference length boundary; defer text projection to its first consumer."
