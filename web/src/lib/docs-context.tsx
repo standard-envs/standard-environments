@@ -101,9 +101,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     const url = new URL(window.location.href);
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
-    if (blockId) url.searchParams.set("docsBlock", blockId);
-    else if (url.hash) url.searchParams.set("docsBlock", "");
-    else url.searchParams.delete("docsBlock");
+    url.searchParams.set("docsBlock", blockId ?? "");
     if (historyMode === "replace") window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
   }, [setOpen]);
@@ -126,6 +124,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         setPendingTarget(undefined); setAppNotice(undefined); setFollowedTarget(undefined);
       }
       if (url.searchParams.has("docs")) {
+        if (!url.hash && !url.searchParams.has("docsBlock")) {
+          url.searchParams.set("docsBlock", "");
+          window.history.replaceState(null, "", url);
+        }
         setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
         if (!selected) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(true);
@@ -138,8 +140,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         updateOpen(savedOpen);
       } else if (open && selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
         url.searchParams.set("docs", selection.slug);
-        if (selection.blockId) url.searchParams.set("docsBlock", selection.blockId);
-        else if (url.hash) url.searchParams.set("docsBlock", "");
+        url.searchParams.set("docsBlock", selection.blockId ?? "");
         window.history.replaceState(null, "", url);
       }
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));

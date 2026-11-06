@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
+import { OutputLinkBoundary } from "@/components/trial-outputs";
 
 const push = vi.fn();
 const navigation = vi.hoisted(/** Create the context test state. */ () => ({ pathname: "/benchmarks" }));
@@ -362,9 +363,9 @@ it("keeps the mobile reader open for automatic following", /** Allow guide brows
 });
 
 it.each([
-  ["/tasks/drafts/example/compare", "Show setup", "/tasks?docs=results"],
-  ["/benchmarks/example", "Show QA", "/benchmarks?docs=results"],
-  ["/benchmarks/analyses/example", "Show QA", "/benchmarks?docs=results"],
+  ["/tasks/drafts/example/compare", "Show setup", "/tasks?docs=results&docsBlock="],
+  ["/benchmarks/example", "Show QA", "/benchmarks?docs=results&docsBlock="],
+  ["/benchmarks/analyses/example", "Show QA", "/benchmarks?docs=results&docsBlock="],
 ])("uses the fallback for non-host route %s", /** Avoid waiting for a contextual control on a route that cannot mount it. */ (path, button, destination) => {
   navigation.pathname = path; window.history.replaceState(null, "", `${path}?docs=results`);
   render(<DocsProvider><Workspace /></DocsProvider>);
@@ -459,4 +460,24 @@ it("keeps the chosen passage when reopening after a mobile app reveal", /** Do n
     expect(screen.getByTestId("passage")).toHaveTextContent("score");
     expect(screen.getByTestId("context-target")).toHaveTextContent("none");
   } finally { rects.mockRestore(); }
+});
+
+
+/** Exercise whole-guide selection alongside the real output link handler. */
+function OutputWorkspace() {
+  const docs = useDocs();
+  return <><button onClick={/** Open the whole guide without a selected passage. */ () => docs.select("guide")}>Choose guide</button><button onClick={/** Close the current guide. */ () => docs.setOpen(false)}>Close guide</button><OutputLinkBoundary rows={[{ name: "answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 10, modifiedAt: "2026-11-06T00:00:00Z", truncated: false }]}><a href="answer.md">Open output</a></OutputLinkBoundary></>;
+}
+
+it.each(["selected", "direct"])('preserves a real output link after a %s whole-guide selection', /** Mark the whole guide before the app writes its own output fragment. */ (source) => {
+  window.history.replaceState(null, "", source === "direct" ? "/benchmarks?docs=guide" : "/benchmarks");
+  render(<DocsProvider><OutputWorkspace /></DocsProvider>);
+  if (source === "selected") fireEvent.click(screen.getByText("Choose guide"));
+  expect(new URL(window.location.href).searchParams.has("docsBlock")).toBe(true);
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("");
+  fireEvent.click(screen.getByText("Open output"));
+  expect(window.location.hash).toBe("#output-direct-answer-md");
+  fireEvent.click(screen.getByText("Close guide"));
+  expect(window.location.hash).toBe("#output-direct-answer-md");
+  expect(new URL(window.location.href).searchParams.has("docs")).toBe(false);
 });

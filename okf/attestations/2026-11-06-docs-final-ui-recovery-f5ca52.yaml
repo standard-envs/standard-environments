@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Searched request flow, IdentityProvider, ProfileGate and layout references; inspected the existing authenticated wrapper ordering against layout and the new AccountScopedShell. Provider lifetime changes close old connections; WorkOS SDK, cookie, PKCE, profile persistence and provider refresh flows were not reverified."
   details: "The identity/profile boundary still wraps the same route tree; blocked cache identities now also unmount Zero and live-event providers."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-final-ui-recovery"
+  at: "2026-11-06T07:14:45Z"
+  kind: reread
+  status: pass
+  method: "Read the URL ownership paragraph against DocsProvider select/restore/carry and the real OutputLinkBoundary writer. Two red cases for selected and directly opened whole guides became78 passing context/reader/trial-output tests; four destination assertions now include the intentional empty docsBlock marker. No output-bearing production trial was opened."
+  details: "Whole-guide selections and restored fragment-free guide URLs retain an empty docsBlock marker, preserving later workspace/output fragments when Docs closes."

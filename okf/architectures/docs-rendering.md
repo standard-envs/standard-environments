@@ -73,8 +73,9 @@ retain passage query parameters and inherited fragments; choosing a different
 guide clears an inherited documentation fragment while preserving an app-owned
 fragment; closing the reader clears a legacy documentation fragment too. A URL with
 `docs` and a fragment but no `docsBlock` treats the fragment as a documentation
-passage; generated workspace fragments use `docsBlock`, including an empty value,
-to preserve workspace ownership. App navigation retains a selected guide in the URL,
+passage. Generated selections always carry `docsBlock`; an empty value means
+a whole guide. Direct whole-guide URLs without a fragment gain that empty marker
+before a later workspace fragment is written, so closing Docs preserves output links. App navigation retains a selected guide in the URL,
 including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
 own paper palette and receives published live updates.
 

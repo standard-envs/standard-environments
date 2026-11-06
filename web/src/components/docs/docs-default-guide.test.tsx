@@ -79,7 +79,7 @@ it("follows a manually selected credentials guide to Settings when Scroll to sel
   await screen.findByRole("heading", { name: "Custom guide" });
   fireEvent.click(screen.getByRole("checkbox", { name: "Scroll to selection" }));
   fireEvent.click(screen.getByRole("link", { name: "Credentials/account setup" }));
-  await waitFor(/** Wait for navigation to the accepted draft. */ () => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials"));
+  await waitFor(/** Wait for navigation to the accepted draft. */ () => expect(requests.push).toHaveBeenCalledWith("/settings?docs=credentials&docsBlock="));
 });
 
 it("restores a contextual guide after Back without adding another history entry", /** Restores a contextual guide after Back without adding another history entry. */ async () => {
