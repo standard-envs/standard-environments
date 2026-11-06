@@ -73,15 +73,15 @@ host's queue, because only that host's disk holds the run tree.
 | Use credentials that are keyless and never on the worker's disk | the worker impersonates the Batch worker account (`gcp_batch/credentials.py`); a phase's role credentials travel as a `SecretPayload` in Secret Manager |
 | Clean up what it started | `GcpBatchRunner.reconcile`, run by the worker's `remote-lane-reconcile` sweep, finds provider jobs with no live row |
 
-On the Batch VM, agent and grader phases register their owned local supervisor's
-exit hook before submission and read status when it fires. Stop and source-token
-renewal failure wake the same wait; token retirement is attempted first, and
-unlink errors propagate. A healthy owned child does not trigger timed
-status reads. An unconfirmed cancellation or an exit without terminal cleanup
-proof still polls status, and local cancellation polls for the supervisor receipt.
-Replacing those reads requires proof of runtime identity, descendant exit and
-credential release. Adopted processes and other provider lanes have separate
-completion paths and are not covered by this hook.
+On the Batch VM, agent and grader phases subscribe to local receipt and runtime
+changes before launching their owned supervisor. Its exit, Stop, and token renewal
+failure also wake the phase; token retirement is attempted first, and unlink
+errors propagate. Local cancellation watches the same state until a receipt or
+its six-second deadline. A lost native watch retries the subscription with
+failure backoff and rechecks after rearming. If a supervisor has exited while a
+recorded runtime remains, kernel group liveness is sampled until it disappears.
+Existing receipt and process-identity authority is unchanged; adopted processes
+and other provider lanes have separate completion paths.
 
 The full design of that lane is in [Two-VM GCP Batch](two-vm-gcp-batch.md).
 

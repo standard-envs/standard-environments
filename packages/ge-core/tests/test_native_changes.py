@@ -4,11 +4,13 @@ import asyncio
 import math
 import threading
 import time
+from functools import partial
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
 
+from ge_core.adapters.local_runner import _runner_state_event
 from ge_core.live.vm import _AsyncTreeChanges, _NativeTreeChanges
 
 
@@ -80,6 +82,34 @@ def _native_ready(changes: _NativeTreeChanges, marker: Path) -> None:
         assert not isinstance(events, str)
         if any(Path(path) == marker for _, path in events):
             return
+
+
+def test_runner_state_watch_filters_logs_and_observes_atomic_receipt(
+    tmp_path: Path,
+) -> None:
+    """Ignore output churn while retaining receipt and runtime handoff events."""
+    job = tmp_path / "job"
+    job.mkdir()
+    changes = _NativeTreeChanges([job], predicate=partial(_runner_state_event, job))
+    try:
+        _native_ready(changes, job / "native-ready")
+        (job / "harbor.log").write_text("output")
+        assert changes.wait(0.1) == set()
+        staged = job / ".exit_code.123.tmp"
+        staged.write_text("0")
+        staged.replace(job / "exit_code")
+        assert changes.wait(2)
+        assert (job / "exit_code").read_text() == "0"
+        _native_ready(changes, job / "native-ready-again")
+        job.rename(tmp_path / "retired")
+        job.mkdir()
+        assert changes.wait(2)
+        staged = job / ".runtime.json.next.tmp"
+        staged.write_text("new identity")
+        staged.replace(job / "runtime.json")
+        assert changes.wait(2)
+    finally:
+        changes.close()
 
 
 def test_native_changes_follow_creation_replacement_and_content(tmp_path: Path) -> None:

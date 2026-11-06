@@ -1,10 +1,10 @@
 - note: "okf/architectures/lane-contract.md"
   by: "codex/polling-runner-events"
-  at: "2026-11-06T07:54:47Z"
+  at: "2026-11-06T09:33:18Z"
   kind: reread
   status: pass
-  method: "Read the lane contract table and VM completion paragraph against run_phase, _phase_change, SourceTokenChannel._maintain, LocalHarborRunner cancellation/status and its supervisor reaper; remaining note sections were not reverified."
-  details: "Both Batch phases wake for their owned child, Stop and source-token renewal failure after attempted retirement. Receipt and cancellation polling remain; adopted processes and other providers are outside this hook."
+  method: "Read the lane contract table and VM completion paragraph against run_phase, native watcher filtering, LocalHarborRunner cancellation/status, and SourceTokenChannel._maintain; remaining note sections were not reverified."
+  details: "Batch phases and local cancellation wake on native state changes; group liveness sampling and cancellation deadline retain existing authority. Other provider and adopted-process paths were not reverified."
 - note: "okf/runbooks/worker-loop.md"
   by: "codex/polling-runner-events"
   at: "2026-11-06T07:54:47Z"
@@ -12,6 +12,25 @@
   status: pass
   method: "Read only the private expiring-file source-token paragraph against SourceTokenChannel._maintain and run_phase; searched polling references but did not reverify the rest of this runbook."
   details: "Token renewal failure wakes the VM phase after retirement is attempted; unlink errors propagate."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: reread
+  status: pass
+  method: "Read only the VM file-notification and local-cancellation inventory entries against the changed watcher and LocalHarborRunner._cancel_sync; remaining sections were not reverified."
+  details: "Local cancellation waits for native state changes or its existing deadline; adopted-process reconciliation remains separate."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched and inspected the VM live-publication paragraph against the optional watcher filter; the default publication subscription is unchanged and the rest of the note was not reread."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T09:33:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the live-event dependency and notification passages; this change affects local runner receipt waits, not documentation subjects or their delivery."
 - note: "okf/architectures/compute-usage-metering.md"
   by: "codex/polling-runner-events"
   at: "2026-11-05T16:33:35Z"

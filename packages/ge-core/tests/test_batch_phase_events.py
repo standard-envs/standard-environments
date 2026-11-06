@@ -239,3 +239,239 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         if not task.done() and submitted:
             await original_cancel(*submitted[0])
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+@pytest.mark.parametrize("wake", ["stop", "watcher_failure"])
+async def test_pending_cancellation_waits_for_a_new_state_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: BatchPhase, wake: str
+) -> None:
+    """A nonterminal cancellation does not reread status until a state event."""
+    named, trees, tasks, manifest = await _stage(tmp_path, phase=phase)
+    if phase is BatchPhase.GRADER:
+        source = tmp_path / "source"
+        job = source / "jobs" / str(manifest.job_id)
+        job.mkdir(parents=True)
+        (job / "result.json").write_text("{}")
+        manifest.source_output_digest = (await trees.put_dir_layered(source)).digest
+        await named.write(
+            manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
+        )
+    stop = asyncio.Event()
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    ready = False
+    reads: list[bool] = []
+    observers = []
+
+    class Changes:
+        """Expose a controlled native state event to the phase."""
+
+        def __init__(self, paths, *, predicate):
+            """Retain the event without watching the fixture's filesystem."""
+            self.changed = asyncio.Event()
+            self.error = None
+            observers.append(self)
+
+        async def close(self):
+            """Close the controlled observer."""
+
+    class Runner:
+        """Keep cancellation pending until a controlled state change."""
+
+        def __init__(self, root, **kwargs):
+            """Retain the runner directory and exit callback."""
+            self.root = root
+            self.on_supervisor_exit = None
+
+        def job_dir(self, job_id):
+            """Create a phase directory for live publication."""
+            path = self.root / str(job_id)
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+        async def submit(self, spec):
+            """Return a running phase."""
+            return RunHandle(job_id=manifest.job_id, status=RunStatus.RUNNING)
+
+        async def cancel(self, handle):
+            """Record one cancellation request without a terminal receipt."""
+            cancelled.set()
+            return handle
+
+        async def status(self, handle):
+            """Return terminal status only after the controlled state change."""
+            reads.append(ready)
+            return handle.model_copy(
+                update={"status": RunStatus.CANCELLED if ready else RunStatus.RUNNING}
+            )
+
+    async def on_started(_handle):
+        """Tell the test when the running phase can receive Stop."""
+        started.set()
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner._AsyncTreeChanges", Changes, raising=False
+    )
+    task = asyncio.create_task(
+        run_phase(
+            job_id=manifest.job_id,
+            phase=phase,
+            named=named,
+            task_cas_for=_stores(tasks, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=lambda _: None,
+            collect_image_digests=lambda *_: {},
+            stop=stop,
+            on_started=on_started,
+            poll_seconds=0.01,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        if wake == "stop":
+            stop.set()
+        else:
+            assert observers
+            observers[-1].error = RuntimeError("synthetic watcher failure")
+            observers[-1].changed.set()
+        await asyncio.wait_for(cancelled.wait(), 5)
+        await asyncio.sleep(0.2)
+        assert reads == ([False] if wake == "watcher_failure" else [])
+        assert observers
+        assert len(observers) == (2 if wake == "watcher_failure" else 1)
+        ready = True
+        observers[-1].changed.set()
+        done = await asyncio.wait_for(asyncio.shield(task), 5)
+        assert done.status is RunStatus.CANCELLED
+        assert reads == ([False, True] if wake == "watcher_failure" else [True])
+    finally:
+        ready = True
+        if observers:
+            observers[-1].changed.set()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_phase_refuses_to_launch_when_native_watch_setup_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed native subscription prevents starting the Harbor supervisor."""
+    named, trees, tasks, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    submissions = []
+
+    class Runner:
+        """Record any attempt to launch a supervisor."""
+
+        def __init__(self, root, **kwargs):
+            """Retain the expected job directory."""
+            self.root = root
+            self.on_supervisor_exit = None
+
+        def job_dir(self, job_id):
+            """Return the directory to be watched before launch."""
+            return self.root / str(job_id)
+
+        async def submit(self, spec):
+            """Record an unexpected launch."""
+            submissions.append(spec)
+            return RunHandle(job_id=manifest.job_id, status=RunStatus.RUNNING)
+
+    def fail_watch(*args, **kwargs):
+        """Reject a native subscription before the runner can submit."""
+        raise RuntimeError("native watch unavailable")
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", fail_watch)
+    with pytest.raises(RuntimeError, match="native watch unavailable"):
+        await run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            task_cas_for=_stores(tasks, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=lambda _: None,
+            collect_image_digests=lambda *_: {},
+        )
+    assert submissions == []
+
+
+async def test_watch_failure_holds_live_channel_until_native_recovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live phase retains its token and cancels once while watch setup fails."""
+    options, _ = await setup_source_phase(tmp_path, monkeypatch)
+    release = tmp_path / "release-child"
+    options["harbor_bin"] = str(
+        _fake_live_harbor(tmp_path, release=release, secret="no-secret")
+    )
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    recovered = asyncio.Event()
+    allow_recovery = False
+    channels = []
+    observers = []
+    cancellations = []
+
+    class Changes:
+        """Fail the active watcher and reject rearming until released."""
+
+        def __init__(self, paths, *, predicate):
+            """Retain the first watcher or a permitted replacement."""
+            if observers and not allow_recovery:
+                raise RuntimeError("native subscription unavailable")
+            self.changed = asyncio.Event()
+            self.error = None
+            observers.append(self)
+            if len(observers) > 1:
+                recovered.set()
+
+        async def close(self):
+            """Close the controlled native observer."""
+
+    def channel(host, callback):
+        """Retain the real private token channel for lifecycle assertions."""
+        instance = SourceTokenChannel(host, callback)
+        channels.append(instance)
+        return instance
+
+    async def mint():
+        """Provide an unexpired local pull token."""
+        return PullToken("synthetic-token", datetime.now(UTC) + timedelta(hours=1))
+
+    async def cancel(_self, handle):
+        """Keep the real child alive while recording a cancellation request."""
+        cancellations.append(handle.job_id)
+        cancelled.set()
+        return handle
+
+    async def on_started(_handle):
+        """Expose a successfully submitted child."""
+        started.set()
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.SourceTokenChannel", channel)
+    monkeypatch.setattr(LocalHarborRunner, "cancel", cancel)
+    task = asyncio.create_task(
+        run_phase(**options, source_build_token_source=mint, on_started=on_started)
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 10)
+        observers[0].error = RuntimeError("native watch lost")
+        observers[0].changed.set()
+        await asyncio.wait_for(cancelled.wait(), 5)
+        await asyncio.sleep(0.2)
+        assert not task.done() and cancellations == [options["job_id"]]
+        assert channels[0].path is not None and channels[0].path.exists()
+        allow_recovery = True
+        await asyncio.wait_for(recovered.wait(), 5)
+        release.write_text("go")
+        done = await asyncio.wait_for(asyncio.shield(task), 15)
+        assert done.status is RunStatus.SUCCEEDED
+        assert channels[0].path is not None and not channels[0].path.parent.exists()
+    finally:
+        allow_recovery = True
+        release.write_text("go")
+        await asyncio.gather(task, return_exceptions=True)

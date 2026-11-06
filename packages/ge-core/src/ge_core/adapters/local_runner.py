@@ -44,6 +44,7 @@ import time
 from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime
+from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import Any, cast
@@ -94,6 +95,7 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
+from ge_core.live.vm import _NativeTreeChanges
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_providers import litellm_byok_provider_for_model
@@ -142,6 +144,21 @@ _SERVICE_CHANNEL_FILE = "service-channel.json"
 
 _RUNTIME_CONFIG_FILE = ".runtime-job.yaml"
 _RUNTIME_STATE_FILE = "runtime.json"
+
+
+def _runner_state_event(job_dir: Path, path: Path) -> bool:
+    """Accept handoff and receipt changes, excluding Harbor output and logs."""
+    if path == job_dir or path in job_dir.parents:
+        return True
+    if path.parent != job_dir:
+        return False
+    names = (_EXIT_CODE_FILE, _RUNTIME_STATE_FILE, _HANDLE_FILE, _CANCEL_REQUESTED_FILE)
+    return path.name in names or any(
+        path.name.startswith(f".{name}.") and path.name.endswith(".tmp")
+        for name in names
+    )
+
+
 _PLUGIN_MODULE = "ge_harbor_plugin"
 _PLUGIN_IMPORT_PATH = f"{_PLUGIN_MODULE}:PlatformEvidencePlugin"
 _PLUGIN_SOURCE_SHA256 = (
@@ -1828,6 +1845,25 @@ class LocalHarborRunner:
     # -- cancel ----------------------------------------------------------
 
     def _cancel_sync(self, handle: RunHandle) -> RunHandle:
+        """Arm native receipt observation before requesting cancellation."""
+        job_dir = self.job_dir(handle.job_id)
+        changes: _NativeTreeChanges | None = None
+        try:
+            changes = _NativeTreeChanges(
+                [job_dir], predicate=partial(_runner_state_event, job_dir)
+            )
+        except (OSError, RuntimeError):
+            logger.warning("native cancellation watcher unavailable", exc_info=True)
+        try:
+            return self._cancel_observed(handle, changes)
+        finally:
+            if changes is not None:
+                changes.close()
+
+    def _cancel_observed(
+        self, handle: RunHandle, changes: _NativeTreeChanges | None
+    ) -> RunHandle:
+        """Request cancellation, then wait for a receipt or the existing deadline."""
         persisted = self._status_sync(handle)
         if persisted.status in (
             RunStatus.SUCCEEDED,
@@ -1862,9 +1898,44 @@ class LocalHarborRunner:
         # that proof does not arrive so the worker retries fail-closed.
         deadline = time.monotonic() + 6.0
         exit_code_path = self.job_dir(handle.job_id) / _EXIT_CODE_FILE
-        while not exit_code_path.exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        if exit_code_path.exists():
+        observed = False
+        check_receipt = True
+        retry = 0.05
+        replacements: list[_NativeTreeChanges] = []
+        try:
+            while True:
+                if check_receipt and exit_code_path.exists():
+                    observed = True
+                    break
+                check_receipt = False
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    observed = exit_code_path.exists()
+                    break
+                if changes is None:
+                    try:
+                        job_dir = self.job_dir(handle.job_id)
+                        changes = _NativeTreeChanges(
+                            [job_dir],
+                            predicate=partial(_runner_state_event, job_dir),
+                        )
+                        replacements.append(changes)
+                        check_receipt = True
+                    except (OSError, RuntimeError):
+                        time.sleep(min(retry, remaining))
+                        retry = min(retry * 2, 1.0)
+                    continue
+                try:
+                    check_receipt = bool(changes.wait(remaining))
+                    retry = 0.05
+                except (OSError, RuntimeError):
+                    changes = None
+                    time.sleep(min(retry, max(0, deadline - time.monotonic())))
+                    retry = min(retry * 2, 1.0)
+        finally:
+            for observer in replacements:
+                observer.close()
+        if observed:
             code = _read_exit_code(exit_code_path)
             if code != 128 + signal.SIGTERM:
                 return self._status_sync(persisted)

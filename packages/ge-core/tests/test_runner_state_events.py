@@ -1,0 +1,154 @@
+"""Local cancellation waits for native receipt changes."""
+
+from __future__ import annotations
+
+import asyncio
+import signal
+import threading
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import uuid4
+
+import pytest
+
+from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.gcp_batch.runner import _runtime_group_exit
+from ge_core.ports.runner import RunHandle, RunStatus
+
+
+@pytest.mark.parametrize("enforce_subscribe", [False, True])
+def test_cancel_subscribes_before_read_and_waits_for_receipt(
+    tmp_path, monkeypatch, enforce_subscribe
+):
+    """A pending cancellation rereads its receipt only after its native event."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING)
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    receipt = job / "exit_code"
+    waiting = threading.Event()
+    changed = threading.Event()
+    subscriptions = []
+    checks = []
+    original_exists = Path.exists
+
+    class Changes:
+        """Deliver one event after the receipt is atomically published."""
+
+        def __init__(self, paths, *, predicate):
+            """Record observation before the first authoritative status read."""
+            subscriptions.append(paths)
+
+        def wait(self, timeout):
+            """Wait for the controlled receipt publication."""
+            waiting.set()
+            return {receipt} if changed.wait(timeout) else set()
+
+        def close(self):
+            """Release the controlled observer."""
+
+    def status(_handle):
+        """Require a subscription before the first status read."""
+        if enforce_subscribe:
+            assert subscriptions
+        return handle
+
+    def exists(path):
+        """Count only reads of the cancellation receipt."""
+        if path == receipt:
+            checks.append(path)
+        return original_exists(path)
+
+    def publish():
+        """Publish a receipt after observation starts, or after the old delay."""
+        waiting.wait(0.3)
+        staged = job / ".exit_code.1.tmp"
+        staged.write_text(str(128 + signal.SIGTERM))
+        staged.replace(receipt)
+        changed.set()
+
+    def ignore_signal(*_args):
+        """Keep the test independent of a real runtime process."""
+        return False
+
+    monkeypatch.setattr("ge_core.adapters.local_runner._NativeTreeChanges", Changes)
+    monkeypatch.setattr(runner, "_status_sync", status)
+    monkeypatch.setattr("ge_core.adapters.local_runner.signal_runtime", ignore_signal)
+    monkeypatch.setattr(Path, "exists", exists)
+    publisher = threading.Thread(target=publish)
+    publisher.start()
+    try:
+        result = runner._cancel_sync(handle)
+        assert result.status is RunStatus.CANCELLED
+        assert len(checks) == 2
+        assert subscriptions
+    finally:
+        publisher.join()
+
+
+async def test_runtime_group_wake_follows_only_kernel_disappearance(
+    tmp_path, monkeypatch
+):
+    """A group transition wakes once without rereading the runtime record."""
+    reads = []
+    probes = []
+
+    def read_record(path):
+        """Capture one snapshot of the recorded runtime group."""
+        reads.append(path)
+        return SimpleNamespace(pgid=42)
+
+    def group_exists(pgid, signum):
+        """Report a live group twice before its kernel disappearance."""
+        probes.append((pgid, signum))
+        if len(probes) == 3:
+            raise ProcessLookupError
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.read_runtime_record", read_record)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.os.killpg", group_exists)
+    await asyncio.wait_for(_runtime_group_exit(tmp_path, 0.01), 2)
+    assert reads == [tmp_path / "runtime.json"]
+    assert probes == [(42, 0)] * 3
+
+
+def test_cancel_observes_atomic_receipt_published_during_initial_read(
+    tmp_path, monkeypatch
+):
+    """An immediate receipt cannot fall between subscription and the first read."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING)
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    subscribed = []
+
+    class Changes:
+        """Record the already-armed receipt observer."""
+
+        def __init__(self, paths, *, predicate):
+            """Expose registration to the status callback."""
+            subscribed.append(paths)
+
+        def wait(self, timeout):
+            """Refuse a wait after the receipt is already visible."""
+            raise AssertionError("missed an already published receipt")
+
+        def close(self):
+            """Release the controlled observer."""
+
+    def status(_handle):
+        """Publish the receipt between observation and the status result."""
+        assert subscribed
+        staged = job / ".exit_code.1.tmp"
+        staged.write_text(str(128 + signal.SIGTERM))
+        staged.replace(job / "exit_code")
+        return handle
+
+    def ignore_signal(*_args):
+        """Keep the test independent of a real runtime process."""
+        return False
+
+    monkeypatch.setattr("ge_core.adapters.local_runner._NativeTreeChanges", Changes)
+    monkeypatch.setattr(runner, "_status_sync", status)
+    monkeypatch.setattr("ge_core.adapters.local_runner.signal_runtime", ignore_signal)
+    result = runner._cancel_sync(handle)
+    assert result.status is RunStatus.CANCELLED

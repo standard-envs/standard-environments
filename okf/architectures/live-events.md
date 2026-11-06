@@ -390,10 +390,11 @@ authorization and durable evidence rules.
    the 2 s wait expired. The native-watch prototype was reverted. A supported cross-boundary
    event hook is still needed; no filesystem watcher is proven across this boundary.
    Keep the current capability boundary.
-9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
-   file every 50 ms for up to 6 s after cancellation. The worker's exit callback wakes
-   active workflows, while `mark_exited_supervisors` finds adopted processes during a
-   batch pass. Keep process-group cleanup, receipt validation and macOS process handling.
+9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
+   receipt and runtime changes before cancellation and waits for a receipt or its
+   six-second deadline. The worker's exit callback wakes active workflows, while
+   `mark_exited_supervisors` finds adopted processes during a batch pass. Existing
+   process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
     runtime state every 200 ms; cancellation writes a marker file. The vendored

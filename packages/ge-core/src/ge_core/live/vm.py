@@ -27,11 +27,14 @@ _EVENT_BATCH_SECONDS = 1.0
 class _NativeTreeChanges:
     """Require watchfiles' native recursive backend for a phase's output tree."""
 
-    def __init__(self, paths: Iterable[Path]) -> None:
+    def __init__(
+        self, paths: Iterable[Path], *, predicate: Callable[[Path], bool] | None = None
+    ) -> None:
         """Subscribe before the first phase snapshot, including absent output roots."""
         if sys.platform not in {"linux", "darwin"}:
             raise RuntimeError("Native live publication requires Linux or macOS")
         self.paths = tuple(path.absolute() for path in paths)
+        self.predicate = predicate
         self._stop = threading.Event()
         self._subscribe()
 
@@ -89,6 +92,7 @@ class _NativeTreeChanges:
             Path(path)
             for _, path in events
             if ".ge-live" not in Path(path).parts
+            and (self.predicate is None or self.predicate(Path(path)))
             and any(
                 Path(path) == target
                 or Path(path) in target.parents
@@ -109,9 +113,15 @@ class _NativeTreeChanges:
 class _AsyncTreeChanges:
     """Deliver native recursive changes into the phase's asyncio wake event."""
 
-    def __init__(self, paths: Iterable[Path]) -> None:
+    def __init__(
+        self, paths: Iterable[Path], *, predicate: Callable[[Path], bool] | None = None
+    ) -> None:
         """Install watches before starting the event delivery thread."""
-        self.native = _NativeTreeChanges(paths)
+        self.native = (
+            _NativeTreeChanges(paths)
+            if predicate is None
+            else _NativeTreeChanges(paths, predicate=predicate)
+        )
         self.changed = asyncio.Event()
         self.error: BaseException | None = None
         self._loop = asyncio.get_running_loop()

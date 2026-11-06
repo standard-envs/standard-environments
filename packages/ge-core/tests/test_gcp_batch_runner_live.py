@@ -264,3 +264,73 @@ async def test_exceptional_phase_joins_live_worker_before_cleanup(
     finally:
         release.set()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_cancel_during_receipt_watch_close_still_finishes_live_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Join receipt observation before finishing the relay on cancellation."""
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    closing = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    class Changes:
+        """Hold receipt watcher shutdown until the test releases it."""
+
+        def __init__(self, paths, *, predicate):
+            """Create a quiet receipt observer."""
+            self.changed = asyncio.Event()
+            self.error = None
+
+        async def close(self):
+            """Expose a cancellation while observer shutdown is pending."""
+            closing.set()
+            await release.wait()
+
+    class Live:
+        """Track the final live relay after observer shutdown."""
+
+        def __init__(self, *args, **kwargs):
+            """Accept the phase's live publication configuration."""
+
+        async def run(self, stop):
+            """Wait for the phase to stop live publication."""
+            await stop.wait()
+
+        async def finish(self):
+            """Record the required final relay."""
+            finished.set()
+
+    async def fail_start(_handle):
+        """Enter the phase's exceptional cleanup path."""
+        raise RuntimeError("start callback failed")
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.VmLivePublication", Live)
+    task = asyncio.create_task(
+        run_phase(
+            job_id=manifest.job_id,
+            phase=BatchPhase.AGENT,
+            named=named,
+            task_cas_for=_stores(task_cas, trees),
+            work=tmp_path / "work",
+            secret=None,
+            harbor_bin=str(_fake_harbor(tmp_path)),
+            on_started=fail_start,
+            collect_image_digests=lambda *_: {},
+            stage=lambda _: None,
+        )
+    )
+    try:
+        await asyncio.wait_for(closing.wait(), 10)
+        task.cancel()
+        await asyncio.sleep(0.1)
+        assert not task.done() and not finished.is_set()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 10)
+        assert finished.is_set()
+    finally:
+        release.set()
+        await asyncio.gather(task, return_exceptions=True)
