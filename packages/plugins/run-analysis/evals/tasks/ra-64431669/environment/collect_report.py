@@ -6,8 +6,8 @@
 Runs in the collect hook after the analyst exits. Copies only the files the plugin's `[report]`
 records from the analyst's folder into a fresh one, then runs the plugin's own `prepare_check`
 (trusted evidence rebuilt from the read-only inputs) and `check` there, from an untouched copy of
-the skill, as the app does after a run. The grader gets that folder and `check.json`; a report
-that fails the check is scored 0.0 without a judge. Standard library only.
+the skill, as the app does after a run. The grader gets that folder and `check.json`, and a
+report that fails the check is still judged, with `check` 0 beside the reward. Standard library only.
 """
 
 from __future__ import annotations

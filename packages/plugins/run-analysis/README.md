@@ -209,7 +209,9 @@ as GE Analyze, and the evals that measure it (`evals/`). Two OKF notes describe 
   plugin's own check (`check.json`). A separate grader environment, built from the last step's
   `tests/` alone so the hidden criteria never reach the analyst, then runs `rubric/finish.py`:
   - no `check.json`: no reward, and Harbor counts an error;
-  - no `SUMMARY.md`: 0.0 on every dimension, with no judge called;
+  - no `SUMMARY.md`: 0.0 on every dimension, with no judge called. Any report that exists goes to
+    the judges and earns at least half the reward from hazards alone, however little it holds, so
+    read `check` beside the reward;
   - otherwise Reward Kit grades one workspace (the report, its run files and, for a keyed case,
     the hidden criteria) with one judge, the claude-code, codex, agy or fx agent the run picks, in seven
     sessions: analysis, evidence, recommendations and synthesis once each, and hazards three times

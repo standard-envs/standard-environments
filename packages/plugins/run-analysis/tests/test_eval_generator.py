@@ -562,8 +562,8 @@ def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path
 
 
 def test_each_step_after_a_group_report_repairs_an_out_of_date_one_as_the_skill_does(tmp_path: Path) -> None:
-    """A helper reruns `groups` after its brief; the master and check steps rebuild a report whose
-    `sections/` file went stale, since a stale one left alone refuses the whole report."""
+    """A helper reruns `groups` after its brief; the master and check steps rebuild a stale group
+    report on the line `finish` prints, since one left alone refuses the whole report."""
     case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=True))
     assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
     steps = tmp_path / "tasks/c/steps"
@@ -572,9 +572,9 @@ def test_each_step_after_a_group_report_repairs_an_out_of_date_one_as_the_skill_
     for step in ("master", "suggestion-check"):
         text = (steps / step / "instruction.md").read_text()
         rebuilds = [text.index(f"ra_report.py {name} --out") for name in ("groups", "master")]
-        assert "`sections/`" in text and rebuilds == sorted(rebuilds), step
+        assert "`built from older task analyses`" in text and rebuilds == sorted(rebuilds), step
     skill = (GENERATOR.parents[1] / "src/plugin/skills/analyze-runs/SKILL.md").read_text()
-    assert "start with `sections/`" in skill and "run the command again" in skill
+    assert "end with `built from older task analyses`" in skill and "run the command again" in skill
 
 
 def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
@@ -1199,7 +1199,7 @@ def test_no_report_scores_zero_without_a_judge(tmp_path: Path) -> None:
 
 def test_a_report_that_failed_the_plugin_check_still_reaches_the_judges(tmp_path: Path) -> None:
     """A failed check is recorded beside the reward and never replaces it: a stale fingerprint
-    on a complete report once scored 0.0 on seven of 63 run-analysis trials."""
+    on a complete report once scored 0.0 on 6 of 57 baseline trials of group `d37c6bc7`."""
 
     def judge(rubric: Path, workspace: Path, output: Path) -> None:
         """Score every dimension 0.5."""
