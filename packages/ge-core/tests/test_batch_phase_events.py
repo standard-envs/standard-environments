@@ -46,6 +46,17 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
     finished = False
     instances = []
 
+    class Changes:
+        """Keep filesystem events quiet while exercising the reaper callback."""
+
+        def __init__(self, paths, *, predicate):
+            """Expose an idle observer for the controlled phase."""
+            self.changed = asyncio.Event()
+            self.error = None
+
+        async def close(self):
+            """Close the controlled observer."""
+
     class Runner:
         """A supervised job whose receipt arrives from a reaper thread."""
 
@@ -98,6 +109,7 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
             release_task = asyncio.create_task(release())
 
     monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
     release_task = None
     done = await asyncio.wait_for(
         run_phase(
@@ -212,7 +224,9 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
             assert asyncio.get_running_loop().time() < deadline, "child did not start"
             await asyncio.sleep(0.01)
         await asyncio.sleep(0.12)
-        assert not task.done() and reads == []
+        initial_reads = len(reads)
+        await asyncio.sleep(0.12)
+        assert not task.done() and len(reads) == initial_reads
         if outcome == "exit":
             release.write_text("go")
         elif outcome == "stop":
@@ -225,7 +239,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
             pytest.fail(f"phase did not wake after {outcome}")
         if outcome == "exit":
             assert done.status is RunStatus.SUCCEEDED
-            assert len(reads) == 1 and cancellations == []
+            assert len(reads) == initial_reads + 1 and cancellations == []
         elif outcome == "stop":
             assert done.status is RunStatus.CANCELLED and cancellations
         else:
@@ -474,4 +488,106 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
     finally:
         allow_recovery = True
         release.write_text("go")
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+async def test_phase_consumes_receipt_before_supervisor_callback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: BatchPhase
+) -> None:
+    """A committed receipt wakes the phase without waiting for the reaper."""
+    named, trees, tasks, manifest = await _stage(tmp_path, phase=phase)
+    if phase is BatchPhase.GRADER:
+        source = tmp_path / "source"
+        job = source / "jobs" / str(manifest.job_id)
+        job.mkdir(parents=True)
+        (job / "result.json").write_text("{}")
+        manifest.source_output_digest = (await trees.put_dir_layered(source)).digest
+        await named.write(
+            manifest_object(manifest.job_id, phase), manifest.model_dump_json().encode()
+        )
+    started = asyncio.Event()
+    observers = []
+    runners = []
+    reads = []
+
+    class Changes:
+        """Deliver exact controlled native paths without invoking the reaper."""
+
+        def __init__(self, paths, *, predicate):
+            """Arm observation before the phase submits."""
+            self.changed = asyncio.Event()
+            self.error = None
+            observers.append(self)
+
+        async def close(self):
+            """Close the controlled observer."""
+
+    class Runner:
+        """Expose an authoritative receipt before supervisor exit delivery."""
+
+        def __init__(self, root, **kwargs):
+            """Retain the job root and supervisor callback."""
+            self.root = root
+            self.on_supervisor_exit = None
+            runners.append(self)
+
+        def job_dir(self, job_id):
+            """Create the fixture's receipt directory."""
+            path = self.root / str(job_id)
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+        async def submit(self, spec):
+            """Start only after the native observer exists."""
+            assert observers
+            return RunHandle(job_id=manifest.job_id, status=RunStatus.RUNNING)
+
+        async def status(self, handle):
+            """Consume only the atomically published terminal receipt."""
+            receipt = self.job_dir(handle.job_id) / "exit_code"
+            reads.append(receipt.exists())
+            return handle.model_copy(
+                update={
+                    "status": RunStatus.SUCCEEDED
+                    if receipt.exists()
+                    else RunStatus.RUNNING
+                }
+            )
+
+    async def on_started(_handle):
+        """Expose the running phase before any receipt is written."""
+        started.set()
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
+    task = asyncio.create_task(
+        run_phase(
+            job_id=manifest.job_id,
+            phase=phase,
+            named=named,
+            task_cas_for=_stores(tasks, trees),
+            work=tmp_path / "work",
+            secret=None,
+            stage=lambda _: None,
+            collect_image_digests=lambda *_: {},
+            on_started=on_started,
+            poll_seconds=0.01,
+        )
+    )
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        job = runners[0].job_dir(manifest.job_id)
+        await asyncio.sleep(0.12)
+        assert reads == []
+        staged = job / ".exit_code.1.tmp"
+        staged.write_text("0")
+        staged.replace(job / "exit_code")
+        observers[0].changed.set()
+        done = await asyncio.wait_for(asyncio.shield(task), 2)
+        assert done.status is RunStatus.SUCCEEDED
+        assert reads == [True]
+    finally:
+        if not task.done() and runners and runners[0].on_supervisor_exit:
+            runners[0].on_supervisor_exit(manifest.job_id)
         await asyncio.gather(task, return_exceptions=True)

@@ -476,8 +476,6 @@ async def run_phase(
                 if exited.is_set() and not exit_seen:
                     exit_seen = True
                     changed = True
-                if not exit_seen and not cancelled:
-                    changed = False
                 if changed or group_exited:
                     if group is not None:
                         group.cancel()
