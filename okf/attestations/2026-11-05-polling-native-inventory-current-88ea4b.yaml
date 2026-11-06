@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-polling-native-files"
+  at: "2026-11-05T22:48:29Z"
+  kind: reread
+  status: pass
+  method: "Read only inventory group 7 against VmLivePublication.run, tick and finish and its native-change subscription. The remaining inventory and other note sections were not re-verified."
+  details: "The VM publication owner now waits on native changes after its initial snapshot and retries only after failure; the AGY mailbox remains a separate blocked conversion."

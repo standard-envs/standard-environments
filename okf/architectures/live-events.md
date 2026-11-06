@@ -363,8 +363,10 @@ authorization and durable evidence rules.
    are also repeated by worker activities. CLI model listing has its own 30 s schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
-7. `packages/ge-core/src/ge_core/live/vm.py` rescans Harbor output before publishing
-   live deltas. The Batch runner sets this `live_poll_seconds` interval to 1 s.
+7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
+   before its initial Harbor snapshot, drains each changed transcript and takes a final
+   snapshot at completion. Successful publication waits for an event; only failure arms
+   retry backoff. The AGY mailbox boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do
@@ -499,6 +501,7 @@ contention proof.
 
 The list records source owners and removal gates, not test or runtime totals. Rule 11 in
 `CLAUDE.md` defines the permitted waits for failure backoff, leases and heartbeats,
+one-shot deadlines and expiry, after-event batching and safety sampling.
 one-shot deadlines and expiry, after-event batching and safety sampling. Inventory taken
 at SE `origin/main` 409cd8376 (2026-11-05). Parked by Dave; no PRs, no code.
 
