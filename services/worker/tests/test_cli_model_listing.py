@@ -455,7 +455,10 @@ async def test_a_sweep_leaves_no_cli_home_behind_whether_a_listing_ran_or_failed
         "1.2.14",
     )
 
-    await run_listing_sweep(_deps(isolated_engine, store, tmp_path, cli, http), limit=2)
+    deps = _deps(isolated_engine, store, tmp_path, cli, http)
+    assert await run_listing_sweep(deps, limit=2) == 1
+    assert list((tmp_path / "homes").iterdir()) == []
+    assert await run_listing_sweep(deps, limit=2) == 1
 
     async with sessions() as session:
         row = await read_listing(session, user_id="lister", harness="antigravity-cli")
@@ -496,6 +499,7 @@ async def test_overlapping_sweeps_never_run_one_request_twice(
         run_listing_sweep(deps, limit=2),
         run_listing_sweep(deps, limit=2),
     )
+    counts.append(await run_listing_sweep(deps, limit=2))
 
     assert sum(counts) == 2
     assert len(cli.calls) == 2

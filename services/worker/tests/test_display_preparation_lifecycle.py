@@ -119,9 +119,8 @@ async def lifecycle(monkeypatch, tmp_path):
         main.worker_wakes.disconnect()
 
     state.listener.close.side_effect = close_listener
-    monkeypatch.setattr(
-        main, "TaskShareAuthorizationListener", lambda *_args, **_kwargs: state.listener
-    )
+    state.listener_factory = Mock(return_value=state.listener)
+    monkeypatch.setattr(main, "TaskShareAuthorizationListener", state.listener_factory)
     state.consumer = AsyncMock(side_effect=prepare)
 
     state.trace_refresh = AsyncMock(return_value={})
@@ -463,6 +462,8 @@ async def test_cli_listing_consumer_requires_enabled_control_worker(
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
         if starts:
             await asyncio.wait_for(started.wait(), 2)
+            channels = lifecycle.listener_factory.call_args.kwargs["channels"]
+            assert channels[main.QUEUE_CHANNEL] == main.worker_wakes.receive
         else:
             await asyncio.sleep(0)
             consumer.assert_not_called()
