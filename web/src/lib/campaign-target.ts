@@ -1,5 +1,6 @@
 import type { AgentRosterEntry, LaunchOption, LaunchOptionValue, RunTargetSelection } from "@/contracts";
 import type { Campaign, CampaignSetup } from "@/data/campaigns-client";
+import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { customBenchmarkSource, datasetSource, sourceHref, type BenchmarkSource } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 
@@ -56,6 +57,12 @@ export function lockedTarget(
 ): RunTargetSelection {
   const seen = row && agentForCredential(row, target.credentialId);
   return { ...target, harness: setup.harness, ...lockedFields(setup, seen) };
+}
+
+/** Whether a Community benchmark can open a campaign: the viewer may run it, and it
+    holds a task to claim, since a start on an empty one is refused. */
+export function opensCampaign(benchmark: Pick<CustomBenchmark, "canLaunch" | "taskCount">): boolean {
+  return benchmark.canLaunch === true && benchmark.taskCount > 0;
 }
 
 /** The benchmark a campaign runs on, for its links and its joins' launches. */

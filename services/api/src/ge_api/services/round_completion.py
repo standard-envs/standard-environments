@@ -1536,6 +1536,9 @@ async def _tasks_in_campaigns(
 ) -> set[UUID]:
     """Tasks a starting or live campaign of this round holds, so nobody pays for one
     twice: by its digest once a task scored, and by its setup before that."""
+    # Review finding shown invalid: a campaign pinned before an admin edit fills this
+    # row too: `_matching_samples` takes every resolved group's trials by task id and
+    # digest, and a removed or swapped member is never in `gap.missing`.
     rows = await session.execute(
         sa.select(
             CampaignTask.task_id,

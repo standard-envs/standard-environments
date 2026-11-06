@@ -104,6 +104,17 @@ it("opens Start A Campaign on its Community side, from the page button or a card
   expect(screen.getByText("launcher custom")).toBeInTheDocument();
 });
 
+it("offers no campaign on a card with no task to claim", async () => {
+  vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
+    customBenchmark({ name: "RandomBench", visibility: "public", taskCount: 0, canLaunch: true }),
+  ]);
+
+  renderPage();
+  await screen.findByText("RandomBench");
+
+  expect(screen.getAllByRole("button", { name: "Start A Campaign" })).toHaveLength(1);
+});
+
 it("offers no campaign on a card the viewer cannot run", async () => {
   vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([
     customBenchmark({ name: "RandomBench", visibility: "public", canLaunch: false }),

@@ -252,6 +252,14 @@ describe("CampaignStart", () => {
     expect(screen.queryByRole("option", { name: /RandomBench/ })).not.toBeInTheDocument();
   });
 
+  it("leaves out a Community benchmark with no task to claim", async () => {
+    vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([{ ...RANDOM, taskCount: 0 }]);
+    render(<StartForm initialDatasetId="" initialSection="community" />, { wrapper: Wrapper });
+
+    expect(await screen.findByText("No Community benchmark is open for you to run yet.")).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /RandomBench/ })).not.toBeInTheDocument();
+  });
+
   it("asks for a benchmark before offering a launch", async () => {
     renderStart("");
 

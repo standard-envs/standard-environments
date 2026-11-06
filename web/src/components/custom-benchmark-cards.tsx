@@ -13,6 +13,7 @@ import { Chip } from "@/components/ui/chip";
 import { RowMenu } from "@/components/ui/row-menu";
 import type { CustomBenchmark } from "@/data/custom-benchmarks-client";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
+import { opensCampaign } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 
 /** Registry labels by key, so a card shows words rather than keys. */
@@ -119,7 +120,7 @@ function BenchmarkCard({
           <span className="truncate text-[12px] text-muted">{benchmark.description}</span>
         ) : null}
       </Link>
-      {onStartCampaign && benchmark.canLaunch ? (
+      {onStartCampaign && opensCampaign(benchmark) ? (
         <button
           type="button"
           className="self-start px-3 font-mono text-[11px] font-medium text-muted hover:text-accent disabled:opacity-50"

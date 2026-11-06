@@ -70,3 +70,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because zero-reads.tsx changed; searched for campaign (one mention, in a list of read kinds) and ZeroCampaign; the change adds a column to the campaign row type only. Not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T12:52:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Start A Campaign entry-point sentences (campaigns.md 'Start A Campaign opens from', custom-benchmarks.md Publishing switch paragraph) against opensCampaign in web/lib/campaign-target.ts, its two callers campaign-start.tsx and custom-benchmark-cards.tsx, and campaigns._published_task_total's empty-benchmark refusal; the rest of both notes was not re-read."
+  details: "A Community benchmark opens a campaign only when the viewer can launch it and it holds a task."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/community-campaigns"
+  at: "2026-11-06T12:52:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Start A Campaign entry-point sentences (campaigns.md 'Start A Campaign opens from', custom-benchmarks.md Publishing switch paragraph) against opensCampaign in web/lib/campaign-target.ts, its two callers campaign-start.tsx and custom-benchmark-cards.tsx, and campaigns._published_task_total's empty-benchmark refusal; the rest of both notes was not re-read."
+  details: "A Community benchmark opens a campaign only when the viewer can launch it and it holds a task."

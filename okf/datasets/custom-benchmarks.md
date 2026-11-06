@@ -329,9 +329,10 @@ client reads it before offering a change.
 The Community page (`/benchmarks/custom`) lists them as cards naming their owner, with a search box and
 one domain and one capability select. A Library | Community switch sits beside Start A Campaign on the
 Library and on the Community page, and the same switch inside Start A Campaign picks either kind of
-benchmark; each Community card the viewer can launch offers Start A Campaign too. A campaign on a published
-benchmark pins its members at start, and unpublishing, archiving or deleting the benchmark ends it
-([campaigns](../architectures/campaigns.md)). The detail page shows a `community` chip and the owner; an admin's
+benchmark; each Community card the viewer can launch that holds a task offers Start A Campaign too.
+A campaign on a published benchmark pins its members at start, and unpublishing, archiving or
+deleting the benchmark ends it ([campaigns](../architectures/campaigns.md)). The detail page shows a
+`community` chip and the owner; an admin's
 menu holds Publish to Community or Unpublish from Community. Neither the card nor the detail menu offers
 Share on a published benchmark, because every signed-in account already reads it; grants made before
 publishing stay, and Unpublish brings Share back. A locked owner sees a band saying only an admin changes

@@ -21,6 +21,7 @@ import {
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-range";
+import { opensCampaign } from "@/lib/campaign-target";
 
 import { BenchmarkRunLauncher } from "../runs/benchmark-run-launcher";
 
@@ -71,7 +72,7 @@ export function CampaignStart({
   const published = useMemo<StartOption[]>(
     () =>
       (community.data ?? [])
-        .filter((row) => row.canLaunch)
+        .filter(opensCampaign)
         .map((row) => ({ id: row.benchmarkId, label: row.name, taskCount: row.taskCount })),
     [community.data],
   );
