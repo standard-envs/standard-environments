@@ -356,3 +356,146 @@ def test_comprehension_masks_target_and_preserves_outer_alias() -> None:
     assert aliases(
         "import time as clock\nfuncs = [(pause := clock.sleep) for clock in clocks]"
     ) == {"clock": "time"}
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "[(pause := object()) for item in items if (pause := clock.sleep) and enabled]",
+        "[(pause := object()) for item in items "
+        "if (pause := clock.sleep) for inner in inner_items]",
+    ],
+)
+def test_comprehension_preserves_bindings_before_skipped_element(
+    expression: str,
+) -> None:
+    """A failed filter or empty inner iterable can skip the element."""
+    assert aliases("import time as clock\nvalues = " + expression) == {
+        "clock": "time",
+        "pause": "time.sleep",
+    }
+
+
+def test_chained_comparison_retains_short_circuited_alias() -> None:
+    """A later comparator can be skipped before rebinding an alias."""
+    assert aliases("import time as clock\nresult = 2 < 1 < (clock := object())") == {
+        "clock": "time"
+    }
+
+
+def test_dictionary_entries_follow_evaluation_order() -> None:
+    """Each dictionary value runs before the next key."""
+    assert aliases(
+        "import time as clock\n"
+        "items = {(first := clock.sleep): (clock := other), "
+        "(second := clock.sleep): 2}"
+    ) == {"first": "time.sleep"}
+
+
+def test_variadic_annotation_precedes_keyword_only_annotation() -> None:
+    """Variadic positional annotations execute before keyword-only ones."""
+    assert aliases(
+        "import time as clock\n"
+        "def f(*args: (pause := clock.sleep), kw: (clock := other)):\n    pass"
+    ) == {"pause": "time.sleep"}
+
+
+@pytest.mark.parametrize("first", ["other", "time"])
+def test_branch_merge_prefers_recognized_timing_target(first: str) -> None:
+    """A recognized sleep alias wins over another module's same-named import."""
+    second = "time" if first == "other" else "other"
+    assert aliases(
+        f"if condition:\n    from {first} import sleep as pause\n"
+        f"else:\n    from {second} import sleep as pause\n"
+        "later = pause"
+    ) == {"pause": "time.sleep", "later": "time.sleep"}
+
+
+@pytest.mark.parametrize(
+    ("expression", "imports", "expected"),
+    [
+        ("clock.sleep", {"clock": "time"}, "time.sleep"),
+        ("aio.sleep", {"aio": "asyncio"}, "asyncio.sleep"),
+        ("aio.wait", {"aio": "asyncio"}, "asyncio.wait"),
+        ("pause", {"pause": "asyncio.wait_for"}, "asyncio.wait_for"),
+        ("aio.timeout", {"aio": "asyncio"}, "asyncio.timeout"),
+        ("aio.timeout_at", {"aio": "asyncio"}, "asyncio.timeout_at"),
+        ("futures.wait", {"futures": "concurrent.futures"}, "concurrent.futures.wait"),
+        ("sig.setitimer", {"sig": "signal"}, "signal.setitimer"),
+        ("loop.call_later", {}, "loop.call_later"),
+        ("loop.call_at", {}, "loop.call_at"),
+        ("timer", {"timer": "threading.Timer"}, "threading.Timer"),
+        ("handle", {"handle": "asyncio.TimerHandle"}, "asyncio.TimerHandle"),
+        ("clock.sleepy", {"clock": "time"}, None),
+        ("aio.wait_until", {"aio": "asyncio"}, None),
+        ("other.wait_for", {}, None),
+        ("sig.set_timer", {"sig": "signal"}, None),
+    ],
+)
+def test_timing_alias_targets(
+    expression: str, imports: dict[str, str], expected: str | None
+) -> None:
+    """Recognize the supported timing aliases and reject nearby names."""
+    assert timing_alias(ast.parse(expression, mode="eval").body, imports) == expected
+
+
+def test_branch_ranking_keeps_broad_hints_and_recognized_timers() -> None:
+    """Keep broad wait-name preference separate from recognized timer targets."""
+    assert aliases(
+        "if condition:\n    import unrelated as candidate\n"
+        "else:\n    from custom import wait as candidate"
+    ) == {"candidate": "custom.wait"}
+    assert aliases(
+        "if condition:\n    import unrelated as candidate\n"
+        "else:\n    from loop import call_later as candidate"
+    ) == {"candidate": "loop.call_later"}
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_regular_annotation_precedes_positional_only(declaration: str) -> None:
+    """Regular annotations bind before positional-only annotations on Python 3.13."""
+    assert aliases(
+        "import time as clock\n"
+        f"{declaration} f(a: (clock := other), /, "
+        "b: (pause := clock.sleep)):\n    pass"
+    ) == {"pause": "time.sleep"}
+
+
+@pytest.mark.parametrize("declaration", ["def", "async def"])
+def test_definition_expressions_preserve_enclosing_bindings(declaration: str) -> None:
+    """Both function forms visit defaults, annotations, returns and decorators."""
+    source = (
+        "@decorate(decorated := clock.sleep)\n"
+        f"{declaration} f(a: (posonly := clock.sleep), /, "
+        "b: (regular := clock.sleep) = (default := clock.sleep), "
+        "*args: (vararg := clock.sleep), "
+        "kw: (kwonly := clock.sleep) = (kwdefault := clock.sleep), "
+        "**kwargs: (kwarg := clock.sleep)) -> (returned := clock.sleep):\n"
+        "    hidden = object()\n"
+    )
+    expected = {
+        "decorated",
+        "posonly",
+        "regular",
+        "default",
+        "vararg",
+        "kwonly",
+        "kwdefault",
+        "kwarg",
+        "returned",
+    }
+    assert aliases("import time as clock\n" + source) == {
+        "clock": "time",
+        **dict.fromkeys(expected, "time.sleep"),
+    }
+    outer = function("def outer():\n" + textwrap.indent(source, "    "))
+    assert function_bindings(outer) == (expected | {"f"}, set())
+
+
+def test_definition_decorator_precedes_default() -> None:
+    """A decorator expression observes bindings before defaults replace them."""
+    assert aliases(
+        "import time as clock\n"
+        "@decorate(saved := clock.sleep)\n"
+        "def f(arg=(clock := other)):\n    pass"
+    ) == {"saved": "time.sleep"}

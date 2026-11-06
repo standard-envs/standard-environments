@@ -1,4 +1,5 @@
-"""Track Python lexical bindings for staged polling analysis."""
+"""Provide bounded lexical polling hints with possible false positives and misses.
+Candidates require manual review and do not prove the absence of polling."""
 
 from __future__ import annotations
 
@@ -15,28 +16,48 @@ def dotted(node: ast.AST) -> str:
     return ""
 
 
+def is_timing_target(target: str) -> bool:
+    """Recognize the timing targets shared by assignment and branch analysis."""
+    return target.rsplit(".", 1)[-1] in {
+        "call_later",
+        "call_at",
+        "Timer",
+        "TimerHandle",
+    } or target in {
+        "time.sleep",
+        "asyncio.sleep",
+        "asyncio.wait",
+        "asyncio.wait_for",
+        "asyncio.timeout",
+        "asyncio.timeout_at",
+        "concurrent.futures.wait",
+        "signal.setitimer",
+    }
+
+
 def timing_alias(node: ast.AST, aliases: dict[str, str]) -> str | None:
     """Resolve direct assignments to recognized timing primitives."""
     name = dotted(node)
     first, dot, rest = name.partition(".")
     target = aliases.get(first, first) + (dot + rest if dot else "")
-    return (
-        target
-        if target.rsplit(".", 1)[-1]
-        in {"call_later", "call_at", "Timer", "TimerHandle"}
-        or target
-        in {
-            "time.sleep",
-            "asyncio.sleep",
-            "asyncio.wait",
-            "asyncio.wait_for",
-            "asyncio.timeout",
-            "asyncio.timeout_at",
-            "concurrent.futures.wait",
-            "signal.setitimer",
-        }
-        else None
+    return target if is_timing_target(target) else None
+
+
+def definition_expressions(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> Iterable[ast.AST]:
+    """Yield evaluated definition expressions in Python 3.13 order."""
+    expressions = (
+        *node.decorator_list,
+        *node.args.defaults,
+        *node.args.kw_defaults,
+        *(arg.annotation for arg in (*node.args.args, *node.args.posonlyargs)),
+        node.args.vararg.annotation if node.args.vararg else None,
+        *(arg.annotation for arg in node.args.kwonlyargs),
+        node.args.kwarg.annotation if node.args.kwarg else None,
+        node.returns,
     )
+    return (expression for expression in expressions if expression is not None)
 
 
 def function_bindings(
@@ -83,24 +104,8 @@ def function_bindings(
         ) -> None:
             """Bind the declaration and visit expressions evaluated in this scope."""
             local.add(node.name)
-            for value in (
-                *node.decorator_list,
-                *node.args.defaults,
-                *node.args.kw_defaults,
-                *(
-                    arg.annotation
-                    for arg in (
-                        *node.args.posonlyargs,
-                        *node.args.args,
-                        *node.args.kwonlyargs,
-                    )
-                ),
-                node.args.vararg.annotation if node.args.vararg else None,
-                node.args.kwarg.annotation if node.args.kwarg else None,
-                node.returns,
-            ):
-                if value is not None:
-                    self.visit(value)
+            for value in definition_expressions(node):
+                self.visit(value)
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
             """Apply the same definition-time rules to async functions."""
@@ -290,6 +295,7 @@ class ScopeImports(ast.NodeVisitor):
         # Return, raise, and nested early exits are not modeled as a control-flow graph.
         before = self.aliases.copy()
         merged: dict[str, str] = {}
+        # Broad names rank aliases; the shared predicate identifies primitives.
         timing = {
             "time",
             "asyncio",
@@ -316,8 +322,17 @@ class ScopeImports(ast.NodeVisitor):
                 old = merged.get(name, "")
                 if (
                     name not in merged
-                    or (is_timing(target) and not is_timing(old))
-                    or (target.endswith(".sleep") and not old.endswith(".sleep"))
+                    or (is_timing_target(target) and not is_timing_target(old))
+                    or (
+                        not is_timing_target(old)
+                        and is_timing(target)
+                        and not is_timing(old)
+                    )
+                    or (
+                        not is_timing_target(old)
+                        and target.endswith(".sleep")
+                        and not old.endswith(".sleep")
+                    )
                 ):
                     merged[name] = target
         self.aliases.clear()
@@ -425,29 +440,13 @@ class ScopeImports(ast.NodeVisitor):
                 prefix.extend([case.pattern, case.guard])
         if not exhaustive_match(value):
             alternatives.append(prefix)
-        # Refutable guard failures and branch termination retain conservative paths.
+        # Refutable guard failures and branch termination can lose possible bindings.
         self.branches(alternatives)
 
     def visit_FunctionDef(self, value: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         """Visit definition-time expressions without entering the body."""
-        for expression in (
-            *value.decorator_list,
-            *value.args.defaults,
-            *value.args.kw_defaults,
-            *(
-                arg.annotation
-                for arg in (
-                    *value.args.posonlyargs,
-                    *value.args.args,
-                    *value.args.kwonlyargs,
-                )
-            ),
-            value.args.vararg.annotation if value.args.vararg else None,
-            value.args.kwarg.annotation if value.args.kwarg else None,
-            value.returns,
-        ):
-            if expression is not None:
-                self.visit(expression)
+        for expression in definition_expressions(value):
+            self.visit(expression)
         self.aliases.pop(value.name, None)
 
     def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
@@ -456,11 +455,26 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_ClassDef(self, value: ast.ClassDef) -> None:
         """Visit class definition expressions without entering its body."""
+        # Class-body global effects are outside this hint and require manual review.
         for expression in (*value.decorator_list, *value.bases):
             self.visit(expression)
         for keyword in value.keywords:
             self.visit(keyword.value)
         self.aliases.pop(value.name, None)
+
+    def visit_Dict(self, value: ast.Dict) -> None:
+        """Visit each dictionary key before its corresponding value."""
+        for key, item in zip(value.keys, value.values, strict=True):
+            if key is not None:
+                self.visit(key)
+            self.visit(item)
+
+    def visit_Compare(self, value: ast.Compare) -> None:
+        """Retain bindings from every comparison short-circuit path."""
+        self.visit(value.left)
+        self.visit(value.comparators[0])
+        remaining = value.comparators[1:]
+        self.branches(remaining[:index] for index in range(len(remaining) + 1))
 
     def visit_BoolOp(self, value: ast.BoolOp) -> None:
         """Retain bindings from every short-circuit path."""
@@ -480,14 +494,23 @@ class ScopeImports(ast.NodeVisitor):
         """Mask iteration targets while retaining possible outer bindings."""
         first, *rest = value.generators
         self.visit(first.iter)
-        entered: list[ast.AST] = [first.target, *first.ifs]
+        entered: list[ast.AST] = [first.target]
+        alternatives: list[list[ast.AST]] = [[]]
+        for condition in first.ifs:
+            entered.append(condition)
+            alternatives.append(entered.copy())
         for generator in rest:
-            entered.extend([generator.iter, generator.target, *generator.ifs])
+            entered.append(generator.iter)
+            alternatives.append(entered.copy())
+            entered.append(generator.target)
+            for condition in generator.ifs:
+                entered.append(condition)
+                alternatives.append(entered.copy())
         if isinstance(value, ast.DictComp):
             entered.extend([value.key, value.value])
         else:
             entered.append(value.elt)
-        self.branches([[], entered])
+        self.branches([*alternatives, entered])
 
     def visit_ListComp(self, node: ast.ListComp) -> None:
         """Track the list comprehension's possible bindings."""
