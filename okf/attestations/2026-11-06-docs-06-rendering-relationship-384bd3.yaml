@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-06"
+  at: "2026-11-06T04:41:02Z"
+  kind: reread
+  status: pass
+  method: "Added the relationship to the in-app documentation API and persistence architecture; checked the reader client and related note. The remaining rendering content was not re-tested for this metadata-only correction."
