@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-run-immediately-own-judge"
+  at: "2026-11-06T11:21:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Rules (Filling first, Locked at start, A named judge) and Joining sections against start_campaign, _differences/_PLEDGE_OWN and _refuse_unsupported in services/campaigns.py, campaign_judge_refusal in evaluation_config.py, campaign_regrade_refusal in jobs.py and web campaign-start.tsx/campaign-copy.ts. The Model, Event chain and Reads sections were not re-read."
+  details: "Run immediately writes a start open with fired_at; the judge leaves the lock and is each pledge's own; a counted regrade keeps the lane and a named judge; the forms say each pledge runs on the person's own key and judge."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/campaigns-run-immediately-own-judge"
+  at: "2026-11-06T11:21:52Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Campaign contributions section against start_campaign, _differences and _refuse_unsupported in services/campaigns.py and campaign_regrade_refusal in services/jobs.py. The rest of the note was not re-read."
+  details: "The campaign section says a run_immediately start is written open, the judge is not compared on a join, and a counted regrade keeps the lane plus a named judge."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-run-immediately-own-judge"
+  at: "2026-11-06T11:21:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because evaluation_config.py gained campaign_judge_refusal, a wrapper over judge_model_unnamed used by campaign starts, joins and regrades. Searched the note body for campaign, named judge and judge_model_unnamed: no match. The note was not re-read."

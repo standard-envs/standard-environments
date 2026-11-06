@@ -10,7 +10,7 @@ from run_groups_api_support import (
     _stub_lane_reasons,
 )
 
-from ge_api.db.tables import ScoreRefreshQueue
+from ge_api.db.tables import RunGroupSummaryAsk, ScoreRefreshQueue
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.testing import as_user, statement_log
 
@@ -52,8 +52,9 @@ async def test_each_added_task_adds_only_its_job_and_credential_rows(
     async def launch(count: int) -> int:
         """Launch the first *count* tasks and return the statements it ran."""
         # Earlier writes share this test's transaction; a production launch commits
-        # its own, so it never projects scores queued before it.
+        # its own, so it never projects scores or recalculates groups queued before it.
         await session.execute(sa.delete(ScoreRefreshQueue))
+        await session.execute(sa.delete(RunGroupSummaryAsk))
         body = {
             "dataset_id": str(dataset_id),
             "selection": {
