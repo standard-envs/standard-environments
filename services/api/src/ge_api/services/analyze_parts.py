@@ -185,7 +185,7 @@ async def store_parts(
                 },
             )
         )
-    return len(changed)
+    return len(changed) + len(gone)
 
 
 async def read_documents(

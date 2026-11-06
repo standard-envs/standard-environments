@@ -490,6 +490,29 @@ async def test_a_pass_that_finds_a_new_trial_moves_the_stamp(session, users):
     assert before < await _stamp(session, stored.board_id)
 
 
+async def test_a_pass_that_only_removes_a_part_moves_the_stamp(session, users):
+    """A part the numbers no longer have is a change, though no part was rewritten."""
+    _, stored = await _board(session)
+    gone = analyze_parts._name("stats", "gone")
+    session.add(
+        analyze_parts.AnalyzeBoardPart(
+            board_id=stored.board_id, part=gone, digest="old", content={}
+        )
+    )
+    await session.flush()
+    before = await _stamp(session, stored.board_id)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.flush()
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert before < await _stamp(session, stored.board_id)
+    left = await session.scalars(
+        sa.select(analyze_parts.AnalyzeBoardPart.part).where(
+            analyze_parts.AnalyzeBoardPart.board_id == stored.board_id
+        )
+    )
+    assert gone not in set(left)
+
+
 async def test_a_job_commit_never_touches_a_stored_page(session, users):
     """Only the worker's pass reads or writes a page, so a job end stays cheap."""
     _, tasks, group = await _scored(session)

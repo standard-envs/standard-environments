@@ -43,3 +43,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for rebuild, lazy, AnalyzeBoardRebuild and start_analyze_rebuild; only capacity-model names board rebuilds, and its sentence that they left job commits still holds. The notes were not read in full."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T08:01:28Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset board section and sources against _refresh_dataset_group, _keep_page, stored_dataset_page, answer_from_store, backfill_stored_pages, _mark_pages and the 20261106 migration; production counts come from a read-only query on 2026-11-06."
+  details: "A dataset group's row stores its Standard page, REST serves it to a reader of every covered trial and task, every other read logs its reason, and three stored reads share one path."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T08:01:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_migrations.py changed. Searched the note for analyze_dataset_stats and stored page columns and found none; the change adds two rows to the JSONB allow list. The note was not re-read."

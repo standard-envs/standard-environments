@@ -18,6 +18,7 @@ covers:
   - "services/api/migrations/versions/20261023_analyze_group_stats.py"
   - "services/api/migrations/versions/20261027_public_analyze_boards.py"
   - "services/api/migrations/versions/20261028_dataset_group_boards.py"
+  - "services/api/migrations/versions/20261106_dataset_stored_pages.py"
   - "services/api/migrations/versions/20261028_analyze_board_parts.py"
   - "services/api/src/ge_api/services/analyze_parts.py"
   - "services/api/src/ge_api/services/analyze_rebuild.py"
@@ -46,6 +47,7 @@ covers:
   - "services/api/tests/test_analyze_board_marks.py"
   - "web/src/data/analyze-board.test.ts"
   - "services/api/src/ge_api/services/dataset_groups.py"
+  - "services/api/src/ge_api/services/stored_leaderboard.py"
   - "services/api/tests/test_dataset_groups.py"
   - "web/src/data/leaderboard-group-owners.ts"
   - "services/api/tests/test_analyze_board.py"
@@ -241,9 +243,29 @@ reach the pairing every reader sees. A dataset no longer published keeps no boar
 tables cascade from the publication. The same `_document` builds both kinds. A `BoardSource`
 holds the only two differences: the round scope that numbers errored attempts, and whether
 each pool is a run. `BOARD_OWNERS` lists each kind of board once: the owners holding a task
-family (`_holdings` for custom benchmarks, `_dataset_holdings` for public datasets) and how
-one owner recalculates. The refresh and the start-up pass both walk that list, so a new kind
+family (`_holdings` for custom benchmarks, `_dataset_holdings` for public datasets), how one
+owner recalculates, and its tables, Standard's page table first. The refresh, the start-up
+pass, `backfill_stored_pages` and the start-up page checks all walk that list, so a new kind
 of board is one row.
+
+Since 2026-11-06 a dataset group's row also holds its Standard page, as a custom benchmark's
+does (`analyze_stats._keep_page`, `StoredPage` columns; migration
+`20261106_dataset_stored_pages`, which extends the flag triggers). The page is whole, usage
+included, so it equals the live read. `dataset_groups.dataset_group_page` serves it through
+`stored_leaderboard.stored_dataset_page` to a reader who reads every covered trial and sees
+every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup uses). A
+dataset has no run rule because its pool is the same for everyone, and a custom group's page
+reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
+rule affects public and custom dataset groups on every lane, and it hides nothing, since the
+live read shows that reader what they may see. A definition mark, or a page of an older
+schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
+with reason `viewer`, `definition` or `schema`, on Standard's and model setups' reads too
+(`stored_leaderboard.answer_from_store`, the one path all three share). A data mark keeps
+the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
+held 186,495 members with none non-public, so no reader sees a wider page than the stored
+one. The start-up pass marks each built board with no page once; the two dataset boards in
+production then get theirs from one rebuild each. Zero does not carry this table yet, so
+these pages reach the browser over REST.
 
 A dataset group's board is calculated again when:
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -14,7 +15,14 @@ from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import AnalyzeGroupStats, CustomBenchmark, RunGroup, Task
+from ge_api.db.tables import (
+    AnalyzeDatasetStats,
+    AnalyzeGroupStats,
+    CustomBenchmark,
+    RunGroup,
+    Task,
+)
+from ge_api.leaderboard_model_schemas import LeaderboardModelPage
 from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
@@ -22,15 +30,17 @@ from ge_api.schemas import (
     LeaderboardGroupsSummary,
 )
 from ge_api.services.analyze_parts import marks_of, serves_stored_page
-from ge_api.services.analyze_rebuild import start_rebuilds
+from ge_api.services.analyze_rebuild import Owner, start_rebuilds
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
-from ge_api.services.observability import authorize_trial_set
+from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.score_state import scores_state
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal
+
+logger = logging.getLogger(__name__)
 
 #: Namespaces the ids of stored pages, so a page id is reproducible from its coverage.
 PAGE_NAMESPACE = UUID("6f0b5a3e-21c4-4f0e-9d2a-5b1c7e8a4d30")
@@ -120,6 +130,16 @@ COVERAGE_COLUMNS = (
 )
 
 
+def stored_columns(table: Any) -> tuple[Any, ...]:
+    """The columns of *table* a stored page's read needs, its coverage among them."""
+    return (
+        table.page,
+        table.computed_at,
+        table.board_id,
+        *(getattr(table, column.key) for column in COVERAGE_COLUMNS),
+    )
+
+
 def coverage_of(row: Any) -> StoredCoverage | None:
     """The coverage of a row selected with `COVERAGE_COLUMNS`; None for a row stored
     before it was kept."""
@@ -196,6 +216,20 @@ async def viewer_sees_every_task(
     return not hidden
 
 
+async def viewer_reads_dataset_page(
+    session: AsyncSession, principal: Principal, coverage: StoredCoverage
+) -> bool:
+    """Whether the viewer reads every trial and sees every task a dataset's stored page
+    covers; its pool is the same for everyone, so no run rule applies."""
+    # Review findings (PR 1382: a page kept after a task turns private, or one missing
+    # a task made public) do not hold. A task's visibility or state change queues its
+    # family, and the score drain marks and rebuilds each page holding it. An admin may
+    # read a private task meanwhile, as on Standard's boards (`zero_readable_boards`).
+    return await trial_set_readable(
+        session, principal, frozenset(coverage.page_trial_ids or coverage.trial_ids)
+    ) and await viewer_sees_every_task(session, principal, coverage.task_ids)
+
+
 def _selected(
     benchmark: CustomBenchmark, group_id: UUID | None, partition_id: str | None
 ) -> tuple[sa.ColumnElement[bool], ...]:
@@ -211,6 +245,74 @@ def _selected(
         else AnalyzeGroupStats.is_default.is_(True),
         AnalyzeGroupStats.page.is_not(None),
         AnalyzeGroupStats.page_id.is_not(None),
+    )
+
+
+async def _flagged_row(
+    session: AsyncSession, table: Any, where: Sequence[sa.ColumnElement[bool]]
+) -> tuple[Any, tuple[bool, bool]] | None:
+    """The stored row *where* names with its tasks' score flags; None for no such row.
+    The flags come first, so a refresh that commits between the two reads shows as
+    updating beside a newer page, never as current beside an older one."""
+    flagged = await session.scalar(sa.select(table.task_ids).where(*where))
+    if flagged is None:
+        return None
+    flags = await scores_state(session, flagged)
+    row = (
+        await session.execute(sa.select(*stored_columns(table)).where(*where))
+    ).first()
+    return None if row is None else (row, flags)
+
+
+def _reads_live(owner: Owner, reason: str) -> None:
+    """Log why a read that could have come from the store is computed live."""
+    logger.info("leaderboard_live_read kind=%s owner=%s reason=%s", *owner, reason)
+
+
+async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
+    session: AsyncSession,
+    stored: Any,
+    readable: bool,
+    model: type[PageT],
+    owner: Owner,
+    flags: tuple[bool, bool],
+    *,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+) -> PageT | None:
+    """A stored row's page sorted and cut for this read; None, logged, when the live
+    computation must answer (a viewer who cannot see it all, a changed definition, or
+    a page stored before a schema change). Any mark asks for the rebuild."""
+    if not readable:
+        _reads_live(owner, "viewer")
+        return None
+    marks = await marks_of(session, [stored.board_id])
+    if marks:
+        start_rebuilds([owner])
+        # A mark of a changed definition: the stored page is the old selection.
+        if not serves_stored_page(marks[stored.board_id][1]):
+            _reads_live(owner, "definition")
+            return None
+    try:
+        page = model.model_validate(stored.page)
+    except ValidationError:
+        # Review finding (PR 1382, request a rebuild on an invalid page) does not hold:
+        # the page models ignore unknown fields, so only a breaking page-schema change
+        # fails here, and the page reads live until its next build.
+        _reads_live(owner, "schema")
+        return None
+    updating, stale = flags
+    rows: list[Any] = page.items
+    return page.model_copy(
+        update={
+            "items": sort_rows(rows, sort)[offset : offset + limit],
+            "limit": limit,
+            "offset": offset,
+            "scores_updating": updating or bool(marks),
+            "scores_stale": stale,
+            "computed_at": stored.computed_at,
+        }
     )
 
 
@@ -233,47 +335,64 @@ async def stored_leaderboard_page(
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
         return None
-    where = _selected(benchmark, group_id, partition_id)
-    # The flags come first, so a refresh that commits between the two reads shows as
-    # updating beside a newer page, never as current beside an older one.
-    flagged = await session.scalar(sa.select(AnalyzeGroupStats.task_ids).where(*where))
-    if flagged is None:
+    found = await _flagged_row(
+        session, AnalyzeGroupStats, _selected(benchmark, group_id, partition_id)
+    )
+    if found is None or (coverage := coverage_of(found[0])) is None:
         return None
-    updating, stale = await scores_state(session, flagged)
-    row = (
-        await session.execute(
-            sa.select(
-                AnalyzeGroupStats.page,
-                AnalyzeGroupStats.computed_at,
-                AnalyzeGroupStats.board_id,
-                *COVERAGE_COLUMNS,
-            ).where(*where)
-        )
-    ).first()
-    if row is None or (coverage := coverage_of(row)) is None:
+    row, flags = found
+    return await answer_from_store(
+        session,
+        row,
+        await viewer_may_read_stored_page(session, principal, benchmark, coverage),
+        BenchmarkLeaderboardPage,
+        ("benchmark", benchmark.benchmark_id),
+        flags,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+    )
+
+
+async def stored_dataset_page(
+    session: AsyncSession,
+    dataset_id: UUID,
+    group_id: UUID,
+    principal: Principal,
+    *,
+    partition_id: str | None,
+    sort: Sequence[SortKey],
+    offset: int,
+    limit: int,
+) -> BenchmarkLeaderboardPage | None:
+    """A dataset group's stored page sorted and cut for this read; None when the live
+    computation must answer. A group has one partition: naming another finds no row."""
+    found = await _flagged_row(
+        session,
+        AnalyzeDatasetStats,
+        (
+            AnalyzeDatasetStats.dataset_id == dataset_id,
+            AnalyzeDatasetStats.group_id == group_id,
+            AnalyzeDatasetStats.partition_id == partition_id
+            if partition_id
+            else sa.true(),
+            AnalyzeDatasetStats.page.is_not(None),
+            AnalyzeDatasetStats.page_id.is_not(None),
+        ),
+    )
+    if found is None or (coverage := coverage_of(found[0])) is None:
         return None
-    if not await viewer_may_read_stored_page(session, principal, benchmark, coverage):
-        return None
-    marks = await marks_of(session, [row.board_id])
-    if marks:
-        start_rebuilds([("benchmark", benchmark.benchmark_id)])
-        # A mark of a changed definition: the stored page is the old selection.
-        if not serves_stored_page(marks[row.board_id][1]):
-            return None
-    try:
-        page = BenchmarkLeaderboardPage.model_validate(row.page)
-    except ValidationError:
-        # A page stored before a schema change reads live until its next refresh.
-        return None
-    return page.model_copy(
-        update={
-            "items": sort_rows(page.items, sort)[offset : offset + limit],
-            "limit": limit,
-            "offset": offset,
-            "scores_updating": updating or bool(marks),
-            "scores_stale": stale,
-            "computed_at": row.computed_at,
-        }
+    row, flags = found
+    return await answer_from_store(
+        session,
+        row,
+        await viewer_reads_dataset_page(session, principal, coverage),
+        BenchmarkLeaderboardPage,
+        ("dataset", dataset_id),
+        flags,
+        sort=sort,
+        offset=offset,
+        limit=limit,
     )
 
 
