@@ -134,8 +134,11 @@ audience.
 
 Signed-in viewers may suggest a new page or insert or replace blocks in an accessible
 revision. Admission validates the complete resulting snapshot and uploaded images.
-Operators accept a pending suggestion into a private draft or reject it with a nonblank
-reason; stale bases cannot overwrite a newer draft. Each new decision stores the
+Under the docs write lock, each author may have at most 20 pending proposals and submit
+at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
+retain decisions and do not expire or delete history. Operators accept a pending suggestion
+into a private draft or reject it with a nonblank reason; stale bases cannot overwrite a
+newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.

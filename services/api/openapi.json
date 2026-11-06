@@ -42951,6 +42951,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "429": {
+            "description": "At most 20 pending proposals and 10 submissions per rolling 24 hours are allowed per author."
           }
         },
         "summary": "Add Proposal",

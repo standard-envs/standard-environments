@@ -131,6 +131,7 @@ class DocProposal(Base):
 
     __tablename__ = "doc_proposals"
     __table_args__ = (
+        sa.Index("ix_doc_proposals_author_created_at", "author_id", "created_at"),
         sa.CheckConstraint(
             "status IN ('pending', 'accepted', 'rejected')", name="status"
         ),
