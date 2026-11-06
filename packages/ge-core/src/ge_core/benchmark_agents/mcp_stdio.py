@@ -789,19 +789,30 @@ def _terminate_status(status_path: Path) -> None:
         if status.get("starting") is True:
             if type(pid) is not int or pid <= 0:
                 raise TransportFailure("helper_lifecycle_failure")
-            descriptor = _owned_pidfd(pid, identities.get(str(pid)))
+            try:
+                descriptor = _owned_pidfd(pid, identities.get(str(pid)))
+            except ProcessLookupError:
+                descriptor = None
             if descriptor is None:
+                try:
+                    probe = _pidfd_call("pidfd_open", pid, 0)
+                except ProcessLookupError:
+                    pass
+                else:
+                    os.close(probe)
+                    raise TransportFailure("helper_lifecycle_failure")
+                pids = [owned_pid for owned_pid in pids if owned_pid != pid]
+            else:
+                descriptors.append(descriptor)
+                with contextlib.suppress(ProcessLookupError):
+                    _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    current = json.loads(status_path.read_text(encoding="utf-8"))
+                    if current.get("stopped") is True:
+                        return
+                    time.sleep(0.01)
                 raise TransportFailure("helper_lifecycle_failure")
-            descriptors.append(descriptor)
-            with contextlib.suppress(ProcessLookupError):
-                _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
-            deadline = time.monotonic() + 2
-            while time.monotonic() < deadline:
-                current = json.loads(status_path.read_text(encoding="utf-8"))
-                if current.get("stopped") is True:
-                    return
-                time.sleep(0.01)
-            raise TransportFailure("helper_lifecycle_failure")
         for owned_pid in pids:
             descriptors.extend(
                 _owned_session_pidfds(owned_pid, identities.get(str(owned_pid)))

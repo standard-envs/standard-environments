@@ -1,6 +1,7 @@
 """Exercise startup of the standalone task-tools helper."""
 
 import asyncio
+import contextlib
 import importlib.util
 import json
 import os
@@ -375,3 +376,95 @@ def test_real_timeout_terminates_child_group(helper, monkeypatch, capsys):
             if children and children[0].poll() is None:
                 children[0].kill()
                 children[0].wait()
+
+
+def test_dead_starting_helper_cleans_only_identity_fenced_children(
+    tmp_path, monkeypatch, helper
+):
+    """A dead starter cannot prevent cleanup of its recorded live server."""
+    helper_identity = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    child_identity = {"boot_id": "boot", "start_time": "2", "session": "200"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [200],
+                "process_identities": {"100": helper_identity, "200": child_identity},
+            }
+        )
+    )
+    descriptor, write_fd = os.pipe()
+    calls = []
+
+    def process_identity(pid):
+        """Report only the recorded server as alive."""
+        return child_identity if pid == 200 else None
+
+    def session_fds(pid, identity):
+        """Return the descriptor only for the exact recorded server identity."""
+        assert (pid, identity) == (200, child_identity)
+        return [descriptor]
+
+    def pidfd_call(name, fd, sig):
+        """Prove the helper is absent before signaling the recorded server."""
+        if name == "pidfd_open":
+            raise ProcessLookupError
+        calls.append((name, fd, sig))
+
+    monkeypatch.setattr(helper, "_process_identity", process_identity)
+    monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, identity: None)
+    monkeypatch.setattr(helper, "_owned_session_pidfds", session_fds)
+    monkeypatch.setattr(helper, "_pidfd_call", pidfd_call)
+    monkeypatch.setattr(helper.time, "sleep", lambda seconds: None)
+    try:
+        helper._terminate_status(status)
+        assert calls == [
+            ("pidfd_send_signal", descriptor, helper.signal.SIGTERM),
+            ("pidfd_send_signal", descriptor, helper.signal.SIGKILL),
+        ]
+        with pytest.raises(OSError):
+            os.fstat(descriptor)
+    finally:
+        os.close(write_fd)
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
+
+
+def test_starting_helper_with_reused_pid_refuses_cleanup(tmp_path, monkeypatch, helper):
+    """A different live helper identity never grants cleanup authority."""
+    identity = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [],
+                "process_identities": {"100": identity},
+            }
+        )
+    )
+    descriptor, write_fd = os.pipe()
+    try:
+        monkeypatch.setattr(
+            helper, "_process_identity", lambda pid: {**identity, "start_time": "2"}
+        )
+        monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, recorded: None)
+        monkeypatch.setattr(helper, "_pidfd_call", lambda name, pid, flags: descriptor)
+        monkeypatch.setattr(
+            helper,
+            "_owned_session_pidfds",
+            lambda *args: pytest.fail("must not signal"),
+        )
+        with pytest.raises(helper.TransportFailure, match="helper_lifecycle_failure"):
+            helper._terminate_status(status)
+        with pytest.raises(OSError):
+            os.fstat(descriptor)
+    finally:
+        os.close(write_fd)
+        with contextlib.suppress(OSError):
+            os.close(descriptor)
