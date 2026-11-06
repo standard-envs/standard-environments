@@ -11,7 +11,7 @@ const auth = vi.hoisted(/** Hold the current operator identity. */ () => ({ user
 const router = vi.hoisted(/** Create the replace test state. */ () => ({ replace: vi.fn(), push: vi.fn() }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ () => api);
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ capabilities: { isAdmin: true }, identity: auth }) }));
-vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => router }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useRouter: /** Return the mocked router. */ () => router, useSearchParams: /** Read the current editor query. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@blocknote/react", /** Provide the react test mock. */ () => ({ useCreateBlockNote: /** Return the mocked create block note. */ () => editor, FilePanelController: /** Omit the file panel in this editor fixture. */ () => null }));
 vi.mock("@blocknote/ariakit", /** Provide the ariakit test mock. */ () => ({ BlockNoteView: /** Expose a control that triggers the editor change callback. */ ({ onChange }: { onChange: () => void }) => <button onClick={onChange}>Change content</button> }));
 vi.mock("./docs-diagram", /** Provide the docs diagram test mock. */ () => ({ DocsDiagram: /** Show the diagram source in the preview fixture. */ ({ code }: { code: string }) => <pre data-testid="diagram-preview">{code}</pre> }));
@@ -30,6 +30,7 @@ async function load() { const mounted = render(<DocsEditorVisual slug="guide" />
 
 beforeEach(/** Reset editor fixtures before each test. */ () => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/docs/guide/edit");
   clearDocsRecovery(); auth.userId = "operator-a";
   editor.document = page.blocks;
   editor.insertBlocks.mockImplementation(/** Insert the fixture blocks into the editor. */ (blocks: object[]) => { editor.document = [...editor.document, ...blocks.map(/** Give each inserted fixture block a stable test ID. */ (block) => ({ ...block, id: "new-visual-block" }))]; });
@@ -42,6 +43,20 @@ beforeEach(/** Reset editor fixtures before each test. */ () => {
 afterEach(/** Release editor fixtures after each test. */ () => vi.useRealTimers());
 
 describe("documentation editor", /** Group documentation editor checks. */ () => {
+  it("returns to the original workspace after canonicalizing the editor URL", /** Retain the app query, fragment and selected passage. */ async () => {
+    const target = "/benchmarks?q=final-docs-walk&docs=guide&docsBlock=intro#results";
+    window.history.replaceState(null, "", `/docs/guide/edit?${new URLSearchParams({ returnTo: target })}`);
+    await load();
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", target);
+    expect(new URLSearchParams(window.location.search).get("returnTo")).toBe(target);
+  });
+
+  it("ignores external editor return destinations", /** Prevent untrusted return links from leaving the app. */ async () => {
+    window.history.replaceState(null, "", `/docs/guide/edit?${new URLSearchParams({ returnTo: "//evil.example/" })}`);
+    await load();
+    expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/docs");
+  });
+
   it("autosaves a private draft without publishing it", /** Autosaves a private draft without publishing it. */ async () => {
     await load(); vi.useFakeTimers();
     fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Edited guide" } });
@@ -306,6 +321,18 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(screen.getByRole("link", { name: /Close editor/ })).toHaveAttribute("href", "/docs");
   });
 
+  it("keeps the workspace when creating a new page", /** Carry the app destination into the new editor. */ async () => {
+    const target = "/settings?tab=profile&docs=guide&docsBlock=intro#security";
+    window.history.replaceState(null, "", `/docs/new/edit?${new URLSearchParams({ returnTo: target })}`);
+    api.createDocsPage.mockResolvedValue(page);
+    render(<DocsEditorVisual slug="new" />);
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Guide" } });
+    fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create private draft" }));
+    await waitFor(/** Wait for the created draft editor. */ () => expect(router.replace).toHaveBeenCalled());
+    expect(new URL(router.replace.mock.calls.at(-1)![0], window.location.origin).searchParams.get("returnTo")).toBe(target);
+  });
+
   it("opens a newly created page using its stable ID", /** Opens a newly created page using its stable ID. */ async () => {
     api.createDocsPage.mockResolvedValue(page);
     render(<DocsEditorVisual slug="new" />);
@@ -407,6 +434,17 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     window.dispatchEvent(new PopStateEvent("popstate"));
     await act(/** Complete the old creation after history changes. */ async () => resolve(page));
     expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it.each(["created", "existing"])("keeps the workspace after an import opens a %s guide", /** Carry the workspace through both import handoffs. */ async (result) => {
+    const target = "/benchmarks?q=final-docs-walk&docs=guide&docsBlock=intro#results";
+    window.history.replaceState(null, "", `/docs/new/edit?${new URLSearchParams({ returnTo: target })}`);
+    api.seedDocsPages.mockResolvedValue(result === "created" ? { created: [page], skipped: 0, existing: [] } : { created: [], skipped: 7, existing: [page.id] });
+    render(<DocsEditorVisual slug="new" />);
+    expect(screen.getByRole("link", { name: /Documentation/ })).toHaveAttribute("href", target);
+    fireEvent.click(screen.getByRole("button", { name: "Import initial guides as drafts" }));
+    await waitFor(/** Wait for the imported draft editor. */ () => expect(router.replace).toHaveBeenCalled());
+    expect(new URL(router.replace.mock.calls.at(-1)![0], window.location.origin).searchParams.get("returnTo")).toBe(target);
   });
 
   it("opens the first newly imported draft by stable ID", /** Opens the first newly imported draft by stable ID. */ async () => {

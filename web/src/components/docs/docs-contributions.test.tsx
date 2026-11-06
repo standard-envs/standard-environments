@@ -350,6 +350,20 @@ describe("documentation contributions", /** Group documentation contributions ch
     await waitFor(/** Wait for the rejection request. */ () => expect(state.request).toHaveBeenCalledWith("/proposals/proposal-id/reject", expect.objectContaining({ body: JSON.stringify({ reason: "This section already covers the setup." }) })));
   });
 
+  it("keeps the app return context through feedback editor links and acceptance", /** Preserve the originating workspace for feedback actions. */ async () => {
+    const target = "/settings?tab=profile&docs=guide&docsBlock=section#security";
+    const { unmount } = mount(<DocsFeedbackQueue pages={[summary()]} returnTo={target} />);
+    const edit = await screen.findByRole("link", { name: "Edit Guide" });
+    expect(new URL(edit.getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe(target);
+    unmount();
+    mount(<DocsProposals page={page()} returnTo={target} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Review suggestion" }));
+    await waitFor(/** Wait for the guarded draft revision. */ () => expect(screen.getByRole("button", { name: "Accept into draft" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Accept into draft" }));
+    await waitFor(/** Wait for the accepted editor navigation. */ () => expect(state.push).toHaveBeenCalled());
+    expect(new URL(state.push.mock.calls.at(-1)![0], window.location.origin).searchParams.get("returnTo")).toBe(target);
+  });
+
   it("opens the returned private draft after accepting a new-page suggestion", /** Opens the returned private draft after accepting a new-page suggestion. */ async () => {
     const newPage = { ...proposal(), kind: "new_page", page_id: null, base_revision_id: null, target_block_id: null, title: "New guide", slug: "new-guide" };
     state.request.mockImplementation(/** Return the accepted draft or new-page suggestion. */ async (path: string) => path.endsWith("/accept") ? { ...page(), slug: "accepted-guide" } : { items: [newPage], total: 1, limit: 30, offset: 0 });

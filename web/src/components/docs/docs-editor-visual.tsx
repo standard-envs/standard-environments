@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { FilePanelController, UploadTab, useComponentsContext, useCreateBlockNote, type FilePanelProps } from "@blocknote/react";
 import { BlockNoteView } from "@blocknote/ariakit";
@@ -12,6 +12,7 @@ import "./docs-editor.css";
 import { ApiRequestError } from "@/data/client";
 import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
+import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
 import { DocsBlocks, docsImageUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
@@ -69,7 +70,7 @@ function useUnsavedDocs(dirty: boolean, onLeave?: () => void) {
 }
 
 /** Create or import private pages before entering the visual document surface. */
-function NewPage() {
+function NewPage({ returnTo }: { returnTo: string }) {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
@@ -86,7 +87,7 @@ function NewPage() {
   /** Create a private draft and open its editor. */
   async function create() {
     setBusy(true); setError("");
-    try { const page = await createDocsPage({ title, slug }); if (active.current) router.replace(`/docs/${page.id}/edit`); }
+    try { const page = await createDocsPage({ title, slug }); if (active.current) router.replace(docsEditorHref(`/docs/${page.id}/edit`, returnTo)); }
     catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
   }
   /** Open a newly imported or already existing guide by stable ID. */
@@ -97,16 +98,17 @@ function NewPage() {
       const result = await seedDocsPages();
       if (!active.current) return;
       const id = result.created[0]?.id ?? result.existing[0];
-      if (id) router.replace(`/docs/${id}/edit`);
+      if (id) router.replace(docsEditorHref(`/docs/${id}/edit`, returnTo));
       else { setError("No documentation drafts are available to open."); setBusy(false); }
     } catch (error) { if (active.current) { setError(errorMessage(error)); setBusy(false); } }
   }
-  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href="/docs" className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} disabled={busy} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} disabled={busy} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={/** Import the initial guides as private drafts. */ () => void seed()}>Import initial guides as drafts</button></div>;
+  return <div className="mx-auto max-w-lg space-y-5 p-8"><Link href={returnTo} className="text-sm text-muted">← Documentation</Link><h1 className="text-2xl font-semibold">Create a documentation page</h1><label className="block text-sm">Title<input className={input} value={title} disabled={busy} onChange={/** Update the title setting. */ (event) => setTitle(event.target.value)} /></label><label className="block text-sm">URL slug<input className={input} placeholder="getting-started" pattern="[a-z0-9-]+" value={slug} disabled={busy} onChange={/** Update the slug setting. */ (event) => setSlug(event.target.value)} /></label>{error && <p role="alert" className="text-danger">{error}</p>}<button className={button} disabled={busy || !title.trim() || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)} onClick={/** Create the private draft. */ () => void create()}>Create private draft</button><hr className="border-border" /><p className="text-sm text-muted">Start from the initial product guides. Existing pages are kept.</p><button className={button} disabled={busy} onClick={/** Import the initial guides as private drafts. */ () => void seed()}>Import initial guides as drafts</button></div>;
 }
 
 /** Fetch private documentation only after verifying operator capabilities. */
 export function DocsEditorVisual({ slug }: { slug: string }) {
   const { capabilities, identity } = useIdentity();
+  const returnTo = safeDocsEditorReturn(useSearchParams().get("returnTo"));
   const [page, setPage] = useState<DocsPage | null>(null);
   const [pages, setPages] = useState<DocsPageSummary[]>([]);
   const [error, setError] = useState("");
@@ -129,22 +131,22 @@ export function DocsEditorVisual({ slug }: { slug: string }) {
           if (offset >= batch.total || batch.items.length === 0) break;
         }
         if (!controller.signal.aborted) {
-          window.history.replaceState(window.history.state, "", `/docs/${page.id}/edit`);
+          window.history.replaceState(window.history.state, "", docsEditorHref(`/docs/${page.id}/edit`, returnTo));
           setPage(page); setPages(all); setError(""); setLoadedIdentity(identity.userId);
         }
       } catch (error) { if (!controller.signal.aborted) { setError(errorMessage(error)); setLoadedIdentity(identity.userId); } }
     }
     void load();
     return /** Cancel the pending documentation request. */ () => controller.abort();
-  }, [slug, capabilities.isAdmin, identity.userId]);
+  }, [slug, capabilities.isAdmin, identity.userId, returnTo]);
   if (!capabilities.isAdmin) return <p className="p-8">Documentation editing is available to operators.</p>;
-  if (slug === "new") return <NewPage />;
-  if (error && loadedIdentity === identity.userId) return <div className="p-8"><p role="alert">{error}</p><Link href="/docs">Back to documentation</Link></div>;
-  return page && loadedIdentity === identity.userId ? <EditorDocument key={`${identity.userId}:${page.id}`} initial={page} pages={pages} userId={identity.userId} /> : <p className="p-8 text-muted">Loading private draft…</p>;
+  if (slug === "new") return <NewPage returnTo={returnTo} />;
+  if (error && loadedIdentity === identity.userId) return <div className="p-8"><p role="alert">{error}</p><Link href={returnTo}>Back to documentation</Link></div>;
+  return page && loadedIdentity === identity.userId ? <EditorDocument key={`${identity.userId}:${page.id}`} initial={page} pages={pages} userId={identity.userId} returnTo={returnTo} /> : <p className="p-8 text-muted">Loading private draft…</p>;
 }
 
 /** Edit one private draft with serialized saves and explicit revision-aware publication. */
-function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: DocsPageSummary[]; userId: string }) {
+function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPage; pages: DocsPageSummary[]; userId: string; returnTo: string }) {
   const [recovery] = useState(/** Load this operator’s recoverable draft. */ () => readDocsRecovery(userId, initial.id));
   const recoveredConflict = Boolean(recovery && recovery.baseRevisionId !== initial.revision_id);
   const [page, setPage] = useState(initial);
@@ -342,7 +344,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
   const sections = docsSections(draft.blocks);
   return <section className="docs-editor fixed inset-0 z-50 flex flex-col bg-bg text-text">
     <header className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-3">
-      <Link className={button} href="/docs">← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
+      <Link className={button} href={returnTo}>← Close editor</Link><span className="mr-auto text-sm text-muted" role="status">{saving ? "Saving private draft…" : dirty ? "Unsaved changes" : "Private draft saved"}</span>
       <input ref={imageInput} type="file" accept="image/png,image/jpeg,image/webp,image/gif" aria-label="Upload documentation image" className="hidden" onChange={/** Upload the selected image. */ (event) => { const file = event.target.files?.[0]; if (file) void insertImage(file); }} />
       <button className={button} disabled={busy || preview} onClick={pickImage}>Insert image</button><button className={button} disabled={busy || preview} onClick={/** Keep the insertion point and open the diagram picker. */ () => { insertionAnchor.current = editor.getTextCursorPosition().block.id; setDiagramOpen(true); }}>Insert diagram</button>
       <button className={button} onClick={/** Load revision history. */ () => void openHistory()} disabled={busy}>History</button><button className={button} onClick={/** Toggle the document preview. */ () => setPreview(!preview)}>{preview ? "Edit content" : "Preview"}</button><button className={button} onClick={/** Save the current draft. */ () => void save()} disabled={busy || saving || !dirty || conflict}>Save draft</button><button className={`${button} bg-accent text-accent-foreground`} disabled={busy || conflict || !draft.title.trim()} onClick={/** Publish the saved revision. */ () => void publish()}>{busy ? "Working…" : "Publish"}</button>

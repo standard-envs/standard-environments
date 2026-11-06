@@ -19,6 +19,15 @@ beforeEach(/** Reset reader fixtures before each test. */ () => {
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
 });
+it("keeps the current workspace and selected passage in editor links", /** Return operators to their current app context. */ async () => {
+  state.admin = true; state.pathname = "/settings"; state.blockId = "section";
+  window.history.replaceState(null, "", "/settings?tab=profile#security");
+  mount();
+  const create = await screen.findByRole("link", { name: "Create page" });
+  expect(new URL(create.getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+});
+
 it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
   state.pages.mockResolvedValueOnce({ items: [summary], total: 2 }).mockResolvedValueOnce({ items: [{ ...summary, id: "child" }], total: 2 });
   expect(await fetchDocsTree("published")).toHaveLength(2);
@@ -68,8 +77,8 @@ it("abandons a followed target when navigation leaves its route before metadata 
 it("shows creation and stable-ID draft links to operators only", /** Shows creation and stable-ID draft links to operators only. */ async () => {
   state.admin = true;
   const view = mount();
-  expect(await screen.findByRole("link", { name: "Edit draft" })).toHaveAttribute("href", "/docs/page/edit");
-  expect(screen.getByRole("link", { name: "Create page" })).toHaveAttribute("href", "/docs/new/edit");
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/page/edit");
+  expect(new URL(screen.getByRole("link", { name: "Create page" }).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/new/edit");
   state.admin = false;
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
@@ -161,7 +170,7 @@ it("lets operators reopen never-published drafts without exposing them to reader
   state.pages.mockImplementation(/** Return the separate published and draft lists. */ async (view: string) => ({ items: view === "draft" ? [{ ...summary, id: "private-page", slug: "private", title: "Unpublished guide", published_revision_id: null }] : [summary], total: 1, offset: 0, limit: 100 }));
   const view = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
-  expect(await screen.findByRole("link", { name: "Unpublished guide" })).toHaveAttribute("href", "/docs/private-page/edit");
+  expect(new URL((await screen.findByRole("link", { name: "Unpublished guide" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/private-page/edit");
   state.admin = false;
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   expect(screen.queryByRole("link", { name: "Unpublished guide" })).not.toBeInTheDocument();

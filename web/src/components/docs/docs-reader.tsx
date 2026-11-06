@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
+import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
 import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
@@ -118,6 +119,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const drafts = useQuery({ queryKey: draftKey, queryFn: /** Read private draft pages on demand. */ ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && (showDrafts || feedback) });
   useLiveSubjects([capabilities.isAdmin && (showDrafts || feedback) && "docs_drafts"], draftKey);
   const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data.find(/** Preserve the inferred guide across hierarchy refreshes. */ (item) => item.slug === defaultSlug)?.slug ?? tree.data[0]?.slug : undefined);
+  const editorReturn = docsEditorReturn(pathname, appSearch.toString(), appHash, selectedSlug, docs.blockId);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
@@ -250,13 +252,13 @@ export function DocsReader({ slug }: { slug?: string }) {
         {headings.length > 0 && !feedback && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(pageData!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(pageData!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
         <button type="button" className="mt-4 block px-2 text-xs text-muted hover:text-accent" onClick={/** Toggle the feedback queue. */ () => setFeedback(!feedback)}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
         {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
-          <Link className="block text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>
+          <Link className="block text-muted hover:text-accent" href={docsEditorHref("/docs/new/edit", editorReturn)}>Create page</Link>
           <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
           {showDrafts && <div className="mt-2 space-y-2">
             {drafts.isPending && <p>Loading drafts…</p>}
             {drafts.error && <p role="alert" className="text-err">{drafts.error.message}</p>}
             {drafts.data?.length === 0 && <p>No drafts yet.</p>}
-            {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={`/docs/${encodeURIComponent(draft.id)}/edit`}>{draft.title}</Link>)}
+            {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(draft.id)}/edit`, editorReturn)}>{draft.title}</Link>)}
           </div>}
         </div>}
         </div>
@@ -264,13 +266,13 @@ export function DocsReader({ slug }: { slug?: string }) {
       </div>
     </aside>
     <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
-      {feedback ? capabilities.isAdmin ? drafts.isPending ? <p className="text-sm text-muted">Loading drafts…</p> : drafts.error ? <p role="alert" className="text-err">{drafts.error.message}</p> : <DocsFeedbackQueue pages={drafts.data ?? []} publishedPages={tree.data} /> : <><DocsProposals pages={tree.data} /><DocsProposalForm /></> : <>
+      {feedback ? capabilities.isAdmin ? drafts.isPending ? <p className="text-sm text-muted">Loading drafts…</p> : drafts.error ? <p role="alert" className="text-err">{drafts.error.message}</p> : <DocsFeedbackQueue pages={drafts.data ?? []} publishedPages={tree.data} returnTo={editorReturn} /> : <><DocsProposals pages={tree.data} returnTo={editorReturn} /><DocsProposalForm /></> : <>
         {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
         {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {pageData && <div key={pageData.id} className="space-y-4">
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
-            {capabilities.isAdmin && <Link className="hover:text-accent" href={`/docs/${encodeURIComponent(pageData.id)}/edit`}>Edit draft</Link>}
+            {capabilities.isAdmin && <Link className="hover:text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(pageData.id)}/edit`, editorReturn)}>Edit draft</Link>}
           </div></header>
           <div ref={article} onClick={followArticleLink} onMouseUp={captureSelection} onKeyUp={captureSelection}>
             <DocsBlocks blocks={pageData.blocks} selectedBlockId={anchor?.block_id} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: pageData!.slug, revisionId: pageData!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(pageData!.id); }} />
@@ -281,7 +283,7 @@ export function DocsReader({ slug }: { slug?: string }) {
           })}</div>}
           {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
           <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>
-            <DocsProposalForm key={`proposal-${pageData.id}`} page={pageData} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${pageData.id}`} page={pageData} visible={discussionPage === pageData.id} />
+            <DocsProposalForm key={`proposal-${pageData.id}`} page={pageData} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${pageData.id}`} page={pageData} visible={discussionPage === pageData.id} returnTo={editorReturn} />
           </DocsDiscussion>
         </div>}
       </>}

@@ -51,3 +51,5 @@ Concurrent imports serialize before checking which guides exist. Campaign and hu
 review context links target their corresponding guide headings. If the new-page form has
 entered fields, an operator confirms before importing; while a request is pending,
 leaving the form prevents its completion from redirecting back into the editor.
+Created and imported drafts retain the originating workspace and selected passage
+through the editor return link.
