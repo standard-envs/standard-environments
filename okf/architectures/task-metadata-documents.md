@@ -42,7 +42,8 @@ copies from `task.toml`.
 `ge-ingest task-metadata-import --input FILE.jsonl` is a dry run; `--apply`
 writes. `--report-json PATH` also saves the report, `--concurrency N` bounds
 bundle reads (default 8), and `--generator JSON` supplies a generator for
-records that carry none. It prints the report as JSON.
+records that carry none. It prints the report as JSON and, like the other
+backfills, exits 1 when any record was refused.
 
 Each line is resolved in this order:
 

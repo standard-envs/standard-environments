@@ -383,6 +383,29 @@ async def test_the_command_prints_and_writes_the_report(
     assert await _document(session, task) is None
 
 
+async def test_the_command_exits_nonzero_when_a_record_fails(
+    session, users, bundle_storage, tmp_path, monkeypatch, capsys
+) -> None:
+    """Like the other backfills, a failed record makes the command exit 1."""
+    _, sha = await _published_task(
+        session, bundle_storage, tmp_path, root="bench-h", source_task_id="t1"
+    )
+    path = _write(
+        tmp_path / "m.jsonl",
+        _record("bench-h", "t1", sha),
+        _record("bench-h", "t2", sha),
+    )
+    monkeypatch.setattr(cli, "build_object_storage", lambda _settings: bundle_storage)
+    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
+
+    code = await cli._run_task_metadata_import(
+        cli.build_parser().parse_args(["task-metadata-import", "--input", str(path)])
+    )
+
+    assert code == 1
+    assert json.loads(capsys.readouterr().out)["unknown_task"] == 1
+
+
 async def test_deleting_a_task_removes_its_document(
     session, users, bundle_storage, tmp_path
 ) -> None:

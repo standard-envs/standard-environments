@@ -14,10 +14,8 @@ from ge_api.db.base import Base, created_at, digest_check
 
 
 class TaskMetadataDocument(Base):
-    """One generated metadata document for one exact task version.
-
-    It is never written into `tasks.summary`, which ingest copies from `task.toml`.
-    """
+    """One generated metadata document for one exact task version; it never goes
+    into `tasks.summary`, which ingest copies from `task.toml`."""
 
     __tablename__ = "task_metadata_documents"
     __table_args__ = (

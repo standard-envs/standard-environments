@@ -36,6 +36,7 @@ INSTRUCTION_FILES = ("task.toml", "instruction.md", "steps/*/instruction.md")
 CHUNK_RECORDS = 500
 #: Failure lines kept per category in the report.
 SAMPLE_CAP = 10
+#: Every outcome a record can have; all but the first three are failures.
 OUTCOMES = (
     "written",
     "replaced",
@@ -63,6 +64,11 @@ class MetadataImportReport:
             and len(self.samples.setdefault(outcome, [])) < SAMPLE_CAP
         ):
             self.samples[outcome].append(detail)
+
+    @property
+    def failed(self) -> bool:
+        """Whether any record was refused, which makes the command exit 1."""
+        return any(self.counts[name] for name in OUTCOMES[3:])
 
     def as_json(self) -> dict[str, Any]:
         """The report as printed and written by the command."""

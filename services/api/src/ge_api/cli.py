@@ -4154,7 +4154,7 @@ async def _run_task_metadata_import(args: argparse.Namespace) -> int:
     if args.report_json is not None:
         args.report_json.write_text(json.dumps(document, indent=2), encoding="utf-8")
     print(json.dumps(document, indent=2))
-    return 0
+    return 1 if report.failed else 0
 
 
 async def _run_restore_layered(args: argparse.Namespace) -> int:
