@@ -99,8 +99,9 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
             or any(char in site.path for char in "*?[")
             or site.kind == "shell-loop-sleep"
         ):
+            safe_path = json.dumps(site.path, ensure_ascii=True)
             raise ValueError(
-                f"policy paths must name a supported runtime file: {site.path}"
+                f"policy paths must name a supported runtime file: {safe_path}"
             )
         seen.add(site)
         if Path(site.path).suffix in LANGUAGE_SUFFIXES[language]:
@@ -109,14 +110,20 @@ def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
 
 
 def violations(sites: Counter[Site], policy: dict[Site, int]) -> list[str]:
-    """Report new, increased and removed sites against reviewed counts."""
+    """Compare owner counts; equal-count edits still need code review."""
+
+    def printable(value: str) -> str:
+        """Escape terminal controls in source-derived identity fields."""
+        return json.dumps(value, ensure_ascii=True)[1:-1]
+
     errors = []
     for site in sorted(sites.keys() | policy.keys()):
         expected = policy.get(site, 0)
         actual = sites[site]
         if actual != expected:
             errors.append(
-                f"{site.path}:{site.symbol} [{site.kind}]: "
+                f"{printable(site.path)}:{printable(site.symbol)} "
+                f"[{printable(site.kind)}]: "
                 f"found {actual}, recorded {expected}"
             )
     return errors

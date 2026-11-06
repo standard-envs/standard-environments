@@ -118,6 +118,251 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+def test_function_declaration_replaces_timing_alias():
+    """A function declaration rebinds an earlier imported name."""
+    source = (
+        "from time import sleep as pause\ndef pause(value):\n pass\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_try_handler_can_keep_an_import_from_a_body_prefix():
+    """A handler may run after an import and before a later rebind."""
+    source = (
+        "try:\n from time import sleep as pause\n operation()\n pause = print\n"
+        "except Exception:\n pass\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_try_handler_scans_imported_prefix_alias():
+    """An exception handler sees imports completed before the exception."""
+    source = (
+        "try:\n from time import sleep as pause\n operation()\n"
+        "except Exception:\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_function_handler_scans_imported_prefix_alias():
+    """A function handler also sees an import completed before failure."""
+    source = (
+        "def poll():\n try:\n  from time import sleep as pause\n  operation()\n"
+        " except Exception:\n  while True:\n   pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("keyword", ["with", "async with"])
+def test_context_manager_target_shadows_import(keyword):
+    """A context target is bound before its body runs."""
+    source = (
+        "from time import sleep as pause\nasync def poll():\n"
+        " from time import sleep as pause\n while True:\n"
+        f"  {keyword} callback() as pause:\n   pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("keyword", ["with", "async with"])
+def test_context_target_rebinds_alias_before_deferred_function(keyword):
+    """A context target remains rebound when a later closure runs."""
+    source = (
+        "async def outer():\n from time import sleep as pause\n"
+        f" {keyword} manager() as pause:\n  pass\n"
+        " def poll():\n  while True:\n   pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize(
+    "binding",
+    ["import time\npause = time.sleep\n", "from asyncio import sleep\npause = sleep\n"],
+)
+def test_direct_assignment_preserves_timing_primitive(binding):
+    """A direct alias to a known timing primitive remains a candidate."""
+    source = binding + "def poll():\n while True:\n  pause(1)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_direct_assignment_of_non_timer_stays_non_timing():
+    """Ordinary callback aliases are not promoted to timer aliases."""
+    source = "pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("loop", ["for item in items:", "while ready():"])
+def test_break_can_skip_loop_else_rebinding(loop):
+    """A break preserves the imported alias when else does not execute."""
+    source = (
+        "from time import sleep as pause\n"
+        + loop
+        + "\n break\nelse:\n pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_branch_sleep_is_not_hidden_by_other_timing_import():
+    """A possible sleep stays visible beside a different timer alias."""
+    source = (
+        "if enabled:\n from asyncio import wait as pause\n"
+        "else:\n from time import sleep as pause\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_unguarded_wildcard_match_has_no_no_match_path():
+    """An exhaustive wildcard always replaces the prior alias."""
+    source = (
+        "from time import sleep as pause\nmatch value:\n"
+        " case _:\n  pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_guarded_wildcard_can_leave_the_timer_unchanged():
+    """A guarded wildcard can fail and leave the incoming alias intact."""
+    source = (
+        "from time import sleep as pause\nmatch value:\n"
+        " case _ if enabled:\n  pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_loop_else_rebinding_without_break_replaces_timer():
+    """An else block runs when the loop has no direct break."""
+    source = (
+        "from time import sleep as pause\nfor item in items:\n pass\n"
+        "else:\n pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_try_without_timing_import_stays_non_timing():
+    """Exception alternatives do not create a timing alias by themselves."""
+    source = (
+        "try:\n pause = print\n operation()\nexcept Exception:\n pass\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_annotated_reassignment_replaces_a_timing_alias():
+    """A value-bearing annotated assignment replaces the imported timer."""
+    source = (
+        "from time import sleep as pause\n"
+        "pause: object = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_annotated_assignment_preserves_timing_alias():
+    """A value-bearing annotation can bind a known timer."""
+    source = (
+        "import time\npause: object = time.sleep\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_exception_group_keeps_no_exception_alias():
+    """An except-star fallback does not erase the no-exception path."""
+    source = (
+        "from time import sleep as pause\ntry:\n operation()\n"
+        "except* Exception:\n pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_temporal_wait_condition_counts_only_timed_loop_waits():
+    """A Temporal deadline recurs; an indefinite condition wait does not."""
+    source = (
+        "from temporalio import workflow\nasync def poll():\n while True:\n"
+        "  await workflow.wait_condition(ready, timeout=5)\n"
+        "  await workflow.wait_condition(ready)\n"
+        "  await workflow.wait_condition(ready, timeout=None)\n"
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 1
+    assert next(iter(sites)).kind == "loop-timeout"
+
+
+def test_direct_scheduler_alias_counts_recurring_callback():
+    """An assigned scheduler retains its callback timer behavior."""
+    source = "schedule = loop.call_later\nwhile True:\n schedule(5, callback)\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_direct_scheduler_alias_keeps_one_shot_callback_unclassified():
+    """Assigning a scheduler does not itself make a callback recurrent."""
+    source = "schedule = loop.call_later\nschedule(5, callback)\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_nested_definition_default_can_call_current_owner():
+    """A nested default executes on each recursive outer invocation."""
+    source = "def poll():\n time.sleep(1)\n def later(value=poll()):\n  pass\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_nested_deferred_body_does_not_make_outer_recursive():
+    """A nested function body is not executed by defining the function."""
+    source = "def poll():\n time.sleep(1)\n def later():\n  poll()\n"
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+@pytest.mark.parametrize("loop", ["for item in callbacks:", "while enabled:"])
+def test_zero_iteration_loop_preserves_possible_prior_alias(loop):
+    """A loop body may not execute before a deferred lookup."""
+    source = (
+        "from time import sleep as pause\n"
+        f"{loop}\n pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_import_inside_loop_can_reach_following_poll():
+    """An executed loop can make a timing import available afterward."""
+    source = (
+        "for item in items:\n from time import sleep as pause\nwhile True:\n pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("pattern", ["pause", "[pause]", "{'key': pause}", "[*pause]"])
+def test_match_capture_shadows_import_inside_function(pattern):
+    """Pattern captures bind function-local names rather than module imports."""
+    source = (
+        "from time import sleep as pause\n"
+        f"def poll(value):\n match value:\n  case {pattern}:\n   pass\n"
+        " while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_match_cases_preserve_possible_timing_imports():
+    """Exclusive match cases retain a timer from any viable branch."""
+    source = (
+        "def poll(value):\n match value:\n"
+        "  case 1:\n   from time import sleep as pause\n"
+        "  case _:\n   pause = print\n"
+        " while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_immediately_called_lambda_inherits_enclosing_loop():
+    """Only an immediately invoked lambda runs in the surrounding loop."""
+    source = "for item in items:\n (lambda: time.sleep(1))()\n"
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
 @pytest.mark.parametrize("target", ["callbacks[pause]", "callbacks.attribute"])
 def test_assignment_target_reads_do_not_rebind_timing_alias(target):
     """Subscript and attribute targets do not bind names used to address them."""
@@ -498,6 +743,20 @@ def test_watchfiles_values_match_installed_dependency(value, monkeypatch):
     ) is _default_force_polling(None)
 
 
+@pytest.mark.parametrize("platform_default", [False, True])
+def test_empty_watchfiles_setting_keeps_platform_dependent_candidate(
+    platform_default, monkeypatch
+):
+    """An empty setting defers to the platform, so it cannot be ruled out."""
+    import importlib
+
+    watchfiles = importlib.import_module("watchfiles.main")
+    monkeypatch.setenv("WATCHFILES_FORCE_POLLING", "")
+    monkeypatch.setattr(watchfiles, "_auto_force_polling", lambda: platform_default)
+    assert watchfiles._default_force_polling(None) is platform_default
+    assert policy.scan_source("scripts/example.py", 'WATCHFILES_FORCE_POLLING = ""\n')
+
+
 @pytest.mark.parametrize(
     "source,count",
     [
@@ -521,6 +780,13 @@ def test_watchfiles_values_match_installed_dependency(value, monkeypatch):
         ("class Watch:\n def tick(this):\n  loop.call_later(5, this.tick)\n", 1),
         ("def poll(poll):\n time.sleep(1)\n poll()\n", 0),
         ("def poll():\n time.sleep(1)\n poll()\n", 1),
+        ("class Watch:\n def tick(self):\n  time.sleep(1)\n  self.tick()\n", 1),
+        (
+            "class Watch:\n @classmethod\n def tick(cls):\n"
+            "  time.sleep(1)\n  cls.tick()\n",
+            1,
+        ),
+        ("class Watch:\n def tick(self):\n  time.sleep(1)\n  other.tick()\n", 0),
         (
             "class Watch:\n @staticmethod\n def tick():\n"
             "  time.sleep(1)\n  Watch.tick()\n",

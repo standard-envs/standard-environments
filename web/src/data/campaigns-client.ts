@@ -147,7 +147,8 @@ export interface Campaign {
   readonly publishError: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
-  /** When the last pledge filled it; null while it fills, and for one ended before it did. */
+  /** When it began running (its last pledge, or a Run immediately start); null while it
+   *  fills, and for one ended before it did. */
   readonly firedAt: number | null;
   readonly completedAt: number | null;
   readonly endedAt: number | null;
@@ -378,6 +379,8 @@ export async function launchCampaignRange(input: {
   readonly toOrdinal: number;
   /** A join claims at most this many: the count its form showed. */
   readonly maxTasks?: number;
+  /** A start that fires at once; later pieces join an open campaign, which runs them. */
+  readonly runImmediately?: boolean;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -397,6 +400,7 @@ export async function launchCampaignRange(input: {
           ? await launchPiece(`${API_BASE_URL}/campaigns`, {
               ...range,
               dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
+              ...(input.runImmediately ? { run_immediately: true } : {}),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round12"
+  at: "2026-11-06T13:37:21Z"
+  kind: reread
+  status: pass
+  method: "Reviewed context-manager binding in deferred scope against with and async-with regression controls."

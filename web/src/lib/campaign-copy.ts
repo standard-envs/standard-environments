@@ -14,6 +14,14 @@ export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessV
 export const PLEDGE_NOTE =
   "Pledged tasks wait, ready on this credential, until every task is pledged. The pledge that takes the last open task starts every pledge at once.";
 
+/** What a start that runs immediately says in place of the pledge note. */
+export const RUN_NOW_NOTE =
+  "Your tasks start as soon as you press Start campaign, and every later pledge starts as it is sent.";
+
+/** Each pledge's own choices, stated on every start and join form. */
+export const OWN_ROUTE_NOTE =
+  "Each pledge runs on your own API key or sign-in and your own judge. To use a different key or judge, make another pledge.";
+
 /** How a campaign's status reads on its tile and its board. */
 export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "warn" | "accent" | "ok" | "neutral" }>> = {
   filling: { label: "Filling", tone: "warn" },

@@ -103,7 +103,7 @@ def closing(source: str, start: int, left: str, right: str) -> int:
 
 def config_enabled(name: str, value: str) -> bool:
     """Use watchfiles disable strings; Zero interval zero remains due now.
-    Text undefined is invalid; constructor-level undefined is a separate API."""
+    Empty watchfiles settings use platform detection and remain candidates."""
     return name != "WATCHFILES_FORCE_POLLING" or value.lower() not in {
         "false",
         "disable",

@@ -880,6 +880,18 @@ async def drain_score_queue(session: AsyncSession, *, rebuild: bool = True) -> N
         await rebuild_all_marked(worker_sessions(session))
 
 
+async def drain_group_asks(session: AsyncSession) -> None:
+    """Answer every run group ask as the worker consumer would, for tests whose session
+    never commits."""
+    from ge_api.db.tables import RunGroupSummaryAsk
+    from ge_api.services.run_group_summaries import refresh_group
+
+    await session.flush()
+    groups = await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
+    for group_id in list(groups):
+        await refresh_group(session, group_id)
+
+
 @pytest.fixture
 def api_app(
     session: AsyncSession, bundle_storage, published_corpus_images, tmp_path: Path
@@ -917,6 +929,7 @@ def api_app(
         if session.info.get("score_projector", True):
             fresh = not session.in_transaction()
             await drain_score_queue(session)
+            await drain_group_asks(session)
             # Close the transaction the drain opened, so the route starts without one.
             if fresh:
                 await session.commit()

@@ -22,6 +22,8 @@ candidates, or choose `--language javascript` for JavaScript, TypeScript and Ast
 Omit `--inventory` to compare the selected language with the ledger. The explicit
 language is required. Git HEAD never supplies an allowance; new, increased and
 removed sites require a reviewed ledger change.
+Equal-count wait changes within an owner require implementation review; the
+counter does not distinguish individual occurrences.
 
 The ledger compares aggregate counts by path, recognized owner and kind. A
 same-owner, same-count replacement or interval-value edit still needs code review.
@@ -38,7 +40,9 @@ outer iterables execute in the enclosing scope. One-shot callback deadlines are
 excluded; callback timers inside loops and direct self-rescheduling remain
 candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
-not proof that an implementation avoids polling. Armed signal timers with nonzero recurring intervals are also candidates.
+not proof that an implementation avoids polling.
+Generator body aliases are resolved syntactically, not at later consumption.
+Armed signal timers with nonzero recurring intervals are also candidates.
 
 JavaScript candidates include intervals, direct recursive timeouts, loop waits and
 enabled refetch intervals. Template expressions retain executable code while
