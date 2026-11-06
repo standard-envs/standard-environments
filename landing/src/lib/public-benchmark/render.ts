@@ -109,6 +109,9 @@ export function nextSort(sort: string | null, column: string): string | null {
 
 /** The stored documents as the page reads them, tasks in member order. */
 function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: ShownTask[] } {
+  // Review (PR 1529, parse each part at the client) does not hold: the writer stores only
+  // closed Pydantic documents and the tests render parts the real writer built, both in this
+  // repo; a parse would turn a writer change that skips this file into a refused page.
   /** The content of the part named *name*. */
   const content = <T>(name: string) => parts.find(part => part.part === name)?.content as T | undefined;
   const tasks = parts.filter(part => part.part.startsWith("tasks:")).flatMap(part => {

@@ -754,6 +754,9 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
+    # only the saver's own benchmarks pinning the old version, a few reads each, and a
+    # speed-up needs a measured slow save first (Evidence rule 4).
     # Membership changed, as in `set_member_order`: one version left, the next joined.
     for benchmark_id in moved:
         benchmark = await session.get(CustomBenchmark, benchmark_id)
