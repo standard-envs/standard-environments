@@ -224,3 +224,34 @@ async def test_reaped_supervisor_does_not_bypass_runtime_fence(
         )
     result = await runner._status_after_supervisor_exit(handle)
     assert result.status is RunStatus.RUNNING
+
+
+async def test_reaped_supervisor_keeps_unexpired_intent_without_pid_read(
+    tmp_path, monkeypatch
+):
+    """A pending launch intent remains unknown without consulting a reused PID."""
+    from ge_core.harbor_runtime import LaunchIntent, _publish_launch_intent
+
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING, external_ref="42")
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    runner._write_handle(handle)
+    _publish_launch_intent(
+        job / "runtime.json",
+        LaunchIntent(str(handle.job_id), 999999, "dead", time.time()),
+    )
+
+    def missing_owner(_pid):
+        """Represent a dead launch owner before its bounded expiry."""
+        return None
+
+    def forbidden_pid_read(_pid):
+        """Reject numeric supervisor-PID inspection after its owned reap."""
+        raise AssertionError("reaped supervisor PID was read")
+
+    monkeypatch.setattr("ge_core.harbor_runtime.process_start_identity", missing_owner)
+    monkeypatch.setattr("ge_core.adapters.local_runner._pid_alive", forbidden_pid_read)
+    result = await runner._status_after_supervisor_exit(handle)
+    assert result.status is RunStatus.RUNNING
+    assert (job / "runtime.json").exists()
