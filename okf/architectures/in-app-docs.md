@@ -92,7 +92,8 @@ Selections name a nonempty block and quote; replies supply only their parent anc
 Offsets fit the database integer columns; block proposals cannot set page positions, and
 new-page proposals cannot set a target block. Shared block properties are admitted only
 for types in the configured editor schema. Image and divider blocks cannot hide inline
-text; table header counts fit the grid and merged cells cannot overlap.
+text; table header counts fit the grid, and merged cells neither overlap nor extend
+beyond its final row.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
