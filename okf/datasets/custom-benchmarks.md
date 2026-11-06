@@ -346,9 +346,10 @@ landing site's benchmark number.
 An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
 detail page's "List on public site") and takes it off with `POST .../unlist`. One benchmark is listed at a time:
 `set_listed` answers 409 for a second listing, naming the one listed, and for a benchmark that is not published,
-not live, or has no saved model setup. A non-admin gets the same 404 as any hidden benchmark. Unpublish, archive
-and the start of a delete close the listing, and its stored documents go with it. `listed_at` and
-`listing_refreshed_at` are admin-only fields of the benchmark read.
+not live, or has no saved model setup. The route refuses a non-admin with 403, and `set_listed` itself answers a
+non-admin 404 as `set_published` does. Pressing List on the benchmark already listed changes nothing but asks for
+another refresh. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
 
 `public_benchmarks` holds the listing and its saved setup. `public_benchmark_parts` holds the documents the page
 reads: `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member shifts
@@ -363,11 +364,13 @@ numbers. Details, trial links, votes, selection, task contents, files, the Queue
 in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
 row of several rounds shows "N rounds" under Run elapsed, as the app does.
 
-The worker refreshes a listing after a benchmark's rebuild pass (`refresh_listed`), in its own transaction: a failure
-is logged, keeps `refreshed_at`, and the next pass repairs it. A pass rewrites only the parts whose content changed.
-A leaderboard rebuild is gated on a digest of the stored page and orders, and a `runs` part on a fingerprint in the
-unpublished `source_digest` column. The `public_benchmark_status` trigger copies the setup's `scores_updating` flag
-into the `status` part at commit, so "Updating" reaches the page with nobody viewing the app.
+The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction. A
+failure raises for the pass's retry and keeps `refreshed_at`, so the watched-group check has already run and an admin
+sees the stale time. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
+of the stored page and orders, and a `runs` part on a fingerprint; both hashes live in `public_benchmarks.source_digests`,
+which Zero does not replicate. The `public_benchmark_status` trigger copies the setup's `scores_updating` flag into the
+`status` part at commit, so "Updating" reaches the page with nobody viewing the app. Each pass also brings that part
+level with the flag, reading it inside the write, so a flip the trigger missed converges and a flip during the pass stands.
 
 ## Forking
 

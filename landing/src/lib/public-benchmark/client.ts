@@ -7,12 +7,15 @@ declare module "@rocicorp/zero" {
   interface DefaultTypes { schema: typeof publicSchema; }
 }
 
+/** How long a visitor waits before the page says results are unavailable; Zero's own default is a minute. */
+const DISCONNECT_MS = 10_000;
+
 /** A materialized query, as far as this page uses one. */
 interface View { addListener(listener: (rows: readonly unknown[], result: string) => void): unknown; destroy(): void; }
 
 /** Open the socket and keep the page in step with it; `Client` is for tests. */
 export function startPublicBenchmark(root: HTMLElement, server: string, Client: typeof Zero = Zero): void {
-  const zero = new Client({ server, schema: publicSchema, kvStore: "mem" });
+  const zero = new Client({ server, schema: publicSchema, kvStore: "mem", disconnectTimeoutMs: DISCONNECT_MS });
   const runViews = new Map<number, View>();
   const page = mountPage(root, chunks => {
     for (const [chunk, view] of runViews) {

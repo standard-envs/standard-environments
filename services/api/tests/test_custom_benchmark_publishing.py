@@ -686,6 +686,17 @@ async def test_listing_it_again_changes_nothing(client, session, users) -> None:
     assert second.json()["listed_at"] == first["listed_at"]
 
 
+async def test_listing_it_again_asks_for_another_pass(client, session, users) -> None:
+    """A press after a failed refresh repairs the page without taking it down."""
+    benchmark_id = UUID(str(await _published_setup(session, client)))
+    await _list(client, benchmark_id)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    await set_listed(
+        session, Principal(user_id=ADMIN, role=Role.ADMIN), benchmark_id, listed=True
+    )
+    assert session.sync_session.info[REBUILD_KEY] == {("benchmark", benchmark_id)}
+
+
 async def test_only_an_admin_lists(client, session, users) -> None:
     """The route refuses a non-admin; the service answers as `set_published` does."""
     benchmark_id = await _published_setup(session, client)

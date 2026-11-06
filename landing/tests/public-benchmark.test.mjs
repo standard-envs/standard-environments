@@ -10,12 +10,16 @@ import {
 
 /** The documents the real writer stored, fresh for each test. */
 const parts = () => JSON.parse(readFileSync(new URL("./fixtures/public-benchmark-parts.json", import.meta.url), "utf8"));
+/** The stored document named *name*. */
 const part = (stored, name) => stored.find(entry => entry.part === name);
+/** The first chunk's stored runs. */
 const FIRST_RUNS = () => part(parts(), "runs:0").content.runs;
 
 /** A page in a fresh document, with the chunks it last asked for. */
 function page() {
-  const { document } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  const { document, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");
+  // linkedom tracks no focus, so keep what a browser's `focus()` leaves.
+  HTMLElement.prototype.focus = function () { this.ownerDocument.activeElement = this; };
   const root = document.querySelector("main");
   const asked = [];
   const view = mountPage(root, chunks => asked.push([...chunks]));
@@ -24,8 +28,11 @@ function page() {
 
 /** The cell text of each row of a table. */
 const cells = table => [...table.querySelectorAll(":scope > tbody > tr")].map(row => [...row.querySelectorAll(":scope > td")].map(cell => cell.textContent));
+/** The table with this label. */
 const table = (root, label) => root.querySelector(`table[aria-label="${label}"]`);
+/** Every column heading under *found*. */
 const heads = found => [...found.querySelectorAll("th")].map(cell => cell.textContent);
+/** Click the button with this label. */
 const click = (root, label) => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
 
 /** `count` tasks in stored parts of fifty, each with one graded trial. */
@@ -76,16 +83,17 @@ test("a header click reorders from the stored list, and a third click returns to
   board.orders = { "cost:desc": [1, 0], "cost:asc": [0, 1] };
   const { root, view } = page();
   view.setParts(stored, true);
+  /** The model column, top to bottom. */
   const models = () => cells(table(root, "Leaderboard")).map(line => line[1]);
   assert.deepEqual(models(), ["model-a", "model-b"]);
   click(root, "Cost / round");
   assert.deepEqual(models(), ["model-b", "model-a"]);
-  assert.equal(root.querySelector('button[data-sort="cost"]').parentElement.getAttribute("aria-sort"), "descending");
+  assert.equal(root.querySelector('button[data-focus="sort:cost"]').parentElement.getAttribute("aria-sort"), "descending");
   click(root, "Cost / round");
   assert.deepEqual(models(), ["model-a", "model-b"]);
   click(root, "Cost / round");
-  assert.equal(root.querySelector('button[data-sort="cost"]').parentElement.getAttribute("aria-sort"), "none");
-  assert.equal(root.querySelector('button[data-sort="model"]'), null);
+  assert.equal(root.querySelector('button[data-focus="sort:cost"]').parentElement.getAttribute("aria-sort"), "none");
+  assert.equal(root.querySelector('button[data-focus="sort:model"]'), null);
 });
 
 test("sorting cycles descending, ascending, off", () => {
@@ -157,10 +165,14 @@ test("pass rates page ten columns at a time", () => {
   click(root, "Show all graded runs");
   view.setRuns(0, [{ ...run, pass_at_k }]);
   const [first] = part(parts(), "tasks:0").content.tasks;
+  /** The pass columns now shown. */
   const passHeads = () => heads(table(root, `Graded runs of ${first.name}`)).filter(heading => heading.startsWith("pass@"));
   assert.equal(passHeads().length, 10);
-  click(root, "Next pass rates");
+  const next = [...root.querySelectorAll("button")].find(node => node.textContent === "Next pass rates");
+  next.focus();
+  next.click();
   assert.deepEqual(passHeads(), ["pass@11", "pass@12"]);
+  assert.equal(root.ownerDocument.activeElement.textContent, "Previous pass rates");
 });
 
 test("tasks page as the app's do, and show-all follows the page", () => {
@@ -177,8 +189,30 @@ test("tasks page as the app's do, and show-all follows the page", () => {
   assert.equal(root.querySelector("nav button:last-of-type").disabled, true);
 });
 
+test("every row of one zone shares a formatter", () => {
+  const Real = Intl.DateTimeFormat;
+  let built = 0;
+  Intl.DateTimeFormat = function (...args) { built += 1; return new Real(...args); };
+  try {
+    for (let row = 0; row < 3; row += 1) formatTimestamp("2026-10-06T17:20:00Z", "Asia/Tokyo");
+  } finally {
+    Intl.DateTimeFormat = Real;
+  }
+  assert.equal(built, 1);
+});
+
 test("only tasks with graded trials ask for their runs part", () => {
-  assert.deepEqual([...runChunks([{ ordinal: 0, graded_trials: 0 }, { ordinal: 51, graded_trials: 2 }])], [1]);
+  assert.deepEqual([...runChunks([{ chunk: 0, graded_trials: 0 }, { chunk: 1, graded_trials: 2 }])], [1]);
+});
+
+test("a task's runs part comes from the part that stored it, whatever size the writer splits on", () => {
+  const stored = parts().filter(entry => !entry.part.startsWith("tasks:"));
+  const [sample] = part(parts(), "tasks:0").content.tasks;
+  stored.push({ part: "tasks:7", digest: "d", content: { tasks: [{ ...sample, ordinal: 8 }] } });
+  const { root, asked, view } = page();
+  view.setParts(stored, true);
+  click(root, "Show all graded runs");
+  assert.deepEqual(asked.at(-1), [7]);
 });
 
 test("the page says when a refresh is due and when nothing is listed", () => {
@@ -195,9 +229,8 @@ test("the page says when a refresh is due and when nothing is listed", () => {
 
 test("a first attempt reads as connecting, and any other loss as unavailable", () => {
   assert.equal(connectionKind({ name: "connected" }, false), "live");
-  assert.equal(connectionKind({ name: "connecting", attempt: 1 }, false), "connecting");
-  assert.equal(connectionKind({ name: "connecting", attempt: 3 }, false), "unavailable");
-  assert.equal(connectionKind({ name: "connecting", attempt: 1 }, true), "unavailable");
+  assert.equal(connectionKind({ name: "connecting" }, false), "connecting");
+  assert.equal(connectionKind({ name: "connecting" }, true), "unavailable");
   for (const name of ["disconnected", "error", "needs-auth", "closed"]) assert.equal(connectionKind({ name }, false), "unavailable");
 });
 
@@ -234,7 +267,9 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   class FakeZero {
     connection = { state: { subscribe: listener => { this.onState = listener; } } };
     views = [];
+    /** Hold the options the page passed. */
     constructor(options) { this.options = options; made.push(this); }
+    /** A view whose listener the test fires by hand. */
     materialize(query) {
       const view = { query, destroyed: false, addListener: listener => { view.fire = listener; }, destroy: () => { view.destroyed = true; } };
       this.views.push(view);
@@ -244,8 +279,11 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   const fetched = t.mock.method(globalThis, "fetch", async () => assert.fail("results never travel over fetch"));
   startPublicBenchmark(root, "https://zero.example", FakeZero);
   const [zero] = made;
-  assert.deepEqual(Object.keys(zero.options).sort(), ["kvStore", "schema", "server"]);
+  /** Click the button with this label. */
+  const press = label => [...root.querySelectorAll("button")].find(node => node.textContent === label).click();
+  assert.deepEqual(Object.keys(zero.options).sort(), ["disconnectTimeoutMs", "kvStore", "schema", "server"]);
   assert.equal(zero.options.kvStore, "mem");
+  assert.equal(zero.options.disconnectTimeoutMs, 10_000);
   const [documents] = zero.views;
   zero.onState({ name: "connected" });
   documents.fire(parts(), "complete");
@@ -254,11 +292,11 @@ test("the socket carries no credentials, keeps nothing, and a drop never falls b
   assert.equal(fetched.mock.callCount(), 0);
   zero.onState({ name: "connected" });
   assert.equal(root.querySelector('[role="status"]').hidden, true);
-  [...root.querySelectorAll("button")].find(node => node.textContent === "Show all graded runs").click();
+  press("Show all graded runs");
   const runs = zero.views[1];
   assert.equal(runs.query.args.chunk, 0);
   runs.fire([], "complete");
   assert.doesNotMatch(root.textContent, /Loading graded runs/);
-  [...root.querySelectorAll("button")].find(node => node.textContent === "Hide all graded runs").click();
+  press("Hide all graded runs");
   assert.equal(runs.destroyed, true);
 });

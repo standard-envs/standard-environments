@@ -45,6 +45,12 @@ def upgrade() -> None:
             nullable=False,
         ),
         sa.Column("refreshed_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "source_digests",
+            JSONB(),
+            server_default=sa.text("'{}'::jsonb"),
+            nullable=False,
+        ),
         sa.ForeignKeyConstraint(
             ["benchmark_id"],
             ["custom_benchmarks.benchmark_id"],
@@ -74,7 +80,6 @@ def upgrade() -> None:
         sa.Column("part", sa.Text(), nullable=False),
         sa.Column("digest", sa.Text(), nullable=False),
         sa.Column("value", JSONB(), nullable=False),
-        sa.Column("source_digest", sa.Text(), nullable=True),
         sa.ForeignKeyConstraint(
             ["listing_id"],
             ["public_benchmarks.listing_id"],

@@ -8,7 +8,7 @@ import {readRequestBody} from './body.ts';
 import {READ_KINDS, type ReadKind} from './kinds.ts';
 
 /** Every query name a `defineQueries` tree holds, as `namespace.query`. */
-function queryNames(tree: typeof queries): string[] {
+function queryNames(tree: typeof queries | typeof publicQueries): string[] {
   return Object.entries(tree).filter(([key]) => key !== '~').flatMap(([namespace, entries]) =>
     Object.keys(entries).filter(key => key !== '~').map(key => `${namespace}.${key}`));
 }
@@ -18,9 +18,13 @@ const wireRequest = (names: string[]) => z.tuple([z.literal('transform'), z.arra
 })).max(100)]);
 /** What a request with no token may carry: public names only, with their one argument at most. */
 const publicRequest = z.tuple([z.literal('transform'), z.array(z.object({
-  id: z.string().max(128), name: z.enum(['publicBenchmark.page', 'publicBenchmark.runs']), args: z.array(z.unknown()).max(1),
+  id: z.string().max(128), name: z.enum(queryNames(publicQueries) as [string, ...string[]]), args: z.array(z.unknown()).max(1),
 })).max(100)]);
-const runsArgs = z.strictObject({chunk: z.int().min(0)});
+// Review finding (no upper bound on chunk, CWE-770) does not hold: a cap still leaves every chunk
+// under it, and one visitor can open more sockets, so it would bound nothing. The control is a rate
+// limit at the edge (threat model, Public Benchmarks page), and no measured load asks for a cap.
+/** The argument each public query takes; a name not listed takes none. */
+const publicArgs: Record<string, z.ZodType> = {'publicBenchmark.runs': z.strictObject({chunk: z.int().min(0)})};
 const allowedPage = z.union([
   z.object({benchmarkId: z.uuid(), groupId: z.uuid().nullable(), partitionId: z.string().nullable(), page_id: z.uuid()}),
   z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset']), page_id: z.uuid()}),
@@ -49,7 +53,8 @@ async function handlePublicRequest(request: Request): Promise<Response> {
   const body = publicRequest.safeParse(json);
   if (!body.success) return Response.json({error: 'Unauthorized'}, {status: 401});
   for (const {name, args} of body.data[1]) {
-    if (name === 'publicBenchmark.runs' ? !runsArgs.safeParse(args[0]).success : args.length > 0) {
+    const shape = publicArgs[name];
+    if (shape ? !shape.safeParse(args[0]).success : args.length > 0) {
       return Response.json({error: 'Invalid query arguments'}, {status: 400});
     }
   }

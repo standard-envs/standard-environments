@@ -58,7 +58,7 @@ async def set_listed(
     session: AsyncSession, principal: Principal, benchmark_id: UUID, *, listed: bool
 ) -> CustomBenchmark:
     """List a published benchmark on the public site, or take it off; one is listed at
-    a time, and asking for the state it already has changes nothing."""
+    a time, and pressing List again changes nothing but asks for another refresh."""
     if not principal.is_admin:
         raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
     benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
@@ -75,6 +75,7 @@ async def set_listed(
     ).one_or_none()
     if current is not None:
         if current.benchmark_id == benchmark_id:
+            request_rebuilds(session, [("benchmark", benchmark_id)])
             return benchmark
         raise CustomBenchmarkConflict(
             f"{current.name} is on the public site; take it off first"

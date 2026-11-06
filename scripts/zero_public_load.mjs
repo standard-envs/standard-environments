@@ -94,7 +94,7 @@ async function recordRows(sql) {
   return counts;
 }
 
-/** Name every published table in a hand-written query on a signed-out socket, and fail if a private row arrives. */
+/** Name every published table in a hand-written query on a signed-out socket, and fail if a private row arrives or it never connected. */
 async function tables() {
   const legacy = { ...schema, enableLegacyQueries: true };
   const zero = new Zero({ server, schema: legacy, kvStore: "mem" });
@@ -106,7 +106,7 @@ async function tables() {
   const leaked = views.filter(([name, view]) => name !== PUBLIC_TABLE && view.data.length > 0).map(([name, view]) => [name, view.data.length]);
   console.log(JSON.stringify({ tables: views.length, leaked, states }));
   await zero.close();
-  if (leaked.length) process.exitCode = 1;
+  if (leaked.length || !states.includes("connected")) process.exitCode = 1;
 }
 
 await (mode === "load" ? load(Number(values.clients)) : tables());

@@ -41,12 +41,6 @@ class PublicLeaderboard(_Closed):
     orders: dict[str, list[int]]
 
 
-class PublicStatus(_Closed):
-    """Whether a refresh of the benchmark's scores is due."""
-
-    updating: bool
-
-
 class PublicTask(_Closed):
     """One member of the task list as the page shows it."""
 

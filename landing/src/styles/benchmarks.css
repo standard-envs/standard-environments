@@ -21,5 +21,6 @@
 .taskVersion { margin-left: 8px; color: var(--muted); font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 11px; }
 .taskTitle { margin-top: 2px; color: var(--muted); font-size: 12.5px; }
 .tableWrap td.runsCell { padding: 8px 14px 14px; background: var(--code-bg); color: var(--muted); }
-.runsTable { background: var(--raised); }
+.runsTable { background: var(--raised); font-size: 12.5px; }
+.tableWrap .runsTable th, .tableWrap .runsTable td { min-width: 0; padding: 7px 10px; }
 .passPager { display: flex; gap: 8px; padding-bottom: 8px; }

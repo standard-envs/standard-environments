@@ -3,7 +3,6 @@ app's own reads, and a document is rewritten only when its content changed."""
 
 from __future__ import annotations
 
-import logging
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -29,7 +28,6 @@ from ge_api.public_benchmark_schemas import (
     PublicLeaderboardRow,
     PublicRun,
     PublicRunChunk,
-    PublicStatus,
     PublicTask,
     PublicTaskChunk,
 )
@@ -67,8 +65,6 @@ from ge_api.services.stored_leaderboard import page_orders
 from ge_api.services.task_reads import task_reads
 from ge_core.ports.identity import Principal, Role
 
-logger = logging.getLogger(__name__)
-
 #: A signed-in account with no runs of its own, so the page counts what any other
 #: account sees; owner-only and draft runs fall out with no filter of their own.
 STRANGER = Principal(user_id="public-benchmarks", role=Role.CONTRIBUTOR)
@@ -86,17 +82,14 @@ _STATUS_DIGEST = "flag"
 #: The orders the page can pick: its sortable columns and the one pass@k it shows.
 _SHOWN_ORDERS = frozenset({*COLUMNS, "pass@1"})
 _PARTS = cast(sa.Table, PublicBenchmarkPart.__table__)
-Stored = dict[str, tuple[str, str | None]]
 
 
 @dataclass(frozen=True, slots=True)
 class _Document:
-    """One part to store, and the digest of what it was built from when that decides
-    whether a pass rebuilds it."""
+    """One part to store."""
 
     part: str
     content: dict[str, Any]
-    source_digest: str | None = None
 
     @property
     def digest(self) -> str:
@@ -122,16 +115,14 @@ def _part(kind: str, chunk: int) -> str:
     return f"{kind}:{chunk}"
 
 
-async def _stored(session: AsyncSession, listing_id: UUID) -> Stored:
-    """Each stored part's content and source digests."""
+async def _stored(session: AsyncSession, listing_id: UUID) -> dict[str, str]:
+    """Each stored part's content digest."""
     rows = await session.execute(
-        sa.select(
-            PublicBenchmarkPart.part,
-            PublicBenchmarkPart.digest,
-            PublicBenchmarkPart.source_digest,
-        ).where(PublicBenchmarkPart.listing_id == listing_id)
+        sa.select(PublicBenchmarkPart.part, PublicBenchmarkPart.digest).where(
+            PublicBenchmarkPart.listing_id == listing_id
+        )
     )
-    return {part: (digest, source) for part, digest, source in rows}
+    return {part: digest for part, digest in rows}
 
 
 async def _members(session: AsyncSession, benchmark_id: UUID) -> list[MemberRow]:
@@ -436,10 +427,10 @@ async def _store(
     listing_id: UUID,
     documents: Sequence[_Document],
     gone: set[str],
-    stored: Stored,
+    stored: Mapping[str, str],
 ) -> int:
-    """Write each document that moved and delete the parts no longer named; returns how
-    many documents it wrote."""
+    """Write each document whose content moved, since Zero re-sends a row on any write,
+    and delete the parts no longer named; returns how many documents it wrote."""
     if gone:
         await session.execute(
             sa.delete(PublicBenchmarkPart).where(
@@ -450,7 +441,7 @@ async def _store(
     changed = [
         document
         for document in documents
-        if stored.get(document.part) != (document.digest, document.source_digest)
+        if stored.get(document.part) != document.digest
     ]
     for document in changed:
         statement = insert(_PARTS).values(
@@ -458,7 +449,6 @@ async def _store(
             part=document.part,
             digest=document.digest,
             value=document.content,
-            source_digest=document.source_digest,
         )
         await session.execute(
             statement.on_conflict_do_update(
@@ -466,62 +456,82 @@ async def _store(
                 set_={
                     "digest": statement.excluded.digest,
                     "value": statement.excluded.value,
-                    "source_digest": statement.excluded.source_digest,
                 },
             )
         )
     return len(changed)
 
 
+async def _store_status(session: AsyncSession, listing: PublicBenchmark) -> None:
+    """Bring the status part level with the flag, read inside the write so a flip that
+    committed during the pass stands; an unchanged value writes no row."""
+    updating = sa.func.coalesce(
+        sa.select(AnalyzeModelStats.scores_updating)
+        .where(AnalyzeModelStats.settings_id == listing.settings_id)
+        .scalar_subquery(),
+        False,
+    )
+    statement = insert(_PARTS).values(
+        listing_id=listing.listing_id,
+        part=STATUS,
+        digest=_STATUS_DIGEST,
+        value=sa.func.jsonb_build_object("updating", updating),
+    )
+    await session.execute(
+        statement.on_conflict_do_update(
+            index_elements=["listing_id", "part"],
+            set_={"value": statement.excluded.value},
+            where=_PARTS.c.value.is_distinct_from(statement.excluded.value),
+        )
+    )
+
+
 async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> int:
     """Bring a listing's stored documents up to date; returns how many it wrote. A
     benchmark the stranger can no longer read raises, and leaves every part in place."""
     stored = await _stored(session, listing.listing_id)
+    sources = {
+        part: source
+        for part, source in listing.source_digests.items()
+        if part in stored
+    }
     members = await _members(session, listing.benchmark_id)
     chunks = _chunks(members)
     documents = await _task_documents(session, chunks)
     fingerprints = await _fingerprints(session, chunks)
     for number, chunk in chunks.items():
         part, fingerprint = _part(RUNS, number), fingerprints[number]
-        if stored.get(part, ("", None))[1] != fingerprint:
+        if sources.get(part) != fingerprint:
             content = (await _run_chunk(session, chunk)).model_dump(mode="json")
-            documents.append(_Document(part, content, fingerprint))
+            documents.append(_Document(part, content))
+            sources[part] = fingerprint
     benchmark = await session.get(CustomBenchmark, listing.benchmark_id)
     assert benchmark is not None
     page = (
         await session.execute(
-            sa.select(
-                AnalyzeModelStats.page,
-                AnalyzeModelStats.page_orders,
-                AnalyzeModelStats.scores_updating,
-            ).where(AnalyzeModelStats.settings_id == listing.settings_id)
+            sa.select(AnalyzeModelStats.page, AnalyzeModelStats.page_orders).where(
+                AnalyzeModelStats.settings_id == listing.settings_id
+            )
         )
     ).one_or_none()
     source = _digest(
         [benchmark.name, len(members)]
         + ([page.page, page.page_orders] if page is not None else [])
     )
-    if stored.get(LEADERBOARD, ("", None))[1] != source:
+    if sources.get(LEADERBOARD) != source:
         board = await _leaderboard(session, listing, benchmark.name, len(members))
-        documents.append(_Document(LEADERBOARD, board.model_dump(mode="json"), source))
-    await session.execute(
-        insert(_PARTS)
-        .values(
-            listing_id=listing.listing_id,
-            part=STATUS,
-            digest=_STATUS_DIGEST,
-            value=PublicStatus(
-                updating=bool(page is not None and page.scores_updating)
-            ).model_dump(mode="json"),
-        )
-        .on_conflict_do_nothing(index_elements=["listing_id", "part"])
-    )
+        documents.append(_Document(LEADERBOARD, board.model_dump(mode="json")))
+        sources[LEADERBOARD] = source
+    await _store_status(session, listing)
     named = {LEADERBOARD, STATUS} | {
         _part(kind, number) for kind in (TASKS, RUNS) for number in chunks
     }
     written = await _store(
         session, listing.listing_id, documents, set(stored) - named, stored
     )
+    listing.source_digests = {
+        part: source for part, source in sources.items() if part in named
+    }
     listing.refreshed_at = datetime.now(UTC)
     await session.flush()
     return written
@@ -531,20 +541,12 @@ async def refresh_listed(
     sessions: async_sessionmaker[AsyncSession], benchmark_id: UUID
 ) -> None:
     """Refresh a benchmark's listing, if it has one, in its own transaction; a failure
-    is logged and keeps `refreshed_at`, and the next pass repairs it."""
-    try:
-        async with sessions() as session, session.begin():
-            listing = await session.scalar(
-                sa.select(PublicBenchmark).where(
-                    PublicBenchmark.benchmark_id == benchmark_id
-                )
+    raises for the pass's retry and leaves `refreshed_at` stale for the admin to see."""
+    async with sessions() as session, session.begin():
+        listing = await session.scalar(
+            sa.select(PublicBenchmark).where(
+                PublicBenchmark.benchmark_id == benchmark_id
             )
-            if listing is not None:
-                await refresh_listing(session, listing)
-    except Exception as exc:
-        logger.warning(
-            "public benchmark refresh failed benchmark=%s type=%s error=%s",
-            benchmark_id,
-            type(exc).__name__,
-            exc,
         )
+        if listing is not None:
+            await refresh_listing(session, listing)

@@ -3,8 +3,6 @@
 
 const DASH = "—";
 const NOT_RECORDED = "Not recorded";
-/** Tasks and runs are stored in parts of this many ordinals (`public_benchmarks.CHUNK`). */
-const CHUNK = 50;
 /** The app shows pass rates this many columns at a time. */
 const PASS_RATE_COLUMNS = 10;
 /** The page sizes the app offers, and its default. */
@@ -28,6 +26,8 @@ export interface PublicTask {
   ordinal: number; org: string; name: string; version: number; title: string; benchmark: string | null;
   domain: string | null; capability: string | null; graded_trials: number;
 }
+/** A task and the number of the `tasks` part that stored it, which its `runs` part shares. */
+export interface ShownTask extends PublicTask { chunk: number; }
 export interface PublicRun {
   ordinal: number; ran_at: string | null; version: number | null; elapsed_seconds: number | null; grouped: boolean;
   model: string; harness: string; reasoning: string; best_grade: number | null; pass_at_k: Record<string, number>;
@@ -47,12 +47,20 @@ export function formatDuration(ms: number): string {
   return hours ? `${hours}:${two(minutes)}:${two(total % 60)}` : `${minutes}:${two(total % 60)}`;
 }
 
+/** One formatter per zone: building one per row took 56 ms over 1,468 rows, against 1.2 ms. */
+const timestampFormats = new Map<string | undefined, Intl.DateTimeFormat>();
+
 /** `2026-10-06 13:20 EDT` in the viewer's own time zone; `timeZone` is for tests. */
 export function formatTimestamp(value: string, timeZone?: string): string {
-  return new Intl.DateTimeFormat("en-CA", {
-    year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
-    hourCycle: "h23", timeZone: timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone,
-  }).format(new Date(value)).replace(",", "");
+  let format = timestampFormats.get(timeZone);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-CA", {
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", timeZoneName: "short",
+      hourCycle: "h23", timeZone,
+    });
+    timestampFormats.set(timeZone, format);
+  }
+  return format.format(new Date(value)).replace(",", "");
 }
 
 /** A mean to four places, or twelve where rows of different ranks would otherwise read the same. */
@@ -91,10 +99,13 @@ export function nextSort(sort: string | null, column: string): string | null {
 }
 
 /** The stored documents as the page reads them, tasks in member order. */
-function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: PublicTask[] } {
+function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: ShownTask[] } {
   /** The content of the part named *name*. */
   const content = <T>(name: string) => parts.find(part => part.part === name)?.content as T | undefined;
-  const tasks = parts.filter(part => part.part.startsWith("tasks:")).flatMap(part => (part.content as { tasks: PublicTask[] }).tasks);
+  const tasks = parts.filter(part => part.part.startsWith("tasks:")).flatMap(part => {
+    const chunk = Number(part.part.slice("tasks:".length));
+    return (part.content as { tasks: PublicTask[] }).tasks.map(task => ({ ...task, chunk }));
+  });
   return {
     leaderboard: content<Leaderboard>("leaderboard") ?? null,
     updating: content<{ updating: boolean }>("status")?.updating === true,
@@ -103,14 +114,14 @@ function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; upda
 }
 
 /** The `runs` parts holding the graded runs of these tasks. */
-export function runChunks(tasks: PublicTask[]): Set<number> {
-  return new Set(tasks.filter(task => task.graded_trials > 0).map(task => Math.floor(task.ordinal / CHUNK)));
+export function runChunks(tasks: ShownTask[]): Set<number> {
+  return new Set(tasks.filter(task => task.graded_trials > 0).map(task => task.chunk));
 }
 
-/** What the page says for a connection state: a first attempt is connecting, and any other loss is unavailable. */
-export function connectionKind(state: { name: string; attempt?: number }, connectedBefore: boolean): Connection {
+/** What the page says for a connection state: connecting up to the first connection, and any other loss is unavailable. */
+export function connectionKind(state: { name: string }, connectedBefore: boolean): Connection {
   if (state.name === "connected") return "live";
-  return !connectedBefore && ["initializing", "connecting"].includes(state.name) && (state.attempt ?? 0) <= 1 ? "connecting" : "unavailable";
+  return !connectedBefore && ["initializing", "connecting"].includes(state.name) ? "connecting" : "unavailable";
 }
 
 /** An element with a class and children, text going in as text. */
@@ -152,6 +163,15 @@ function button(doc: Document, className: string, label: string, onClick: () => 
   return node;
 }
 
+/** Replace *frame*'s contents, returning keyboard focus to the control with the same `data-focus`, or to the enabled one beside it. */
+function redraw(frame: HTMLElement, ...children: Node[]): void {
+  const key = (frame.ownerDocument.activeElement as HTMLElement | null)?.dataset?.focus;
+  frame.replaceChildren(...children);
+  const control = key ? frame.querySelector<HTMLButtonElement>(`[data-focus="${key}"]`) : null;
+  const beside = [...(control?.parentElement?.querySelectorAll("button") ?? [])].find(sibling => !sibling.disabled);
+  (control?.disabled ? beside : control)?.focus();
+}
+
 /** The leaderboard, in the stored order the sort names; a column with no stored order cannot sort. */
 function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSort: (column: string) => void): HTMLTableElement {
   const heading = el(doc, "tr", "", ...COLUMNS.map(([id, label]) => {
@@ -160,7 +180,7 @@ function boardTable(doc: Document, board: Leaderboard, sort: string | null, onSo
     if (!board.orders[`${id}:desc`]) { cell.append(label); return cell; }
     cell.setAttribute("aria-sort", sort === `${id}:asc` ? "ascending" : sort === `${id}:desc` ? "descending" : "none");
     const control = button(doc, "sortButton", label, () => onSort(id));
-    control.dataset.sort = id;
+    control.dataset.focus = `sort:${id}`;
     cell.append(control);
     return cell;
   }));
@@ -198,6 +218,8 @@ function runsTable(doc: Document, task: PublicTask, rows: PublicRun[], start: nu
   if (ladder.length <= PASS_RATE_COLUMNS) return table;
   const previous = button(doc, "pageButton", "Previous pass rates", () => onStart(rateStart - PASS_RATE_COLUMNS));
   const next = button(doc, "pageButton", "Next pass rates", () => onStart(rateStart + PASS_RATE_COLUMNS));
+  previous.dataset.focus = `pass:${task.ordinal}:previous`;
+  next.dataset.focus = `pass:${task.ordinal}:next`;
   previous.disabled = rateStart === 0;
   next.disabled = rateStart + ks.length >= ladder.length;
   return el(doc, "div", "", el(doc, "div", "passPager", previous, next), table);
@@ -214,7 +236,7 @@ function taskCell(doc: Document, task: PublicTask): HTMLTableCellElement {
 export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => void) {
   const doc = root.ownerDocument;
   let leaderboard: Leaderboard | null = null;
-  let tasks: PublicTask[] = [];
+  let tasks: ShownTask[] = [];
   let listed: boolean | null = null;
   let updating = false;
   let connection: Connection = "connecting";
@@ -259,12 +281,10 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     results.hidden = listed !== true;
   }
 
-  /** Draw the leaderboard, keeping keyboard focus on the sort button that held it. */
+  /** Draw the leaderboard. */
   function renderBoard(): void {
-    const focused = (doc.activeElement as HTMLElement | null)?.dataset?.sort;
     name.textContent = leaderboard ? `${leaderboard.name} · ${leaderboard.task_count} ${leaderboard.task_count === 1 ? "task" : "tasks"}` : "";
-    board.replaceChildren(...(leaderboard ? [boardTable(doc, leaderboard, sort, column => { sort = nextSort(sort, column); renderBoard(); })] : []));
-    if (focused) board.querySelector<HTMLElement>(`[data-sort="${focused}"]`)?.focus();
+    redraw(board, ...(leaderboard ? [boardTable(doc, leaderboard, sort, column => { sort = nextSort(sort, column); renderBoard(); })] : []));
   }
 
   /** Draw the current task page, with each task's runs under it while they are shown. */
@@ -284,8 +304,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
       const row = el(doc, "tr", "", el(doc, "td", "", String(start + offset + 1)), taskCell(doc, task),
         ...[task.benchmark, task.domain, task.capability, task.graded_trials].map(value => el(doc, "td", "", String(value ?? DASH))));
       if (!showing || task.graded_trials === 0) return [row];
-      const stored = runs.get(Math.floor(task.ordinal / CHUNK));
-      const held = stored?.filter(run => run.ordinal === task.ordinal);
+      const held = runs.get(task.chunk)?.filter(run => run.ordinal === task.ordinal);
       const cell = el(doc, "td", "runsCell", held ? runsTable(doc, task, held, passStarts.get(task.ordinal) ?? 0, at => {
         passStarts.set(task.ordinal, at);
         renderTasks();
@@ -295,7 +314,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     });
     const table = el(doc, "table", "", headRow(doc, ["#", "Task", "Benchmark", "Domain", "Capability", "Graded trials"]), el(doc, "tbody", "", ...rows));
     table.setAttribute("aria-label", "Benchmark tasks");
-    taskList.replaceChildren(table);
+    redraw(taskList, table);
     showRuns(chunks);
   }
 

@@ -33,6 +33,10 @@ class PublicBenchmark(Base):
     listed_at: Mapped[datetime] = created_at()
     #: The last pass that finished; an admin sees a stuck refresh here.
     refreshed_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
+    #: Each part's build hash, kept here because Zero re-sends a part on any write.
+    source_digests: Mapped[dict[str, str]] = mapped_column(
+        JSONB, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
 
 
 class PublicBenchmarkPart(Base):
@@ -49,5 +53,3 @@ class PublicBenchmarkPart(Base):
     digest: Mapped[str] = mapped_column(sa.Text)
     # Column `value`: Zero's bootstrap refuses publishing a column named content.
     content: Mapped[Any] = mapped_column("value", JSONB)
-    #: The hash of what the part was built from, so a pass skips an unchanged one.
-    source_digest: Mapped[str | None] = mapped_column(sa.Text)

@@ -379,6 +379,7 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
   });
 }
 
+/** A fetch that fails the test if anything calls it. */
 const noCall: typeof fetch = async () => assert.fail('a signed-out request must never reach the API');
 const SIGNED_OUT = '';
 

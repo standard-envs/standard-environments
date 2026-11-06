@@ -17,7 +17,7 @@ from ge_api.db.tables import (
     PublicBenchmark,
     PublicBenchmarkPart,
 )
-from ge_api.public_benchmark_schemas import PublicStatus
+from ge_api.public_benchmark_schemas import PublicRunChunk
 
 
 async def _benchmark(session, owner: str) -> CustomBenchmark:
@@ -195,4 +195,4 @@ async def test_another_setups_flag_writes_nothing(session, users) -> None:
 def test_a_document_model_refuses_an_unknown_field() -> None:
     """A new field on the app's read cannot reach the page by accident."""
     with pytest.raises(ValidationError, match="job_id"):
-        PublicStatus(updating=False, job_id="anything")
+        PublicRunChunk(runs=[], job_id="anything")

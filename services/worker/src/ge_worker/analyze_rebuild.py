@@ -16,8 +16,9 @@ from ge_worker.workflows.analyze_rebuild import AnalyzeFollowInput, AnalyzeRebui
 
 class AnalyzeRebuildActivities:
     """One pass over an owner's boards; each board commits apart, and one that fails
-    keeps its mark, so only a watched group's failed check raises, for a retry. A
-    follow recalculates only the stored inputs a burst of scored trials touched."""
+    keeps its mark, so only a watched group's failed check or a listing's failed
+    refresh raises, for a retry. A follow recalculates only the stored inputs a burst
+    of scored trials touched."""
 
     def __init__(
         self,
@@ -35,10 +36,10 @@ class AnalyzeRebuildActivities:
         owner = UUID(request.owner_id)
         async with heartbeating():
             again = await rebuild_owner(self.sessions, request.kind, owner)
-            if request.kind == "benchmark":
-                await refresh_listed(self.sessions, owner)
             if not again and self.launch_watched is not None:
                 await self.launch_watched(request.kind, owner)
+            if request.kind == "benchmark":
+                await refresh_listed(self.sessions, owner)
             return again
 
     @activity.defn(name="analyze_follow_pass")

@@ -176,6 +176,42 @@ async def test_an_owner_only_run_appears_nowhere_and_moves_nothing(
     assert await _parts(session, listing) == before
 
 
+async def test_activity_a_visitor_cannot_see_writes_no_part(session, users):
+    """Zero re-sends a row on any write, so a run that changes no document writes none,
+    and the next pass needs no second read of it."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    group, jobs = await _second_run(session, benchmark, tasks, by=OWNER)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _settle(session)
+    before = await session.execute(
+        sa.text("SELECT xmin::text, part FROM public_benchmark_parts")
+    )
+    rows = sorted(before.tuples().all())
+    assert await _refresh(session, listing) == 0
+    after = await session.execute(
+        sa.text("SELECT xmin::text, part FROM public_benchmark_parts")
+    )
+    assert sorted(after.tuples().all()) == rows
+
+
+async def test_a_pass_repairs_a_status_the_trigger_missed(session, users):
+    """A stored page dropped and rebuilt fires no update, so each pass converges."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    await session.execute(
+        sa.update(PublicBenchmarkPart)
+        .where(PublicBenchmarkPart.part == "status")
+        .values(content={"updating": True})
+    )
+    await _refresh(session, listing)
+    assert (await _parts(session, listing))["status"] == {"updating": False}
+
+
 async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):
     """A run of a private draft stays off the page, including the owner's own."""
     listing, benchmark, tasks, _ = await _listed(session)
@@ -369,10 +405,10 @@ async def test_an_unpublished_benchmark_cannot_be_refreshed(session, users):
         await refresh_listing(session, listing)
 
 
-async def test_a_failed_refresh_keeps_its_time_and_raises_nothing(
+async def test_a_failed_refresh_raises_for_a_retry_and_keeps_its_time(
     session, users, monkeypatch
 ):
-    """The app's board is unaffected, and the admin sees the stale refresh time."""
+    """The activity's retry repairs it, and meanwhile the admin sees the stale time."""
     listing, benchmark, *_ = await _listed(session)
 
     async def broken(*_args, **_kwargs):
@@ -380,7 +416,8 @@ async def test_a_failed_refresh_keeps_its_time_and_raises_nothing(
         raise RuntimeError("the read broke")
 
     monkeypatch.setattr(public_benchmarks, "refresh_listing", broken)
-    await refresh_listed(worker_sessions(session), benchmark.benchmark_id)
+    with pytest.raises(RuntimeError, match="the read broke"):
+        await refresh_listed(worker_sessions(session), benchmark.benchmark_id)
     await session.refresh(listing)
     assert listing.refreshed_at is None
 

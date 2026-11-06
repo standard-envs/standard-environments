@@ -170,6 +170,10 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
+async def _no_listing(*_args) -> None:
+    """Stand in for a benchmark that is not on the public site."""
+
+
 @pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
 async def test_a_quiet_pass_ends_on_the_watched_group_check(
     monkeypatch, again: bool, checked: int
@@ -188,6 +192,7 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
         calls.append(args)
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
     owner = uuid4()
     found = await ActivityEnvironment().run(
         analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
@@ -206,6 +211,7 @@ async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
         return False
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
     beats: list[tuple] = []
     environment = ActivityEnvironment()
     environment.on_heartbeat = lambda *details: beats.append(details)
@@ -319,3 +325,32 @@ async def test_a_benchmark_pass_refreshes_its_listing_after_its_boards(
         activities.rebuild, AnalyzeRebuildInput(kind=kind, owner_id=str(owner))
     )
     assert order == ["boards", "listing"][: 1 + refreshes]
+
+
+async def test_a_failed_listing_refresh_still_checks_the_watched_groups(
+    monkeypatch,
+) -> None:
+    """The refresh raises for the pass's retry, and a run the check owes has started."""
+    owner, checked = uuid4(), []
+
+    async def rebuild(*_args) -> bool:
+        """Finish with no mark left."""
+        return False
+
+    async def refresh(*_args) -> None:
+        """Fail as a broken read would."""
+        raise RuntimeError("the read broke")
+
+    async def watched(kind, watched_owner) -> None:
+        """Record the check."""
+        checked.append((kind, watched_owner))
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    with pytest.raises(RuntimeError, match="the read broke"):
+        await ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    assert checked == [("benchmark", owner)]
