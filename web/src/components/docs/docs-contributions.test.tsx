@@ -263,6 +263,32 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByText("flowchart LR; C-->D").closest("pre")).not.toBeNull();
   });
 
+  it("keeps a comment draft when its passage changes during submission", /** A pending post cannot clear a newly retargeted draft. */ async () => {
+    let finish!: (value: unknown) => void;
+    state.request.mockImplementation(/** Hold the comment write open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
+    const { client, rerender } = mount(<DocsDiscussion page={page()} anchor={{ block_id: "one" }} onLocate={vi.fn()} open />);
+    fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Retargeted comment" } });
+    fireEvent.click(screen.getByRole("button", { name: "Post comment" }));
+    await waitFor(/** Wait for the first post. */ () => expect(state.request).toHaveBeenCalledWith("/pages/page-id/comments", expect.objectContaining({ method: "POST" })));
+    rerender(<QueryClientProvider client={client}><DocsDiscussion page={page()} anchor={{ block_id: "two" }} onLocate={vi.fn()} open /></QueryClientProvider>);
+    await act(/** Complete the earlier post. */ async () => finish({}));
+    expect(screen.getByLabelText("Comment on selected section")).toHaveValue("Retargeted comment");
+  });
+
+  it("keeps a suggestion draft when its section changes during submission", /** An earlier suggestion cannot erase the new section draft. */ async () => {
+    let finish!: (value: unknown) => void;
+    state.request.mockImplementation(/** Hold the suggestion write open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
+    const { client, rerender } = mount(<DocsProposalForm page={page()} blockId="one" />);
+    fireEvent.click(screen.getByText("Suggest a change or new page"));
+    fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "Retargeted suggestion" } });
+    fireEvent.click(screen.getByRole("button", { name: "Submit suggestion" }));
+    await waitFor(/** Wait for the first suggestion. */ () => expect(state.request).toHaveBeenCalledWith("/proposals", expect.objectContaining({ method: "POST" })));
+    rerender(<QueryClientProvider client={client}><DocsProposalForm page={page()} blockId="two" /></QueryClientProvider>);
+    await act(/** Complete the earlier suggestion. */ async () => finish({}));
+    expect(screen.getByLabelText("Suggested text")).toHaveValue("Retargeted suggestion");
+    expect(screen.queryByText("Suggestion submitted for review.")).not.toBeInTheDocument();
+  });
+
   it("keeps newer comment text when an earlier submission finishes", /** Preserve text typed while the earlier comment is posting. */ async () => {
     let finish: (value: unknown) => void = /** Hold the pending comment response. */ () => {};
     state.request.mockImplementation(/** Hold only comment writes open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
