@@ -95,17 +95,23 @@ expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
 Literal scalar and list Compose entrypoints are combined with command arguments;
 an entrypoint's own shell script takes precedence over those arguments.
+Literal `post_start`, `pre_stop` and `pre_start` hook commands are scanned
+independently of the service entrypoint; Compose version support varies by hook.
 Shell setting candidates require an assignment or export position, including Bash
 declarations with `-x` and combined `-rx`, `-xr`, `-gx` or `-xg`. Other declaration
-option forms require manual review. Dotenv settings allow spaces around `=`; JavaScript
+option forms require manual review. Literal `env` supports `-i`, `--ignore-environment`,
+`-u NAME`, `--unset NAME`, `--unset=NAME` and a terminal `--`; other options require
+manual review. Dotenv settings allow spaces around `=`; JavaScript
 environment settings include literal logical assignments.
 
 Schedule and health-probe identities include their recorded cadence and probe,
-including Compose startup cadence. Literal fixed-date calendar deadlines are
-excluded; other calendar expressions are reviewed as schedules. Systemd timer
+including Compose startup cadence. Literal fixed-date calendar deadlines, including
+named zones, are excluded; other calendar expressions are reviewed as schedules. Systemd timer
 drop-ins and Terraform JSON files require manual review.
 Terraform provisioner commands also require manual review; no tracked `.tf` file
 currently uses `local-exec` or `remote-exec`.
+Terraform scheduler identities contain cron text but not `time_zone`; changing a
+timezone changes execution times and requires manual review.
 Settings such as `pollInterval` and Zero authorization intervals use aggregate
 site and count identities: changing their value without changing that identity is
 not detected and requires manual review. A matching row does not authorize an

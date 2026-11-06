@@ -1036,3 +1036,69 @@ def test_yaml_run_only_in_workflow_and_composite_steps():
     assert not configuration_sites(
         "infra/compose.yaml", f"services:\n  web:\n    run: '{command}'\n"
     )
+
+
+@pytest.mark.parametrize("hook", ["post_start", "pre_stop", "pre_start"])
+@pytest.mark.parametrize(
+    "command",
+    ["[sh, -c, 'while :; do sleep 5; done']", "sh -c 'while :; do sleep 5; done'"],
+)
+def test_compose_lifecycle_commands_are_independent_of_entrypoint(hook, command):
+    """A hook's explicit shell invocation does not use the service entrypoint."""
+    path = "infra/compose.yaml"
+    source = (
+        f"services:\n  worker:\n    entrypoint: [echo]\n"
+        f"    {hook}:\n      - command: {command}\n"
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "<shell>", "shell-loop-sleep"): 1}
+    )
+    assert not configuration_sites(
+        path, source.replace(command, "[echo, 'while :; do sleep 5; done']")
+    )
+    assert not configuration_sites(path, source.replace(hook, "labels"))
+
+
+@pytest.mark.parametrize(
+    "zone", ["America/New_York", "Europe/Paris", "Etc/GMT+5", "CET"]
+)
+def test_systemd_fixed_calendar_with_named_zone_is_not_recurring(zone):
+    """A fixed date and time with a named zone retains one-shot treatment."""
+    path = "infra/check.timer"
+    assert not configuration_sites(
+        path, f"[Timer]\nOnCalendar=2027-01-02 03:04:05 {zone}\n"
+    )
+    repeated = f"[Timer]\nOnCalendar=2027-01-02 *:04:05 {zone}\n"
+    assert configuration_sites(path, repeated) == Counter(
+        {Site(path, f"OnCalendar[2027-01-02 *:04:05 {zone}]", "schedule"): 1}
+    )
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "env -i",
+        "env --ignore-environment",
+        "env -u OTHER",
+        "env --unset OTHER",
+        "env --unset=OTHER",
+        "env -i --",
+    ],
+)
+def test_shell_env_literal_options_before_setting(prefix):
+    """Known env options retain their operands before a setting assignment."""
+    path = "infra/example.sh"
+    name = "WATCHFILES_FORCE_POLLING"
+    assert configuration_sites(path, f"{prefix} {name}=true watch") == Counter(
+        {Site(path, name, "polling-config"): 1}
+    )
+    assert not configuration_sites(path, f"{prefix} {name}=false watch")
+    assert not configuration_sites(path, f"{prefix} echo {name}=true")
+    assert not configuration_sites(path, f"echo {prefix} {name}=true")
+
+
+def test_unknown_env_options_require_manual_review():
+    """Unrecognized env options are not treated as a literal assignment prefix."""
+    assert not configuration_sites(
+        "infra/example.sh", "env --unknown WATCHFILES_FORCE_POLLING=true watch"
+    )

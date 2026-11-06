@@ -89,3 +89,10 @@
   status: pass
   method: "Read the Compose command and entrypoint passage against config.py, the Config and contract tests, and offline Compose argv normalization; did not re-read other language sections."
   details: "Document literal scalar and list entrypoint argument precedence."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T19:50:48Z"
+  kind: reread
+  status: pass
+  method: "Read the changed configuration passage against the pending Config scanner changes and systemd calendar parser documentation; behavioral tests have not yet run. Other language sections were not re-read."
+  details: "Document bounded Compose lifecycle commands, named calendar zones, env options and scheduler timezone review."

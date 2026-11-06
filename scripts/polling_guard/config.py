@@ -116,7 +116,12 @@ def shell_settings(path: str, source: str) -> Counter[Site]:
     code = mask_shell(source)
     literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
     declaration = r"(?:declare|typeset|local)\s+-(?:x|rx|xr|gx|xg)\s+"
-    prefix = rf"\s*(?:(?:export|env|do|then|else)\s+|{declaration}|[\w]+=[^\s]*\s+)*"
+    option = (
+        r"(?:-i|--ignore-environment|-u\s+[A-Za-z_]\w*|"
+        r"--unset(?:=|\s+)[A-Za-z_]\w*)"
+    )
+    env = rf"env(?:\s+{option})*(?:\s+--)?\s+"
+    prefix = rf"\s*(?:(?:export|do|then|else)\s+|{env}|{declaration}|[\w]+=[^\s]*\s+)*"
     for name in CONFIG_NAMES:
         for match in re.finditer(rf"\b{re.escape(name)}=(?!=)" + literal, source):
             start = max(code.rfind(c, 0, match.start()) for c in "\n;&|(){}") + 1
@@ -277,6 +282,15 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
                     script(command, "")
                 if "healthcheck" in fields:
                     sites.update(yaml_healthcheck(path, source, fields["healthcheck"]))
+                for name in ("post_start", "pre_stop", "pre_start"):
+                    hooks = fields.get(name)
+                    if isinstance(hooks, yaml.SequenceNode):
+                        for hook in hooks.value:
+                            command = yaml_command(
+                                yaml_mapping(hook).get("command"), None
+                            )
+                            if command is not None:
+                                script(command, "")
                 walk(service, frozenset({id(document), id(services)}))
         else:
             walk(document, frozenset())
@@ -305,7 +319,8 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
             elif name in {"OnUnitActiveSec", "OnUnitInactiveSec", "OnCalendar"}:
                 # A fully literal date and time has only one calendar occurrence.
                 if name == "OnCalendar" and re.fullmatch(
-                    r"\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:\s+UTC)?",
+                    r"\d{4}-\d{2}-\d{2}(?:\s+\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?"
+                    r"(?:\s+[A-Za-z][A-Za-z0-9_+.-]*(?:/[A-Za-z0-9_+.-]+)*)?",
                     value,
                 ):
                     continue
@@ -316,6 +331,7 @@ def deployment_sites(path: str, source: str) -> Counter[Site]:
 
 def terraform_sites(path: str, source: str) -> Counter[Site]:
     """Count Cloud Scheduler resources by name and declared cadence."""
+    # Time zones change execution, but cron-only identities require manual review.
     sites: Counter[Site] = Counter()
     code = re.sub(r"#[^\n]*", lambda m: " " * len(m[0]), mask_javascript(source))
     heredoc = r"<<-?([A-Za-z_][\w-]*)[^\n]*\n([\s\S]*?^\s*\1\s*$)"
