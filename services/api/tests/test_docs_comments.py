@@ -68,7 +68,11 @@ async def test_resolve_response_uses_the_threads_visible_revision(client, users)
     assert response.json()["anchor_status"] == "earlier"
 
 
-@pytest.mark.parametrize("text", ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000])
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000],
+    ids=["ascii", "escaped", "unicode"],
+)
 async def test_comment_pages_bound_repeated_anchor_content(
     client, users, session, text
 ):
