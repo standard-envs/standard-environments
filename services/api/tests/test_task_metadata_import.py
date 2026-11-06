@@ -41,9 +41,10 @@ async def _published_tasks(
     root: str,
     source_task_ids: tuple[str, ...],
     catalog_name: str | None = None,
+    reuse: list[tuple[Task, str]] | None = None,
 ) -> list[tuple[Task, str]]:
     """Benchmark tasks in one current publication, as the publisher writes them, each
-    with the hash of its stored instruction."""
+    with the hash of its stored instruction; *reuse* publishes existing versions."""
     marker = uuid4().hex
     dataset = Dataset(
         name=catalog_name or f"example/{root}",
@@ -53,8 +54,8 @@ async def _published_tasks(
         task_count=len(source_task_ids),
         harbor_payload={},
     )
-    made: list[tuple[Task, str]] = []
-    for source_task_id in source_task_ids:
+    made: list[tuple[Task, str]] = list(reuse or [])
+    for source_task_id in source_task_ids if reuse is None else ():
         bundle = write_bundle(
             tmp_path / f"{marker}-{source_task_id}",
             name=f"example/{source_task_id}-{marker}",
@@ -72,7 +73,7 @@ async def _published_tasks(
             provenance=TaskProvenance.BENCHMARK_REFERENCE,
         )
         made.append((task, hashlib.sha256(instruction.encode("utf-8")).hexdigest()))
-    session.add_all([dataset, *(task for task, _ in made)])
+    session.add_all([dataset, *(task for task, _ in made if reuse is None)])
     await session.flush()
     session.add(
         CanonicalDatasetPublication(
@@ -260,6 +261,29 @@ async def test_a_folder_task_behind_two_catalog_datasets_reaches_both(
     assert sorted(stored) == sorted(task_ids)
 
 
+async def test_one_task_version_in_two_catalog_datasets_is_written_once(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The same version reached through two publications is one document, not a dup."""
+    first = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-s", source_task_ids=("t1",)
+    )
+    await _published_tasks(
+        session,
+        bundle_storage,
+        tmp_path,
+        root="bench-s",
+        source_task_ids=("t1",),
+        catalog_name="example/bench-s-pro",
+        reuse=first,
+    )
+    path = _write(tmp_path / "m.jsonl", _record("bench-s", "t1", first[0][1]))
+
+    report = (await _run(session, bundle_storage, path, apply=True)).as_json()
+
+    assert (report["written"], report["invalid"]) == (1, 0), report
+
+
 async def test_unknown_dataset_and_unknown_task_are_reported(
     session, users, bundle_storage, tmp_path
 ) -> None:
@@ -320,6 +344,7 @@ async def test_an_unreadable_bundle_is_not_reported_as_stale(
     report = (await _run(session, bundle_storage, path, apply=True)).as_json()
 
     assert (report["unreadable"], report["stale_instruction"]) == (1, 0), report
+    assert "storage unavailable" in report["samples"]["unreadable"][0]
 
 
 async def test_a_dry_run_writes_nothing(

@@ -197,8 +197,9 @@ async def _resolve(
     )
     targets: dict[tuple[str, str], list[_Target]] = {}
     for root, path, task_id, digest, archive in rows:
-        key = (root, path.removeprefix("tasks/"))
-        targets.setdefault(key, []).append(_Target(task_id, digest, archive))
+        found = targets.setdefault((root, path.removeprefix("tasks/")), [])
+        if all(target.task_id != task_id for target in found):  # one version, two pubs
+            found.append(_Target(task_id, digest, archive))
     return known, targets
 
 
@@ -226,15 +227,15 @@ async def import_task_metadata(
     semaphore = asyncio.Semaphore(concurrency)
     seen: set[UUID] = set()
 
-    async def current_sha(target: _Target) -> str | None:
-        """The stored instruction's hash, or None when the bundle cannot be read."""
+    async def current_sha(target: _Target) -> tuple[str | None, str]:
+        """The stored instruction's hash, or None and why the bundle cannot be read."""
         if target.archive_digest is None:
-            return None
+            return None, "no stored bundle"
         try:
             async with semaphore:
-                return await _instruction_sha256(storage, target.archive_digest)
-        except Exception:  # noqa: BLE001 -- one unreadable bundle must not stop the import
-            return None
+                return await _instruction_sha256(storage, target.archive_digest), ""
+        except Exception as exc:  # noqa: BLE001 -- one unreadable bundle must not stop the import
+            return None, f"{type(exc).__name__}: {exc}"[:200]
 
     for records, invalid in read_chunks(path, default_generator):
         for reason in invalid:
@@ -257,9 +258,9 @@ async def import_task_metadata(
                     matched.append((record, target))
         shas = await asyncio.gather(*(current_sha(target) for _, target in matched))
         fresh = []
-        for (record, target), sha in zip(matched, shas, strict=True):
+        for (record, target), (sha, why) in zip(matched, shas, strict=True):
             if sha is None:
-                report.add("unreadable", record.label)
+                report.add("unreadable", f"{record.label}: {why}")
             elif sha != record.instruction_sha256:
                 report.add("stale_instruction", record.label)
             else:
