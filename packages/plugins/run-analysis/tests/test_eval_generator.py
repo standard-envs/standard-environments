@@ -561,6 +561,22 @@ def test_the_check_step_rewrites_a_refused_suggestion_as_the_skill_does(tmp_path
     assert "`suggestion-check.json:`" in text and rebuilds == sorted(rebuilds)
 
 
+def test_each_step_after_a_group_report_repairs_an_out_of_date_one_as_the_skill_does(tmp_path: Path) -> None:
+    """A helper reruns `groups` after its brief; the master and check steps rebuild a report whose
+    `sections/` file went stale, since a stale one left alone refuses the whole report."""
+    case = _case(tmp_path / "cases", plan=_plan(["unclassified"], master=True))
+    assert generate.main(["--cases", str(case.parent), "--out", str(tmp_path / "tasks")]) == 0
+    steps = tmp_path / "tasks/c/steps"
+    helper = next(p for p in steps.glob("helper-*/instruction.md") if "--capability" in p.read_text()).read_text()
+    assert "run the command again" in helper and "no brief" in helper
+    for step in ("master", "suggestion-check"):
+        text = (steps / step / "instruction.md").read_text()
+        rebuilds = [text.index(f"ra_report.py {name} --out") for name in ("groups", "master")]
+        assert "`sections/`" in text and rebuilds == sorted(rebuilds), step
+    skill = (GENERATOR.parents[1] / "src/plugin/skills/analyze-runs/SKILL.md").read_text()
+    assert "start with `sections/`" in skill and "run the command again" in skill
+
+
 def test_a_report_an_older_skill_wrote_is_the_baseline_not_the_oracle(tmp_path: Path) -> None:
     """The check rejects an older version's freshness markers (0.7.0 put cost and time in the
     numbers they hash), so such a report gets no solution; the README says it is the baseline."""
@@ -1165,17 +1181,45 @@ def _tests(tmp_path: Path) -> Path:
     return tests
 
 
-def test_a_report_that_failed_the_plugin_check_scores_zero_without_a_judge(tmp_path: Path) -> None:
-    """A report failing the plugin's check scores 0.0 on every dimension, unjudged."""
+def test_no_report_scores_zero_without_a_judge(tmp_path: Path) -> None:
+    """A trial with nothing to read scores 0.0 on every dimension, unjudged: the hazards dimension
+    alone would otherwise pay half the reward for a report that does not exist."""
 
     def judge(*_):
-        """No judge may run on a report that failed the check."""
+        """No judge may run without a report."""
         raise AssertionError("no judge may run")
 
-    code = finish.finish(_artifacts(tmp_path, False), _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    artifacts = _artifacts(tmp_path, False)
+    (artifacts / "report" / "SUMMARY.md").unlink()
+    code = finish.finish(artifacts, _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
     reward = json.loads((tmp_path / "out" / "reward.json").read_text())
     assert code == 0 and reward["reward"] == 0.0 and reward["check"] == 0.0
     assert set(reward) == {"reward", "check", *DIMENSIONS}
+
+
+def test_a_report_that_failed_the_plugin_check_still_reaches_the_judges(tmp_path: Path) -> None:
+    """A failed check is recorded beside the reward and never replaces it: a stale fingerprint
+    on a complete report once scored 0.0 on seven of 63 run-analysis trials."""
+
+    def judge(rubric: Path, workspace: Path, output: Path) -> None:
+        """Score every dimension 0.5."""
+        output.write_text(json.dumps({"reward": 0.5} | dict.fromkeys(DIMENSIONS, 0.5)))
+        output.with_name("reward-details.json").write_text("{}")
+
+    artifacts = _artifacts(tmp_path, False)
+    steps = {"check": {"exit": 1, "output": "sections/x/analysis.md: missing, or built from older task analyses"}}
+    (artifacts / "check.json").write_text(json.dumps({"passed": False, "steps": steps}))
+    code = finish.finish(artifacts, _tests(tmp_path), tmp_path / "out", tmp_path / "w", judge)
+    reward = json.loads((tmp_path / "out" / "reward.json").read_text())
+    assert code == 0 and reward["reward"] == 0.5 and reward["check"] == 0.0
+    details = json.loads((tmp_path / "out" / "reward-details.json").read_text())
+    assert details["check"]["steps"] == steps
+
+
+def test_the_verifier_picks_a_judge_for_any_report_the_grader_will_read() -> None:
+    """test.sh and finish.py share one question: is there a report? A passed check is not it."""
+    script = generate.test_sh(BUNDLE)
+    assert "/logs/artifacts/report/SUMMARY.md" in script and '.get("passed")' not in script
 
 
 def test_a_checked_report_is_graded_on_every_dimension(tmp_path: Path) -> None:
