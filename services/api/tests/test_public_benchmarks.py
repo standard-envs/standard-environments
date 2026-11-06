@@ -137,7 +137,7 @@ async def test_a_listing_stores_every_column_the_page_shows(session, users):
     assert row["cost_per_round"] == pytest.approx(0.5)
     assert row["completion_seconds_per_round"] == pytest.approx(120)
     assert set(board["orders"]) >= {"rank:asc", "mean_score:desc", "cost:asc"}
-    assert parts["status"] == {"updating": False}
+    assert parts["status"] == {"updating": False, "stale": False}
     assert [task["title"] for task in parts["tasks:0"]["tasks"]] == [
         task.title for task in tasks
     ]
@@ -248,9 +248,40 @@ async def test_a_page_dropped_and_rebuilt_moves_the_status(session, users):
     drop = sa.text("DELETE FROM analyze_model_stats WHERE settings_id = :settings")
     await session.execute(drop, where)
     await session.execute(sa.text("INSERT INTO analyze_model_stats SELECT * FROM kept"))
-    assert (await _parts(session, listing))["status"] == {"updating": True}
+    assert (await _parts(session, listing))["status"] == {
+        "updating": True,
+        "stale": False,
+    }
     await session.execute(drop, where)
-    assert (await _parts(session, listing))["status"] == {"updating": False}
+    assert (await _parts(session, listing))["status"] == {
+        "updating": False,
+        "stale": False,
+    }
+
+
+async def test_a_first_pass_copies_a_stale_page_into_the_status_part(session, users):
+    """Codex, PR 1529: a listing whose stored page already failed its last update starts
+    with the stale warning, as the app shows it."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    where = {"settings": listing.settings_id, "listing": listing.listing_id}
+    await session.execute(
+        sa.text(
+            "UPDATE analyze_model_stats SET scores_stale = true"
+            " WHERE settings_id = :settings"
+        ),
+        where,
+    )
+    await session.execute(
+        sa.text(
+            "DELETE FROM public_benchmark_parts"
+            " WHERE listing_id = :listing AND part = 'status'"
+        ),
+        where,
+    )
+    await _refresh(session, listing)
+    stale = {"updating": False, "stale": True}
+    assert (await _parts(session, listing))["status"] == stale
 
 
 async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine):
@@ -270,7 +301,10 @@ async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine
         # Committing the seed marks its scores, which sets the flag: clear it first.
         await reset.execute(flip, {"flag": False, "settings": listing.settings_id})
         await reset.commit()
-        assert (await _parts(reset, listing))["status"] == {"updating": False}
+        assert (await _parts(reset, listing))["status"] == {
+            "updating": False,
+            "stale": False,
+        }
     async with factory() as flipper, factory() as passing, factory() as watcher:
         await flipper.execute(flip, {"flag": True, "settings": listing.settings_id})
         pid = await passing.scalar(sa.text("SELECT pg_backend_pid()"))
@@ -284,7 +318,10 @@ async def test_a_pass_never_undoes_a_flip_committed_while_it_ran(isolated_engine
         await racing
         await passing.commit()
     async with factory() as reader:
-        assert (await _parts(reader, listing))["status"] == {"updating": True}
+        assert (await _parts(reader, listing))["status"] == {
+            "updating": True,
+            "stale": False,
+        }
 
 
 async def test_two_passes_of_one_listing_commit_in_read_order(
@@ -374,7 +411,10 @@ async def test_a_held_pass_leaves_the_status_trigger_free(isolated_engine, monke
         release.set()
         await passing
     async with factory() as reader:
-        assert (await _parts(reader, listing))["status"] == {"updating": True}
+        assert (await _parts(reader, listing))["status"] == {
+            "updating": True,
+            "stale": False,
+        }
 
 
 def _expire(session, kind) -> None:

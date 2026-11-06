@@ -17,15 +17,18 @@ LANGUAGE plpgsql AS $$
 DECLARE
   target uuid;
   flag boolean := false;
+  stale boolean := false;
 BEGIN
   IF TG_OP = 'DELETE' THEN
     target := OLD.settings_id;
   ELSE
     target := NEW.settings_id;
     flag := NEW.scores_updating;
+    stale := NEW.scores_stale;
   END IF;
   INSERT INTO public_benchmark_parts AS p (listing_id, part, digest, value)
-  SELECT l.listing_id, 'status', 'flag', jsonb_build_object('updating', flag)
+  SELECT l.listing_id, 'status', 'flag',
+         jsonb_build_object('updating', flag, 'stale', stale)
     FROM public_benchmarks l
    WHERE l.settings_id = target
   ON CONFLICT (listing_id, part) DO UPDATE SET value = EXCLUDED.value
@@ -36,7 +39,7 @@ END $$
 
 
 def upgrade() -> None:
-    """Create the listing and part tables and the flag's trigger."""
+    """Create the listing and part tables and the flags' trigger."""
     op.create_table(
         "public_benchmarks",
         sa.Column(
@@ -98,9 +101,12 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE TRIGGER public_benchmark_status
-        AFTER UPDATE OF scores_updating ON analyze_model_stats
+        AFTER UPDATE OF scores_updating, scores_stale ON analyze_model_stats
         FOR EACH ROW
-        WHEN (OLD.scores_updating IS DISTINCT FROM NEW.scores_updating)
+        WHEN (
+          OLD.scores_updating IS DISTINCT FROM NEW.scores_updating
+          OR OLD.scores_stale IS DISTINCT FROM NEW.scores_stale
+        )
         EXECUTE FUNCTION public_benchmark_status()
         """
     )

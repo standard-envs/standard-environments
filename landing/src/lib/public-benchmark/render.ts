@@ -6,6 +6,8 @@ const DASH = "—";
 const NOT_RECORDED = "Not recorded";
 const CONNECTING = "Connecting to live results…";
 const UNAVAILABLE = "Results are unavailable right now.";
+/** The app's wording (`ScoresStatus`) for a page whose last score update failed. */
+const STALE = "Scores may be stale: their last update failed.";
 /** The app shows pass rates this many columns at a time. */
 const PASS_RATE_COLUMNS = 10;
 /** The page sizes the app offers, and its default. */
@@ -108,7 +110,7 @@ export function nextSort(sort: string | null, column: string): string | null {
 }
 
 /** The stored documents as the page reads them, tasks in member order. */
-function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; tasks: ShownTask[] } {
+function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; updating: boolean; stale: boolean; tasks: ShownTask[] } {
   // Review (PR 1529, parse each part at the client) does not hold: the writer stores only
   // closed Pydantic documents and the tests render parts the real writer built, both in this
   // repo; a parse would turn a writer change that skips this file into a refused page.
@@ -118,9 +120,11 @@ function readParts(parts: StoredPart[]): { leaderboard: Leaderboard | null; upda
     const chunk = Number(part.part.slice("tasks:".length));
     return (part.content as { tasks: PublicTask[] }).tasks.map(task => ({ ...task, chunk }));
   });
+  const status = content<{ updating: boolean; stale: boolean }>("status");
   return {
     leaderboard: content<Leaderboard>("leaderboard") ?? null,
-    updating: content<{ updating: boolean }>("status")?.updating === true,
+    updating: status?.updating === true,
+    stale: status?.stale === true,
     tasks: tasks.sort((a, b) => a.ordinal - b.ordinal),
   };
 }
@@ -307,6 +311,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   let tasks: ShownTask[] = [];
   let listed: boolean | null = null;
   let updating = false;
+  let stale = false;
   let connection: Connection = "connecting";
   let sort: string | null = null;
   let page = 0;
@@ -344,7 +349,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
     showStatus(status, connection === "unavailable" ? UNAVAILABLE
       : listed === false ? "This benchmark is not listed right now."
       : listed === null ? CONNECTING
-      : updating ? "Updating" : "");
+      : stale ? STALE : updating ? "Updating" : "");
     results.hidden = listed !== true;
   }
 
@@ -389,7 +394,7 @@ export function mountPage(root: HTMLElement, showRuns: (chunks: Set<number>) => 
   return {
     /** Take the page's stored documents; `complete` says the server has answered in full. */
     setParts(parts: StoredPart[], complete: boolean): void {
-      ({ leaderboard, updating, tasks } = readParts(parts));
+      ({ leaderboard, updating, stale, tasks } = readParts(parts));
       listed = parts.length > 0 ? true : complete ? false : listed;
       renderStatus();
       renderBoard();

@@ -171,9 +171,25 @@ async def test_the_listed_setups_flag_writes_the_status_part(session, users) -> 
     await session.flush()
     await _stored_page(session, listing.settings_id, listing.benchmark_id)
     await _flip(session, listing.settings_id, True)
-    assert await _status(session, listing.listing_id) == {"updating": True}
+    flags = {"updating": True, "stale": False}
+    assert await _status(session, listing.listing_id) == flags
     await _flip(session, listing.settings_id, False)
-    assert await _status(session, listing.listing_id) == {"updating": False}
+    flags = {"updating": False, "stale": False}
+    assert await _status(session, listing.listing_id) == flags
+
+
+async def test_a_failed_projection_marks_the_status_part_stale(session, users) -> None:
+    """Codex, PR 1529: a failed score update reaches the public document, as the app's
+    stale warning does, with nobody reading the stored page."""
+    listing = await _listing(session, users["contributor"])
+    await _stored_page(session, listing.settings_id, listing.benchmark_id)
+    await session.execute(
+        sa.update(AnalyzeModelStats)
+        .where(AnalyzeModelStats.settings_id == listing.settings_id)
+        .values(scores_stale=True)
+    )
+    stale = {"updating": False, "stale": True}
+    assert await _status(session, listing.listing_id) == stale
 
 
 async def test_another_setups_flag_writes_nothing(session, users) -> None:

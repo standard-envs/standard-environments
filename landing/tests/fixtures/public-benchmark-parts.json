@@ -140,7 +140,8 @@
   "part": "status",
   "digest": "flag",
   "content": {
-   "updating": false
+   "updating": false,
+   "stale": false
   }
  },
  {

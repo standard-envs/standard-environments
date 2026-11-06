@@ -436,3 +436,45 @@
   status: unknown
   method: "Dependency-only: named for cli.py (the failed listing refresh warning text) or custom-benchmarks.md's listing paragraphs. Searched each note for _refresh_asked_listings, refresh_listed, Refresh public page, press List, NO KEY UPDATE, key_share and listing refresh: only unrelated task, job and authoring locks matched in run-submission.md and security-threat-model.md. The notes were not re-read."
   details: "Review round 10: the CLI warning names Refresh public page; no command behavior changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:49:40Z"
+  kind: reread
+  status: pass
+  method: "Read the status-trigger sentence against migration 20261106_public_benchmarks (public_benchmark_status function and both triggers), public_benchmarks._store_status and render.ts (readParts, renderStatus, STALE); the rest of the note was not re-read."
+  details: "Review round 11: the status part carries scores_stale beside scores_updating, written by the trigger on a change to either and by the first pass, and the page shows the app's stale wording."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:49:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Public Benchmarks page bullet against public_benchmarks._public_run (tokens and cost from the best trial), the stranger reads it builds through (list_graded_runs_by_tasks, task_run_totals) and the plan's rules box row on another account's run; the rest of the note was not re-read."
+  details: "Review round 11: the bullet states that published grades, tokens and cost include another account's ordinary run with no name, an exception to the Confidential usage row the principal chose."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T13:50:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for landing's public-benchmark renderer, its test and fixture, security-threat-model.md or custom-benchmarks.md. Searched each note for public_benchmark_status, status part, Scores may be stale, public-benchmark, Public Benchmarks page, graded runs with cost and other account: no matches. The notes were not re-read."
+  details: "Review round 11: the public status part gains the stale flag and the threat model names the published usage exception; nothing these notes describe changed."

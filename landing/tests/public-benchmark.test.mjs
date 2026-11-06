@@ -233,6 +233,14 @@ test("the page says when a refresh is due and when nothing is listed", () => {
   assert.equal(root.querySelector(".benchmarkResults").hidden, true);
 });
 
+test("the page warns when the last score update failed, as the app does", () => {
+  const stored = parts();
+  Object.assign(part(stored, "status").content, { updating: true, stale: true });
+  const { root, view } = page();
+  view.setParts(stored, true);
+  assert.equal(root.querySelector('[role="status"]').textContent, "Scores may be stale: their last update failed.");
+});
+
 /** The list of benchmarks in a fresh document. */
 function cardsPage() {
   const { document, HTMLElement } = parseHTML("<!doctype html><html><body><main></main></body></html>");

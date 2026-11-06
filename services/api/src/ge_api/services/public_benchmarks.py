@@ -13,6 +13,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
@@ -348,6 +349,10 @@ def _public_run(
         else first.best_reward,
         pass_at_k=group.total.pass_at_k if group.total else {},
         trials=count,
+        # Review (PR 1529, drop other accounts' usage) does not hold: the principal
+        # chose to publish every grade and cost any signed-in account sees here, with
+        # no name (the plan's rules box), as the threat model's Public Benchmarks
+        # bullet records.
         tokens=tokens_label(usage),
         cost=cost_label(usage),
     )
@@ -479,19 +484,26 @@ async def _store(
 
 
 async def _store_status(session: AsyncSession, listing: PublicBenchmark) -> None:
-    """Create the status part from the flag once; the stats trigger writes it after
+    """Create the status part from the flags once; the stats trigger writes it after
     that, so a pass's older read never lands over a flip committed while it ran."""
-    updating = sa.func.coalesce(
-        sa.select(AnalyzeModelStats.scores_updating)
-        .where(AnalyzeModelStats.settings_id == listing.settings_id)
-        .scalar_subquery(),
-        False,
+
+    def flag(column: InstrumentedAttribute[bool]) -> sa.ColumnElement[bool]:
+        """The setup's stored page flag, false while it has no page row."""
+        return sa.func.coalesce(
+            sa.select(column)
+            .where(AnalyzeModelStats.settings_id == listing.settings_id)
+            .scalar_subquery(),
+            False,
+        )
+
+    value = sa.func.jsonb_build_object(
+        "updating",
+        flag(AnalyzeModelStats.scores_updating),
+        "stale",
+        flag(AnalyzeModelStats.scores_stale),
     )
     statement = insert(_PARTS).values(
-        listing_id=listing.listing_id,
-        part=STATUS,
-        digest=_STATUS_DIGEST,
-        value=sa.func.jsonb_build_object("updating", updating),
+        listing_id=listing.listing_id, part=STATUS, digest=_STATUS_DIGEST, value=value
     )
     await session.execute(
         statement.on_conflict_do_nothing(index_elements=["listing_id", "part"])

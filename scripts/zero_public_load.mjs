@@ -40,7 +40,7 @@ async function load(count) {
   if (sql) {
     const changed = visitors.map(entry => entry.nextChange());
     const started = performance.now();
-    await sql`UPDATE public_benchmark_parts SET value = jsonb_build_object('updating', NOT (value->>'updating')::boolean) WHERE part = 'status'`;
+    await sql`UPDATE public_benchmark_parts SET value = jsonb_set(value, '{updating}', to_jsonb(NOT (value->>'updating')::boolean)) WHERE part = 'status'`;
     const seen = await Promise.all(changed);
     report.changeMs = spread(seen.map(at => at - started));
     report.clientsThatSawChange = seen.length;

@@ -377,9 +377,10 @@ The worker refreshes a listing at the end of a benchmark's rebuild pass (`refres
 after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
 back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
 of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs; both hashes live in `public_benchmarks.source_digests`,
-which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` flag into the
-`status` part in the transaction that changes it, and when the setup's stored page row is inserted or deleted (no row
-reads as not updating), so "Updating" reaches the page with nobody viewing the app. Once the part exists the trigger is
+which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
+`status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
+reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
+update, reaches the page with nobody viewing the app. Once the part exists the trigger is
 its only writer: a pass only creates it, so a pass's older read never lands over a flip committed while it ran, and the
 trigger's upsert waits for a first pass creating the part at the same moment.
 
