@@ -45,6 +45,9 @@ invalid diagrams retain their source as a readable fallback.
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
+Initial benchmark-cache setup keeps the shell and documentation mounted while
+routed app content waits. A cross-tab account change removes the private reader,
+editor, recovery state and command palette, leaving role-neutral navigation and Reload.
 Narrow screens use a modal reader, make the app header and workspace inert,
 and suspend the command palette. Focus wraps among visible modal controls,
 including disclosure summaries.
@@ -59,12 +62,18 @@ to the title unless a passage is selected; selecting a nested passage opens its
 parent disclosures. Explicit missing guides show an
 error and an unspecified entry selects an available guide, retaining it through
 hierarchy reordering while it remains published. Definitive access errors hide
-stale cached content. Search accepts 2 to
+stale cached content. A passage link becomes a comment anchor only after its
+block is found in the loaded guide revision; a missing block leaves a page-level
+selection. Existing text selections still require the revision the reader saw.
+Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
 retain passage query parameters and inherited fragments; choosing a different
 guide clears an inherited documentation fragment while preserving an app-owned
-fragment; app navigation retains a selected guide in the URL, including same-route
-filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
+fragment; closing the reader clears a legacy documentation fragment too. A URL with
+`docs` and a fragment but no `docsBlock` treats the fragment as a documentation
+passage; generated workspace fragments use `docsBlock`, including an empty value,
+to preserve workspace ownership. App navigation retains a selected guide in the URL,
+including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
 own paper palette and receives published live updates.
 
 ## Following app context
@@ -72,6 +81,9 @@ own paper palette and receives published live updates.
 Scroll to selection is opt-in. Registered targets connect controls and guide
 passages in both directions. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
+With Follow enabled, reopening after focusing a different contextual control selects
+its bound guide. Follow disabled preserves the selected guide; explicit guide links
+and manual selections take precedence over captured context.
 Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
 its target after the page loads, and Task QA reveals are offered only to admins.
@@ -79,8 +91,8 @@ Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
 setup falls back to Tasks, including from the benchmark builder; Task QA falls
-back to the benchmark library and
-appears on custom benchmark details. Selecting its tab can follow that context.
+back to the benchmark library, remains pending through the Community list, and
+appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
 destination route family, cancels the pending reveal. The initial route transition
 and navigation within that family keep it pending. On narrow screens an explicit reveal closes the reader, while automatic

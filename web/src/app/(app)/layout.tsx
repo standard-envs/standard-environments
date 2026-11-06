@@ -13,13 +13,8 @@ import { IdentityProvider } from "@/lib/identity";
 import { workosEnabled } from "@/lib/auth-config";
 import { authenticatedIdentity } from "@/lib/auth-session";
 
-/**
- * One route group for the whole authenticated surface. There is deliberately
- * no `(contributor)` / `(lab)` / `(admin)` sibling — capability flags gate
- * rendering, and there is never a second copy of a page for a second role
- * (SPEC §6.2).
- */
+/** Keep one authenticated route tree; capabilities gate its pages (SPEC §6.2). */
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  if (!workosEnabled()) return <BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider>;
-  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></ProfileGate></IdentityProvider>;
+  if (!workosEnabled()) return <BenchmarkCacheProvider shell><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider>;
+  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><BenchmarkCacheProvider shell><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></ProfileGate></IdentityProvider>;
 }

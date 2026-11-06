@@ -125,10 +125,10 @@ export function DocsReader({ slug }: { slug?: string }) {
   useLiveSubjects(["docs"], pageKey);
   const pageData = page.error instanceof ApiRequestError && [401, 403, 404].includes(page.error.status) ? undefined : page.data;
   if (pageData && anchorSelection && !anchorSelection.revisionId && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData.slug)) {
-    setAnchorSelection({ ...anchorSelection, revisionId: pageData.revision_id });
+    setAnchorSelection(docsOutline(pageData.blocks).some(/** Confirm the linked block exists in this revision. */ (block) => block.id === anchorSelection.anchor.block_id) ? { ...anchorSelection, revisionId: pageData.revision_id } : undefined);
   }
   const anchorStale = Boolean(anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId !== pageData?.revision_id);
-  const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && (!anchorSelection.revisionId || anchorSelection.revisionId === pageData?.revision_id) ? anchorSelection.anchor : undefined;
+  const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === pageData?.slug) && anchorSelection.revisionId && anchorSelection.revisionId === pageData?.revision_id ? anchorSelection.anchor : undefined;
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({
     queryKey: searchKey, enabled: Boolean(search),
@@ -159,7 +159,9 @@ export function DocsReader({ slug }: { slug?: string }) {
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
-    setAnchorSelection(blockId ? { slug: nextSlug, revisionId: nextSlug === selectedSlug || nextSlug === pageData?.slug ? pageData?.revision_id : undefined, anchor: { block_id: blockId } } : undefined);
+    const currentPage = pageData && (nextSlug === selectedSlug || nextSlug === pageData.slug) ? pageData : undefined;
+    const exists = !currentPage || docsOutline(currentPage.blocks).some(/** Check that a selected passage exists. */ (block) => block.id === blockId);
+    setAnchorSelection(blockId && exists ? { slug: nextSlug, revisionId: currentPage?.revision_id, anchor: { block_id: blockId } } : undefined);
     pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);

@@ -55,6 +55,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const initialized = useRef(false);
   const revealingFocus = useRef(false);
   const lastContext = useRef<DocsTargetKey | undefined>(undefined);
+  const contextVersion = useRef(0);
+  const closedContextVersion = useRef(0);
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
@@ -64,17 +66,26 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const clearFollowedTarget = useCallback(/** Clear a followed target after it is resolved. */ () => setFollowedTarget(undefined), []);
   const [openingTarget, setOpeningTarget] = useState<{ pathname: string; key: DocsTargetKey | undefined }>();
   const slug = selection.slug || docsRouteTarget(pathname)?.slug || "getting-started";
-  const setOpen = useCallback(/** Update the dock visibility preference. */ (value: boolean) => {
-    if (value && !open) setOpeningTarget({ pathname: window.location.pathname, key: openingContext(window.location.pathname, lastContext.current) });
+  const setOpen = useCallback(/** Update the dock visibility preference. */ (value: boolean, explicitSelection = false) => {
+    if (value && !open) {
+      const path = window.location.pathname;
+      const key = openingContext(path, lastContext.current);
+      setOpeningTarget({ pathname: path, key });
+      if (!explicitSelection && follow && !new URL(window.location.href).searchParams.has("docs") && key && key === lastContext.current && contextVersion.current > closedContextVersion.current) {
+        setFollowedTarget({ key, source: path, arrived: docsTargetHostsPath(key, path) });
+      }
+    }
+    if (!value && open) closedContextVersion.current = contextVersion.current;
     updateOpen(value);
     if (!value && typeof window !== "undefined") {
       const url = new URL(window.location.href);
+      if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
       url.searchParams.delete("docs");
       url.searchParams.delete("docsBlock");
       window.history.replaceState(null, "", url);
     }
     try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Layout still works without storage. */ }
-  }, [open]);
+  }, [open, follow]);
   const setFollow = useCallback(/** Update the follow preference. */ (value: boolean) => {
     updateFollow(value);
     if (!value) {
@@ -86,7 +97,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const select = useCallback(/** Select a guide and update its URL. */ (pageSlug: string, blockId?: string, historyMode: DocsHistoryMode = "push") => {
     if (historyMode === "push") { setPendingTarget(undefined); setFollowedTarget(undefined); setAppNotice(undefined); }
     setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
-    setOpen(true);
+    setOpen(true, true);
     const url = new URL(window.location.href);
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
@@ -143,7 +154,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     function remember(event: Event) {
       const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node?.dataset.docsTarget);
-      if (node && target && "contextNotice" in target) lastContext.current = target.key;
+      if (node && target && "contextNotice" in target) { lastContext.current = target.key; contextVersion.current += 1; }
     }
     document.addEventListener("focusin", remember);
     document.addEventListener("click", remember);

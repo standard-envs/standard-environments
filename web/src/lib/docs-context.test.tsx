@@ -390,3 +390,55 @@ it("preserves a legacy fragment passage when revealing a fallback route", /** Ca
   fireEvent.click(screen.getByText("Show setup"));
   expect(push).toHaveBeenCalledWith("/tasks?docs=starting-runs&docsBlock=agent");
 });
+
+it("keeps a QA reveal pending through the Community list and focuses the later conversation", /** Preserve the intended library-to-community-to-detail journey. */ async () => {
+  navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks?docs=task-qa");
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show QA"));
+  navigation.pathname = "/benchmarks/custom"; window.history.pushState(null, "", "/benchmarks/custom?docs=task-qa");
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  expect(screen.getByTestId("app-notice")).toHaveTextContent("Choose a custom benchmark");
+  navigation.pathname = "/benchmarks/custom/example"; window.history.pushState(null, "", "/benchmarks/custom/example?docs=task-qa");
+  view.rerender(<DocsProvider><Workspace qaOpen /></DocsProvider>);
+  await waitFor(/** Wait for the conversation to become the reveal destination. */ () => expect(screen.getByText("QA conversation")).toHaveFocus());
+});
+
+it.each([true, false])("honors a newly focused control on reopen only when Follow is %s", /** Preserve explicit selections when contextual following is off. */ (follow) => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example?docs=results&docsBlock=score");
+  localStorage.setItem("ge.docs.follow", String(follow));
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.focusIn(screen.getByText("Judge setting"));
+  fireEvent.click(screen.getByText("Docs"));
+  expect(screen.getByTestId("context-target")).toHaveTextContent(follow ? "run-grading" : "none");
+  if (!follow) expect(screen.getByRole("status")).toHaveTextContent("results");
+  rects.mockRestore();
+});
+
+it("keeps an explicit guide selection when opening after a closed-dock interaction", /** A direct reader selection takes precedence over captured context. */ () => {
+  navigation.pathname = "/tasks/example"; window.history.replaceState(null, "", "/tasks/example?docs=results&docsBlock=score");
+  localStorage.setItem("ge.docs.follow", "true");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  render(<DocsProvider><Workspace runOpen /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  fireEvent.focusIn(screen.getByText("Judge setting"));
+  fireEvent.click(screen.getByText("Read score"));
+  expect(screen.getByRole("status")).toHaveTextContent("results");
+  expect(screen.getByTestId("context-target")).toHaveTextContent("none");
+  rects.mockRestore();
+});
+
+it.each([
+  ["/benchmarks?docs=guide#intro", ""],
+  ["/benchmarks?docs=guide&docsBlock=#workspace-panel", "#workspace-panel"],
+  ["/benchmarks?docs=guide&docsBlock=intro#workspace-panel", "#workspace-panel"],
+])("clears only a legacy docs fragment on close for %s", /** Keep marked workspace fragments while removing old guide anchors. */ (url, hash) => {
+  window.history.replaceState(null, "", url);
+  render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Docs"));
+  const result = new URL(window.location.href);
+  expect(result.hash).toBe(hash);
+  expect(result.searchParams.has("docs")).toBe(false);
+  expect(result.searchParams.has("docsBlock")).toBe(false);
+});
