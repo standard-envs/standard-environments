@@ -852,7 +852,7 @@ function GroupRow({
           </div>
           {listed.summaryFacts && !detail.data ? (
             // A replica row's jobs come from the detail read: say so while it pends or fails.
-            detail.error ? (
+            !expanded ? null : detail.error ? (
               <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
             ) : (
               <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
