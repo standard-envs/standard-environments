@@ -63,7 +63,7 @@ async def check_credential_usage(
     now: datetime | None = None,
 ) -> list[CredentialUsageReport]:
     """Read each live credential. Refresh only an expired token a reader will use.
-    That refresh commits before the provider reads, so its locks end first."""
+    The list transaction ends before those reads, and a refresh commits first."""
     moment = now or datetime.now(UTC)
     credentials = list(await list_credentials(session, user_id=user_id))
     subjects = [
@@ -76,6 +76,8 @@ async def check_credential_usage(
         )
         for credential in credentials
     ]
+    # The list read is done. End it before any secret load or provider call.
+    await session.commit()
     prepared: list[
         tuple[UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None]
     ] = []

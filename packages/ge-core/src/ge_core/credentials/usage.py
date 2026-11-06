@@ -185,6 +185,9 @@ def _displayable(amount: Decimal) -> Decimal | None:
     """A non-negative amount a chip can print, or None when it cannot."""
     if not amount.is_finite() or amount < 0:
         return None
+    # Any exact zero prints as 0. Its scale must not decide that, or expand.
+    if amount == 0:
+        return Decimal(0)
     exponent = amount.adjusted()
     if exponent > _MAX_AMOUNT_EXPONENT or exponent < _MIN_AMOUNT_EXPONENT:
         return None
@@ -312,7 +315,8 @@ def parse_deepseek_balance(body: object) -> UsageRead:
         amount = Decimal(total)
     except InvalidOperation:
         return _unavailable("unexpected usage response")
-    if not amount.is_finite() or amount < 0:
+    shown = _displayable(amount)
+    if shown is None:
         return _unavailable("unexpected usage response")
     detail = (
         ""
@@ -322,7 +326,7 @@ def parse_deepseek_balance(body: object) -> UsageRead:
     return UsageRead(
         UsageStatus.OK,
         detail,
-        balance=UsageBalance(_money(amount), currency, "balance"),
+        balance=UsageBalance(_money(shown), currency, "balance"),
     )
 
 
@@ -738,22 +742,24 @@ def _scope_note(detail: str, scope: str) -> str:
 
 
 async def _cheaperinference(secret: str, http: httpx.AsyncClient) -> UsageRead:
-    """Wallet left and 30-day spend. Each call needs its own scope on the key."""
+    """Wallet left and 30-day spend, read at the same time."""
     token = _token(secret)
     if not token:
         return _unavailable("The stored credential could not be read.")
     headers = {"Authorization": f"Bearer {token}"}
-    left = await _get_json(
-        http,
-        _upstream(CredentialProvider.CHEAPERINFERENCE, "/account/balance"),
-        headers,
-        parse_cheaperinference_balance,
-    )
-    spent_read = await _get_json(
-        http,
-        _upstream(CredentialProvider.CHEAPERINFERENCE, "/usage/daily"),
-        headers,
-        parse_cheaperinference_spend,
+    left, spent_read = await asyncio.gather(
+        _get_json(
+            http,
+            _upstream(CredentialProvider.CHEAPERINFERENCE, "/account/balance"),
+            headers,
+            parse_cheaperinference_balance,
+        ),
+        _get_json(
+            http,
+            _upstream(CredentialProvider.CHEAPERINFERENCE, "/usage/daily"),
+            headers,
+            parse_cheaperinference_spend,
+        ),
     )
     notes: list[str] = []
     if left.balance is None and left.detail:

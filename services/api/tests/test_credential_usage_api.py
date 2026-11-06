@@ -61,6 +61,7 @@ def secret_store(api_app, tmp_path):
 
 
 def _body(**overrides: object) -> dict[str, object]:
+    """One credential create body. Overrides replace the Anthropic default."""
     return {
         "provider": "anthropic",
         "kind": "oauth_subscription",
@@ -70,6 +71,7 @@ def _body(**overrides: object) -> dict[str, object]:
 
 
 def _respond(request: httpx.Request) -> httpx.Response:
+    """The stand-in payloads for the providers a click can call."""
     if request.url.path == "/user/balance":
         return httpx.Response(503, json={"error": DEEPSEEK})
     if request.url.path == "/backend-api/wham/usage":
@@ -103,6 +105,7 @@ def no_provider_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     """Registration's catalog probe is a different read from usage."""
 
     async def allow(provider, kind, secret, store) -> None:
+        """Accept any stored material. This test is not the catalog probe."""
         del provider, kind, secret, store
 
     monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", allow)
@@ -114,7 +117,10 @@ def usage_transport(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
     seen: list[httpx.Request] = []
 
     def client() -> httpx.AsyncClient:
+        """An HTTP client that records each call and answers from _respond."""
+
         def respond(request: httpx.Request) -> httpx.Response:
+            """Record one call and answer with the stand-in payload."""
             seen.append(request)
             return _respond(request)
 
@@ -123,6 +129,7 @@ def usage_transport(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
     monkeypatch.setattr("ge_api.routers.settings.usage_http_client", client)
 
     async def claude_events(token: str) -> list[dict[str, object]]:
+        """One Anthropic window, so the click does not start the Agent SDK."""
         del token
         return [
             {
@@ -304,6 +311,142 @@ async def test_a_due_refresh_commits_before_the_provider_read(
 
     assert response.status_code == 200, response.text
     assert order == ["refresh", "commit", "read"]
+
+
+async def test_an_api_key_commits_the_list_before_its_read(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A credential that needs no refresh still ends the list transaction first."""
+    del no_provider_validation
+    order: list[str] = []
+
+    async def listing(session, *, user_id):
+        """Record the commit that closes the credential list."""
+        from ge_api.services.credentials import list_credentials as real
+
+        rows = await real(session, user_id=user_id)
+        commit = session.commit
+
+        async def committed():
+            """Note this commit, then perform it."""
+            order.append("commit")
+            await commit()
+
+        session.commit = committed
+        return rows
+
+    async def read(provider, kind, secret, *, http):
+        """Record that the allowance read ran."""
+        del provider, kind, secret, http
+        order.append("read")
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr("ge_api.services.credential_usage.list_credentials", listing)
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek", kind="api_key", label="deepseek", secret=DEEPSEEK
+        ),
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert order == ["commit", "read"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "detail"),
+    [
+        ("refused", "The sign-in needs to be connected again."),
+        ("unavailable", "The sign-in could not be refreshed."),
+    ],
+)
+async def test_a_refresh_failure_leaves_the_other_row(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    detail: str,
+) -> None:
+    """One sign-in that cannot refresh stays one row and leaves the other."""
+    del no_provider_validation
+    from ge_core.credentials.oauth_refresh import (
+        OAuthRefreshRefused,
+        OAuthRefreshUnavailable,
+    )
+
+    raised = (
+        OAuthRefreshRefused("refresh-refused")
+        if kind == "refused"
+        else OAuthRefreshUnavailable("refresh-down")
+    )
+
+    async def refresh(session, store, **kwargs):
+        """The provider will not rotate this sign-in."""
+        del session, store, kwargs
+        raise raised
+
+    async def read(provider, kind, secret, *, http):
+        """The other credential still has an allowance."""
+        del provider, kind, secret, http
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_usage.refresh_subscription_credential_if_due",
+        refresh,
+    )
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    due = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="expired codex",
+            secret=json.dumps(
+                {
+                    "tokens": {
+                        "access_token": _jwt(1),
+                        "refresh_token": "rt_refused_not_for_the_wire",
+                        "account_id": "acct-refused",
+                    },
+                    "auth_mode": "chatgpt",
+                }
+            ),
+        ),
+        headers=owner,
+    )
+    other = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek", kind="api_key", label="deepseek", secret=DEEPSEEK
+        ),
+        headers=owner,
+    )
+    assert due.status_code == 201, due.text
+    assert other.status_code == 201, other.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    rows = {row["credential_id"]: row for row in response.json()}
+    assert rows[due.json()["credential_id"]]["detail"] == detail
+    assert rows[other.json()["credential_id"]]["status"] == "ok"
+    assert "refresh-refused" not in response.text
+    assert "refresh-down" not in response.text
 
 
 async def test_a_refresh_someone_else_finished_reads_the_new_secret(

@@ -3033,6 +3033,49 @@ describe("credentials", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("maps a usage check and omits a null reset", async () => {
+    const fetch = vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          {
+            credential_id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+            status: "ok",
+            detail: "",
+            windows: [
+              {
+                label: "week",
+                used_percent: 6,
+                remaining_percent: 94,
+                resets_at: null,
+              },
+            ],
+            balance: { amount: "4.5", currency: "USD", label: "available" },
+            spent: null,
+            checked_at: "2026-11-06T13:00:00Z",
+          },
+        ]),
+        { status: 200 },
+      ),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    const rows = await client.checkCredentialUsage();
+
+    expect(fetch).toHaveBeenCalledWith(apiUrl("/settings/credentials/usage"), {
+      method: "POST",
+    });
+    expect(rows).toEqual([
+      {
+        credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        status: "ok",
+        detail: "",
+        windows: [{ label: "week", usedPercent: 6, remainingPercent: 94 }],
+        balance: { amount: "4.5", currency: "USD", label: "available" },
+        checkedAt: "2026-11-06T13:00:00Z",
+      },
+    ]);
+  });
+
   it("exposes no function that could return a secret", async () => {
     const names = Object.keys(await freshClient()).filter((name) =>
       /credential/i.test(name),

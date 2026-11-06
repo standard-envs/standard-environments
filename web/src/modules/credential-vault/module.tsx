@@ -103,6 +103,7 @@ export default function CredentialVault({
     )
     .map((row) => row.usage);
 
+  /** Ask every live credential and keep the chips until the next click. */
   async function checkUsage() {
     const fingerprints = new Map(
       live.map((credential) => [credential.id, credential.fingerprint]),
@@ -112,7 +113,7 @@ export default function CredentialVault({
     setUsageById(new Map());
     try {
       const reported = await actions["credentials.checkUsage"]();
-      if (!Array.isArray(reported)) return;
+      if (reported === undefined) return;
       setUsageById(
         new Map(
           reported.flatMap((row) => {
@@ -241,6 +242,7 @@ export default function CredentialVault({
   );
 }
 
+/** The header line: how many were checked, unread, or failed. */
 function usageSummary(rows: readonly CredentialUsage[]): string {
   const unsupported = rows.filter((row) => row.status === "unsupported").length;
   const failed = rows.filter((row) => row.status === "unavailable").length;
@@ -252,6 +254,7 @@ function usageSummary(rows: readonly CredentialUsage[]): string {
   return parts.join(" · ");
 }
 
+/** A reset time as a short local clock, or blank when it is not a date. */
 function clock(iso: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
@@ -263,6 +266,7 @@ function clock(iso: string): string {
   });
 }
 
+/** The chips for one credential's windows, money, and detail. */
 function UsageLine({ usage }: { usage: CredentialUsage }) {
   const tone = usage.status === "ok" ? "text-faint" : "text-warn";
   return (

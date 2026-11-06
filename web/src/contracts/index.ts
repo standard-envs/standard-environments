@@ -195,10 +195,8 @@ export interface CredentialUsageBalance {
 }
 
 /**
- * One credential's allowance from a click on Check usage.
- *
- * There is no secret field. The page holds this until the user leaves or
- * clicks again; nothing polls for a fresher number.
+ * Allowance from one Check usage click. There is no secret field.
+ * The page holds this until the user leaves or clicks again.
  */
 export interface CredentialUsage {
   readonly credentialId: string;

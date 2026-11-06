@@ -14,8 +14,12 @@ from ge_core.credentials.usage import (
     CODEX_USAGE_URL,
     GROK_BILLING_URL,
     USAGE_READERS,
+    UsageBalance,
+    UsageRead,
     UsageStatus,
+    _sdk_query,
     parse_anthropic_rate_limits,
+    parse_cheaperinference_balance,
     parse_codex_usage,
     parse_deepseek_balance,
     parse_grok_billing,
@@ -137,6 +141,7 @@ def test_a_hit_window_stays_beside_one_that_reported() -> None:
 
 
 def test_a_rejected_plan_without_a_fraction_says_the_limit_was_hit() -> None:
+    """A rejected plan with no fraction still says the limit was hit."""
     read = parse_anthropic_rate_limits(
         [
             {
@@ -151,6 +156,7 @@ def test_a_rejected_plan_without_a_fraction_says_the_limit_was_hit() -> None:
 
 
 def test_a_non_object_usage_body_is_unavailable() -> None:
+    """A body that is not the documented object is unavailable."""
     assert parse_anthropic_rate_limits({"nope": True}).status is UsageStatus.UNAVAILABLE
     assert parse_openrouter_key({}).status is UsageStatus.UNAVAILABLE
     assert parse_deepseek_balance({"balance_infos": []}).status is (
@@ -159,6 +165,7 @@ def test_a_non_object_usage_body_is_unavailable() -> None:
 
 
 def test_an_uncapped_openrouter_key_says_so() -> None:
+    """A null key cap is spend with no spending cap, not a balance."""
     read = parse_openrouter_key({"data": {"limit": None, "usage": 3}})
     assert read.status is UsageStatus.OK
     assert read.balance is None
@@ -169,6 +176,7 @@ def test_an_uncapped_openrouter_key_says_so() -> None:
 
 
 def test_openrouter_limit_remaining_is_the_balance() -> None:
+    """A key cap's remainder is the balance chip, and usage is spend."""
     read = parse_openrouter_key(
         {"data": {"limit": 100, "limit_remaining": 70.5, "usage": 29.5}}
     )
@@ -223,7 +231,55 @@ async def test_cheaperinference_shows_wallet_left_and_thirty_day_spend() -> None
     )
 
 
+async def test_cheaperinference_asks_for_the_wallet_and_the_spend_together(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A wallet read that waits does not hold the spend read behind it."""
+    started: list[str] = []
+    release = asyncio.Event()
+
+    async def fake(
+        http: httpx.AsyncClient,
+        url: str,
+        headers: dict[str, str],
+        parse: object,
+    ) -> UsageRead:
+        """Block the first read until the second one has started."""
+        del http, headers, parse
+        started.append(url)
+        if len(started) == 1:
+            await release.wait()
+        else:
+            release.set()
+        if url.endswith("/account/balance"):
+            return UsageRead(
+                UsageStatus.OK, "", balance=UsageBalance("1", "USD", "available")
+            )
+        return UsageRead(
+            UsageStatus.OK, "", spent=UsageBalance("2", "USD", "spent 30d")
+        )
+
+    monkeypatch.setattr("ge_core.credentials.usage._get_json", fake)
+    async with _client(_no_http) as http:
+        read = await asyncio.wait_for(
+            read_usage(
+                CredentialProvider.CHEAPERINFERENCE,
+                CredentialKind.API_KEY,
+                "ci_live_example",
+                http=http,
+            ),
+            timeout=1,
+        )
+    assert len(started) == 2
+    assert read.balance is not None
+    assert read.balance.amount == "1"
+    assert read.spent is not None
+    assert read.spent.amount == "2"
+
+
 async def test_a_cheaperinference_key_without_the_wallet_scope_says_so() -> None:
+    """A 403 that names account:read says the key lacks that scope."""
+
     def respond(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/account/balance"):
             return httpx.Response(403, json={"error": "ci_live_example"})
@@ -246,6 +302,7 @@ async def test_a_cheaperinference_key_without_the_wallet_scope_says_so() -> None
 
 
 def test_deepseek_total_balance_is_what_is_left() -> None:
+    """DeepSeek's total_balance is the money still on the key."""
     read = parse_deepseek_balance(
         {
             "is_available": True,
@@ -275,6 +332,8 @@ def test_deepseek_total_balance_is_what_is_left() -> None:
     ],
 )
 async def test_a_pair_without_a_reader_is_named_and_not_called(provider, kind, phrase):
+    """A pair with no reader says so and makes no HTTP call."""
+
     def explode(_request: httpx.Request) -> httpx.Response:
         raise AssertionError("unsupported usage must not call the provider")
 
@@ -289,6 +348,7 @@ class _RateLimit:
     """A stand-in for the Agent SDK's rate-limit info."""
 
     def __init__(self, utilization: float) -> None:
+        """One utilization fraction on a stand-in rate-limit event."""
         self.status = "allowed"
         self.rate_limit_type = "five_hour"
         self.utilization = utilization
@@ -299,10 +359,12 @@ class _RateLimitEvent:
     """A stand-in for the Agent SDK's rate-limit message."""
 
     def __init__(self, utilization: float) -> None:
+        """A message whose rate_limit_info carries this fraction."""
         self.rate_limit_info = _RateLimit(utilization)
 
 
 def _no_http(request: httpx.Request) -> httpx.Response:
+    """Anthropic OAuth must not call the HTTP client."""
     raise AssertionError(f"anthropic oauth must not call {request.url}")
 
 
@@ -364,9 +426,58 @@ class _AuthFailure(Exception):
     api_error_status = 401
 
 
+async def test_the_agent_sdk_turn_takes_no_tools_or_inherited_login(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The usage turn is one reply, with no tools and no other Claude login."""
+    import sys
+    import types
+
+    captured: dict[str, object] = {}
+
+    class _Options:
+        """Records the options the turn builder passes to the SDK."""
+
+        def __init__(self, **kwargs: object) -> None:
+            """Keep every option the call constructed."""
+            captured.update(kwargs)
+
+    async def _query(*, prompt: str, options: object) -> object:
+        """Yield one message and record the prompt."""
+        del options
+        captured["prompt"] = prompt
+        yield object()
+
+    sdk = types.ModuleType("claude_agent_sdk")
+    sdk.ClaudeAgentOptions = _Options  # type: ignore[attr-defined]
+    sdk.query = _query  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", sdk)
+    messages = [
+        message
+        async for message in _sdk_query(
+            "Reply with ok.",
+            {"CLAUDE_CODE_OAUTH_TOKEN": "stored-token"},
+            "/tmp/ge-claude-usage-test",
+        )
+    ]
+    assert messages
+    assert captured["prompt"] == "Reply with ok."
+    assert captured["tools"] == []
+    assert captured["max_turns"] == 1
+    assert captured["setting_sources"] == []
+    assert captured["strict_mcp_config"] is True
+    assert captured["cwd"] == "/tmp/ge-claude-usage-test"
+    assert captured["system_prompt"] == "Reply with ok."
+    env = captured["env"]
+    assert isinstance(env, dict)
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == "stored-token"
+
+
 async def test_an_sdk_auth_failure_hides_the_token(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """An authentication refusal hides the token and rejects the sign-in."""
+
     async def boom(prompt: str, env: dict[str, str], cwd: str) -> object:
         del prompt, cwd
         raise _AuthFailure(env["CLAUDE_CODE_OAUTH_TOKEN"])
@@ -388,6 +499,8 @@ async def test_an_sdk_auth_failure_hides_the_token(
 async def test_an_sdk_outage_is_not_a_rejected_sign_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """An SDK failure that is not an auth refusal says it did not answer."""
+
     async def boom(prompt: str, env: dict[str, str], cwd: str) -> object:
         del prompt, env, cwd
         raise RuntimeError("connection reset")
@@ -408,6 +521,8 @@ async def test_an_sdk_outage_is_not_a_rejected_sign_in(
 async def test_a_blank_sign_in_is_not_sent(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A blank stored sign-in is not sent to the Agent SDK."""
+
     async def explode(prompt: str, env: dict[str, str], cwd: str) -> object:
         del prompt, env, cwd
         raise AssertionError("a blank sign-in must not start a turn")
@@ -428,6 +543,7 @@ async def test_a_blank_sign_in_is_not_sent(
 async def test_an_anthropic_turn_that_runs_long_does_not_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A turn past the probe timeout says the provider did not answer."""
     monkeypatch.setattr("ge_core.credentials.usage.PROBE_TIMEOUT_SECONDS", 0.01)
 
     async def hang(prompt: str, env: dict[str, str], cwd: str) -> object:
@@ -448,6 +564,8 @@ async def test_an_anthropic_turn_that_runs_long_does_not_answer(
 
 
 async def test_a_timeout_is_unavailable() -> None:
+    """A probe that times out is unavailable, not a rejected sign-in."""
+
     def explode(_request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError("no route")
 
@@ -463,6 +581,7 @@ async def test_a_timeout_is_unavailable() -> None:
 
 
 async def test_deepseek_and_openrouter_use_their_upstream_bases() -> None:
+    """DeepSeek and OpenRouter are called on the bases their docs name."""
     seen: list[str] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -661,6 +780,28 @@ def test_a_huge_balance_is_not_formatted() -> None:
     assert read.balance is None
 
 
+def test_a_scaled_zero_balance_is_zero() -> None:
+    """A fixed-precision zero is an empty wallet, not a dropped read."""
+    read = parse_cheaperinference_balance(
+        {"available_usd": "0.00000000", "currency": "USD"}
+    )
+    assert read.status is UsageStatus.OK
+    assert read.balance is not None
+    assert read.balance.amount == "0"
+
+
+def test_a_deepseek_balance_too_large_to_print_is_unavailable() -> None:
+    """A balance a chip cannot print is not expanded into the response."""
+    read = parse_deepseek_balance(
+        {
+            "is_available": True,
+            "balance_infos": [{"currency": "USD", "total_balance": "1e100000000"}],
+        }
+    )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.balance is None
+
+
 def test_grok_pay_as_you_go_without_the_settings_flag_still_shows() -> None:
     """A positive cap is the pool, when the credits payload omits the flag."""
     read = parse_grok_billing(
@@ -696,6 +837,7 @@ def test_a_reached_workspace_spend_limit_stays_beside_the_windows() -> None:
 
 
 def test_a_codex_plan_with_no_window_says_so() -> None:
+    """A Codex body with no window says the plan reported none."""
     read = parse_codex_usage({"rate_limit": {"primary_window": None}})
     assert read.status is UsageStatus.OK
     assert read.detail == "This plan did not report a usage window."
@@ -728,6 +870,7 @@ def test_grok_weekly_percent_used_is_percent_left() -> None:
 
 
 def test_grok_pay_as_you_go_room_is_cap_minus_used() -> None:
+    """Pay-as-you-go left is the cap minus what that pool used."""
     read = parse_grok_billing(
         {
             "config": {
@@ -745,6 +888,7 @@ def test_grok_pay_as_you_go_room_is_cap_minus_used() -> None:
 
 
 def test_grok_without_a_percent_says_the_plan_reported_none() -> None:
+    """A grok payload with no percent says the plan reported none."""
     read = parse_grok_billing({"config": {"creditUsagePercent": None}})
     assert read.status is UsageStatus.OK
     assert read.detail == "This plan did not report a usage window."
@@ -807,6 +951,8 @@ async def test_codex_and_grok_call_the_routes_their_clis_call() -> None:
 
 
 async def test_a_sign_in_that_is_not_the_cli_file_is_not_sent() -> None:
+    """A secret that is not the CLI auth file is not sent."""
+
     def explode(_request: httpx.Request) -> httpx.Response:
         raise AssertionError("a malformed sign-in must not call the provider")
 
