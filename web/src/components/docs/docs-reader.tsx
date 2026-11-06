@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
+import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
 import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
@@ -55,7 +56,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
   function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
     return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
       {pages.filter(/** Keep children of this parent or top-level pages. */ (page) => parent ? page.parent_id === parent : !page.parent_id || !ids.has(page.parent_id))
-        .sort(/** Order siblings by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => <li key={page.id}>
+        .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => <li key={page.id}>
           <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
             className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
             onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); onSelect(page.slug); } }}>{page.title}</Link>
@@ -77,6 +78,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [searchError, setSearchError] = useState(false);
+  const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
   const pendingReveal = useRef<{ slug: string; blockId?: string } | undefined>(undefined);
@@ -90,7 +92,11 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (!tree.data.some(/** Keep the previously inferred guide if it still exists. */ (item) => item.slug === defaultSlug)) setDefaultSlug(tree.data[0]?.slug);
   }
   useLiveSubjects(["docs"], treeKey);
+  const draftKey = [...docsKeys.pages("draft"), identity.userId];
+  const drafts = useQuery({ queryKey: draftKey, queryFn: /** Read private draft pages on demand. */ ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && showDrafts });
+  useLiveSubjects([capabilities.isAdmin && showDrafts && "docs_drafts"], draftKey);
   const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data.find(/** Preserve the inferred guide across hierarchy refreshes. */ (item) => item.slug === defaultSlug)?.slug ?? tree.data[0]?.slug : undefined);
+  const editorReturn = docsEditorReturn(pathname, appSearch.toString(), appHash, selectedSlug, docs.blockId);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
   useLiveSubjects(["docs"], pageKey);
@@ -204,6 +210,16 @@ export function DocsReader({ slug }: { slug?: string }) {
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
         {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} onSelect={select} />}
         {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(pageData!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(pageData!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
+        {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
+          <Link className="block text-muted hover:text-accent" href={docsEditorHref("/docs/new/edit", editorReturn)}>Create page</Link>
+          <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
+          {showDrafts && <div className="mt-2 space-y-2">
+            {drafts.isPending && <p>Loading drafts…</p>}
+            {drafts.error && <p role="alert" className="text-err">{drafts.error.message}</p>}
+            {drafts.data?.length === 0 && <p>No drafts yet.</p>}
+            {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(draft.id)}/edit`, editorReturn)}>{draft.title}</Link>)}
+          </div>}
+        </div>}
         </div>
       </div>}
       </div>
@@ -214,6 +230,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {pageData && <div key={pageData.id} className="space-y-4">
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
+            {capabilities.isAdmin && <Link className="hover:text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(pageData.id)}/edit`, editorReturn)}>Edit draft</Link>}
           </div></header>
           <div ref={article} onClick={followArticleLink}><DocsBlocks blocks={pageData.blocks} /></div>
           {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {

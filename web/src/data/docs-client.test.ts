@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import blocks from "@/components/docs/docs-editor-blocknote.fixture.json";
-import { docsBlockSchema, fetchDocsPage, fetchDocsPages } from "./docs-client";
+import { createDocsPage, docsBlockSchema, fetchDocsHistory, fetchDocsPage, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, uploadDocsImage } from "./docs-client";
 
 describe("documentation API contract", /** Check serialized blocks and metadata envelopes. */ () => {
   it("preserves the actual BlockNote 0.56 editor output, including table geometry", /** Check the editor fixture round-trips through the schema. */ () => {
@@ -36,6 +36,33 @@ it("preserves a body-read cancellation instead of reporting a schema error", /**
   vi.spyOn(response, "json").mockRejectedValue(error);
   vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
   await expect(fetchDocsPage("guide")).rejects.toBe(error);
+});
+
+
+it("sends the editor mutations and history through the documented routes", /** Verify request boundaries used by the visual editor. */ async () => {
+  const page = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: null, targets: [], blocks: [], updated_at: "2026-11-05T12:00:00Z" };
+  const draft = { slug: "guide", title: "Guide", parent_id: null, position: 0, targets: [], blocks: [] };
+  const history = { items: [{ ...page, id: "old", page_id: "page", created_by: "operator", created_at: "2026-11-04T12:00:00Z" }], total: 1, limit: 100, offset: 0 };
+  const fetcher = vi.spyOn(globalThis, "fetch").mockReset();
+  for (const payload of [page, page, page, history, page, { sha256: "a".repeat(64), url: "/image", content_type: "image/png", size_bytes: 3 }]) {
+    fetcher.mockResolvedValueOnce(new Response(JSON.stringify(payload)));
+  }
+  expect(await createDocsPage({ slug: "guide", title: "Guide" })).toMatchObject(page);
+  expect(await saveDocsPage("page", "revision", draft)).toMatchObject(page);
+  expect(await publishDocsPage("page", "revision")).toMatchObject(page);
+  expect((await fetchDocsHistory("page")).items[0]).toMatchObject({ id: "old", page_id: "page" });
+  expect(await restoreDocsRevision("page", "revision", "old")).toMatchObject(page);
+  const file = new File(["png"], "image.png", { type: "image/png" });
+  expect(await uploadDocsImage(file)).toContain(`/docs/images/${"a".repeat(64)}`);
+  expect(fetcher.mock.calls.map(/** Read the requested route for each operation. */ (call) => String(call[0]).replace(/^.*\/docs/, "/docs"))).toEqual([
+    "/docs/pages", "/docs/pages/page", "/docs/pages/page/publish", "/docs/pages/page/history?limit=100&offset=0", "/docs/pages/page/restore", "/docs/images",
+  ]);
+  expect(fetcher.mock.calls[0][1]).toMatchObject({ method: "POST", body: JSON.stringify({ slug: "guide", title: "Guide" }) });
+  expect(fetcher.mock.calls[1][1]).toMatchObject({ method: "PUT", body: JSON.stringify({ ...draft, expected_revision_id: "revision" }) });
+  expect(fetcher.mock.calls[2][1]).toMatchObject({ method: "POST", body: JSON.stringify({ expected_revision_id: "revision" }) });
+  expect(fetcher.mock.calls[4][1]).toMatchObject({ method: "POST", body: JSON.stringify({ expected_revision_id: "revision", revision_id: "old" }) });
+  expect(fetcher.mock.calls[5][1]?.method).toBe("POST");
+  expect((fetcher.mock.calls[5][1]?.body as FormData).get("file")).toBe(file);
 });
 
 it("shows FastAPI validation messages from documentation requests", /** Preserve validation details through the shared API error policy. */ async () => {

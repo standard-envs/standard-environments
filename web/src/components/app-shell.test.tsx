@@ -48,6 +48,15 @@ describe("AppShell page views", () => {
   });
 });
 
+it("does not record extra page views when the documentation dock opens and closes", /** Does not record extra page views when the documentation dock opens and closes. */ async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderShell();
+  await user.click(screen.getByRole("button", { name: "Open documentation" }));
+  await user.click(screen.getByText("Close", { selector: "button" }));
+  expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"]]);
+});
+
 describe("AppShell own name", () => {
   it("shows no name and no name prompt in the header, even for a named verified identity", () => {
     renderShell({ ...NO_NAME, displayName: "Ada Lovelace" });
@@ -127,6 +136,17 @@ describe("AppShell narrow-screen controls", () => {
     expect(screen.queryByText("Alice")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
+});
+
+it("clears private editor recovery when an operator loses access", /** Clears private editor recovery when an operator loses access. */ async () => {
+  const recovery = await import("@/components/docs/docs-editor-recovery");
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const user = userEvent.setup();
+  renderShell();
+  recovery.rememberDocsRecovery("dev-admin", "page", { slug: "guide", title: "Private", parent_id: null, position: 0, blocks: [], targets: [] }, "revision");
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "contributor" }));
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeUndefined();
 });
 
 it("makes the header inert for the narrow docs modal and restores focus on close", /** Makes the header inert for the narrow docs modal and restores focus on close. */ async () => {

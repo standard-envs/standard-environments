@@ -17,6 +17,7 @@ import { clearBenchmarkCache } from "@/lib/benchmark-cache/client";
 import { signOutAccount } from "@/app/auth/actions";
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock, isDocsEditorRoute, useDocsNarrow } from "@/components/docs/docs-dock";
+import { clearDocsRecovery, setDocsRecoveryIdentity } from "@/components/docs/docs-editor-recovery";
 import { sendPageView } from "@/data/page-views-client";
 import { SITE_NAME } from "@/lib/site";
 
@@ -32,6 +33,10 @@ function ShellContent({ children }: { children: ReactNode }) {
   const narrow = useDocsNarrow();
   const docsModal = docs.open && narrow && !isDocsEditorRoute(pathname);
   const { identity, capabilities, setRole, isDevelopment } = useIdentity();
+  useEffect(/** Scope recovery to the current operator. */ () => {
+    setDocsRecoveryIdentity(capabilities.isAdmin ? identity.userId : null);
+    return clearDocsRecovery;
+  }, [identity.userId, capabilities.isAdmin]);
   const nav = visibleNav(identity, capabilities);
   const nextRole = ROLES[(ROLES.indexOf(identity.role) + 1) % ROLES.length]!;
   // One page view per signed-in page, on first load and on each client navigation.
@@ -104,7 +109,7 @@ function ShellContent({ children }: { children: ReactNode }) {
         </Button>}
 
         {/* No name here: a person's name shows on the runs and tasks they own. */}
-        {isDevelopment === false && <form action={async () => { await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
+        {isDevelopment === false && <form action={/** Clear private caches and sign out the current account. */ async () => { clearDocsRecovery(); await clearBenchmarkCache().catch(() => { console.warn("Benchmark cache cleanup failed during sign out."); }); await signOutAccount(); }} className="shrink-0 text-sm"><button type="submit" className="text-muted">Sign out</button></form>}
 
         <Button type="button" variant="ghost" size="icon" data-docs-trigger aria-label={docs.open ? "Close documentation" : "Open documentation"} aria-expanded={docs.open} onClick={/** Toggle documentation visibility. */ () => docs.setOpen(!docs.open)} className="shrink-0"><BookOpen size={15} /></Button>
         <Button

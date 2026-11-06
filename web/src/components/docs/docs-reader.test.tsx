@@ -4,9 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), isAdmin: true, currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
-vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.isAdmin } }) }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
@@ -14,11 +14,20 @@ const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, po
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.isAdmin = true; state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
 });
+it("keeps the current workspace and selected passage in editor links", /** Return operators to their current app context. */ async () => {
+  state.admin = true; state.pathname = "/settings"; state.blockId = "section";
+  window.history.replaceState(null, "", "/settings?tab=profile#security");
+  mount();
+  const create = await screen.findByRole("link", { name: "Create page" });
+  expect(new URL(create.getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+});
+
 it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
   state.pages.mockResolvedValueOnce({ items: [summary], total: 2 }).mockResolvedValueOnce({ items: [{ ...summary, id: "child" }], total: 2 });
   expect(await fetchDocsTree("published")).toHaveLength(2);
@@ -62,6 +71,18 @@ it("abandons a followed target when navigation leaves its route before metadata 
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
   await act(/** Resolve the pending request inside React. */ async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));
   expect(state.select).not.toHaveBeenCalled();
+});
+
+
+it("shows creation and stable-ID draft links to operators only", /** Shows creation and stable-ID draft links to operators only. */ async () => {
+  state.admin = true;
+  const view = mount();
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/page/edit");
+  expect(new URL(screen.getByRole("link", { name: "Create page" }).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/new/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Create page" })).not.toBeInTheDocument();
 });
 
 it.each(["a", "x".repeat(201)])("rejects out-of-range search input without making an API request", /** Rejects out-of-range search input without making an API request. */ async (query) => {
@@ -144,6 +165,17 @@ it("resets the reader scroll when a historical slug resolves to a current guide"
   await waitFor(/** Wait for the canonical guide to reset its scroll. */ () => expect(scroll.scrollTop).toBe(0));
 });
 
+it("lets operators reopen never-published drafts without exposing them to readers", /** Provide a stable editor link to each private draft. */ async () => {
+  state.admin = true;
+  state.pages.mockImplementation(/** Return the separate published and draft lists. */ async (view: string) => ({ items: view === "draft" ? [{ ...summary, id: "private-page", slug: "private", title: "Unpublished guide", published_revision_id: null }] : [summary], total: 1, offset: 0, limit: 100 }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+  expect(new URL((await screen.findByRole("link", { name: "Unpublished guide" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/private-page/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Unpublished guide" })).not.toBeInTheDocument();
+});
+
 it("preserves workspace query parameters in section links", /** Keep modified-click destinations in the same app view. */ async () => {
   window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter#workspace-one");
   mount();
@@ -214,7 +246,7 @@ it("reveals a renamed guide's target after its alias resolves", /** Preserve fol
 });
 
 it("does not offer an admin-only Task QA target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
-  state.isAdmin = false; state.follow = true;
+  state.admin = false; state.follow = true;
   const restricted = { ...summary, targets: [{ key: "task-qa", block_id: null }] };
   state.pages.mockResolvedValue({ items: [restricted], total: 1 });
   state.page.mockResolvedValue({ ...restricted, blocks: [] });

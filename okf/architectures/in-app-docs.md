@@ -231,3 +231,22 @@ rejected 240,000-byte suggestions, response bytes fell from 24,065,026 to 1,925,
 traced peak from 72,676,573 to 6,107,203 bytes; warm medians fell from 28.79 to 6.75 ms.
 Content, ordering and full totals are preserved, and later items remain available through
 Load more. These synthetic local measurements are not production results.
+
+## Authoring
+
+The npm registry records the three pinned BlockNote 0.56.0 packages on 2026-10-14;
+the authoring commit was created on 2026-11-05, more than 22 days later.
+
+The private editor keeps recoverable drafts scoped to the current operator and page.
+It serializes saves across editor remounts, verifies revision changes before presenting
+conflict recovery, halts safely if a conflict check fails, and saves the chosen local
+version before publication. History restore waits for a previous editor save and uses
+its returned revision; a failed prior save leaves recovery intact. History paging
+serializes requests. Pending creates and image uploads do not override accepted
+navigation or update an abandoned editor. Operators can reopen private drafts from
+the reader. Editor links retain the originating app route,
+query, fragment and selected passage through a same-origin return URL. Native BlockNote
+image previews share the reader’s two-slot admission and bounded failure retries; they
+release pending work on removal without creating private blob URLs. Recovery remains
+in memory and is not durable
+across a hard reload.
