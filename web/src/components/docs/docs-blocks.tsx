@@ -61,7 +61,7 @@ function startWaitingImages() {
 }
 
 /** Reserve a load slot until it completes or its block unmounts. */
-function reserveImageLoad(start: () => void): () => void {
+export function reserveImageLoad(start: () => void): () => void {
   const waiter: ImageWaiter = { start, active: false, released: false };
   imageWaiters.push(waiter); startWaitingImages();
   return /** Release this reservation once. */ () => {
@@ -72,6 +72,9 @@ function reserveImageLoad(start: () => void): () => void {
     startWaitingImages();
   };
 }
+
+/** Use the same bounded backoff for editor and reader image loads. */
+export function docsImageRetryDelay(attempt: number): number { return 1000 * 2 ** attempt + Math.floor(Math.random() * 250); }
 
 /** Load one authenticated image with bounded admission and failure-only retries. */
 function DocsImage({ src, name, width, alignment }: { src: string; name: string; width: number; alignment: string }) {
@@ -95,7 +98,7 @@ function DocsImage({ src, name, width, alignment }: { src: string; name: string;
     if (!release.current) return;
     loaded(); setReady(false);
     if (attempt >= 3) { setFailed(true); return; }
-    const delay = 1000 * 2 ** attempt + Math.floor(Math.random() * 250);
+    const delay = docsImageRetryDelay(attempt);
     timer.current = setTimeout(/** Start the next attempt after a failure. */ () => { timer.current = undefined; setAttempt(/** Advance the retry count. */ (previous) => previous + 1); }, delay);
   }
   if (failed) return <p role="alert">Image unavailable. <button type="button" className="text-accent underline" onClick={/** Restart attempts after an explicit retry. */ () => { setFailed(false); setAttempt(0); setRound(/** Start a fresh manual retry round. */ (previous) => previous + 1); }}>Retry {name}</button></p>;
