@@ -474,9 +474,10 @@ authorization and durable evidence rules.
     `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
     supported reset/replay windows, have drained. This is replay debt, not a permanent
     exemption.
-15. `services/zero/src/launcher.ts` rereads the publication fingerprint every 60 s.
-    The publication owner must wake Zero or restart it after a committed publication
-    change before this check can be removed.
+15. `services/zero/src/launcher.ts` subscribes before its first publication fingerprint
+    and rereads on committed publication notifications and listener reconnect, with no
+    periodic publication read. External publication DDL must advance its durable
+    generation and notify in the DDL transaction.
 16. `cli/src/ge_cli/_gateway_smoke.py` checks runner status every 1 s and repeats
     cancellation every 250 ms inside a bounded smoke run. Preserve its cancellation
     acknowledgement and timeout result.
@@ -554,10 +555,15 @@ authorization and durable evidence rules.
   GitHub events must replace it before automatic PR monitoring resumes.
 - `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` polls pending tmux
   actions every 100 ms even though the same file uses `tmux wait-for` completion tokens.
-  `packages/ge-core/src/ge_core/benchmark_agents/mcp_stdio.py` checks response and
-  process files every 10 ms. This task-tools helper is also used by EnterpriseOps,
-  Archipelago and Atlas. The existing tmux signal is a candidate for action completion;
-  the MCP helper still needs a supported signal for its file boundary.
+  The existing tmux signal is a candidate for action completion.
+- The standalone `mcp_stdio.py` helper used by EnterpriseOps, Archipelago and Atlas
+  sends a one-byte startup outcome through an inherited POSIX pipe after publishing
+  status; the starter waits on the pipe or its deadline and reads the receipt once.
+  EOF reports startup failure, and a lost starter closes the helper's ready socket.
+  The private status file remains the ownership and cleanup receipt. If the starting
+  helper is absent or its identity-matched pidfd signals exit, cleanup uses recorded
+  server identities to fence signals; a live mismatched helper identity is refused.
+  The separate stop-during-startup path still rereads that file every 10 ms and remains pending.
 
 ### Test polling families
 

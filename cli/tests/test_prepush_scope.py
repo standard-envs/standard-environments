@@ -2228,3 +2228,38 @@ def test_package_initializer_imports_count_without_expanding_conftest_folders(
     assert unknown == []
     model, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/rows.py"])
     assert model == ["services/api/tests/test_rows.py"]
+
+
+def test_zero_sources_are_owned_by_the_npm_package() -> None:
+    """Zero source changes select the package instead of the unknown-code fallback."""
+    paths = [
+        "services/zero/src/launcher.ts",
+        "services/zero/src/publication-fingerprint.ts",
+    ]
+    _, _, unknown = gate.touched_surfaces(paths)
+    assert unknown == []
+    assert gate.node_packages(paths) == ["services/zero/"]
+
+
+def test_zero_runs_its_lockfile_types_and_isolated_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Zero skips install scripts and runs database tests under the shared lock."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.run_node_packages(["services/zero/src/launcher.ts"])
+    assert commands == [
+        ["npm", "--prefix", "services/zero", "ci", "--ignore-scripts"],
+        ["npm", "--prefix", "services/zero", "run", "type-check"],
+        [
+            "uv",
+            "run",
+            "python",
+            "scripts/suite_lock.py",
+            "--",
+            "uv",
+            "run",
+            "python",
+            "scripts/run_zero_tests.py",
+        ],
+    ]

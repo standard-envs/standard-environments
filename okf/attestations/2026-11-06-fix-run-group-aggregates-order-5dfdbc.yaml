@@ -1,0 +1,44 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored run group row section (shape, CALCULATION_VERSION, worker-start refill) against run_groups._run_group_reads' retained_jobs query and run_group_summaries.CALCULATION_VERSION; did not re-read the rest of the note."
+  details: "Retained jobs now read in group, task and job order so harbor_aggregates does not follow the query plan; CALCULATION_VERSION 2 refills rows written in plan order."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for harbor_aggregates, CALCULATION_VERSION, retained jobs and run_group_summar: one match, worker-loop.md line 427, the consumer's first-pass ask for rows of an older shape, which this change relies on unchanged. Did not re-read the notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for harbor_aggregates, CALCULATION_VERSION, retained jobs and run_group_summar: one match, worker-loop.md line 427, the consumer's first-pass ask for rows of an older shape, which this change relies on unchanged. Did not re-read the notes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for harbor_aggregates, CALCULATION_VERSION, retained jobs and run_group_summar: one match, worker-loop.md line 427, the consumer's first-pass ask for rows of an older shape, which this change relies on unchanged. Did not re-read the notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for harbor_aggregates, CALCULATION_VERSION, retained jobs and run_group_summar: one match, worker-loop.md line 427, the consumer's first-pass ask for rows of an older shape, which this change relies on unchanged. Did not re-read the notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T13:42:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each for harbor_aggregates, CALCULATION_VERSION, retained jobs and run_group_summar: one match, worker-loop.md line 427, the consumer's first-pass ask for rows of an older shape, which this change relies on unchanged. Did not re-read the notes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-run-group-aggregates-order"
+  at: "2026-11-06T14:01:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the stored run group row section against run_groups._run_group_reads' retained_jobs and retained_outcomes ordering, CALCULATION_VERSION 2, and a read-only production diff of the new calculator against all 383 stored rows; did not re-read the rest of the note."
+  details: "Outcome counts are ordered too, so a child's void_trials does not follow the plan; the refill moves only harbor_aggregates order, in 40 of 383 groups."

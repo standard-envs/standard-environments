@@ -1,0 +1,14 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-05T20:18:06Z"
+  kind: reread
+  status: pass
+  method: "Read only the server-auth experiment pending list against the implemented publication listener and its unverified hosted acceptance, and README schema-change step 4 against launcher notification/reconnect behavior; no whole-note reread or new runtime test is claimed."
+  details: "Remove the obsolete 60-second publication-check promise and distinguish implemented notifications from remaining hosted acceptance. The integration-test comment records the repository local-test policy; no CI workflow or runtime behavior changed."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-05T23:16:37Z"
+  kind: reread
+  status: pass
+  method: "Read original conversion group 15 against the publication listener, launcher and publication-writer contract; other inventory groups were not reread."
+  details: "Replace the obsolete 60-second publication check with the implemented notification and reconnect behavior and the external DDL contract."

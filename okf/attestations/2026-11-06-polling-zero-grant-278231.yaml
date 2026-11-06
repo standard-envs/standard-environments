@@ -1,0 +1,7 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/polling-zero-publication"
+  at: "2026-11-06T11:02:41Z"
+  kind: reread
+  status: pass
+  method: "Read the publication generation and grant paragraph against the marker migration, bootstrap, launcher and focused real-Postgres and offline controls; the rest was not reread."
+  details: "An existing publication requires the configured login grant in the marker migration; a new publication receives its grant at bootstrap."
