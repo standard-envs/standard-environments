@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import json
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -26,6 +27,99 @@ from ge_api.services.docs_content import (
 )
 from ge_api.testing import as_user
 from ge_core.ports.identity import Principal, Role
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["a" * 240_000, '\\\n"\t' * 20_000, "🙂" * 50_000],
+    ids=["ascii", "escaped", "unicode"],
+)
+async def test_proposal_pages_bound_serialized_content(client, users, session, text):
+    """Large historical suggestions remain reachable through smaller byte pages."""
+    session.add_all(
+        [
+            DocProposal(
+                kind="new_page",
+                title=f"Guide {index}",
+                slug=f"guide-{index}",
+                blocks=json.dumps([block(text)]),
+                position=0,
+                status="rejected",
+                decision_note="Reviewed",
+                public=True,
+                author_id="dev-contributor",
+                decided_by="dev-admin",
+                decided_by_name="Dev Admin",
+                decided_at=datetime.now(UTC),
+                created_at=datetime.now(UTC) - timedelta(days=index // 10 + 1),
+            )
+            for index in range(100)
+        ]
+    )
+    await session.commit()
+    response = await client.get("/docs/proposals?limit=100", headers=READER)
+    assert response.status_code == 200, response.text
+    assert len(response.content) <= 2 * 1024 * 1024
+    first = response.json()
+    assert first["total"] == 100 and 0 < len(first["items"]) < 100
+    following = await client.get(
+        f"/docs/proposals?limit=100&offset={len(first['items'])}", headers=READER
+    )
+    assert following.status_code == 200, following.text
+    assert first["items"][-1]["id"] != following.json()["items"][0]["id"]
+    assert all(
+        item["blocks"][0]["content"][0]["text"] == text for item in first["items"]
+    )
+
+
+async def test_new_page_proposals_reject_current_private_draft_slugs(client, users):
+    """A private draft owns its active slug before its first publication."""
+    await create(client, slug="already-owned")
+    response = await client.post(
+        "/docs/proposals",
+        headers=READER,
+        json={
+            "kind": "new_page",
+            "title": "Suggestion",
+            "slug": "already-owned",
+            "blocks": [block()],
+        },
+    )
+    assert response.status_code == 409, response.text
+    assert (await client.get("/docs/proposals", headers=ADMIN)).json()["total"] == 0
+
+
+async def test_operator_proposals_on_unpublished_pages_remain_private(
+    client, users, session
+):
+    """A new suggestion on an unpublished page stays private despite its history."""
+    page = await create(client)
+    await publish(client, page)
+    await session.execute(
+        sa.update(DocPage)
+        .where(DocPage.id == UUID(page["id"]))
+        .values(published_revision_id=None)
+    )
+    await session.commit()
+    response = await client.post(
+        "/docs/proposals",
+        headers=ADMIN,
+        json={
+            "kind": "insert",
+            "page_id": page["id"],
+            "base_revision_id": page["revision_id"],
+            "target_block_id": "intro",
+            "blocks": [block("Private suggestion", "suggested")],
+        },
+    )
+    assert response.status_code == 200, response.text
+    public = (await client.get("/docs/proposals", headers=READER)).json()
+    assert public["total"] == 0 and not public["items"]
+    private = (await client.get("/docs/proposals", headers=ADMIN)).json()
+    assert private["total"] == 1
+    assert (
+        private["items"][0]["blocks"][0]["content"][0]["text"] == "Private suggestion"
+    )
 
 
 async def test_proposals_accept_once_into_draft_and_preserve_help_targets(

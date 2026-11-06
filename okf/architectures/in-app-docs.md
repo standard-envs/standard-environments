@@ -22,11 +22,13 @@ covers:
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
   - "services/api/src/ge_api/services/docs_comments.py"
+  - "services/api/src/ge_api/services/docs_collections.py"
   - "services/api/tests/test_docs_comments.py"
   - "services/api/src/ge_api/services/docs_proposals.py"
   - "services/api/migrations/versions/20261105_docs_proposal_decision.py"
   - "services/api/tests/test_docs_proposals.py"
   - "services/api/tests/test_docs_image_candidates.py"
+  - "services/api/tests/test_docs_image_admission.py"
   - "web/src/proxy.test.ts"
   - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
@@ -109,12 +111,14 @@ Selections name a nonempty block and quote; replies supply only their parent anc
 Offsets fit the database integer columns; block proposals cannot set page positions, and
 new-page proposals cannot set a target block. Shared block properties are admitted only
 for types in the configured editor schema. Image and divider blocks cannot hide inline
-text; table header counts fit the grid, and merged cells neither overlap nor extend
-beyond its final row.
+text; table header counts fit the rectangular grid, and merged cells neither overlap
+nor extend beyond its final row. A row may have no new cells only when earlier rowspans
+cover its full width. The block-depth guard runs before serialized-size measurement.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
-type errors. The page API uses these contracts for complete revisions.
+type errors. The page API uses these contracts for complete revisions and removes rejected
+input and exception context before encoding validation errors.
 
 ## Page and image API
 
@@ -129,8 +133,9 @@ Image uploads acquire the existing per-user upload slot before consuming their b
 Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
 and history responses expose their fields in OpenAPI. Image authorization releases its
 database connection before a CAS read; four image responses can run per API process at
-once. They hold admission through 64 KiB chunked delivery, and a cancelled read keeps
-its slot until the storage worker finishes.
+once, with at most two per principal. Excess reads receive 429 without waiting. They hold
+admission through 64 KiB chunked delivery with a 30-second response-send deadline, and a
+cancelled read keeps its slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.
@@ -167,9 +172,21 @@ comments and skips that work for page-level comments. In a local ASGI/PostgreSQL
 5.77 ms after batching revision reads; responses matched. This is not a production measure.
 A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
-audience. Reply responses preserve the thread's original revision while comparing anchors
+audience. Reply and resolution responses preserve the thread's original revision while comparing anchors
 with the current published revision for public threads, or the draft for private threads
 and pages no longer published.
+Replies to a resolved thread remain resolved in the API; the reader hides its reply form.
+
+Discussion pages use a 2 MiB encoded-content budget before full comment rows are loaded.
+The item schema, order, total and original anchors stay intact; clients advance offsets by
+the number of returned items. At least one whole item is returned for progress, with the
+existing per-item admission bounds still applying. PostgreSQL measures escaped text bytes,
+and a per-item allowance covers fixed fields. A local ASGI/PostgreSQL experiment with
+100 comments on one published 240,000-byte paragraph reduced the limit100 response from
+24,040,936 to 1,923,317 bytes and traced peak from 48,970,770 to 4,622,123 bytes. Warm
+medians fell from 32.27 to 13.82 ms. The fixture database was warm from setup; these are
+synthetic local reads, not production or operating-system cold measurements.
+
 
 ## Proposals and decisions
 
@@ -178,8 +195,10 @@ revision. Admission validates the complete resulting snapshot and uploaded image
 A public proposal may reference only images already available from published pages;
 this rule applies to all principals and credential types. Private operator proposals may
 use private uploaded images. If the last source page is unpublished, readers lose image
-access even for an earlier public proposal. Published slug aliases remain reserved at
-submission time.
+access even for an earlier public proposal. Current private draft slugs and published
+slug aliases remain reserved at submission time. A block proposal's audience follows
+the page's current published pointer; an operator's suggestion on an unpublished page
+stays private even when its base was published previously.
 Under the docs write lock, each author may have at most 20 pending proposals and submit
 at most 10 proposals per rolling 24 hours; decisions free pending capacity. These limits
 retain decisions and do not expire or delete history. Operators accept a pending suggestion
@@ -188,6 +207,13 @@ newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
+Proposal pages share the discussion collection's encoded-content budget and contiguous
+offset pagination. PostgreSQL sizes stored block JSON before the API loads and decodes
+the selected rows. In a local warm-fixture ASGI/PostgreSQL case with 100 historical
+rejected 240,000-byte suggestions, response bytes fell from 24,065,026 to 1,925,230 and
+traced peak from 72,676,573 to 6,107,203 bytes; warm medians fell from 28.79 to 6.75 ms.
+Content, ordering and full totals are preserved, and later items remain available through
+Load more. These synthetic local measurements are not production results.
 
 ## Authoring
 
