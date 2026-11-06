@@ -93,14 +93,20 @@ export function DocsReader({ slug }: { slug?: string }) {
   const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
+  const [knownTree, setKnownTree] = useState<DocsPageSummary[] | undefined>();
+  const [defaultSlug, setDefaultSlug] = useState<string | undefined>();
+  if (tree.data && tree.data !== knownTree) {
+    setKnownTree(tree.data);
+    if (!tree.data.some(/** Keep the previously inferred guide if it still exists. */ (item) => item.slug === defaultSlug)) setDefaultSlug(tree.data[0]?.slug);
+  }
   useLiveSubjects(["docs"], treeKey);
   const draftKey = [...docsKeys.pages("draft"), identity.userId];
   const drafts = useQuery({ queryKey: draftKey, queryFn: /** Read private draft pages on demand. */ ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && (showDrafts || feedback) });
   useLiveSubjects([capabilities.isAdmin && (showDrafts || feedback) && "docs_drafts"], draftKey);
-  const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the selected guide by slug. */ (item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : undefined);
+  const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the guide already selected in the dock. */ (item) => item.slug === docs.slug)?.slug ?? tree.data.find(/** Preserve the inferred guide across hierarchy refreshes. */ (item) => item.slug === defaultSlug)?.slug ?? tree.data[0]?.slug : undefined);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
-  const anchor = anchorSelection && anchorSelection.slug === selectedSlug && (!anchorSelection.revisionId || anchorSelection.revisionId === page.data?.revision_id) ? anchorSelection.anchor : undefined;
+  const anchor = anchorSelection && (anchorSelection.slug === selectedSlug || anchorSelection.slug === page.data?.slug) && (!anchorSelection.revisionId || anchorSelection.revisionId === page.data?.revision_id) ? anchorSelection.anchor : undefined;
   useLiveSubjects(["docs"], pageKey);
   const searchKey = ["docs", "search", search, identity.userId];
   const results = useQuery({

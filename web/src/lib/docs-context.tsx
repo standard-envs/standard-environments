@@ -22,7 +22,7 @@ function preference(key: string): boolean {
 }
 
 /** Keep a reveal on its initial route until it reaches the destination family. */
-function pendingPathAllowed(pathname: string, pending: { key: string; source: string; destination: string; arrived: boolean }): boolean {
+function pendingPathAllowed(pathname: string, pending: { key: string; source: string; arrived: boolean }): boolean {
   return docsTargetHostsPath(pending.key, pathname) || (!pending.arrived && pathname === pending.source);
 }
 
@@ -58,7 +58,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const searchParams = useSearchParams();
   const query = searchParams.toString();
   const [selection, setSelection] = useState({ slug: "", blockId: undefined as string | undefined, pathname: "" });
-  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; destination: string; arrived: boolean }>();
+  const [pendingTarget, setPendingTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
   const [appNotice, setAppNotice] = useState<string>();
   const [followedTarget, setFollowedTarget] = useState<{ key: DocsTargetKey; source: string; arrived: boolean }>();
   const clearFollowedTarget = useCallback(/** Clear a followed target after it is resolved. */ () => setFollowedTarget(undefined), []);
@@ -85,6 +85,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     setSelection({ slug: pageSlug, blockId, pathname: window.location.pathname });
     setOpen(true);
     const url = new URL(window.location.href);
+    url.hash = "";
     url.searchParams.set("docs", pageSlug);
     if (blockId) url.searchParams.set("docsBlock", blockId);
     else url.searchParams.delete("docsBlock");
@@ -102,10 +103,13 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         return inHost && !pending.arrived ? { ...pending, arrived: true } : pending;
       });
       const selected = url.searchParams.get("docs") ?? "";
+      let hash = "";
+      try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
+      const blockId = selected ? url.searchParams.get("docsBlock") || hash || undefined : undefined;
+      if (event?.type === "popstate" && (selection.slug !== selected || selection.blockId !== blockId)) {
+        setPendingTarget(undefined); setAppNotice(undefined); setFollowedTarget(undefined);
+      }
       if (url.searchParams.has("docs")) {
-        let hash = "";
-        try { hash = decodeURIComponent(url.hash.slice(1)); } catch { /* Ignore malformed legacy anchors. */ }
-        const blockId = selected ? url.searchParams.get("docsBlock") || hash || undefined : undefined;
         setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
         if (!selected) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(true);
@@ -123,7 +127,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query]);
+  }, [pathname, query, selection.slug, selection.blockId]);
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
@@ -140,8 +144,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Follow declared targets without canceling the app's ordinary interactions. */
     function followTarget(event: MouseEvent | FocusEvent) {
       if (revealingFocus.current) return;
-      const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]:not([data-docs-workspace])") : null;
-      const key = element?.dataset.docsTarget;
+      const element = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-follow-target], [data-docs-target]:not([data-docs-workspace])") : null;
+      const key = element?.dataset.docsFollowTarget ?? element?.dataset.docsTarget;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === key);
       if (!target) return;
       setFollowedTarget({ key: target.key, source: window.location.pathname, arrived: docsTargetHostsPath(target.key, window.location.pathname) });
@@ -167,7 +171,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       revealingFocus.current = true;
       try { node.focus({ preventScroll: true }); } finally { revealingFocus.current = false; }
       node.animate?.([{ outline: "3px solid var(--accent)" }, { outline: "3px solid transparent" }], { duration: 1800 });
-      if (!open) setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.pathname === window.location.pathname ? previous : { ...previous, pathname: window.location.pathname });
+      setSelection(/** Preserve the selected documentation passage after the reveal. */ (previous) => previous.pathname === window.location.pathname ? previous : { ...previous, pathname: window.location.pathname });
       setPendingTarget(undefined);
       setAppNotice(undefined);
     }
@@ -186,7 +190,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       setOpen(false);
       setSelection(/** Preserve the selected documentation passage. */ (previous) => ({ ...previous, pathname: mounted ? window.location.pathname : target.href }));
     }
-    const pending = { key, source: window.location.pathname, destination: target.href, arrived: docsTargetHostsPath(key, window.location.pathname) };
+    const pending = { key, source: window.location.pathname, arrived: docsTargetHostsPath(key, window.location.pathname) };
     if (mounted) { setAppNotice(undefined); setPendingTarget(pending); }
     else {
       setAppNotice("contextNotice" in target ? target.contextNotice : undefined);
@@ -201,7 +205,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     }
   }, [router, setOpen]);
   const selectedSlug = selection.slug || undefined;
-  const keepSelection = Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname));
+  const keepSelection = Boolean(searchParams.get("docs")) || Boolean(selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget))));
   const contextTarget = followedTarget?.key ?? (keepSelection ? undefined : (openingTarget?.pathname === pathname ? openingTarget.key : undefined) ?? docsRouteTarget(pathname)?.key);
   const value = useMemo(/** Expose the current context state and actions. */ () => ({ contextTarget, followedTarget, clearFollowedTarget, open, setOpen, slug, selectedSlug, blockId: selection.blockId, select, follow, setFollow, showInApp, appNotice }), [contextTarget, followedTarget, clearFollowedTarget, open, setOpen, slug, selectedSlug, selection.blockId, select, follow, setFollow, showInApp, appNotice]);
   return <DocsContext.Provider value={value}>{children}</DocsContext.Provider>;

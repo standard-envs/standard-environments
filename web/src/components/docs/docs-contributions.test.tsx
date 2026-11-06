@@ -236,6 +236,13 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByLabelText("Suggested text")).toHaveValue("Newer suggestion");
   });
 
+  it("keeps a section anchor when a historical slug resolves to its canonical guide", /** Bind discussion to the resolved page rather than the old route alias. */ async () => {
+    state.page.mockResolvedValue({ ...page(), slug: "canonical-guide" });
+    mount(<DocsReader slug="old-guide" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Discuss this heading block" }));
+    expect(screen.getByLabelText("Comment on selected section")).toBeVisible();
+  });
+
   it("opens the comment composer only after its section icon is activated", /** Opens the comment composer only after its section icon is activated. */ async () => {
     mount(<DocsReader slug="guide" />);
     expect(await screen.findByRole("button", { name: "Discussion (0)" })).toHaveAttribute("aria-expanded", "false");

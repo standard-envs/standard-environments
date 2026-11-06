@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { ApiRequestError } from "./client";
+import { ApiRequestError, requestErrorDetail } from "./client";
 import { API_BASE_URL } from "@/lib/api-base";
 
 export interface DocsInline {
@@ -72,8 +72,7 @@ export async function docsRequest(path: string, init?: RequestInit): Promise<unk
     throw error;
   });
   if (!response.ok) {
-    const detail = payload && typeof payload === "object" && "detail" in payload ? payload.detail : null;
-    throw new ApiRequestError(typeof detail === "string" ? detail : `Documentation request failed (${response.status}).`, response.status);
+    throw new ApiRequestError(requestErrorDetail(payload, response.status, "Documentation"), response.status);
   }
   return payload;
 }

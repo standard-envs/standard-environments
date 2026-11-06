@@ -108,13 +108,14 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
     body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} style={{ textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined }} className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+  const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined } as const;
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id}  className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
     {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
-      <summary className="cursor-pointer"><div data-doc-block-content={block.id}>{body}</div></summary>
+      <summary className="cursor-pointer"><div data-doc-block-content={block.id} style={blockStyle}>{body}</div></summary>
       <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>
     </details> : <>
-      <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id}>{body}</div>
+      <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id} style={blockStyle}>{body}</div>
       {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
     </>}
   </div>;

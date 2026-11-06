@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-reader-repairs"
+  at: "2026-11-06T02:29:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read resolved reader and request-client changes; ran 79 focused editor, reader, client and context tests with scoped ESLint and TypeScript."
+  details: "Carried reader follow and navigation repairs while preserving private draft discovery and editor recovery."

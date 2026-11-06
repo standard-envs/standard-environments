@@ -119,8 +119,15 @@ it("rejects oversized diagram source before invoking Mermaid", /** Enforce the c
 
 it("rejects resource URLs and CSS functions before invoking Mermaid", /** Keep external resources out of the measuring DOM. */ async () => {
   const count = mermaid.render.mock.calls.length;
-  for (const source of ["flowchart LR\nA@{img: data:image/png;base64,AA}", "flowchart LR\nA-->B\nstyle A fill:url(https://outside.test/x)", "flowchart LR\nA-->B\nclick A javascript:alert(1)"]) {
+  for (const source of ["flowchart LR\nA@{img: data:image/png;base64,AA}", "flowchart LR\nA-->B\nstyle A fill:url(https://outside.test/x)", "flowchart LR\nA-->B\nclick A javascript:alert(1)", 'flowchart LR\nA["<img src=https://outside.test/x>"]']) {
     await expect(renderDocsDiagram(source, "diagram-resource")).rejects.toThrow("text and shapes");
   }
   expect(mermaid.render.mock.calls).toHaveLength(count);
+});
+
+it("allows web addresses as plain diagram label text", /** Distinguish a text label from a loadable resource. */ async () => {
+  const source = 'flowchart LR\naccDescr: See https://example.test for context\nA["Visit https://example.test"] --> B[Done]';
+  const actual = await vi.importActual<typeof import("mermaid")>("mermaid");
+  await expect(actual.default.parse(source)).resolves.toMatchObject({ diagramType: "flowchart-v2" });
+  await expect(renderDocsDiagram(source, "diagram-address-label")).resolves.toHaveProperty("svg");
 });
