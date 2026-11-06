@@ -3257,6 +3257,10 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("repo_import_trees", "tree"),
         ("repo_imports", "allow_globs"),
         ("repo_imports", "review_settings"),
+        # A group's calculated read is stored whole; SQL filters on the relational
+        # source columns beside it, never this JSON.
+        ("run_group_summaries", "detail"),
+        ("run_group_summaries", "summary"),
         ("run_group_tasks", "review_snapshot"),
         ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),

@@ -34,7 +34,7 @@ from ge_api.services.trial_display import (
     enqueue_display,
     save_trial_display,
 )
-from ge_api.services.worker_wakes import worker_wakes
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
 
@@ -294,19 +294,7 @@ async def _next_display_delay(
     return max(0, float(delay)) if delay is not None else None
 
 
-async def _wait_for_display_change(
-    changed: asyncio.Event, stop: asyncio.Event, delay: float | None
-) -> None:
-    """Wait for one queue change, shutdown, or a known retry or lease deadline."""
-    waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
-    try:
-        # Only known lease/retry deadlines and failed-operation backoff use timers.
-        # An empty queue or unavailable listener waits for an event.
-        await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for wait in waits:
-            wait.cancel()
-        await asyncio.gather(*waits, return_exceptions=True)
+_wait_for_display_change = wait_for_change
 
 
 async def run_display_preparation(
