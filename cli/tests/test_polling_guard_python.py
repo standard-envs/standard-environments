@@ -383,6 +383,66 @@ def test_comprehension_target_can_call_current_owner():
     assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
 
 
+@pytest.mark.parametrize(
+    "target,statement_count,comprehension_count",
+    [
+        ("pause, slots[pause(1)]", 0, 0),
+        ("slots[pause(1)], pause", 1, 0),
+        ("[pause, [slots[pause(1)], *rest]]", 0, 0),
+        ("[*pause, slots[pause(1)]]", 0, 0),
+    ],
+)
+@pytest.mark.parametrize("kind", ["comprehension", "assignment", "for", "with"])
+def test_target_bindings_follow_runtime_order(
+    target, statement_count, comprehension_count, kind
+):
+    """Statement targets bind in order; comprehension locals mask outer names."""
+    statements = {
+        "comprehension": f"values = [0 for {target} in items]\n",
+        "assignment": f"while ready():\n {target} = pair\n",
+        "for": f"for {target} in items:\n pass\n",
+        "with": f"while ready():\n with manager() as ({target}):\n  pass\n",
+    }
+    source = "from time import sleep as pause\n" + statements[kind]
+    expected = comprehension_count if kind == "comprehension" else statement_count
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == expected
+
+
+@pytest.mark.parametrize(
+    "target", ["callback, slots[pause(1)]", "slots[pause(1)], callback"]
+)
+def test_comprehension_target_can_read_an_unshadowed_outer_timer(target):
+    """A different target name does not mask the timer used by an index."""
+    source = f"from time import sleep as pause\nvalues = [0 for {target} in items]\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_comprehension_target_binding_does_not_escape():
+    """A comprehension target leaves its enclosing timer binding intact."""
+    source = (
+        "from time import sleep as pause\n"
+        "values = [0 for pause, slots[pause(1)] in items]\n"
+        "while ready():\n pause(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("target", ["poll, slots[poll()]", "slots[poll()], poll"])
+def test_recursive_comprehension_target_bindings_follow_runtime_order(target):
+    """Comprehension locals mask the outer owner throughout the inner scope."""
+    source = f"def poll():\n time.sleep(1)\n values = [0 for {target} in items]\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_recursive_comprehension_target_shadow_does_not_escape():
+    """A later self-call remains visible after a comprehension target."""
+    source = (
+        "def poll():\n time.sleep(1)\n"
+        " values = [0 for poll, slots[poll()] in items]\n poll()\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
 def test_temporal_wait_condition_assignment_retains_timing_alias():
     """A direct alias keeps timed Temporal waits visible in a loop."""
     source = (
@@ -912,17 +972,43 @@ def test_class_import_does_not_override_enclosing_timing_alias():
         ("[pause(x) for pause in callbacks]", 0),
         ("[pause(x) for x in callbacks]", 1),
         ("[pause(x) for x in callbacks for pause in x]", 0),
-        ("[x for x in callbacks for pause in pause(1)]", 1),
+        ("[x for x in callbacks for pause in pause(1)]", 0),
     ],
 )
 def test_comprehension_targets_shadow_aliases_after_their_iterable(expression, count):
-    """Each target takes effect after its iterable and only inside the comprehension."""
+    """Comprehension targets stay local and preserve the outer alias afterward."""
     source = (
         "from time import sleep as pause\n"
         f"{expression}\n"
         "for item in items:\n pause(1)\n"
     )
     assert sum(scan_python("scripts/example.py", source).sites.values()) == count + 1
+
+
+def test_later_comprehension_iterable_does_not_call_outer_timer():
+    """A later iterable reads the comprehension local before it is assigned."""
+    calls = []
+
+    def pause(value):
+        """Record any unexpected access to the outer timer."""
+        calls.append(value)
+        return [value]
+
+    expression = compile(
+        "[x for x in callbacks for pause in pause(1)]", "<later-iterable>", "eval"
+    )
+    with pytest.raises(UnboundLocalError):
+        eval(expression, {"callbacks": [0], "pause": pause})
+    assert calls == []
+
+
+def test_first_comprehension_iterable_reads_outer_timer():
+    """The first iterable executes before the comprehension's local scope."""
+    source = (
+        "from time import sleep as pause\nwhile ready():\n"
+        " values = [item for pause in pause(1)]\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
 
 
 def test_comprehension_can_shadow_an_unaliased_sleep():

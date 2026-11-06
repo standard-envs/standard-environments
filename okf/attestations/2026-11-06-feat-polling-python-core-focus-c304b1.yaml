@@ -68,3 +68,10 @@
   status: pass
   method: "Reread the Python scanner and bindings scope paragraphs against the Temporal target registry, annotation and comprehension visitors; the remaining architecture was not reread."
   details: "Document bounded alias, comprehension, lambda and coroutine review limits."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T22:50:55Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against assignment and comprehension target traversal; the remaining architecture was not reread."
+  details: "Confirm the bounded scanner and documented manual-review limits."

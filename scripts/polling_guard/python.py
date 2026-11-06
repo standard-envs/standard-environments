@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import ast
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from copy import copy
 from dataclasses import dataclass
 
@@ -18,6 +18,21 @@ from scripts.polling_guard.bindings import (
     timing_alias,
 )
 from scripts.polling_guard.common import Site
+
+
+def visit_assignment_target(
+    node: ast.AST, visit: Callable[[ast.AST], object], bind: Callable[[str], None]
+) -> None:
+    """Evaluate and bind assignment targets from left to right."""
+    if isinstance(node, ast.Name):
+        bind(node.id)
+    elif isinstance(node, (ast.Tuple, ast.List)):
+        for item in node.elts:
+            visit_assignment_target(item, visit, bind)
+    elif isinstance(node, ast.Starred):
+        visit_assignment_target(node.value, visit, bind)
+    else:
+        visit(node)
 
 
 def directly_recursive(
@@ -97,20 +112,24 @@ def directly_recursive(
         def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
             """Leave a type alias's lazy value outside the execution scope."""
 
+        def bind_target(self, name: str) -> None:
+            """Mask a comprehension binding for subsequent target expressions."""
+            self.shadowed = self.shadowed | {name}
+
         def comprehension(
             self, node: ast.ListComp | ast.SetComp | ast.DictComp
         ) -> None:
             """Visit eager comprehensions with their local target names masked."""
             old_shadowed = self.shadowed
+            self.visit(node.generators[0].iter)
             for generator in node.generators:
-                self.visit(generator.iter)
-                self.visit(generator.target)
-                targets = {
-                    item.id
-                    for item in ast.walk(generator.target)
-                    if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
-                }
-                self.shadowed = self.shadowed | targets
+                for item in ast.walk(generator.target):
+                    if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store):
+                        self.bind_target(item.id)
+            for index, generator in enumerate(node.generators):
+                if index:
+                    self.visit(generator.iter)
+                visit_assignment_target(generator.target, self.visit, self.bind_target)
                 for condition in generator.ifs:
                     self.visit(condition)
             if isinstance(node, ast.DictComp):
@@ -240,17 +259,31 @@ class PythonSites(ast.NodeVisitor):
         for item in node.items:
             self.visit(item.context_expr)
             if item.optional_vars is not None:
-                self.visit(item.optional_vars)
-                targets = {
-                    part.id
-                    for part in ast.walk(item.optional_vars)
-                    if isinstance(part, ast.Name) and isinstance(part.ctx, ast.Store)
-                }
-                for target in targets:
-                    self.aliases.pop(target, None)
-                self.loop_targets = self.loop_targets | targets
+                visit_assignment_target(
+                    item.optional_vars, self.visit, self.bind_context_target
+                )
         for statement in node.body:
             self.visit(statement)
+
+    def bind_context_target(self, name: str) -> None:
+        """Keep a context target masked for the rest of its scope."""
+        self.aliases[name] = ""
+        self.loop_targets = self.loop_targets | {name}
+
+    def bind_loop_target(self, name: str) -> None:
+        """Mask a loop target in its body and later target expressions."""
+        self.bind_context_target(name)
+        self.shadowed = self.shadowed | {name}
+
+    def bind_comprehension_target(self, name: str) -> None:
+        """Mask a comprehension name without rebinding its enclosing scope."""
+        self.aliases[name] = ""
+        self.shadowed = self.shadowed | {name}
+        self.comprehension_targets = self.comprehension_targets | {name}
+
+    def bind_assignment_target(self, name: str) -> None:
+        """Mask a directly rebound or deleted name."""
+        self.aliases[name] = ""
 
     visit_With = context_with
     visit_AsyncWith = context_with
@@ -443,21 +476,11 @@ class PythonSites(ast.NodeVisitor):
         before_else.orelse = []
         ScopeImports(else_entry).visit(before_else)
         self.aliases = old_aliases.copy()
-        if isinstance(node, (ast.For, ast.AsyncFor)):
-            targets = {
-                value.id
-                for value in ast.walk(node.target)
-                if isinstance(value, ast.Name) and isinstance(value.ctx, ast.Store)
-            }
-            self.aliases = {
-                name: value
-                for name, value in self.aliases.items()
-                if name not in targets
-            }
-            self.shadowed = self.shadowed | targets
-            self.loop_targets = self.loop_targets | targets
         self.loops += 1
-        self.visit(node.test if isinstance(node, ast.While) else node.target)
+        if isinstance(node, ast.While):
+            self.visit(node.test)
+        else:
+            visit_assignment_target(node.target, self.visit, self.bind_loop_target)
         for statement in node.body:
             self.visit(statement)
         self.loops -= 1
@@ -500,20 +523,18 @@ class PythonSites(ast.NodeVisitor):
         old_aliases, old_shadowed = self.aliases, self.shadowed
         old_targets = self.comprehension_targets
         self.aliases = self.aliases.copy()
+        # All targets are local after the eager first iterable, even in later iterables.
+        for generator in node.generators:
+            for item in ast.walk(generator.target):
+                if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store):
+                    self.bind_comprehension_target(item.id)
         self.loops += 1
         for index, generator in enumerate(node.generators):
             if index:
                 self.visit(generator.iter)
-            self.visit(generator.target)
-            targets = {
-                item.id
-                for item in ast.walk(generator.target)
-                if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
-            }
-            for target in targets:
-                self.aliases.pop(target, None)
-            self.shadowed = self.shadowed | targets
-            self.comprehension_targets = self.comprehension_targets | targets
+            visit_assignment_target(
+                generator.target, self.visit, self.bind_comprehension_target
+            )
             for condition in generator.ifs:
                 self.visit(condition)
         if isinstance(node, ast.DictComp):
@@ -619,20 +640,14 @@ class PythonSites(ast.NodeVisitor):
         timing = timing_alias(node.value, self.aliases)
         self.visit(node.value)
         for target in node.targets:
-            self.visit(target)
-            for name in ast.walk(target):
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                    self.aliases[name.id] = ""
+            visit_assignment_target(target, self.visit, self.bind_assignment_target)
             if timing and isinstance(target, ast.Name):
                 self.aliases[target.id] = timing
 
     def visit_Delete(self, node: ast.Delete) -> None:
         """Discard direct bindings while inspecting evaluated targets."""
         for target in node.targets:
-            self.visit(target)
-            for name in ast.walk(target):
-                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Del):
-                    self.aliases[name.id] = ""
+            visit_assignment_target(target, self.visit, self.bind_assignment_target)
 
     def visit_AugAssign(self, node: ast.AugAssign) -> None:
         """Visit the value before discarding an augmented name binding."""
@@ -646,11 +661,11 @@ class PythonSites(ast.NodeVisitor):
         if node.value is not None:
             timing = timing_alias(node.value, self.aliases)
             self.visit(node.value)
-            self.visit(node.target)
-            if isinstance(node.target, ast.Name):
-                self.aliases[node.target.id] = ""
-                if timing:
-                    self.aliases[node.target.id] = timing
+            visit_assignment_target(
+                node.target, self.visit, self.bind_assignment_target
+            )
+            if timing and isinstance(node.target, ast.Name):
+                self.aliases[node.target.id] = timing
         elif not isinstance(node.target, ast.Name):
             self.visit(node.target)
         if not self.future_annotations and (not self.owners or self.owner_classes[-1]):
@@ -684,7 +699,7 @@ def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") 
 
 @dataclass(frozen=True)
 class PythonScan:
-    """Return sites found by the Python core scanner."""
+    """Group scan results with fixed fields; the sites counter remains mutable."""
 
     sites: Counter[Site]
 
