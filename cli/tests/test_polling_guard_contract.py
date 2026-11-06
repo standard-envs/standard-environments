@@ -260,6 +260,7 @@ def test_python_inventory_cli_check_exit_status(tmp_path):
         "scripts/polling_policy.py",
         "scripts/polling_guard/__init__.py",
         "scripts/polling_guard/common.py",
+        "scripts/polling_guard/javascript.py",
         "scripts/polling_guard/python.py",
         "scripts/polling_guard/javascript.py",
         "scripts/polling_guard/shell.py",

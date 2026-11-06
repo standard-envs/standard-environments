@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-javascript-review"
+  at: "2026-11-06T11:20:07Z"
+  kind: reread
+  status: pass
+  method: "Read the polling policy runbook against the JavaScript scanner, CLI and regression cases; Python notes were checked against the merged Python scanner."
+  details: "Document bounded JSX, query, loop, ownership and synchronous callback recognition and remaining lexical limits."
