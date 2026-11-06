@@ -148,7 +148,7 @@ async def store_parts(
     session: AsyncSession, board_id: UUID, document: dict[str, Any]
 ) -> int:
     """Store *document* as *board_id*'s parts: write each part whose content changed,
-    delete the parts it no longer has; returns how many it wrote."""
+    delete the parts it no longer has; returns how many it wrote or deleted."""
     parts = split(document)
     stored = dict(
         (

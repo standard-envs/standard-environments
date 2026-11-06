@@ -2877,6 +2877,8 @@ async def test_the_board_read_selects_none_of_the_stored_page_columns(
     settings = await _settings(client, benchmark)
     group = comparison_document(settings)
     assert (await _save(client, benchmark, settings, group)).status_code == 200
+    # The test client's commit runs a marked board's rebuild, which is not the read.
+    await drain_score_queue(session)
     with statement_log(session) as statements:
         board = await _read(client, benchmark, group_id=group["group_id"])
     assert board.status_code == 200, board.text
@@ -2892,7 +2894,7 @@ def starts(monkeypatch):
 
     asked: list[tuple[str, UUID]] = []
 
-    async def starter(kind, owner_id) -> None:
+    async def starter(kind, owner_id, _run_finished) -> None:
         """Record the start instead of calling Temporal."""
         asked.append((kind, owner_id))
 
@@ -2942,7 +2944,7 @@ async def test_a_start_that_cannot_reach_temporal_does_not_fail_the_read(
     """A start that raises is logged and the read still answers."""
     from ge_api.services import analyze_rebuild
 
-    async def down(kind, owner_id) -> None:
+    async def down(kind, owner_id, _run_finished) -> None:
         """Stand in for an unreachable Temporal."""
         raise ConnectionError("temporal is down")
 

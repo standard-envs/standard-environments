@@ -52,7 +52,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services import plugin_runs, watched_groups
 from ge_api.services.analyze_parts import clear_mark, mark_boards, marks_of
-from ge_api.services.analyze_rebuild import REBUILD_KEY
+from ge_api.services.analyze_rebuild import REBUILD_KEY, RUN_FINISHED_KEY
 from ge_api.services.leaderboard_groups import LEGACY_GROUP_ID
 from ge_api.services.run_group_retries import schedule_automatic_run_group_retries
 from ge_api.services.score_projection import QUEUE_COLUMNS, drain
@@ -166,8 +166,11 @@ def _fail_retryably(job) -> None:  # noqa: ANN001
 
 
 async def _asked(session, job) -> set:  # noqa: ANN001
-    """The owners a drain of *job*'s queued change asks to rebuild, as a commit does."""
-    session.sync_session.info.pop(REBUILD_KEY, None)
+    """The owners a drain of *job*'s queued change asks for as its run's end, past the
+    gap, as a commit does."""
+    info = session.sync_session.info
+    info.pop(REBUILD_KEY, None)
+    info.pop(RUN_FINISHED_KEY, None)
     await session.flush()
     queued = (
         await session.execute(
@@ -176,7 +179,7 @@ async def _asked(session, job) -> set:  # noqa: ANN001
     ).all()
     assert queued, "the job's change queued nothing"
     await drain(session, queued)
-    return set(session.sync_session.info.pop(REBUILD_KEY, set()))
+    return set(info.pop(RUN_FINISHED_KEY, set()))
 
 
 async def _watched_run(client, session):  # noqa: ANN001, ANN202
@@ -322,10 +325,10 @@ async def test_a_watch_goes_with_its_group(client, session, users):
     assert await session.scalar(left.where(WatchedGroup.group_row_id == row_id)) == 0
 
 
-async def test_only_the_last_job_of_a_watched_run_asks_for_a_rebuild(
+async def test_only_the_last_job_of_a_watched_run_asks_as_its_end(
     client, session, users
 ):
-    """A 258-job run asks once at the end, not once per job."""
+    """A 258-job run ends once, not once per job."""
     benchmark, tasks, launch, _ = await _watched_run(client, session)
     first, _ = await _trial(session, launch, tasks[0], model="model-c")
     second, _ = await _trial(session, launch, tasks[1], model="model-c")
@@ -359,15 +362,15 @@ async def test_a_run_ending_on_a_job_with_no_trial_still_asks(client, session, u
     assert await _asked(session, job) == {("benchmark", benchmark.benchmark_id)}
 
 
-async def test_a_run_no_one_watches_asks_for_nothing(client, session, users):
-    """A finished job with no watched group leaves the rebuild to its reader."""
+async def test_a_run_no_one_watches_asks_for_what_it_marked(client, session, users):
+    """Watching only adds an owner with no mark: a marked board asks either way."""
     benchmark, tasks, launch = await _scored(session)
     await drain_score_queue(session)
     await _saved_group(client, session, benchmark)
     job, _ = await _trial(session, launch, tasks[0], model="model-c")
     await _slot(session, launch, tasks[0], job)
 
-    assert await _asked(session, job) == set()
+    assert await _asked(session, job) == {("benchmark", benchmark.benchmark_id)}
 
 
 async def test_a_job_still_ingesting_keeps_the_run_open(client, session, users):

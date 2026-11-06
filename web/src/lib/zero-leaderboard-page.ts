@@ -12,6 +12,9 @@ import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
+/** How long a row that left stays shown: one 5 s allow-list re-check and its answer. A rebuild that adds a
+ *  trial moves the row's `page_id`, so it leaves until that re-check names the new id. */
+export const ROW_HOLD_MS = 6000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
@@ -116,7 +119,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; held?: boolean }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
@@ -146,17 +149,21 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       if (!active) return;
       const row = rowFor(args, value);
       setSnapshot((previous) => {
-        let removedAt = 0;
-        if (previous?.key === key) {
-          removedAt = previous.removedAt;
-          // A row that was shown and is gone (revoked, or its coverage changed): REST may show only a read made after this.
-          if (!row && previous.row) removedAt = nextRevocationBoundary(previous.removedAt);
-        }
-        return { key, zero, row, removedAt };
+        // A row that was shown and is gone (revoked, or a rebuild moved its id) stays until the next re-check.
+        if (previous?.key === key && !row && previous.row) return { ...previous, held: true };
+        return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, connected, enabled, args, key]);
+  const held = !!snapshot?.held && !!snapshot.row;
+  useEffect(() => {
+    if (!held) return;
+    // Past the hold it was a revocation: REST may show only a read made after this.
+    const timer = setTimeout(() => setSnapshot((previous) => previous?.held && previous.row
+      ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous), ROW_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [held, snapshot?.row]);
   useEffect(() => {
     if (!enabled) return;
     const timer = setTimeout(() => setFallbackKey(key), 750);

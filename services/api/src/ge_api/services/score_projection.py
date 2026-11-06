@@ -715,14 +715,17 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
 
 
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
-    """Project *queued* rows per family, mark the boards a board can read (a removal
-    asks for a rebuild after commit) and move campaign cells; returns the failures."""
+    """Project *queued* rows per family, mark the boards holding them, ask for their
+    rebuild after commit and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
-    from ge_api.services.watched_groups import finished_watched_owners
+    from ge_api.services.watched_groups import (
+        finished_watched_owners,
+        run_finished,
+    )
 
     failed = 0
     projected: set[UUID] = set()
@@ -744,21 +747,21 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                         if removes or await _holds_a_trial(session, rows)
                         else []
                     )
-                    asked = (
-                        owners
+                    jobs = {row.job_id for row in rows if row.job_id}
+                    watched = (
+                        []
                         if removes
-                        else await finished_watched_owners(
-                            session,
-                            {(org, name)},
-                            {row.job_id for row in rows if row.job_id},
-                        )
+                        else await finished_watched_owners(session, {(org, name)}, jobs)
                     )
                     # Review (PR 1381), kept: a start that fails after this commit
                     # loses the ask until the next event. Production logged none in
                     # the 30 days to 2026-11-01, and holding the row until Temporal
                     # answers needs a second commit.
-                    if asked:
-                        request_rebuilds(session, asked)
+                    if asked := {*owners, *watched}:
+                        ended = bool(watched) or (
+                            not removes and await run_finished(session, jobs)
+                        )
+                        request_rebuilds(session, asked, run_finished=ended)
                     # A scored trial only signals: the stored cells follow after the
                     # commit, off the scoring transaction, and may lag it.
                     # Review finding (#1458, bound the fan-out) does not hold: one

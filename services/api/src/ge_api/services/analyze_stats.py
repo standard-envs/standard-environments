@@ -18,6 +18,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONPATH, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import undefer
 
 from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
@@ -667,6 +668,11 @@ async def _document(
     return [UUID(t) for t in trials], runs, clean(document), inputs
 
 
+def undeferred_page(table: Any) -> list[Any]:
+    """Load options for a stored page row's deferred page columns."""
+    return [undefer(table.page), undefer(table.page_orders)]
+
+
 #: The benchmark columns that define the legacy group: the settings it compares.
 _DEFINITION = (
     "leaderboard_task_ids",
@@ -684,19 +690,25 @@ async def _store_board(
     inputs: BoardInputs | None = None,
 ) -> None:
     """Store one board row's covered ids and its document as parts; a row kept from the
-    last refresh keeps its `board_id`, so only its changed parts are rewritten. A follow
-    stores nothing here: it hands a built board's inputs to the run that stores them."""
+    last refresh keeps its `board_id`, so only its changed parts are rewritten, and
+    `computed_at` moves only when something did. A follow stores nothing here: it hands
+    a built board's inputs to the run that stores them."""
     if (follow := FOLLOW.get()) is not None:
         if inputs is not None and row.board_id is not None:
             follow.found.append((type(row), row.board_id, row.computed_at, inputs))
         return
     row.trial_ids, row.run_group_ids = trials, runs
-    row.computed_at = datetime.now(UTC)
     session.add(row)
+    moved = session.is_modified(row)
+    if moved:
+        row.computed_at = datetime.now(UTC)
     await session.flush()
-    await store_parts(session, row.board_id, document)
+    rewritten = await store_parts(session, row.board_id, document)
     if inputs is not None:
         await store_inputs(session, row.board_id, inputs, whole=True)
+    if rewritten and not moved:
+        row.computed_at = datetime.now(UTC)
+        await session.flush()
 
 
 async def _refresh_group(
@@ -714,10 +726,16 @@ async def _refresh_group(
             )
         )
     )
+    # The deferred columns come along so a page that did not change is seen as equal.
     kept = {
         row.partition_id: row
         for row in await session.scalars(
-            sa.select(AnalyzeGroupStats).where(
+            sa.select(AnalyzeGroupStats)
+            .options(
+                *undeferred_page(AnalyzeGroupStats),
+                undefer(AnalyzeGroupStats.group_summary),
+            )
+            .where(
                 AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
                 AnalyzeGroupStats.group_id == group.group_id,
             )
@@ -995,19 +1013,20 @@ async def _renumber_groups(session: AsyncSession, benchmark: CustomBenchmark) ->
             AnalyzeGroupStats.group_id.not_in(order),
         )
     )
-    # One statement, so a save that only reorders or removes still numbers every row.
+    position = sa.case(
+        {group_id: index for index, group_id in enumerate(order)},
+        value=AnalyzeGroupStats.group_id,
+    )
+    # One statement, so a save that only reorders or removes still numbers every row;
+    # a row already in place takes no write.
     await session.execute(
         sa.update(AnalyzeGroupStats)
         .where(
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id.in_(order),
+            AnalyzeGroupStats.group_position.is_distinct_from(position),
         )
-        .values(
-            group_position=sa.case(
-                {group_id: index for index, group_id in enumerate(order)},
-                value=AnalyzeGroupStats.group_id,
-            )
-        )
+        .values(group_position=position)
     )
 
 
@@ -1183,7 +1202,7 @@ async def store_model_setup(
     owner_id = settings.custom_benchmark_id or settings.dataset_id
     assert owner_id is not None
     kept: AnalyzeModelStats | AnalyzeDatasetModelStats | None = await session.get(
-        table, settings.id
+        table, settings.id, options=undeferred_page(table)
     )
     if page is None:
         if kept is not None:

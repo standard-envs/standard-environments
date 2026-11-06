@@ -306,9 +306,12 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                 task_queue=self._settings.import_task_queue,
             )
 
-    async def start_analyze_rebuild(self, kind: str, owner_id: UUID) -> None:
+    async def start_analyze_rebuild(
+        self, kind: str, owner_id: UUID, run_finished: bool = False
+    ) -> None:
         """Start an owner's Analyze board rebuild on the control queue; asking while one
-        runs joins it and signals one more pass, so no ask is lost as it closes."""
+        runs joins it and signals one more pass, so no ask is lost as it closes. A run's
+        last job says so, which skips what is left of the gap between passes."""
         client = await self._client()
         await client.start_workflow(
             "AnalyzeBoardRebuildWorkflow",
@@ -317,6 +320,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             task_queue=self._settings.control_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             start_signal="ask",
+            start_signal_args=[True] if run_finished else [],
         )
 
     async def start_analyze_follow(

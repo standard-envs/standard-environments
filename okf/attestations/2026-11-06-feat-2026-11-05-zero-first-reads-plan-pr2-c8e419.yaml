@@ -1,0 +1,45 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:23Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild sections against drain, request_rebuilds, AnalyzeBoardRebuildWorkflow, _store_board, store_inputs and useOwnedZeroLeaderboardPage on this branch; ran the suites that cover them."
+  details: "A job end that marks a board now asks for its rebuild; passes keep a 30 s gap a run's last job skips; an unchanged pass writes nothing and leaves computed_at; an open page holds its row for 6 s."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:23Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild sections against drain, request_rebuilds, AnalyzeBoardRebuildWorkflow, _store_board, store_inputs and useOwnedZeroLeaderboardPage on this branch; ran the suites that cover them."
+  details: "A job end that marks a board now asks for its rebuild; passes keep a 30 s gap a run's last job skips; an unchanged pass writes nothing and leaves computed_at; an open page holds its row for 6 s."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:23Z"
+  kind: reread
+  status: pass
+  method: "Read the rebuild sections against drain, request_rebuilds, AnalyzeBoardRebuildWorkflow, _store_board, store_inputs and useOwnedZeroLeaderboardPage on this branch; ran the suites that cover them."
+  details: "A job end that marks a board now asks for its rebuild; passes keep a 30 s gap a run's last job skips; an unchanged pass writes nothing and leaves computed_at; an open page holds its row for 6 s."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for rebuild, lazy, AnalyzeBoardRebuild and start_analyze_rebuild; only capacity-model names board rebuilds, and its sentence that they left job commits still holds. The notes were not read in full."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for rebuild, lazy, AnalyzeBoardRebuild and start_analyze_rebuild; only capacity-model names board rebuilds, and its sentence that they left job commits still holds. The notes were not read in full."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for rebuild, lazy, AnalyzeBoardRebuild and start_analyze_rebuild; only capacity-model names board rebuilds, and its sentence that they left job commits still holds. The notes were not read in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/zero-first-reads-pr2"
+  at: "2026-11-06T07:24:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for rebuild, lazy, AnalyzeBoardRebuild and start_analyze_rebuild; only capacity-model names board rebuilds, and its sentence that they left job commits still holds. The notes were not read in full."
