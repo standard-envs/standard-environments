@@ -20,6 +20,6 @@ import { authenticatedIdentity } from "@/lib/auth-session";
  * (SPEC §6.2).
  */
 export default async function AppLayout({ children }: { children: ReactNode }) {
-  if (!workosEnabled()) return <AppShell><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><ReadIntentPrefetch />{children}</LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></AppShell>;
-  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><AppShell><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><ReadIntentPrefetch />{children}</LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></AppShell></ProfileGate></IdentityProvider>;
+  if (!workosEnabled()) return <BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider>;
+  return <IdentityProvider initialIdentity={await authenticatedIdentity()}><ProfileGate><BenchmarkCacheProvider><ZeroReadProvider><LiveEventsProvider><AppShell><ReadIntentPrefetch />{children}</AppShell></LiveEventsProvider></ZeroReadProvider></BenchmarkCacheProvider></ProfileGate></IdentityProvider>;
 }

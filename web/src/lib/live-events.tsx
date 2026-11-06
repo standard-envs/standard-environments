@@ -21,6 +21,8 @@ export class LiveEvents {
   private readySet = new Set<string>();
   private readonly changedAt = new Map<string, number>();
   private readonly fetchedAt = new Map<string, number>();
+  // One gate per query key with a re-read running or waiting, so a change during it reads once after.
+  private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
   private scheduled = false;
@@ -63,6 +65,7 @@ export class LiveEvents {
     this.readySet = new Set();
     this.changedAt.clear();
     this.fetchedAt.clear();
+    this.gates.clear();
     this.dropped = false;
     this.hidden = false;
     this.refusals = 0;
@@ -176,16 +179,38 @@ export class LiveEvents {
   private failed(subscription: Subscription): boolean {
     if (typeof subscription.key === "function") return false;
     return this.client.getQueryCache().findAll({ queryKey: subscription.key }).some(({ state }) =>
-      state.status === "error" && !(state.error instanceof ApiRequestError && state.error.status < 500));
+      state.status === "error" && state.fetchStatus === "idle" && !(state.error instanceof ApiRequestError && state.error.status < 500));
   }
 
-  /** Re-read every matching subscription once: invalidate its queries or run its read. */
+  /** Re-read every matching subscription once: run its read, or re-read its key, once per key. */
   private rerun(matches: (s: Subscription) => boolean, only?: Subscription): void {
+    const keys = new Map<string, QueryKey>();
     for (const subscription of only ? [only] : this.subscriptions) {
       if (!matches(subscription)) continue;
       if (typeof subscription.key === "function") subscription.key();
-      else void this.client.invalidateQueries({ queryKey: subscription.key });
+      else keys.set(hashKey(subscription.key), subscription.key);
     }
+    for (const [hash, key] of keys) this.gate(hash, key)();
+  }
+
+  /** The key's one-at-a-time re-read, shared by its subscriptions and held only while it has work. */
+  private gate(hash: string, key: QueryKey): () => void {
+    const held = this.gates.get(hash);
+    if (held) return held;
+    const gate = oneAtATime((covered) => this.reread(key, covered), () => {
+      if (this.gates.get(hash) === gate) this.gates.delete(hash);
+    });
+    this.gates.set(hash, gate);
+    return gate;
+  }
+
+  /** Read the key's queries after any read already running, which began before this change:
+   *  restarting it abandons work the server keeps doing, and joining it would lose the change. */
+  private async reread(key: QueryKey, covered: () => void): Promise<void> {
+    const running = this.client.getQueryCache().findAll({ queryKey: key, fetchStatus: "fetching" });
+    if (running.length > 0) await Promise.allSettled(running.map((query) => query.promise));
+    covered();
+    await this.client.invalidateQueries({ queryKey: key }, { cancelRefetch: false });
   }
 }
 
@@ -258,9 +283,9 @@ export function waitForQuery(client: QueryClient, key: QueryKey, options: WaitFo
   });
 }
 
-/** Run `read` on each call, one at a time: a call that lands mid-read runs it once more
- *  after, so an older reply can never land after a newer one. `read` handles its own errors. */
-export function oneAtATime(read: () => Promise<void>): () => void {
+/** Run `read` one call at a time; a call landing mid-read runs it once more after, so an older reply never lands last. `read`
+ *  handles its own errors and calls `covered` as its request starts, which answers every earlier call; `idle` runs when none waits. */
+export function oneAtATime(read: (covered: () => void) => Promise<void>, idle?: () => void): () => void {
   let reading = false;
   let again = false;
   const run = (): void => {
@@ -270,9 +295,10 @@ export function oneAtATime(read: () => Promise<void>): () => void {
     }
     reading = true;
     again = false;
-    void read().finally(() => {
+    void read(() => { again = false; }).finally(() => {
       reading = false;
       if (again) run();
+      else idle?.();
     });
   };
   return run;
@@ -330,6 +356,8 @@ export const liveSubject = {
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),
   /** The viewer's own jobs, runs, run groups and analyses. */
   user: (id: string | null | undefined) => (id ? `user:${id}` : null),
+  /** The viewer's runs appearing, finishing or going, which is all a run list shows. */
+  userRuns: (id: string | null | undefined) => (id ? `user_runs:${id}` : null),
   endpoints: (id: string | null | undefined) => (id ? `endpoints:${id}` : null),
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),

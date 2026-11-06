@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-pages-backpressure"
+  at: "2026-11-06T01:37:09Z"
+  kind: reread
+  status: pass
+  method: "Read the page and image API and cache statements against the changed router, bounded response and focused ASGI tests; browser and deployed behavior were not assessed."
+  details: "Keep image admission through chunked delivery or surviving storage I/O, and rely on the shared application cache boundary."

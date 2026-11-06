@@ -391,12 +391,14 @@ def test_ci_planner_uses_all_pr_commits_and_both_rename_sides(tmp_path, monkeypa
 def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     """`contracts` is the one target every push runs, a push of OKF notes alone
     included, so the guard that reads those notes' commands runs there."""
-    recipe = "\n".join(_contracts_recipe())
+    recipe = re.sub(r"\\\n[ \t]*", "", "\n".join(_contracts_recipe()))
     guard = "cli/tests/test_temp_folder_guard.py"
     line = next(line for line in recipe.splitlines() if guard in line)
     # A tree whose own Makefile names the guard must have it: a deleted file fails.
     assert line.strip().startswith("! grep -q test_temp_folder_guard.py Makefile || ")
-    assert "test ! -f" not in line
+    assert all(
+        f"test ! -f {quote}{guard}{quote}" not in line for quote in ("", "'", '"')
+    )
     # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
     scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
     assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line

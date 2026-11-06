@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { RowLink } from "@/components/ui/row-link";
 
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { UnavailablePanel } from "@/components/unavailable-panel";
@@ -208,12 +208,12 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
   return (
     <li className="py-0.5">
       {href ? (
-        <Link
+        <RowLink
           href={href}
           className="flex flex-wrap items-center gap-2 rounded px-1 py-1 hover:bg-elev"
         >
           {detail}
-        </Link>
+        </RowLink>
       ) : (
         <span
           className="flex flex-wrap items-center gap-2 px-1 py-1"
@@ -223,7 +223,7 @@ function ActiveRunRow({ run, devUserId }: { run: Run; devUserId: string }) {
           <Chip>activity</Chip>
         </span>
       )}
-      {logsHref ? <Link href={logsHref} className="px-1 text-xs text-muted underline">Execution logs</Link> : null}
+      {logsHref ? <RowLink href={logsHref} className="px-1 text-xs text-muted underline">Execution logs</RowLink> : null}
     </li>
   );
 }

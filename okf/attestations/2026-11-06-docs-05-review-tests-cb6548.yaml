@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-review-tests"
+  at: "2026-11-06T01:03:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read proposal admission, visibility and acceptance paths and ran 27 focused proposal tests plus scoped Ruff."
+  details: "Added HTTP checks for private draft visibility, insertion placement and contributor acceptance refusal."

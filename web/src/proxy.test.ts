@@ -44,6 +44,8 @@ describe("proxy matcher", () => {
     ["/api/ge/harnesses/versions/v1", true],
     ["/api/ge/bundles", false],
     ["/api/ge/skill-overlays", false],
+    ["/api/ge/docs/images", false],
+    ["/api/ge/docs/images/a123", true],
     ["/api/ge/rounds/r1/analyses", false],
     ["/api/ge/analyses", false],
     ["/api/ge/analyses/a1", true],

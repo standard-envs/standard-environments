@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-10-authoring-cascade"
+  at: "2026-11-06T01:52:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the merged reader, list renderer and feedback controls; ran 56 focused contribution/feedback/reader/block tests and a separate list-control check, plus ESLint and TypeScript."
+  details: "Carried authoring draft access and reader navigation while retaining anchored discussion, selection and deferred suggestion rendering."

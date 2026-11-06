@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T03:15:14Z"
+  kind: reread
+  status: pass
+  method: "Read the combined reader access, modal focus and navigation contracts against merged source. Ninety-four focused integration tests pass, with separate QA-tab checks; no browser acceptance is attested."

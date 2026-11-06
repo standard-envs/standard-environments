@@ -435,6 +435,7 @@ function CustomBenchmarkDetailView({
                 key={id}
                 type="button"
                 role="tab"
+                data-docs-follow-target={id === "qa" ? "task-qa" : undefined}
                 aria-selected={view === id}
                 onClick={() => selectView(id)}
                 className={cn(

@@ -1,0 +1,7 @@
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-07"
+  at: "2026-11-06T04:58:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the app layout and shell diff; the existing WorkOS runbook was named by shared-file coverage and was not reread."
+  details: "The layout retains WorkOS identity and profile gates while moving cache and live-event providers around AppShell. The shell adds a documentation provider and dock; sign-out remains unchanged."

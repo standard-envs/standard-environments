@@ -9,14 +9,12 @@ import {
   analysesKey,
   analyzedTarget,
   cancelAnalysis,
-  fetchAnalysisLaunchOptions,
   launchAnalysis,
-  launchOptionsKey,
   type Analysis,
   type AnalysisTarget,
 } from "@/data/analyses-client";
 import { useIdentity } from "@/lib/identity";
-import { analysesQuery } from "@/data/analysis-queries";
+import { analysesQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { SITE_SHORT_NAME } from "@/lib/site";
 
 /** What to do about each refusal a launch can give, per its code. */
@@ -31,11 +29,7 @@ const REPAIR: Record<string, string> = {
  *  switched it off or limited it to admins, disabled until it is set up. */
 function useLaunchable(): { shown: boolean; ready: boolean } {
   const { identity } = useIdentity();
-  const options = useQuery({
-    queryKey: launchOptionsKey(identity.userId, identity.role),
-    queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal),
-    staleTime: 60_000,
-  });
+  const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
   const refusal = options.data?.refusal ?? null;
   return {
     shown: options.isSuccess && refusal !== "off" && refusal !== "admins_only",

@@ -15,17 +15,17 @@ import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.js
 const SETUP = "22222222-2222-4222-8222-222222222222";
 const model = { model_provider: "openai", model_name: "gpt-test", reasoning_effort: "high" };
 
-/** A saved setup as `/model-groups/settings` answers it, with its row id and one group. */
+/** A saved setup as `/model-groups/summary` answers it, with its row id and one group. */
 function settings(overrides: Record<string, unknown> = {}) {
-  return { settings_id: SETUP, version: "v1", task_ids: [FIRST], archived: false, editable: true, unavailable: false,
+  return { settings_id: SETUP, task_count: 1, version: "v1", task_ids: [FIRST], archived: false, editable: true, unavailable: false,
     groups: [{ group_id: "33333333-3333-4333-8333-333333333333", name: "Reliable model", ...model, task_version_from: 1, task_version_to: 1, harness_versions: {} }],
     tasks: [{ task_id: FIRST, task_name: "Task A", org: "ge", versions: [1] }], task_versions: [1], harness_versions: {}, models: [model], ...overrides };
 }
 
 /** Answer the opening view and settings reads for an owner with a saved model group; other reads as before. */
 function withSetup(answer: { audience?: "custom" | "public" | null; settings?: object } = {}) {
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: answer.audience === undefined ? "custom" : answer.audience }
-    : path.includes("/model-groups/settings") ? answer.settings ?? settings() : /\/leaderboard\/model-groups\?/.test(path) ? modelPage() : groupsResponse(path));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: answer.audience === undefined ? "custom" : answer.audience, settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? answer.settings ?? settings() : /\/leaderboard\/model-groups\?/.test(path) ? modelPage() : groupsResponse(path));
 }
 
 const EARLY = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", LATE = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
@@ -119,7 +119,7 @@ it("follows the dataset audience the Leaderboard chose", /** Metrics reads the m
   withSetup({ audience: "custom" });
   mount("dataset");
   await waitFor(() => expect(statusSources()).toContainEqual({ kind: "dataset", id: FIRST, settingsId: SETUP }));
-  const reads = vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.includes("/model-groups/settings"));
+  const reads = vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.includes("/model-groups/summary"));
   expect(reads.length).toBeGreaterThan(0);
   expect(reads.every((path) => path.endsWith("?kind=public"))).toBe(true);
 });
@@ -203,12 +203,12 @@ it("keeps the setup's board when a later settings read fails", async () => {
   mount("custom", client);
   await waitFor(() => expect(statusSources()).toContainEqual({ kind: "custom", id: FIRST, settingsId: SETUP }));
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
-    if (path.includes("/model-groups/settings")) throw new CustomBenchmarkRequestError("temporarily unavailable", 503);
-    return path.endsWith("/model-groups/default") ? { audience: "custom" } : groupsResponse(path);
+    if (path.includes("/model-groups/summary")) throw new CustomBenchmarkRequestError("temporarily unavailable", 503);
+    return path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } } : groupsResponse(path);
   });
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   // The refetch has failed and left the earlier answer in place.
-  await waitFor(() => expect(client.getQueryCache().findAll().some((q) => q.queryKey.includes("settings") && q.state.status === "error" && q.state.data !== undefined)).toBe(true));
+  await waitFor(() => expect(client.getQueryCache().findAll().some((q) => q.queryKey.includes("summary") && q.state.status === "error" && q.state.data !== undefined)).toBe(true));
   expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
 });
@@ -218,19 +218,19 @@ it("waits for a dataset's saved audience before reading or drawing a model board
   window.history.replaceState(null, "", "/?view=analyze");
   // The opening view never answers here, so the page is still deciding which audience to read.
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? new Promise(() => {})
-    : path.includes("/model-groups/settings") ? settings() : groupsResponse(path));
+    : path.includes("/model-groups/summary") ? settings() : groupsResponse(path));
   mount("dataset");
   expect(await screen.findByText("Loading stored statistics…")).toBeInTheDocument();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/model-groups/settings"))).toBe(false);
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/model-groups/summary"))).toBe(false);
   expect(screen.queryByText(/this setup's scores last changed/)).not.toBeInTheDocument();
 });
 
 it("shows no Standard group notice above a model board", async () => {
   window.history.replaceState(null, "", "/?view=analyze");
   // The preserved Standard group is a new, empty one; the setup's groups have rows of their own.
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
-    : path.includes("/model-groups/settings") ? settings() : path.endsWith("/groups/summary") ? groupsResponse(path) : { ...groupsResponse(path) as object, items: [], incomplete: [], total: 0 });
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? settings() : path.endsWith("/groups/summary") ? groupsResponse(path) : { ...groupsResponse(path) as object, items: [], incomplete: [], total: 0 });
   mount("custom");
   expect(await screen.findByRole("button", { name: "+ Add run group" })).toBeInTheDocument();
   await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(true));
@@ -261,8 +261,8 @@ it("hands Task QA the first model group, shown in its panel, when the lineup is 
 it("hands Task QA the top model group with graded attempts when the page's first group has none yet", /** A saved group not run yet is a placeholder row with no evidence, which Task QA cannot use. */ async () => {
   const page = modelPage();
   const unrun = { ...page.items[0], mean_score: null, completed_rounds: 0, covered_tasks: 0, pass_at_k: {}, evidence: [] };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
-    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? { ...page, items: [unrun, page.items[1]] } : groupsResponse(path));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? { ...page, items: [unrun, page.items[1]] } : groupsResponse(path));
   window.history.replaceState(null, "", "/?view=analyze");
   mount("custom");
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${LATE}`] }));
@@ -301,8 +301,8 @@ it("reads a widened board-key lineup as every group it names and keeps the URL's
   const twin = "aaaaaaaa-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
   const page = modelPage();
   page.items[1] = { ...page.items[1], model_group_id: twin };
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
-    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? page : groupsResponse(path));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? page : groupsResponse(path));
   serveModelBoard();
   /** The nine-character board key `_config_keys` writes for *id* once two group ids share eight characters. */
   const key = (id: string) => `group:c${id.replaceAll("-", "").slice(0, 9)}`;
@@ -316,8 +316,8 @@ it("reads a widened board-key lineup as every group it names and keeps the URL's
 });
 
 it("waits for the model page before drawing a model board, and says when it fails", /** The board's rows need the page's group ids, so a failed page read shows its error instead of a board. */ async () => {
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom" }
-    : path.includes("/model-groups/settings") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? Promise.reject(new Error("Model page read failed")) : groupsResponse(path));
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? settings() : /\/leaderboard\/model-groups\?/.test(path) ? Promise.reject(new Error("Model page read failed")) : groupsResponse(path));
   window.history.replaceState(null, "", "/?view=analyze");
   mount("custom");
   expect(await screen.findByText("Model page read failed")).toBeInTheDocument();

@@ -847,10 +847,12 @@ in many. The public benchmark page has no such column, since its rows are the or
   membership; Edit is not. Run counts move when a run group over the benchmark
   settles, so the page watches its run groups (`useMembersRefreshOnSettle` over
   `useRunGroups`, shared with the Runs tab) and rereads the members once per group
-  that settles: one seen going inactive, one first seen already inactive, or one
+  that settles: one seen going inactive after the page's first answer, or one
   pushed off the first page by newer groups, which is followed on its own query
-  until it settles. A settle rereads Run scores too, and Run scores re-reads on the
-  viewer's run changes (`user:`) and, while scores are being stored, on the score drain
+  until it settles. Groups already settled in that first answer change nothing, since
+  the page's own reads hold them; a group settling between those reads and that answer
+  leaves its run counts behind until the next settle or reload. A settle rereads Run scores too, and Run scores re-reads on the
+  viewer's runs appearing, finishing or going (`user_runs:`) and, while scores are being stored, on the score drain
   (`scores`), so the first score shows from an empty page. Never on a timer, since a reread walks every member page. While a launch is pending,
   member changes wait (no reseed, no empty state) until it settles.
   A saved order re-seeds the table's local order in place, so the launcher and
@@ -993,7 +995,8 @@ viewer to another browser or device, where the leaderboard opens on the saved se
 until they choose again. With no remembered choice it opens on Model groups once the
 benchmark's setup holds a saved group, and on
 Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/default` answers
-which (`audience` `custom`, or null for Standard) with one indexed read under the benchmark's
+which (`audience` `custom`, or null for Standard) and names the saved setup (`settings_ids`,
+empty with no setup, so the panel subscribes to its stored page at once) with indexed reads under the benchmark's
 read access, skipping the settings read's task, harness and model scans (on production
 2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
 visit, so a later save never swaps the open view; a failed read opens Standard. Standard's
@@ -1365,8 +1368,8 @@ the requesting editor remains open; closing or replacing it discards pending rel
 
 The current selected revision opens by default; historical revisions remain selectable.
 Choosing Current uses the saved source and version mode, and an out-of-range page keeps
-its Previous action. A first observation of settled runs cancels stale in-flight
-member and score reads before refreshing them.
+its Previous action. A run group seen settling after the page's first answer cancels
+in-flight member and score reads before refreshing them.
 An empty or unknown revision maps to 404; other aggregation errors remain failures.
 Reads share public leaderboard admission: one request per principal, four per process.
 There is no deadline: until 2026-10-27 a ten-second one returned 503 with Retry-After: 1

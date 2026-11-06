@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -11,11 +11,13 @@ import { AppShell } from "./app-shell";
 const navigation = vi.hoisted(() => ({ pathname: "/tasks" }));
 const pageViews = vi.hoisted(() => ({ sendPageView: vi.fn() }));
 
-vi.mock("next/navigation", () => ({
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({
+  useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search),
   usePathname: () => navigation.pathname,
   useRouter: () => ({ push: vi.fn() }),
 }));
 vi.mock("@/data/page-views-client", () => pageViews);
+vi.mock("next/dynamic", /** Keep the shell test independent of reader data. */ () => ({ default: /** Supply a lightweight reader. */ () => /** Render the reader stub. */ function Reader() { return <p>Guide content</p>; } }));
 
 const NO_NAME: Identity = { userId: "ge-alice", displayName: "", role: "contributor", canReview: false };
 
@@ -44,6 +46,15 @@ describe("AppShell page views", () => {
     rerender(<AppShell><p>workspace</p></AppShell>);
     expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"], ["/runs/0b8e"]]);
   });
+});
+
+it("does not record extra page views when the documentation dock opens and closes", /** Does not record extra page views when the documentation dock opens and closes. */ async () => {
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderShell();
+  await user.click(screen.getByRole("button", { name: "Open documentation" }));
+  await user.click(screen.getByText("Close", { selector: "button" }));
+  expect(pageViews.sendPageView.mock.calls).toEqual([["/tasks"]]);
 });
 
 describe("AppShell own name", () => {
@@ -125,4 +136,51 @@ describe("AppShell narrow-screen controls", () => {
     expect(screen.queryByText("Alice")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Sign out" })).toBeInTheDocument();
   });
+});
+
+it("clears private editor recovery when an operator loses access", /** Clears private editor recovery when an operator loses access. */ async () => {
+  const recovery = await import("@/components/docs/docs-editor-recovery");
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  const user = userEvent.setup();
+  renderShell();
+  recovery.rememberDocsRecovery("dev-admin", "page", { slug: "guide", title: "Private", parent_id: null, position: 0, blocks: [], targets: [] }, "revision");
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeDefined();
+  await user.click(screen.getByRole("button", { name: "contributor" }));
+  expect(recovery.readDocsRecovery("dev-admin", "page")).toBeUndefined();
+});
+
+it("makes the header inert for the narrow docs modal and restores focus on close", /** Makes the header inert for the narrow docs modal and restores focus on close. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  localStorage.clear();
+  const user = userEvent.setup();
+  renderShell();
+  const trigger = screen.getByRole("button", { name: "Open documentation" });
+  await user.click(trigger);
+  expect(trigger.closest("header")).toHaveAttribute("inert");
+  expect(screen.getByRole("dialog", { name: "Documentation" })).toHaveAttribute("aria-modal", "true");
+  await user.click(within(screen.getByRole("dialog", { name: "Documentation" })).getByRole("button", { name: "Close documentation" }));
+  expect(trigger.closest("header")).not.toHaveAttribute("inert");
+  expect(trigger).toHaveFocus();
+  vi.unstubAllGlobals();
+});
+
+it("disables the palette shortcut while the narrow docs modal is open", /** Check only the documentation modal can receive commands. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow breakpoint. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  localStorage.clear(); const user = userEvent.setup(); renderShell();
+  await user.click(screen.getByRole("button", { name: "Open documentation" }));
+  await user.keyboard("{Meta>}k{/Meta}");
+  expect(screen.queryByRole("dialog", { name: "Command palette" })).not.toBeInTheDocument();
+  await user.click(within(screen.getByRole("dialog", { name: "Documentation" })).getByRole("button", { name: "Close documentation" }));
+  await user.keyboard("{Meta>}k{/Meta}");
+  expect(screen.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  vi.unstubAllGlobals();
+});
+
+it("names the desktop documentation toggle for its current action", /** Check the toggle describes closing an open dock. */ async () => {
+  vi.stubGlobal("matchMedia", vi.fn(/** Provide the desktop breakpoint. */ () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+  localStorage.clear();
+  renderShell();
+  fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
+  expect(screen.getByRole("button", { name: "Close documentation", expanded: true })).toBeVisible();
+  vi.unstubAllGlobals();
 });
