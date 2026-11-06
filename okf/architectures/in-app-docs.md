@@ -147,4 +147,6 @@ comments and skips that work for page-level comments. In a local ASGI/PostgreSQL
 5.77 ms after batching revision reads; responses matched. This is not a production measure.
 A thread's audience is fixed at creation and replies inherit it; publishing a page does not expose a private thread. Only
 operators resolve threads and read the cross-page queue. Committed events follow the stored
-audience.
+audience. Reply responses preserve the thread's original revision while comparing anchors
+with the current published revision for public threads, or the draft for private threads
+and pages no longer published.
