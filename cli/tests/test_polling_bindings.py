@@ -180,3 +180,35 @@ def test_match_and_break_helpers_respect_boundaries() -> None:
     assert exhaustive_match(exhaustive)
     assert direct_break(ast.parse("if x:\n break").body)
     assert not direct_break(ast.parse("while x:\n break\ndef f():\n break").body)
+
+
+def test_assignment_expression_in_if_test_binds_alias() -> None:
+    """A condition binds its named expression before either branch."""
+    assert aliases(
+        """
+        import time as clock
+        if (pause := clock.sleep):
+            pass
+        """
+    ) == {"clock": "time", "pause": "time.sleep"}
+
+
+def test_nested_definition_defaults_bind_outer_locals() -> None:
+    """Defaults and decorators run in the containing function's scope."""
+    node = function(
+        """
+        def outer():
+            @decorate(marker := object())
+            def inner(arg=(pause := object())):
+                hidden = 1
+            async def async_inner(arg=(ready := object())):
+                hidden_async = 1
+            class Nested((base := object)):
+                hidden_class = 1
+            return inner
+        """
+    )
+    assert function_bindings(node) == (
+        {"marker", "pause", "inner", "ready", "async_inner", "base", "Nested"},
+        set(),
+    )

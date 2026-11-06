@@ -78,17 +78,30 @@ def function_bindings(
             """Keep explicit nonlocal names in their enclosing scope."""
             declared.update(value.names)
 
-        def visit_FunctionDef(self, node: ast.FunctionDef) -> None:
-            """Bind a nested function without reading its body."""
+        def visit_FunctionDef(
+            self, node: ast.FunctionDef | ast.AsyncFunctionDef
+        ) -> None:
+            """Bind the declaration and visit expressions evaluated in this scope."""
             local.add(node.name)
+            for value in (
+                *node.decorator_list,
+                *node.args.defaults,
+                *node.args.kw_defaults,
+            ):
+                if value is not None:
+                    self.visit(value)
 
         def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> None:
-            """Bind a nested async function without reading its body."""
-            local.add(node.name)
+            """Apply the same definition-time rules to async functions."""
+            self.visit_FunctionDef(node)
 
         def visit_ClassDef(self, node: ast.ClassDef) -> None:
-            """Bind a nested class without reading its body."""
+            """Bind a class and visit its enclosing-scope expressions."""
             local.add(node.name)
+            for value in (*node.decorator_list, *node.bases):
+                self.visit(value)
+            for keyword in node.keywords:
+                self.visit(keyword.value)
 
         def visit_Lambda(self, value: ast.Lambda) -> None:
             """Leave lambda bindings in their own scope."""
@@ -210,6 +223,14 @@ class ScopeImports(ast.NodeVisitor):
             if timing:
                 self.aliases[value.target.id] = timing
 
+    def visit_NamedExpr(self, value: ast.NamedExpr) -> None:
+        """Record a timing alias bound by an assignment expression."""
+        self.visit(value.value)
+        timing = timing_alias(value.value, self.aliases)
+        self.aliases.pop(value.target.id, None)
+        if timing:
+            self.aliases[value.target.id] = timing
+
     def visit_With(self, value: ast.With | ast.AsyncWith) -> None:
         """Context targets replace aliases before visiting the body."""
         for item in value.items:
@@ -264,6 +285,7 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_If(self, value: ast.If) -> None:
         """Retain either branch as a possible deferred binding."""
+        self.visit(value.test)
         self.branches([value.body, value.orelse])
 
     def visit_Try(self, value: ast.Try | ast.TryStar) -> None:
@@ -284,6 +306,7 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
         """Retain bindings from both an entered and a skipped loop."""
+        # This summarizes exits; callers mask loop targets while scanning the body.
         self.branches(
             [
                 value.orelse,
