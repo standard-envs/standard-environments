@@ -214,9 +214,8 @@ export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
 }
 
-/** A replica view's rows, undefined until rows arrive on a connected replica (a cold first "complete" can be
- *  empty before the grant replicates) and while it is disconnected, so REST answers; then a revocation marker
- *  once a complete read has none. `open` and `pick` must be stable. */
+/** A connected replica's rows (undefined before any arrive or while disconnected, so REST answers), then a
+ *  revocation marker once a complete read has none; `open` and `pick` must be stable. */
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);

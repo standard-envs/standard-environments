@@ -42,24 +42,22 @@ const runGroups = table('runGroups').from('run_groups').columns({
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
+/** The page payload every stored-page table publishes; each table adds only its owner keys. */
+const storedPageColumns = {
+  pageId: string().from('page_id').optional(), page: json().optional(), pageOrders: json().from('page_orders').optional(),
+  scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+};
 const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
   benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
-  pageId: string().from('page_id').optional(), groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'),
-  page: json().optional(), pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
-  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+  groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'), ...storedPageColumns,
 }).primaryKey('benchmarkId', 'groupId', 'partitionId');
 /** A model setup's stored page columns, the same on its benchmark and dataset tables. */
-const modelPageColumns = {
-  settingsId: string().from('settings_id'), pageId: string().from('page_id').optional(), page: json().optional(),
-  pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
-  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
-};
+const modelPageColumns = {settingsId: string().from('settings_id'), ...storedPageColumns};
 const modelLeaderboardPages = table('modelLeaderboardPages').from('analyze_model_stats').columns(modelPageColumns).primaryKey('settingsId');
 // A dataset group's stored page: no position or default, since a dataset page always names its group.
 const datasetLeaderboardPages = table('datasetLeaderboardPages').from('analyze_dataset_stats').columns({
   datasetId: string().from('dataset_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
-  pageId: string().from('page_id').optional(), page: json().optional(), pageOrders: json().from('page_orders').optional(),
-  scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+  ...storedPageColumns,
 }).primaryKey('datasetId', 'groupId', 'partitionId');
 const datasetModelLeaderboardPages = table('datasetModelLeaderboardPages').from('analyze_dataset_model_stats').columns(modelPageColumns).primaryKey('settingsId');
 const analysisFiles = table('analysisFiles').from('analysis_files').columns({

@@ -128,6 +128,8 @@ export const queries = defineQueries({
     viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)
       .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds).limit(100)),
     // A source's stored group rows in the REST list's order; the viewer pages them in the client.
+    // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
+    // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.
     forSource: defineQuery(groupListArgs, ({args, ctx}) => {
       const rows = zql.runGroupSummaries.where(({cmp}) => 'datasetId' in args ? cmp('datasetId', args.datasetId)
         : cmp('customBenchmarkId', args.customBenchmarkId)).orderBy('createdAt', 'desc').orderBy('groupId', 'desc');

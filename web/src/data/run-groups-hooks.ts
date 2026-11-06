@@ -49,6 +49,9 @@ function useStoredRunGroupPage(
   const [now, setNow] = useState(() => Date.now());
   const all = useMemo(() => {
     if (!Array.isArray(rows)) return undefined;
+    // Review finding (PR 1567, missing summary row): a group's insert asks for its row by trigger and the
+    // wake writes it within seconds, the lag the note states; production had 0 groups without a row
+    // (383 of 383), so the delivered rows are taken as the list.
     const groups = rows.map((row) => fromStoredSummary(row.summary, now));
     return groups.every((group): group is RunGroup => group !== null) ? groups : undefined;
   }, [rows, now]);
