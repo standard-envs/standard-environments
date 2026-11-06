@@ -353,7 +353,7 @@ def launch_intent_remaining(
         intent = _read_launch_intent(path)
     except (OSError, UnicodeError, ValueError):
         return None
-    return max(0.0, intent.created_at + timeout_seconds - time.time())
+    return max(0.0, timeout_seconds - (time.time() - intent.created_at))
 
 
 def runtime_state(

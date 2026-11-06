@@ -14,7 +14,12 @@ from test_source_token_phase import setup as setup_source_phase
 
 from ge_core.adapters.local_runner import LocalHarborRunner
 from ge_core.filesystem_events import _AsyncTreeChanges
-from ge_core.gcp_batch.manifest import BatchPhase, manifest_object
+from ge_core.gcp_batch.manifest import (
+    BatchPhase,
+    PhaseDone,
+    done_object,
+    manifest_object,
+)
 from ge_core.gcp_batch.runner import run_phase
 from ge_core.ports.runner import RunHandle, RunStatus
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
@@ -134,7 +139,9 @@ async def test_idle_phase_reads_status_only_after_threaded_exit(
 
 
 @pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
-@pytest.mark.parametrize("outcome", ["exit", "stop", "renewal"])
+@pytest.mark.parametrize(
+    "outcome", ["exit", "stop", "renewal", "watch", "watch-stop", "watch-result"]
+)
 async def test_real_child_wakes_phase_without_idle_status_reads(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, phase: BatchPhase, outcome: str
 ) -> None:
@@ -147,10 +154,12 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
     stop = asyncio.Event()
     renew = asyncio.Event()
     started = asyncio.Event()
+    reaped = asyncio.Event()
     reads: list[RunStatus] = []
     cancellations: list[bool] = []
     channels: list[SourceTokenChannel] = []
     submitted: list[tuple[LocalHarborRunner, RunHandle]] = []
+    observers = []
     mint_calls = 0
     original_submit = LocalHarborRunner.submit
     original_status = LocalHarborRunner.status
@@ -161,6 +170,17 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         """Retain the real supervisor handle for cleanup on a failed assertion."""
         handle = await original_submit(self, spec)
         submitted.append((self, handle))
+        if outcome == "watch-result":
+            callback = self.on_supervisor_exit
+            loop = asyncio.get_running_loop()
+
+            def on_reaped(job_id):
+                """Deliver the real reaper notice and release the result control."""
+                if callback is not None:
+                    callback(job_id)
+                loop.call_soon_threadsafe(reaped.set)
+
+            self.on_supervisor_exit = on_reaped
         return handle
 
     async def status(self: LocalHarborRunner, handle: RunHandle) -> RunHandle:
@@ -177,7 +197,18 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
         """Record whether the token was retired before cancellation."""
         path = channels[0].path
         cancellations.append(path is not None and not path.exists())
+        if outcome == "watch-result":
+            release.write_text("go")
+            await asyncio.wait_for(reaped.wait(), 10)
         return await original_cancel(self, handle)
+
+    class Changes(_AsyncTreeChanges):
+        """Retain the real phase watcher so the test can surface its failure."""
+
+        def __init__(self, paths, *, predicate):
+            """Subscribe to the production paths before retaining the observer."""
+            super().__init__(paths, predicate=predicate)
+            observers.append(self)
 
     async def mint() -> PullToken:
         """Fail the second mint only when renewal is explicitly requested."""
@@ -208,6 +239,7 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
     )
     monkeypatch.setattr(LocalHarborRunner, "cancel", cancel)
     monkeypatch.setattr("ge_core.gcp_batch.runner.SourceTokenChannel", channel)
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
     task = asyncio.create_task(
         run_phase(
             **options,
@@ -256,8 +288,13 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
             release.write_text("go")
         elif outcome == "stop":
             stop.set()
-        else:
+        elif outcome == "renewal":
             renew.set()
+        else:
+            if outcome == "watch-stop":
+                stop.set()
+            observers[0].error = RuntimeError("synthetic native observer failure")
+            observers[0].changed.set()
         try:
             done = await asyncio.wait_for(asyncio.shield(task), 15)
         except TimeoutError:
@@ -267,10 +304,23 @@ async def test_real_child_wakes_phase_without_idle_status_reads(
             assert len(reads) == initial_reads + 1 and cancellations == []
         elif outcome == "stop":
             assert done.status is RunStatus.CANCELLED and cancellations
-        else:
+        elif outcome == "renewal":
             assert done.status is RunStatus.FAILED
             assert "source registry authentication renewal failed" in done.error
             assert cancellations and all(cancellations)
+        elif outcome == "watch":
+            assert done.status is RunStatus.FAILED
+            assert "native runner state watch failed" in done.error
+            stored = await options["named"].read(done_object(options["job_id"], phase))
+            saved = PhaseDone.model_validate_json(stored)
+            assert saved.status is RunStatus.FAILED and saved.error == done.error
+            assert cancellations and not any(cancellations)
+        elif outcome == "watch-stop":
+            assert done.status is RunStatus.CANCELLED
+            assert cancellations and not any(cancellations)
+        else:
+            assert done.status is RunStatus.SUCCEEDED
+            assert cancellations and not any(cancellations)
         assert channels[0].path is not None and not channels[0].path.parent.exists()
     finally:
         stop.set()
@@ -384,7 +434,11 @@ async def test_pending_cancellation_waits_for_a_new_state_event(
         ready = True
         observers[-1].changed.set()
         done = await asyncio.wait_for(asyncio.shield(task), 5)
-        assert done.status is RunStatus.CANCELLED
+        if wake == "watcher_failure":
+            assert done.status is RunStatus.FAILED
+            assert done.error == "native runner state watch failed"
+        else:
+            assert done.status is RunStatus.CANCELLED
         assert reads == ([False, True] if wake == "watcher_failure" else [True])
     finally:
         ready = True

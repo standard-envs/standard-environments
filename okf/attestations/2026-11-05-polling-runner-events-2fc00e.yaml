@@ -64,3 +64,10 @@
   status: pass
   method: "Read the Batch VM completion paragraph against the coalesced runtime-handoff and expiry wake; other sections were not reread."
   details: "A runtime handoff sharing an expiry wake retains its group-exit observer."
+- note: "okf/architectures/lane-contract.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T15:49:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch VM completion paragraph against watcher-failure cancellation, Stop and terminal-result handling; other sections were not reread."
+  details: "A watcher-initiated cancelled phase is failed with an observer reason while user Stop and winning results retain their outcomes."

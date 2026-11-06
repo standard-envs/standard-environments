@@ -80,6 +80,8 @@ errors propagate. Local cancellation watches the same state until a receipt or
 its six-second deadline. A lost native watch retries the subscription with
 failure backoff and rechecks after rearming. If a supervisor has exited while a
 recorded runtime remains, kernel group liveness is sampled until it disappears.
+A cancellation caused by watcher failure is reported as a phase failure; user Stop
+and an already-completed result retain their own outcomes.
 An unexpired launch intent retains its one-shot deadline if the wall clock moves back.
 If a runtime handoff shares that wake, the phase still observes the new group until exit.
 Existing receipt and process-identity authority is unchanged; adopted processes

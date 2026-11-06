@@ -388,6 +388,7 @@ async def run_phase(
         else None
     )
     cleanup_error: str | None = None
+    observer_cancelled = False
     measured: PhaseUsage | None = None
     async with token_channel if token_channel is not None else nullcontext() as channel:
         runner = LocalHarborRunner(
@@ -469,6 +470,12 @@ async def run_phase(
                     or (stop is not None and stop.is_set())
                     or (changes is not None and changes.error is not None)
                 ):
+                    observer_cancelled = bool(
+                        changes is not None
+                        and changes.error is not None
+                        and not (stop is not None and stop.is_set())
+                        and not (channel is not None and channel.failed)
+                    )
                     cancelled = True
                     handle = await runner.cancel(handle)
                     if handle.status in _TERMINAL:
@@ -633,20 +640,34 @@ async def run_phase(
         except Exception:  # noqa: BLE001 -- usage is a measurement, never the result
             logger.warning("usage.json not written", exc_info=True)
     code = _read_exit_code(job_dir / "exit_code")
+    observer_failure = observer_cancelled and handle.status is RunStatus.CANCELLED
     done = PhaseDone(
         job_id=job_id,
         phase=phase,
         status=(
             RunStatus.FAILED
-            if cleanup_error
-            and (
-                handle.status is RunStatus.SUCCEEDED
-                or (token_channel is not None and token_channel.failed)
+            if observer_failure
+            or (
+                cleanup_error
+                and (
+                    handle.status is RunStatus.SUCCEEDED
+                    or (token_channel is not None and token_channel.failed)
+                )
             )
             else handle.status
         ),
         harbor_exit_code=code,
-        error="; ".join(filter(None, (handle.error, cleanup_error))) or None,
+        error="; ".join(
+            filter(
+                None,
+                (
+                    handle.error,
+                    "native runner state watch failed" if observer_failure else None,
+                    cleanup_error,
+                ),
+            )
+        )
+        or None,
         output_digest=stored.digest,
         started_at=started_at,
         finished_at=datetime.now(UTC),
