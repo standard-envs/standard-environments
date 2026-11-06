@@ -37,6 +37,10 @@ def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
     )
     assert gate._suites_naming("scripts/tool.py") == ["cli/tests/test_tool.py"]
     assert gate._dotted_names("scripts/tool.py") == ["tool", "scripts.tool"]
+    assert gate._dotted_names("services/api/scripts/rebuild.py") == [
+        "rebuild",
+        "scripts.rebuild",
+    ]
 
 
 @pytest.mark.parametrize(
