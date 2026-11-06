@@ -553,8 +553,12 @@ def _service(sessions, jobs, subscription: str | None = RUN_SUBSCRIPTION) -> Any
     *subscription* (prod's shape by default)."""
     service: Any = JobService.__new__(JobService)
     service._sessionmaker = sessions
-    service._settings = SimpleNamespace(
-        reconcile_interval_seconds=300, run_events_subscription=subscription
+    from ge_worker.settings import WorkerSettings
+
+    service._settings = WorkerSettings(
+        _env_file=None,
+        reconcile_interval_seconds=300,
+        run_events_subscription=subscription,
     )
     service._services = SimpleNamespace(settings=SimpleNamespace(deployment=DEPLOYMENT))
     service.cloud_run_jobs = jobs

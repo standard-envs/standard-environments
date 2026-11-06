@@ -232,6 +232,24 @@ async def test_foreign_or_malformed_notices_cannot_create_sidecars(
     message.ack.assert_called_once()
 
 
+@pytest.mark.parametrize("field", ["buildId", "status"])
+@pytest.mark.parametrize("missing", [False, True])
+async def test_provider_attributes_must_match_the_valid_body(config, field, missing):
+    """Missing or mismatched envelope attributes never create a durable hint."""
+    message = notice(config)
+    body = message.data
+    if missing:
+        del message.attributes[field]
+    else:
+        message.attributes[field] = "OTHER"
+    storage = SimpleNamespace(config=config, save_notice=AsyncMock())
+    await module.BuildEvents().handle(message, storage)
+    assert message.data == body
+    storage.save_notice.assert_not_awaited()
+    message.ack.assert_called_once()
+    message.nack.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "field,value",
     [("deployment", "staging"), ("project", "foreign-project"), ("type", "unknown")],

@@ -6366,7 +6366,7 @@ class JobService:
 
         try:
             await publish_build_reconcile(
-                getattr(self._settings, "build_events_recovery_topic", None),
+                self._settings.build_events_recovery_topic,
                 self._services.settings,
             )
         except Exception:  # noqa: BLE001 -- publishing cannot block the other repairs

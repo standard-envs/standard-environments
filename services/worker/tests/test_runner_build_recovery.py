@@ -71,8 +71,10 @@ def service():
     result._sessionmaker = MagicMock()
     result._sessionmaker.return_value.__aenter__ = AsyncMock(return_value=session)
     result._sessionmaker.return_value.__aexit__ = AsyncMock(return_value=False)
-    result._settings = SimpleNamespace(
-        build_events_recovery_topic=TOPIC, reconcile_interval_seconds=300
+    result._settings = WorkerSettings(
+        _env_file=None,
+        build_events_recovery_topic=TOPIC,
+        reconcile_interval_seconds=300,
     )
     result._services = SimpleNamespace(settings=SimpleNamespace(deployment="prod"))
     result._maybe_reconcile_remote_lanes = AsyncMock()
