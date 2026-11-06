@@ -118,6 +118,82 @@ def test_reassignment_replaces_a_module_timing_alias():
     assert not policy.scan_source("scripts/example.py", source)
 
 
+def test_function_declaration_replaces_timing_alias():
+    """A function declaration rebinds an earlier imported name."""
+    source = (
+        "from time import sleep as pause\ndef pause(value):\n pass\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_try_handler_can_keep_an_import_from_a_body_prefix():
+    """A handler may run after an import and before a later rebind."""
+    source = (
+        "try:\n from time import sleep as pause\n operation()\n pause = print\n"
+        "except Exception:\n pass\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+@pytest.mark.parametrize("loop", ["for item in items:", "while ready():"])
+def test_break_can_skip_loop_else_rebinding(loop):
+    """A break preserves the imported alias when else does not execute."""
+    source = (
+        "from time import sleep as pause\n"
+        + loop
+        + "\n break\nelse:\n pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_branch_sleep_is_not_hidden_by_other_timing_import():
+    """A possible sleep stays visible beside a different timer alias."""
+    source = (
+        "if enabled:\n from asyncio import wait as pause\n"
+        "else:\n from time import sleep as pause\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_unguarded_wildcard_match_has_no_no_match_path():
+    """An exhaustive wildcard always replaces the prior alias."""
+    source = (
+        "from time import sleep as pause\nmatch value:\n"
+        " case _:\n  pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_guarded_wildcard_can_leave_the_timer_unchanged():
+    """A guarded wildcard can fail and leave the incoming alias intact."""
+    source = (
+        "from time import sleep as pause\nmatch value:\n"
+        " case _ if enabled:\n  pause = print\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert sum(policy.scan_source("scripts/example.py", source).values()) == 1
+
+
+def test_loop_else_rebinding_without_break_replaces_timer():
+    """An else block runs when the loop has no direct break."""
+    source = (
+        "from time import sleep as pause\nfor item in items:\n pass\n"
+        "else:\n pause = print\ndef poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
+def test_try_without_timing_import_stays_non_timing():
+    """Exception alternatives do not create a timing alias by themselves."""
+    source = (
+        "try:\n pause = print\n operation()\nexcept Exception:\n pass\n"
+        "def poll():\n while True:\n  pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
 def test_annotated_reassignment_replaces_a_timing_alias():
     """A value-bearing annotated assignment replaces the imported timer."""
     source = (
