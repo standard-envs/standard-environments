@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "In-app documentation persistence"
-description: "Schema and live-event foundation for later documentation APIs and readers."
+description: "Documentation persistence, live events, and the page and image API."
 resource: "services/api/src/ge_api/db/tables/docs.py"
 status: draft
 tags: [architecture, api, database, documentation]
@@ -13,12 +13,24 @@ covers:
   - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/migrations/versions/20261105_collaborative_docs.py"
   - "services/api/tests/test_docs_foundation.py"
+  - "services/api/src/ge_api/services/docs_content.py"
+  - "services/api/tests/test_docs_content.py"
+  - "services/api/tests/fixtures/docs-editor-blocknote.json"
+  - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/src/ge_api/services/docs_responses.py"
+  - "services/api/pyproject.toml"
+  - "services/api/src/ge_api/routers/docs.py"
+  - "services/api/tests/test_docs_pages.py"
+  - "services/api/tests/test_docs_image_candidates.py"
+  - "services/api/tests/test_docs_image_admission.py"
+  - "web/src/proxy.test.ts"
+  - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
 
 # In-app documentation persistence
 
-This foundation adds documentation tables and live subjects. It adds no documentation
-API, reader, editor, seed import or published guides.
+The foundation added documentation tables and live subjects. The page and image API is
+now present; the reader, editor, seed import and published guides remain later layers.
 
 ## Stored documents
 
@@ -76,26 +88,68 @@ construction, but PostgreSQL compilation has no bound parameters and fresh migra
 execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
-Documentation API authorization and browser behavior belong to later rollout steps.
+Page API authorization is covered below; browser behavior belongs to later rollout steps.
 
 ## Content contracts
 
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
-envelope. Page titles must contain non-whitespace text and each source reference is at
-most 1,000 characters. Backslashes and protocol-relative links are rejected. Comment
+the creation route slug. A block array is limited to 256,000 UTF-8 bytes in its JSON
+representation. Snapshot metadata is separately bounded: up to 100 targets and 100
+source references, each reference at most 1,000 characters. Documentation JSON request
+bodies are capped at 2 MiB. Page titles must contain non-whitespace text. Backslashes
+and protocol-relative links are rejected. Comment
 selections require a quote with paired, ordered offsets; page, block and inherited reply
 anchors remain valid.
 Selections name a nonempty block and quote; replies supply only their parent anchor.
 Offsets fit the database integer columns; block proposals cannot set page positions, and
 new-page proposals cannot set a target block. Shared block properties are admitted only
 for types in the configured editor schema. Image and divider blocks cannot hide inline
-text; table header counts fit the rectangular grid, and merged cells neither overlap
-nor extend beyond its final row. A row may have no new cells only when earlier rowspans
-cover its full width. The block-depth guard runs before serialized-size measurement.
+text; table header counts and width arrays fit the rectangular grid, and merged cells
+neither overlap nor extend beyond its final row. A row may have no new cells only when
+earlier rowspans cover its full width. The block-depth guard runs before size measurement.
 All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
 PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
-type errors. This layer defines contracts only; it adds no routes.
+type errors. The page API uses these contracts for complete revisions and removes rejected
+input and exception context before encoding validation errors.
+
+## Page and image API
+
+Signed-in readers can list, search and read published snapshots. Admin and Dev operators
+can create private drafts, edit against an expected revision, publish, restore and read
+history. Search text includes nested blocks, table cells and image captions. Page and
+image lists have bounded inputs; hierarchy, slug ownership, target keys
+and image references are validated before writes. Image uploads use the shared CAS, with
+byte, frame and decoded-pixel limits. The image upload route bounds the request body to
+8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
+Image uploads acquire the existing per-user upload slot before consuming their bodies.
+Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
+and history responses expose their fields in OpenAPI. Image authorization releases its
+database connection before a CAS read; four image responses can run per API process at
+once, with at most two per principal. Excess reads receive 429 without waiting. They hold
+admission through 64 KiB chunked delivery with a 30-second response-send deadline, and a
+cancelled read keeps its slot until the storage worker finishes.
+Readers can fetch an image only when a published snapshot references it; responses use
+private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
+content. All bridge sign-in lanes admit image uploads under the same request-body limit.
+The API
+pins Pillow at the version already resolved in the shared lock for image validation.
+
+A local in-process ASGI and PostgreSQL experiment read the same 75-byte image from
+1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were
+4.625, 6.736 and 27.918 ms; streaming one candidate at a time measured 5.123, 6.321
+and 23.490 ms with identical bytes. The 15.9% improvement at 100 pages missed the
+predeclared 30% latency target.
+
+A separate negative-authorization experiment used 100 published 244,875-byte snapshots
+that mention an image digest only in text. Buffering candidates peaked at 25,091,230
+traced Python bytes; an eight-row PostgreSQL cursor peaked at 3,035,523 bytes, an
+87.9% reduction. Six-read warm medians were 24.04 and 28.66 ms, within the predeclared
+29.04 ms ceiling, and the largest sampled 1 ms heartbeat gap fell from 12.4 to 1.76 ms.
+Both implementations denied the text-only reference and returned identical image bytes
+for a published image block. One-page warm medians were 4.75 and 5.16 ms. The cursor
+closes on completion or cancellation and yields between decoded candidates. These are
+synthetic local ASGI/PostgreSQL reads, not production or operating-system cold reads;
+the sparse process RSS samples did not establish a reliable memory comparison.

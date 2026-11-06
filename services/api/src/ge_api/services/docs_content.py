@@ -263,9 +263,13 @@ def table_text(content: Any) -> str:
                     continue
                 raise ValueError("unsupported cell property")
             text.append(inline_text(cell.get("content", [])))
-    if content.get("headerRows", 0) > len(rows) or content.get(
-        "headerCols", 0
-    ) > _table_columns(rows):
+    columns = _table_columns(rows)
+    if len(widths) > columns:
+        raise ValueError("table column widths exceed its dimensions")
+    if (
+        content.get("headerRows", 0) > len(rows)
+        or content.get("headerCols", 0) > columns
+    ):
         raise ValueError("table headers exceed its dimensions")
     return "\n".join(text)
 
@@ -275,6 +279,20 @@ def walk_blocks(blocks: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for block in blocks:
         yield block
         yield from walk_blocks(block.get("children", []))
+
+
+def block_map(blocks: list[dict[str, Any]]) -> dict[str, str]:
+    """Flatten validated blocks to stable identities and plain text."""
+    result = {}
+    for block in walk_blocks(blocks):
+        result[block["id"]] = (
+            table_text(block.get("content"))
+            if block["type"] == "table"
+            else inline_text(block.get("content", []))
+            if block["type"] != "image"
+            else block.get("props", {}).get("caption", "")
+        )
+    return result
 
 
 def validate_blocks(blocks: list[dict[str, Any]]) -> list[dict[str, Any]]:
