@@ -432,7 +432,9 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5` (previously stored-outcome `a7c3e9b14d20`, before that comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
+At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
+contains exactly the `ALEMBIC_HEAD` in `services/api/src/ge_api/db/schema_revision.py`.
+The migration test checks that this constant names the single Alembic head.
 
 ## Inline launch presentation
 
