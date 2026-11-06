@@ -108,7 +108,9 @@ a test importing or naming it, a selected test reached through its conftest,
 or a test whose child Python imports it. Support-file launches count only when
 a runnable test reaches that helper. Generic
 guards and tests added only because they changed since the map do not supply that
-link. These static import, named-path and launcher links are conservative candidates,
+link. A file under a `GENERATED_TREES` row (the run-analysis eval
+tasks `generate.py` writes) is owned by the test that rebuilds that tree and compares
+it, so a new eval case's copied scripts are not refused; the next generator is a row. These static import, named-path and launcher links are conservative candidates,
 not proof that the source executed; dead or type-only imports can still select a
 test. The map records historical execution; this dependency-link gate does not
 prove current runtime coverage of every changed file. A missing link stops the

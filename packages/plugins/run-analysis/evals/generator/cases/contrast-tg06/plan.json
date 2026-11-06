@@ -1,0 +1,25 @@
+{
+ "check_agents": 1,
+ "groups": [
+  "data_analysis_modeling"
+ ],
+ "helper_agents": 1,
+ "helpers": [
+  {
+   "attempts": 13,
+   "brief": "helper-1.md",
+   "capabilities": [
+    "data_analysis_modeling"
+   ],
+   "reports": [
+    "data_analysis_modeling"
+   ],
+   "tasks": 11
+  }
+ ],
+ "master_agents": 1,
+ "mode": "job",
+ "plan_inputs": "sha256:b0bb74e500e22e735736341dde58be7a138f0be3449167b5a91f1207d8d9da25",
+ "plan_producer": "run-analysis@0.18.0",
+ "total_agents": 3
+}
