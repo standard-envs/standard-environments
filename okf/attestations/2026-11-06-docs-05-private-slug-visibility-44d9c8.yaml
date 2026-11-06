@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-proposals"
+  at: "2026-11-06T03:48:38Z"
+  kind: reread
+  status: pass
+  method: "Read new-page admission and acceptance slug checks against operator and reader visibility, reproduced the409-versus422 nonexistent-image oracle, and added an HTTP regression for indistinguishable public failures plus safe operator acceptance conflict."
+  details: "Only operators check private slug ownership at submission; public proposals disclose no private existence and acceptance still rejects collisions without overwriting drafts."
