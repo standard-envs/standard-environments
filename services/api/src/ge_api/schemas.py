@@ -1678,7 +1678,8 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
-    #: Null unless the decided region has recent stock-outs for the decided shape.
+    #: Null unless the decided region has recent stock-outs for the decided shape and the
+    #: group still has queued or running work.
     stockout: RunGroupStockoutRead | None = None
 
 

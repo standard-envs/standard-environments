@@ -2980,8 +2980,11 @@ One consumer under the worker's control queue reads asks, recalculates each grou
 commit, writes only when the digest moved, and deletes only the asks it read. It leaves one
 5-second gap after a pass that did work, so a group recalculates at most that often and the
 first ask after a quiet spell is served at once. A failed group keeps its asks and backs off
-1 to 30 s; the others still clear. At worker start one statement asks for every group with no
-row or a row of an older shape, and there is no other backfill. A row keeps each zone's stockout
+1 to 30 s, through any new asks; the others still clear. A row's shape is a digest of the read model's schema, without its prose, and
+`CALCULATION_VERSION`, which a change to what the calculator computes bumps. A reader
+calculates a row of another shape and logs `reason=shape`, and at worker start one
+statement asks for every group with no row or a row of an older shape; there is no other
+backfill. A row keeps each zone's stockout
 mark and a reader drops lapsed ones on the database clock, because a clock-derived field would
 rewrite the row forever.
 

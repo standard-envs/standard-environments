@@ -150,14 +150,14 @@ async def test_a_failed_pass_retries_on_a_backoff_that_grows(
     """A failure is the one case with a deadline, and it waits rather than spins."""
     queue, stop = Queue(failures=2), asyncio.Event()
     queue.outstanding = 1
-    delays: list[float | None] = []
+    rests: list[float] = []
 
-    async def waiting(_changed, _stopped, delay):
+    async def resting(_stopped, seconds):
         """Record the backoff and retry at once."""
-        delays.append(delay)
+        rests.append(seconds)
         await asyncio.sleep(0)
 
-    monkeypatch.setattr(summaries, "wait_for_change", waiting)
+    monkeypatch.setattr(summaries, "_rest", resting)
     running = _start(monkeypatch, queue, stop)
     await queue.ran_once_more()
     await queue.ran_once_more()
@@ -165,8 +165,27 @@ async def test_a_failed_pass_retries_on_a_backoff_that_grows(
     stop.set()
     await asyncio.wait_for(running, 1)
 
-    assert delays[:2] == [1.0, 2.0]
+    assert rests[:2] == [1.0, 2.0]
     assert queue.outstanding == 0
+
+
+async def test_asks_during_a_backoff_wait_for_it(monkeypatch, wakes) -> None:
+    """A failing group is never retried at wake speed, however busy the queue is."""
+    monkeypatch.setattr(summaries, "FIRST_BACKOFF_SECONDS", 0.3)
+    queue, stop = Queue(failures=1), asyncio.Event()
+    queue.outstanding = 1
+    running = _start(monkeypatch, queue, stop)
+    try:
+        await queue.ran_once_more()
+        queue.ran.clear()
+        for _ in range(5):
+            _notify(wakes)
+            await asyncio.sleep(0.02)
+        await asyncio.wait_for(queue.ran.wait(), 2)
+        assert queue.passes[1] - queue.passes[0] >= 0.3
+    finally:
+        stop.set()
+        await asyncio.wait_for(running, 1)
 
 
 async def test_a_committed_ask_wakes_the_consumer_and_clears(

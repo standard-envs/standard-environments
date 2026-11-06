@@ -12,3 +12,17 @@
   status: pass
   method: "Re-read the stockout and run group paragraphs of both notes against services/run_group_summaries.py, services/run_groups.py and migration e7a2c4b8d15f on this branch; the other sections were not re-read for this change."
   details: "Stored run group rows: asks, the consumer, the row's own page notice, control routes storing their answer, per-zone stockout marks, and no stockout on a finished group."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the summary consumer paragraph of worker-loop.md against services/worker/src/ge_worker/main.py and run_group_summaries.run_group_summaries, and the stored row section of run-submission.md against run_group_summaries.py SHAPE, _stored_read and the backoff; other sections not re-read."
+  details: "Run group summary consumer added to the worker runbook; shape now carries CALCULATION_VERSION and is checked by readers; a failed group's backoff holds through new asks."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T10:39:32Z"
+  kind: reread
+  status: pass
+  method: "Re-read the summary consumer paragraph of worker-loop.md against services/worker/src/ge_worker/main.py and run_group_summaries.run_group_summaries, and the stored row section of run-submission.md against run_group_summaries.py SHAPE, _stored_read and the backoff; other sections not re-read."
+  details: "Run group summary consumer added to the worker runbook; shape now carries CALCULATION_VERSION and is checked by readers; a failed group's backoff holds through new asks."

@@ -507,6 +507,34 @@ async def test_a_failing_group_keeps_its_asks_and_the_others_clear(
     assert await _asked(session, healthy) == 0
 
 
+async def test_more_asks_than_one_statement_can_bind_still_clear(session) -> None:
+    """A full launch of a large benchmark writes tens of thousands of asks in one commit,
+    past asyncpg's 32,767 parameters."""
+    group_id = uuid4()
+    await session.execute(
+        sa.text(
+            "INSERT INTO run_group_summary_asks (group_id) "
+            "SELECT :group FROM generate_series(1, 33000)"
+        ).bindparams(group=group_id)
+    )
+
+    assert await summaries.refresh_group(session, group_id)
+
+    assert await _asked(session, group_id) == 0
+
+
+async def test_the_rows_source_columns_follow_the_group(client, session, users) -> None:
+    """A source column changes no number, and the stored copy still follows it."""
+    group_id, _job = await _launched(client, session, "source-columns")
+    await drain_group_asks(session)
+    group = await session.get(RunGroup, group_id)
+    group.owner_only = not group.owner_only
+
+    await drain_group_asks(session)
+
+    assert (await _row(session, group_id)).owner_only == group.owner_only
+
+
 async def test_an_ask_for_a_deleted_group_clears(session) -> None:
     """Group deletes ask too, and the row they asked about is gone with the group."""
     group_id = uuid4()
@@ -540,7 +568,7 @@ async def test_worker_start_asks_for_missing_and_older_rows_only(
     assert await _asked(session, current) == 0
 
 
-@pytest.mark.parametrize("reason", ["missing", "schema"])
+@pytest.mark.parametrize("reason", ["missing", "schema", "shape"])
 async def test_a_group_with_no_usable_row_reads_the_calculator_and_is_logged(
     client, session, users, caplog, reason
 ) -> None:
@@ -551,8 +579,10 @@ async def test_a_group_with_no_usable_row_reads_the_calculator_and_is_logged(
         await session.execute(
             sa.delete(RunGroupSummary).where(RunGroupSummary.group_id == group_id)
         )
-    else:
+    elif reason == "schema":
         (await _row(session, group_id)).summary = {"group_id": "not a uuid"}
+    else:
+        (await _row(session, group_id)).shape = "sha256:older"
     await session.flush()
 
     with caplog.at_level(logging.WARNING, logger=summaries.__name__):

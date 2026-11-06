@@ -39,10 +39,34 @@ SUMMARY_SUBJECT = "queue:run-group-summaries"
 #: One pass costs up to 676 ms over a 32 ms link (2026-11-06), and 5 s was the old
 #: list timer, so a group recalculates at most this often through a run.
 SPACING_SECONDS = 5
+#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
+FIRST_BACKOFF_SECONDS = 1.0
 #: Up to 170 KB a group, so these stay out of the row a list would publish.
 DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
-#: The read model a row was written for; worker start refills a row of any other.
-SHAPE = canonical_run_group_digest(RunGroupRead.model_json_schema())
+#: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
+#: with no change to the read model, so worker start refills every stored row.
+CALCULATION_VERSION = 1
+
+
+def _without_prose(schema: Any) -> Any:
+    """A JSON schema with its descriptions and titles removed, so a docstring edit
+    leaves stored rows current."""
+    if isinstance(schema, dict):
+        return {
+            key: _without_prose(value)
+            for key, value in schema.items()
+            if not (key in ("description", "title") and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_without_prose(value) for value in schema]
+    return schema
+
+
+#: What a row was written for; a reader calculates a row of any other, and worker start
+#: asks for it.
+SHAPE = canonical_run_group_digest(
+    [CALCULATION_VERSION, _without_prose(RunGroupRead.model_json_schema())]
+)
 #: Advisory lock class: one recalculation of a group at a time across workers.
 _LOCK_CLASS = 1525
 
@@ -92,7 +116,14 @@ async def store_run_group(
     """Write *read* when it differs from the stored row; a pass that changes nothing
     writes nothing, so `computed_at` moves only when the numbers do."""
     summary, detail = _parts(read)
-    digest = canonical_run_group_digest([SHAPE, summary, detail])
+    source = [
+        str(group.dataset_id),
+        str(group.custom_benchmark_id),
+        group.submitted_by,
+        group.owner_only,
+        group.created_at.isoformat(),
+    ]
+    digest = canonical_run_group_digest([SHAPE, source, summary, detail])
     row = await session.get(RunGroupSummary, group.group_id, populate_existing=True)
     if row is not None and row.digest == digest:
         return False
@@ -145,7 +176,10 @@ async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
         [read] = await _run_group_reads(session, (group,))
         await store_run_group(session, group, read)
     await session.execute(
-        sa.delete(RunGroupSummaryAsk).where(RunGroupSummaryAsk.ask_id.in_(asks))
+        sa.delete(RunGroupSummaryAsk).where(
+            RunGroupSummaryAsk.ask_id
+            == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
+        )
     )
     return True
 
@@ -190,13 +224,12 @@ async def run_group_summaries(
 ) -> None:
     """Serve each ask as it commits, leaving one gap after a pass that did work; asks
     outstanding at start or after a reconnect are drained with no new event."""
-    backoff = 1.0
+    backoff = FIRST_BACKOFF_SECONDS
     started = False
     with worker_wakes.subscription([SUMMARY_SUBJECT]) as changed:
         while not stop.is_set():
             changed.clear()
-            delay = None
-            worked = False
+            rest = None
             if worker_wakes.available:
                 try:
                     if not started:
@@ -204,18 +237,23 @@ async def run_group_summaries(
                         started = True
                     worked, failed = await drain_asks(factory)
                     if failed:
-                        delay, backoff = backoff, min(30.0, backoff * 2)
+                        rest, backoff = backoff, min(30.0, backoff * 2)
                     else:
-                        backoff = 1.0
+                        backoff = FIRST_BACKOFF_SECONDS
+                        rest = SPACING_SECONDS if worked else None
                 except Exception:  # noqa: BLE001 -- retry a failed database operation
                     logger.exception("run group summary queue unavailable")
-                    delay, backoff = backoff, min(30.0, backoff * 2)
-            if worked and delay is None:
-                # The gap ignores new asks: they share the pass after it.
-                with suppress(TimeoutError):
-                    await asyncio.wait_for(stop.wait(), SPACING_SECONDS)
+                    rest, backoff = backoff, min(30.0, backoff * 2)
+            if rest is None:
+                await wait_for_change(changed, stop, None)
             else:
-                await wait_for_change(changed, stop, delay)
+                await _rest(stop, rest)
+
+
+async def _rest(stop: asyncio.Event, seconds: float) -> None:
+    """Wait out a gap or a backoff; asks arriving meanwhile share the pass after it."""
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), seconds)
 
 
 def _stored_read(
@@ -224,6 +262,9 @@ def _stored_read(
     """The read a row holds as of *now*, or None for the caller to calculate."""
     if stored is None:
         logger.warning("run_group_live_read group=%s reason=missing", group_id)
+        return None
+    if stored.shape != SHAPE:
+        logger.warning("run_group_live_read group=%s reason=shape", group_id)
         return None
     summary = dict(stored.summary)
     stockout = summary.pop("stockout", None)
