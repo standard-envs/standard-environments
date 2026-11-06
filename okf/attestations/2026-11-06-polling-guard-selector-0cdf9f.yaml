@@ -1,0 +1,6 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-selector"
+  at: "2026-11-06T09:25:04Z"
+  kind: reread
+  status: pass
+  method: "Reviewed nested script import and path selection against the scoped regression cases; other runbook sections were not reviewed."
