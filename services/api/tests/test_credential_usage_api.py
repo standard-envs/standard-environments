@@ -239,3 +239,68 @@ async def test_usage_is_the_callers_live_credentials_and_hides_secrets(
         if request.url.path == "/backend-api/wham/usage"
     )
     assert codex_call.headers["chatgpt-account-id"] == "acct-usage"
+
+
+async def test_a_due_refresh_commits_before_the_provider_read(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    usage_transport: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A due refresh ends its transaction before the allowance read starts."""
+    del no_provider_validation, usage_transport
+    order: list[str] = []
+
+    async def refresh(session, store, **kwargs):
+        """A refresh that takes a transaction lock and publishes nothing."""
+        del store, kwargs
+        commit = session.commit
+
+        async def committed():
+            order.append("commit")
+            await commit()
+
+        session.commit = committed
+        order.append("refresh")
+        return None
+
+    async def read(provider, kind, secret, *, http):
+        """Record that the allowance read ran, without calling a provider."""
+        del provider, kind, secret, http
+        order.append("read")
+        from ge_core.credentials.usage import UsageRead, UsageStatus
+
+        return UsageRead(UsageStatus.OK, "")
+
+    monkeypatch.setattr(
+        "ge_api.services.credential_usage.refresh_subscription_credential_if_due",
+        refresh,
+    )
+    monkeypatch.setattr("ge_api.services.credential_usage.read_usage", read)
+    owner = as_user(users["contributor"])
+    created = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="expired codex",
+            secret=json.dumps(
+                {
+                    "tokens": {
+                        "access_token": _jwt(1),
+                        "refresh_token": "rt_due_not_for_the_wire",
+                        "account_id": "acct-due",
+                    },
+                    "auth_mode": "chatgpt",
+                }
+            ),
+        ),
+        headers=owner,
+    )
+    assert created.status_code == 201, created.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    assert order == ["refresh", "commit", "read"]

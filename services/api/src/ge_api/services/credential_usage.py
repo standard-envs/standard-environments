@@ -10,7 +10,6 @@ from uuid import UUID
 import httpx
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables.credentials import UserCredential
 from ge_api.services.credentials import (
     CredentialUnusable,
     list_credentials,
@@ -28,6 +27,7 @@ from ge_core.credentials.usage import (
     read_usage,
     unsupported_usage,
 )
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 
 #: How many provider calls one click runs at once. The vault holds a handful.
@@ -61,80 +61,103 @@ async def check_credential_usage(
     http: httpx.AsyncClient,
     now: datetime | None = None,
 ) -> list[CredentialUsageReport]:
-    """Read each live credential. Refresh only an expired token a reader will use."""
+    """Read each live credential. Refresh only an expired token a reader will use.
+    That refresh commits before the provider reads, so its locks end first."""
     moment = now or datetime.now(UTC)
-    credentials = await list_credentials(session, user_id=user_id)
-    prepared: list[tuple[UserCredential, str | None, UsageRead | None]] = []
-    for credential in credentials:
-        pair = (credential.provider, credential.kind)
-        if pair not in USAGE_READERS:
+    credentials = list(await list_credentials(session, user_id=user_id))
+    subjects = [
+        (
+            credential.credential_id,
+            credential.provider,
+            credential.kind,
+            credential.secret_ref,
+            refresh_due(credential, within=timedelta(0), now=moment),
+        )
+        for credential in credentials
+    ]
+    prepared: list[
+        tuple[UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None]
+    ] = []
+    for credential_id, provider, kind, secret_ref, due in subjects:
+        if (provider, kind) not in USAGE_READERS:
             prepared.append(
                 (
-                    credential,
+                    credential_id,
+                    provider,
+                    kind,
                     None,
-                    unsupported_usage(credential.provider, credential.kind),
+                    unsupported_usage(provider, kind),
                 )
             )
             continue
-        current = credential
-        if refresh_due(current, within=timedelta(0), now=moment):
+        if due:
             try:
                 refreshed = await refresh_subscription_credential_if_due(
                     session,
                     store,
-                    credential_id=current.credential_id,
+                    credential_id=credential_id,
                     user_id=user_id,
                     within=timedelta(0),
                     http=http,
                 )
             except OAuthRefreshRefused:
+                await session.rollback()
                 prepared.append(
                     (
-                        current,
+                        credential_id,
+                        provider,
+                        kind,
                         None,
                         _unavailable("The sign-in needs to be connected again."),
                     )
                 )
                 continue
             except (OAuthRefreshUnavailable, CredentialUnusable):
+                await session.rollback()
                 prepared.append(
                     (
-                        current,
+                        credential_id,
+                        provider,
+                        kind,
                         None,
                         _unavailable("The sign-in could not be refreshed."),
                     )
                 )
                 continue
             if refreshed is not None:
-                current = refreshed
+                secret_ref = refreshed.secret_ref
+            # The lock is transaction-scoped, including when nothing was published.
+            await session.commit()
         try:
-            secret = await store.get(current.secret_ref)
+            secret = await store.get(secret_ref)
         except SecretNotFound:
             prepared.append(
                 (
-                    current,
+                    credential_id,
+                    provider,
+                    kind,
                     None,
                     _unavailable("The stored credential could not be read."),
                 )
             )
             continue
-        prepared.append((current, secret, None))
+        prepared.append((credential_id, provider, kind, secret, None))
 
     semaphore = asyncio.Semaphore(USAGE_FANOUT)
 
     async def one(
-        item: tuple[UserCredential, str | None, UsageRead | None],
+        item: tuple[
+            UUID, CredentialProvider, CredentialKind, str | None, UsageRead | None
+        ],
     ) -> CredentialUsageReport:
         """One credential's report, after the fan-out slot opens for a real read."""
-        credential, secret, preset = item
+        credential_id, provider, kind, secret, preset = item
         if preset is not None:
             read = preset
         else:
             assert secret is not None
             async with semaphore:
-                read = await read_usage(
-                    credential.provider, credential.kind, secret, http=http
-                )
-        return CredentialUsageReport(credential.credential_id, read, moment)
+                read = await read_usage(provider, kind, secret, http=http)
+        return CredentialUsageReport(credential_id, read, moment)
 
     return list(await asyncio.gather(*(one(item) for item in prepared)))
