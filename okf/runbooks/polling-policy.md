@@ -47,7 +47,8 @@ moving offsets. Astro scans frontmatter and script blocks, excluding HTML
 comments. Paired JSX text is masked, while brace expressions remain executable.
 Simple unbraced loop bodies, repeated loop headers, generic owners, optional timer
 calls and direct recursive calls are recognized. Class and object names qualify
-method owners; bounded nested destructuring is recognized in parameters. Deferred callbacks do not inherit the registering
+method owners; class-qualified self-calls require a static method, and bounded
+nested destructuring is recognized in parameters. Deferred callbacks do not inherit the registering
 loop; Promise executors, directly invoked functions and callbacks on array literals
 run immediately. Unknown callback receivers, complex unbraced statements, indirect
 recursion, dynamic bindings and complex JSX require manual review. Shorthand query

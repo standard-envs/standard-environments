@@ -5,3 +5,10 @@
   status: pass
   method: "Read the JavaScript polling runbook scope and aggregate identity paragraphs against scanner, ledger and focused tests; Python details were not reread."
   details: "Document bounded class and object owners, optional calls, query methods, Astro script types and aggregate ledger limits."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-javascript-review3"
+  at: "2026-11-06T14:30:39Z"
+  kind: reread
+  status: pass
+  method: "Reread the class-qualified recursion sentence against the static-method and instance-method controls; other sections were not reread."
+  details: "Class-qualified recursion is limited to static methods; object method and this-qualified controls remain covered."

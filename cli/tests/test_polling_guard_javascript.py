@@ -858,3 +858,9 @@ def test_javascript_public_string_mask_mode_is_preserved():
 def test_simple_type_positions_remain_distinct_from_runtime_options(source, count):
     """Type fields stay out while adjacent enabled values remain candidates."""
     assert sum(javascript.scan_javascript("web/a.ts", source).values()) == count
+
+
+def test_class_qualified_call_in_instance_method_is_not_self_recursion():
+    """A class-qualified call targets a static member, not an instance method."""
+    source = "class Client { poll() { setTimeout(() => Client.poll(), 1); } }"
+    assert not javascript.scan_javascript("web/a.ts", source)

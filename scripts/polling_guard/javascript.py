@@ -332,6 +332,26 @@ def callback_shadows(callback: str, name: str) -> bool:
     )
 
 
+def qualified_owner(
+    source: str, container: JavaScriptOwner, owner: JavaScriptOwner
+) -> bool:
+    """Allow object methods and class-qualified static methods as direct owners."""
+    prefix = source[: container.start]
+    if not re.search(
+        r"\bclass\s+" + re.escape(container.symbol) + r"(?:\s+extends\s+[\w$.]+)?\s*$",
+        prefix,
+    ):
+        return True
+    method = (
+        r"\bstatic\s+(?:async\s+)?"
+        + re.escape(owner.symbol)
+        + r"\s*(?:<[^{};]*>)?\s*"
+        + JAVASCRIPT_PARAMETERS
+        + r"\s*(?::[^{};=]+)?\s*$"
+    )
+    return bool(re.search(method, source[container.start : owner.start]))
+
+
 def javascript_timers(
     path: str, masked: str, owners: list[JavaScriptOwner]
 ) -> Counter[Site]:
@@ -446,6 +466,7 @@ def javascript_timers(
                 for container in enclosing
                 if not container.names
                 and container.start < span.start
+                and qualified_owner(masked, container, span)
                 and not shadowed_name(masked, span, container.symbol, match.start())
                 and not callback_shadows(callback, container.symbol)
             )
