@@ -1,6 +1,6 @@
 import type { AgentRosterEntry, LaunchOption, LaunchOptionValue, RunTargetSelection } from "@/contracts";
 import type { Campaign, CampaignSetup } from "@/data/campaigns-client";
-import { customBenchmarkSource, datasetSource, type BenchmarkSource } from "@/data/run-groups-client";
+import { customBenchmarkSource, datasetSource, sourceHref, type BenchmarkSource } from "@/data/run-groups-client";
 import { prettyBenchmarkName } from "@/lib/benchmark-name";
 
 import { agentForCredential } from "./harness-routing";
@@ -63,6 +63,13 @@ export function campaignSource(campaign: Pick<Campaign, "datasetId" | "customBen
   return campaign.customBenchmarkId
     ? customBenchmarkSource(campaign.customBenchmarkId)
     : datasetSource(campaign.datasetId ?? "");
+}
+
+/** A finished campaign's results: a Library benchmark opens on its leaderboard, a Community one on its
+    Tasks tab, so its Leaderboard tab is named. */
+export function campaignLeaderboardHref(campaign: Pick<Campaign, "datasetId" | "customBenchmarkId">): string {
+  const href = sourceHref(campaignSource(campaign));
+  return campaign.customBenchmarkId ? `${href}?view=leaderboard` : href;
 }
 
 /** A campaign's benchmark as a reader sees it: a Library name prettified, a Community one as its owner wrote it. */

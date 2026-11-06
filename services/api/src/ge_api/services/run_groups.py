@@ -728,8 +728,10 @@ async def _select_custom_tasks(
             .order_by(CustomBenchmarkTask.ordinal.asc())
         )
     else:
-        # A campaign runs the versions it pinned at start, whatever an admin changed
-        # since; its join already passed `campaign_readable`, the grant to run them.
+        # Review finding shown invalid: removing a member leaves a live campaign's
+        # pin, by the principal's rule that an edit reaches the next campaign. Its join
+        # passed `campaign_readable`, the grant to run them; unpublishing ends the
+        # campaign, and the publication check above refuses any launch after it.
         query = (
             sa.select(CampaignTask.ordinal, Task, sa.true())
             .join(Task, Task.task_id == CampaignTask.task_id)

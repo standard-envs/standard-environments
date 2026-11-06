@@ -97,7 +97,7 @@ describe("Campaigns tab", () => {
 
     const history = await screen.findByRole("region", { name: "History" });
     expect(within(history).getByRole("link", { name: "random-bench v2" })).toBeInTheDocument();
-    expect(within(history).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/custom/${id}`);
+    expect(within(history).getByRole("link", { name: "Leaderboard" })).toHaveAttribute("href", `/benchmarks/custom/${id}?view=leaderboard`);
     expect(within(history).getByRole("link", { name: "Analyze" })).toHaveAttribute("href", `/benchmarks/custom/${id}?view=analyze`);
   });
 

@@ -3,6 +3,7 @@ path, a pinned task list an admin's edit never moves, and the close that ends on
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 import pytest
@@ -19,11 +20,13 @@ from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
     RunGroup,
+    RunGroupAttemptExecution,
     Task,
 )
 from ge_api.services.campaign_reconcile import reconcile_campaigns
 from ge_api.testing import as_user
 from ge_core.models.task import TaskVisibility
+from ge_core.ports.runner import RunStatus
 
 
 async def _community(client, session, fake_catalogs, *, count: int = 6):
@@ -248,6 +251,55 @@ async def test_a_join_runs_the_pinned_tasks_after_an_admin_edits_the_benchmark(
     assert groups[0].dataset_manifest_digest == groups[1].dataset_manifest_digest
     removed = await client.get(f"/tasks/{tasks[5]}", headers=as_user(OTHER))
     assert removed.status_code == 404, removed.text
+
+
+async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(
+    client, session, users, fake_catalogs
+) -> None:
+    """A removed member keeps running through the live campaign that pinned it, so a
+    failed attempt on it is retried like its first launch was."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs, count=2)
+    started = await _start(client, benchmark_id, run)
+    group_id = UUID(started["group_id"])
+    for job in await session.scalars(
+        sa.select(JobSubmission)
+        .join(
+            RunGroupAttemptExecution,
+            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
+        )
+        .where(RunGroupAttemptExecution.group_id == group_id)
+    ):
+        job.status = job.terminal_status = RunStatus.FAILED
+        job.failure_stage = "agent"
+        job.failure_reason = "runner_transport"
+        job.failure_retryable = True
+    await session.execute(
+        sa.update(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.group_id == group_id)
+        .values(
+            automatic_retry_decision="retry_count_exhausted",
+            automatic_retry_evaluated_at=datetime.now(UTC),
+        )
+    )
+    await session.commit()
+    edited = await client.put(
+        f"/custom-benchmarks/{benchmark_id}/tasks",
+        json={
+            "task_ids": [str(tasks[1])],
+            "expected_task_ids": [str(task_id) for task_id in tasks],
+        },
+        headers=as_user(ADMIN),
+    )
+    assert edited.status_code == 200, edited.text
+
+    retried = await client.post(
+        f"/run-groups/{group_id}/retry",
+        headers=as_user(USER),
+        json={"idempotency_key": "campaign-retry", "max_replacements": 2},
+    )
+
+    assert retried.status_code == 202, retried.text
+    assert (retried.json()["created_count"], retried.json()["skipped_count"]) == (2, 0)
 
 
 @pytest.mark.parametrize("close", ["unpublish", "archive", "delete"])

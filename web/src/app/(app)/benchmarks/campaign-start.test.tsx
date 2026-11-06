@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -226,6 +226,22 @@ describe("CampaignStart", () => {
       fromOrdinal: 0,
       toOrdinal: 9,
     });
+  });
+
+  it("drops a Community pick that stops being launchable instead of keeping its launcher", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
+    render(
+      <QueryClientProvider client={client}>
+        <StartForm initialDatasetId={RANDOM.benchmarkId} initialSection="community" />
+      </QueryClientProvider>,
+    );
+    expect(await screen.findByText("launching 10 of 275")).toBeInTheDocument();
+
+    vi.spyOn(customBenchmarksApi, "fetchCommunityBenchmarks").mockResolvedValue([]);
+    await act(() => client.refetchQueries());
+
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Start campaign" })).not.toBeInTheDocument());
+    expect(screen.queryByRole("option", { name: /RandomBench/ })).not.toBeInTheDocument();
   });
 
   it("leaves out a Community benchmark the viewer cannot run", async () => {

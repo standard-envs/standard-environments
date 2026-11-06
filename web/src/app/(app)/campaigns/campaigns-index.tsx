@@ -10,7 +10,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import { CAMPAIGN_PAGE_SIZE, type Campaign } from "@/data/campaigns-client";
 import { useCampaigns } from "@/data/campaigns-hooks";
 import { sourceHref } from "@/data/run-groups-client";
-import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
+import { campaignBenchmarkName, campaignLeaderboardHref, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerTimestamp } from "@/lib/utils";
 import { useZeroCampaignCards, useZeroReadClient } from "@/lib/zero-reads";
@@ -53,7 +53,7 @@ function HistoryLine({ campaign }: { campaign: Campaign }) {
   if (publishedAt === null) return null;
   return (
     <p className="relative z-10 mt-3 flex flex-wrap gap-4 font-mono text-[11px]">
-      <Link href={href} className="text-accent hover:underline">Leaderboard</Link>
+      <Link href={campaignLeaderboardHref(campaign)} className="text-accent hover:underline">Leaderboard</Link>
       <Link href={`${href}?view=analyze`} className="text-accent hover:underline">Analyze</Link>
     </p>
   );

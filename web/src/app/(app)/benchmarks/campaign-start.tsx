@@ -77,10 +77,11 @@ export function CampaignStart({
   );
   const listing = section === "library" ? library : published;
   const listed = listing.find((row) => row.id === benchmarkId);
-  // The Library list follows the page's filters; a pick and its launcher outlive a filter that drops it.
+  // The Library list follows the page's filters, so a pick and its launcher outlive a filter that drops it;
+  // a Community pick leaves its unfiltered list only when it closes, so it goes too.
   const [kept, setKept] = useState(listed);
   if (listed && listed !== kept) setKept(listed);
-  const benchmark = listed ?? (kept?.id === benchmarkId ? kept : undefined);
+  const benchmark = listed ?? (section === "library" && kept?.id === benchmarkId ? kept : undefined);
   const options = listed || !benchmark ? listing : [benchmark, ...listing];
   const taskTotal = benchmark?.taskCount ?? 0;
   const source = section === "library" ? datasetSource(benchmarkId) : customBenchmarkSource(benchmarkId);
