@@ -137,7 +137,8 @@ the commit (see "Marks and the rebuild"). The writers:
   agent retry or a cancel before any trial landed holds none and marks nothing. No stored
   row is compared: a corrected judge score, which no stored outcome holds, marks like any
   other, and a job with a trial but no real change costs one mark. A
-  family-wide row or a gone or purged job also asks for the rebuild right after the commit
+  family-wide row a task's change or delete queued (an insert's row, `queued_by_insert`,
+  removes nothing) or a gone or purged job also asks for the rebuild right after the commit
   (`_removes`), so nobody reads a removed trial on a stale board, and such a change
   projects in its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass) project queued families and mark the same way.
