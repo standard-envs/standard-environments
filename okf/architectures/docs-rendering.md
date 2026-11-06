@@ -5,6 +5,8 @@ description: "Typed documentation reads and safe rendering of persisted blocks."
 resource: "web/src/data/docs-client.ts"
 status: draft
 tags: [architecture, web, documentation]
+related:
+  - "okf/architectures/in-app-docs.md"
 covers:
   - "web/src/data/docs-client.ts"
   - "web/src/components/docs/docs-blocks.tsx"
