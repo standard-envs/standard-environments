@@ -30,3 +30,13 @@ export async function assertWithheldAfter(control: Promise<void>, received: () =
   await control;
   assert.equal(received(), false, message);
 }
+
+/** Check both expired clients after an allowed client receives the same write. */
+export async function assertExpiryWithheldAfter(control: Promise<void>, received: (() => boolean)[]): Promise<void> {
+  /** Check each expired client's retained updates. */
+  const anyReceived = (): boolean => {
+    for (const check of received) if (check()) return true;
+    return false;
+  };
+  await assertWithheldAfter(control, anyReceived, 'expired client received the write');
+}

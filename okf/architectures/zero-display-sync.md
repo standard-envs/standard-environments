@@ -143,9 +143,9 @@ Two fixed-token clients on Node 24.22.1 and native Postgres 18.6 made 12 actual
 authorization calls per quiet 16-second baseline window and zero in each of three
 patched windows, with equal data. A normal comparison requires windows and
 successful baseline reads from each client. Same-transaction revoke/write, user disable,
-outage recovery, principal mismatch and cache restart catch-up passed. Quiet
-expiry with the permission endpoint down reached both clients after 3 ms with no
-additional authorization calls or later data delivery.
+outage recovery, principal mismatch and cache restart catch-up passed. The expiry
+proof waits for an allowed control to receive a later write before checking the
+expired clients.
 
 Two independent raw sockets in one client group also passed: the selected
 background socket expired in its deadline's millisecond while its valid peer

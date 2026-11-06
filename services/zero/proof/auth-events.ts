@@ -17,7 +17,7 @@ import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
-import {assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {assertExpiryWithheldAfter, assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
@@ -388,6 +388,8 @@ async function main(): Promise<void> {
       await changed(signals, () => !expiryB.rows.length && expiryA.rows[0]?.value === 'reconnect-forbidden', 'reconnect did not resync current grants', 35_000);
       assert.ok(!expiryB.updates.some(update => JSON.stringify(update.rows).includes('reconnect-forbidden')));
       console.log(JSON.stringify({kind: 'reconnect-resynced', a: expiryA.rows, b: expiryB.rows}));
+      const expiryControl = rawClient('expiry-control', Date.now() + 120_000, 'a', randomUUID());
+      await changed(signals, () => received(expiryControl, 'reconnect-forbidden'), 'expiry control did not receive its initial row');
       const callsBeforeExpiry = calls.length;
       unavailable = true;
       await changed(signals, () => expiryA.connection === 'needs-auth' && expiryB.connection === 'needs-auth', 'quiet token expiry required client cooperation', 50_000);
@@ -396,8 +398,9 @@ async function main(): Promise<void> {
       assert.ok(expiredAt - expiresAt < 1000, `expiry arrived ${expiredAt - expiresAt}ms late`);
       assert.equal(calls.length, callsBeforeExpiry, 'verified expiry must need no further endpoint reads');
       await sql`UPDATE proof_rows SET value = 'expired-forbidden' WHERE id = 'one'`;
-      await deadline(500);
-      assert.ok(![expiryA, expiryB].some(state => state.updates.some(update => JSON.stringify(update.rows).includes('expired-forbidden'))));
+      await assertExpiryWithheldAfter(
+        changed(signals, () => received(expiryControl, 'expired-forbidden'), 'expiry control missed the later WAL write'),
+        [expiryA, expiryB].map(state => () => state.updates.some(update => JSON.stringify(update.rows).includes('expired-forbidden'))));
       console.log(JSON.stringify({kind: 'quiet-expiry', lateMs: expiredAt - expiresAt, a: expiryA.connection, b: expiryB.connection}));
     }
     console.log(JSON.stringify({kind: eventDriven ? 'candidate-complete' : 'baseline-complete', node: process.version, zero: zeroPackage.version, database: databaseURL.pathname,

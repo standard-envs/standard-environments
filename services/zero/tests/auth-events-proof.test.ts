@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
+import {assertExpiryWithheldAfter, assertWindow, assertWithheldAfter, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
 
 /** Check the comparison prerequisites for both modes. */
 function verifyComparisonWindows() {
@@ -40,3 +40,19 @@ async function verifyWithholdingOrder() {
   assert.equal(checked, true);
 }
 test('withholding is checked only after the allowed control receives the write', verifyWithholdingOrder);
+
+/** A leak in either expired client fails only after the control receives the write. */
+async function verifyExpiryWithholding() {
+  for (const leaking of [0, 1]) {
+    let release!: () => void;
+    const control = new Promise<void>(done => {release = done;});
+    let checked = false;
+    const proof = assertExpiryWithheldAfter(control, [0, 1].map(index => () => {checked = true; return index === leaking;}));
+    await Promise.resolve();
+    assert.equal(checked, false);
+    release();
+    await assert.rejects(proof, /expired client received the write/);
+    assert.equal(checked, true);
+  }
+}
+test('expiry proof waits for the allowed write and checks each denied client', verifyExpiryWithholding);

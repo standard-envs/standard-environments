@@ -96,7 +96,8 @@ with the same rows. Two clients used fixed tokens and never refreshed them.
 Same-transaction revocation and data writes, user disablement, endpoint outages,
 principal mismatch and restart catch-up passed. With the endpoint down and no
 writes, both connections entered `needs-auth` 3 ms after expiry without another
-authorization request; a subsequent data write reached neither client.
+authorization request. A later write was not seen within 500 ms; that run did not
+confirm WAL delivery. The current proof waits for a separate allowed control.
 
 A separate raw-WebSocket case placed two sockets in one client group, with
 different fixed expiry times and independent message records. The server closed
