@@ -62,8 +62,8 @@ to `docs`. These subjects expose change names only.
 
 ## Migration and verification boundary
 
-The creation migration is `acc71bf3f720` → `09c37f5a812d`, matching the runtime schema
-revision. It creates the final stored audiences and constraints directly; no released
+The creation migration is `acc71bf3f720` → `09c37f5a812d`, the runtime schema revision
+when it landed. It creates the final stored audiences and constraints directly; no released
 documentation schema or legacy discussion data needs conversion. Downgrading to the
 former main head removes the documentation tables and all three trigger functions.
 

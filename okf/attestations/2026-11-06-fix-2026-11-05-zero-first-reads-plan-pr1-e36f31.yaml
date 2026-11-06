@@ -40,87 +40,94 @@
   status: pass
   method: "Read the changed sentence in each note against useBenchmarkTaskNames, useTaskRunBatch and usePlatformRun in hooks.ts and runs-hooks.ts. The rest of each note was not re-read."
   details: "Graded-results pages and workbench run discovery listen on user_runs (2026-11-06)."
-- note: "okf/architectures/campaigns.md"
+- note: "okf/architectures/live-events.md"
   by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/architectures/in-app-docs.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/architectures/run-submission.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/architectures/skill2env-authoring.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/architectures/task-qa.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/research/zero-comparison-2026-10-20.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/runbooks/workos-auth-foundation.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/runbooks/workos-identity-lifecycle.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/schemas/agent-roster.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
-- note: "okf/strategy/ge-analyze-implementation.md"
-  by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:09Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
-  details: "Dependency only (2026-11-06)."
+  at: "2026-11-06T03:39:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Browser paragraph against rerun, gate, reread and failed in live-events.tsx, and the user_runs paragraph against 20261106_live_user_runs.py and runListSubject in runs-hooks.ts. The rest of the note was not re-read."
+  details: "One gate per key, a heartbeat skips a running retry, user_runs is harbor runs only, and a list filtered to an active status stays on user (2026-11-06)."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:33Z"
+  at: "2026-11-06T03:39:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Metrics paragraph's three settings sentences against modelSummaryKey, fetchModelGroupSummary and the Refresh path in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "Analyze reads the setup's /summary, not /settings (2026-11-06)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:34Z"
+  kind: reread
+  status: pass
+  method: "Read the migration sentence against schema_revision.py, which now names 8494e917aa03, and the docs creation migration. The rest of the note was not re-read."
+  details: "09c37f5a812d is named as the runtime revision when the migration landed (2026-11-06)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each for the settle refresh and /default and found no statement this PR changes; the notes themselves were not read."
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
   details: "Dependency only (2026-11-06)."
 - note: "okf/architectures/benchmark-builder.md"
   by: "claude/zero-first-reads-pr1"
-  at: "2026-11-06T03:09:33Z"
+  at: "2026-11-06T03:39:38Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each for the settle refresh and /default and found no statement this PR changes; the notes themselves were not read."
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:39:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
   details: "Dependency only (2026-11-06)."

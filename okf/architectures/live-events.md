@@ -209,11 +209,13 @@ migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a r
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
-`job_submissions` and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
+`job_submissions`, for harbor runs only, and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
 on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
 a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
 and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
-per finished run plus once per move of a row it shows. `finished_at` is the last write of a run's
+per finished run plus once per move of a row it shows. A list filtered to an active status stays
+on `user`: a run starting adds a row there, which `user_runs` leaves out and no listed job can
+announce. `finished_at` is the last write of a run's
 end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
 only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
 it listens only while its gate is active.
@@ -279,7 +281,9 @@ tab retries any subscription whose last read failed.
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+re-reads that key when one changes, through one gate per key: a change that lands during a read
+waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
