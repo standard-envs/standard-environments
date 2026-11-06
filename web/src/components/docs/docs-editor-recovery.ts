@@ -1,4 +1,4 @@
-import type { DocsDraft } from "@/data/docs-client";
+import type { DocsDraft, DocsPage } from "@/data/docs-client";
 
 interface DocsRecovery {
   draft: DocsDraft;
@@ -7,14 +7,15 @@ interface DocsRecovery {
 
 let identity: string | null = null;
 const drafts = new Map<string, DocsRecovery>();
+const pendingSaves = new Map<string, Promise<DocsPage | null>>();
 
 /** Keep recoverable drafts only for the currently authenticated identity. */
 export function setDocsRecoveryIdentity(userId: string | null) {
-  if (identity !== userId) { drafts.clear(); identity = userId; }
+  if (identity !== userId) { drafts.clear(); pendingSaves.clear(); identity = userId; }
 }
 
 /** Drop all private editor recovery state on sign-out. */
-export function clearDocsRecovery() { drafts.clear(); identity = null; }
+export function clearDocsRecovery() { drafts.clear(); pendingSaves.clear(); identity = null; }
 
 /** Preserve a local snapshot immediately, including its optimistic-concurrency base. */
 export function rememberDocsRecovery(userId: string, pageId: string, draft: DocsDraft, baseRevisionId: string) {
@@ -38,4 +39,18 @@ export function savedDocsRecovery(userId: string, pageId: string, submitted: Doc
   if (!recovery || recovery.baseRevisionId !== baseRevisionId) return;
   if (JSON.stringify(recovery.draft) === JSON.stringify(submitted)) drafts.delete(pageId);
   else recovery.baseRevisionId = savedRevisionId;
+}
+
+/** Share an in-flight save with a remounted editor for the same identity and page. */
+export function readPendingDocsSave(userId: string, pageId: string): Promise<DocsPage | null> | undefined {
+  return identity === userId ? pendingSaves.get(pageId) : undefined;
+}
+
+/** Track the current save and remove it only if a newer save has not replaced it. */
+export function trackPendingDocsSave(userId: string, pageId: string, save: Promise<DocsPage | null>) {
+  if (identity !== userId) return;
+  pendingSaves.set(pageId, save);
+  void save.then(/** Remove this settled save without disturbing a successor. */ () => {
+    if (identity === userId && pendingSaves.get(pageId) === save) pendingSaves.delete(pageId);
+  });
 }

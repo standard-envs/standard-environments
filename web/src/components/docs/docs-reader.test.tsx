@@ -81,3 +81,14 @@ it.each(["a", "x".repeat(201)])("rejects out-of-range search input without makin
   expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
   expect(state.request).not.toHaveBeenCalled();
 });
+
+it("lets operators reopen never-published drafts without exposing them to readers", /** Provide a stable editor link to each private draft. */ async () => {
+  state.admin = true;
+  state.pages.mockImplementation(/** Return the separate published and draft lists. */ async (view: string) => ({ items: view === "draft" ? [{ ...summary, id: "private-page", slug: "private", title: "Unpublished guide", published_revision_id: null }] : [summary], total: 1, offset: 0, limit: 100 }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+  expect(await screen.findByRole("link", { name: "Unpublished guide" })).toHaveAttribute("href", "/docs/private-page/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Unpublished guide" })).not.toBeInTheDocument();
+});

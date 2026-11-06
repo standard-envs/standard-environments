@@ -64,12 +64,16 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [searchError, setSearchError] = useState(false);
+  const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
   const pendingTarget = useRef<{ key: string; source: string; arrived: boolean } | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
   useLiveSubjects(["docs"], treeKey);
+  const draftKey = [...docsKeys.pages("draft"), identity.userId];
+  const drafts = useQuery({ queryKey: draftKey, queryFn: /** Read private draft pages on demand. */ ({ signal }) => fetchDocsTree("draft", signal), enabled: capabilities.isAdmin && showDrafts });
+  useLiveSubjects([capabilities.isAdmin && showDrafts && "docs_drafts"], draftKey);
   const selectedSlug = slug ?? (tree.data ? tree.data.find(/** Find the selected guide by slug. */ (item) => item.slug === docs.slug)?.slug ?? tree.data[0]?.slug : undefined);
   const pageKey = [...docsKeys.page(selectedSlug ?? ""), identity.userId];
   const page = useQuery({ queryKey: pageKey, queryFn: /** Read the selected documentation page. */ ({ signal }) => fetchDocsPage(selectedSlug!, "published", signal), enabled: Boolean(selectedSlug) });
@@ -145,7 +149,16 @@ export function DocsReader({ slug }: { slug?: string; compact?: boolean }) {
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
         {tree.data && <DocsTree pages={tree.data} selected={selectedSlug} onSelect={select} />}
         {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={/** Select this guide without leaving the app. */ (event) => { event.preventDefault(); select(page.data!.slug, block.id); }}>{Array.isArray(block.content) ? inlineText(block.content) : "Section"}</a>)}</nav>}
-        {capabilities.isAdmin && <Link className="mt-4 block border-t border-border-soft px-2 pt-3 text-xs text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>}
+        {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
+          <Link className="block text-muted hover:text-accent" href="/docs/new/edit">Create page</Link>
+          <button type="button" aria-expanded={showDrafts} className="mt-3 text-muted hover:text-accent" onClick={/** Toggle the private draft list. */ () => setShowDrafts(!showDrafts)}>Drafts</button>
+          {showDrafts && <div className="mt-2 space-y-2">
+            {drafts.isPending && <p>Loading drafts…</p>}
+            {drafts.error && <p role="alert" className="text-err">{drafts.error.message}</p>}
+            {drafts.data?.length === 0 && <p>No drafts yet.</p>}
+            {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={`/docs/${encodeURIComponent(draft.id)}/edit`}>{draft.title}</Link>)}
+          </div>}
+        </div>}
         </div>
       </div>}
       </div>

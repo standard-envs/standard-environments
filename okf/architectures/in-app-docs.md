@@ -139,3 +139,14 @@ reason; stale bases cannot overwrite a newer draft. Each new decision stores the
 operator's user ID, display name if available, and time. Pre-existing decisions have
 unknown audit fields; the migration does not invent attribution. Readers cannot see
 private proposals or accepted draft revision IDs.
+
+## Authoring
+
+The npm registry records the three pinned BlockNote 0.56.0 packages on 2026-10-14;
+the authoring commit was created on 2026-11-05, more than 22 days later.
+
+The private editor keeps recoverable drafts scoped to the current operator and page.
+It serializes saves across editor remounts, verifies revision changes before presenting
+conflict recovery, and saves the chosen local version before publication. Operators can
+reopen private drafts from the reader. Recovery remains in memory and is not durable
+across a hard reload.
