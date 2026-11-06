@@ -17,6 +17,7 @@ covers:
   - "services/api/tests/test_docs_content.py"
   - "services/api/tests/fixtures/docs-editor-blocknote.json"
   - "services/api/src/ge_api/services/docs_pages.py"
+  - "services/api/src/ge_api/services/docs_responses.py"
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
@@ -34,6 +35,8 @@ now present; the reader, editor, seed import and published guides remain later l
 `doc_pages` keeps separate draft and published revision pointers. Composite foreign keys
 require each pointer to name a revision of that same page. `doc_revisions` stores complete
 snapshots, including blocks, navigation metadata, search text and source references.
+The snapshot arrays and proposal blocks remain serialized text; database checks reject
+malformed JSON and non-array roots. Typed block validation belongs to the later API.
 Database triggers refuse updates and deletes of revisions and publication records.
 `doc_publications` records who published a revision and when, separately from its content.
 The published pointer also requires that record at commit. Its foreign key is deferred
@@ -78,6 +81,9 @@ Focused database tests cover this round trip, model/schema parity, immutable rec
 page and contribution revision ownership, publication autoflush, nested threads,
 proposal base kinds, accepted result/status coupling, rejection reasons and notification
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
+SQLAlchemy 2.0.52 recognizes a phantom `spac` token in the rejection regex during text
+construction, but PostgreSQL compilation has no bound parameters and fresh migrations
+execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Page API authorization is covered below; browser behavior belongs to later rollout steps.
@@ -90,7 +96,8 @@ uploaded documentation assets. Snapshots reject dangling contextual targets and 
 the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
 envelope. Backslashes and protocol-relative links are rejected. Comment selections require
 a quote with paired, ordered offsets; page, block and inherited reply anchors remain valid.
-Comment text and anchors reject NUL and invalid Unicode, and contributions require nonblank text.
+All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
+PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
 type errors. The page API uses these contracts for complete revisions.
 
@@ -102,6 +109,11 @@ history. Page and image lists have bounded inputs; hierarchy, slug ownership, ta
 and image references are validated before writes. Image uploads use the shared CAS, with
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
+Image uploads acquire the existing per-user upload slot before consuming their bodies.
+Other documentation write bodies are capped at 2 MiB before JSON parsing. Page, search
+and history responses expose their fields in OpenAPI. Image authorization releases its
+database connection before a CAS read; four image reads can run per API process at once,
+and cancellation does not free a slot until the storage worker finishes.
 Readers can fetch an image only when a published snapshot references it; responses use
 private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
 content. All bridge sign-in lanes admit image uploads under the same request-body limit.

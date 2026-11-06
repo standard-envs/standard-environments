@@ -49,7 +49,19 @@ class DocRevision(Base):
     references."""
 
     __tablename__ = "doc_revisions"
-    __table_args__ = (sa.UniqueConstraint("page_id", "id"),)
+    __table_args__ = (
+        sa.UniqueConstraint("page_id", "id"),
+        sa.CheckConstraint(
+            "jsonb_typeof(CAST(blocks AS jsonb)) = 'array'", name="blocks_array"
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(CAST(targets AS jsonb)) = 'array'", name="targets_array"
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(CAST(source_refs AS jsonb)) = 'array'",
+            name="source_refs_array",
+        ),
+    )
     id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
     page_id: Mapped[UUID] = mapped_column(
         sa.Uuid, sa.ForeignKey("doc_pages.id"), index=True
@@ -131,6 +143,9 @@ class DocProposal(Base):
 
     __tablename__ = "doc_proposals"
     __table_args__ = (
+        sa.CheckConstraint(
+            "jsonb_typeof(CAST(blocks AS jsonb)) = 'array'", name="blocks_array"
+        ),
         sa.CheckConstraint(
             "status IN ('pending', 'accepted', 'rejected')", name="status"
         ),

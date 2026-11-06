@@ -4,8 +4,8 @@ import asyncio
 import io
 import json
 import re
-import warnings
 from collections.abc import Callable, Coroutine
+from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -24,9 +24,14 @@ from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 
 from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, upload_slot
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
+from ge_api.services.docs_responses import (
+    HistoryCollection,
+    PageCollection,
+    PageSnapshot,
+)
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -37,35 +42,48 @@ def private_response(response: Response) -> None:
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024
+MAX_JSON_REQUEST_BYTES = 2 * 1024 * 1024
 
 
 class DocsRoute(APIRoute):
-    """Bound image multipart requests before FastAPI parses or spools them."""
+    """Bound write bodies before FastAPI parses or spools them."""
 
     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
-        """Leave other documentation request bodies on their existing path."""
+        """Count writes and admit image uploads before body parsing."""
         handler = super().get_route_handler()
         image_upload = self.path == "/docs/images" and "POST" in (self.methods or set())
 
         async def bounded(request: Request) -> Response:
             """Count actual streamed bytes even without a truthful length header."""
-            if image_upload:
+
+            async def consume() -> Response:
+                """Limit request bytes before handing them to FastAPI."""
+                if not image_upload and request.method not in {"POST", "PUT", "PATCH"}:
+                    return await handler(request)
+                limit = (
+                    MAX_IMAGE_REQUEST_BYTES if image_upload else MAX_JSON_REQUEST_BYTES
+                )
                 declared = request.headers.get("content-length", "")
                 significant = declared.lstrip("0") if declared.isdecimal() else ""
-                maximum = str(MAX_IMAGE_REQUEST_BYTES)
+                maximum = str(limit)
                 if len(significant) > len(maximum) or (
                     len(significant) == len(maximum) and significant > maximum
                 ):
-                    raise HTTPException(413, "documentation image request is too large")
+                    raise HTTPException(413, "documentation request is too large")
                 body = bytearray()
                 async for chunk in request.stream():
-                    if len(body) + len(chunk) > MAX_IMAGE_REQUEST_BYTES:
-                        raise HTTPException(
-                            413, "documentation image request is too large"
-                        )
+                    if len(body) + len(chunk) > limit:
+                        raise HTTPException(413, "documentation request is too large")
                     body.extend(chunk)
                 request._body = bytes(body)
-            return await handler(request)
+                return await handler(request)
+
+            if not image_upload:
+                return await consume()
+            principal = await get_current_user(request)
+            docs.operator(principal)
+            async with asynccontextmanager(upload_slot)(principal):
+                return await consume()
 
         return bounded
 
@@ -78,12 +96,18 @@ router = APIRouter(
 )
 MAX_IMAGE_FRAMES = 100
 MAX_IMAGE_DECODED_PIXELS = 25_000_000
+IMAGE_TYPES = {
+    "PNG": "image/png",
+    "JPEG": "image/jpeg",
+    "WEBP": "image/webp",
+    "GIF": "image/gif",
+}
 
 Limit = Annotated[int, Query(ge=1, le=100)]
 Offset = Annotated[int, Query(ge=0, le=100_000)]
 
 
-@router.get("/pages")
+@router.get("/pages", response_model=PageCollection, response_model_exclude_unset=True)
 async def list_pages(
     principal: CurrentUser,
     session: DbSession,
@@ -95,7 +119,11 @@ async def list_pages(
     return await docs.pages(session, principal, view, limit, offset)
 
 
-@router.get("/pages/by-id/{page_id}")
+@router.get(
+    "/pages/by-id/{page_id}",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def get_page_by_id(
     page_id: UUID,
     principal: CurrentUser,
@@ -108,7 +136,9 @@ async def get_page_by_id(
     return docs.page_out(page, revision, view)
 
 
-@router.get("/pages/{slug}")
+@router.get(
+    "/pages/{slug}", response_model=PageSnapshot, response_model_exclude_unset=True
+)
 async def get_page(
     slug: str,
     principal: CurrentUser,
@@ -119,7 +149,7 @@ async def get_page(
     return await docs.read_page(session, principal, slug, view)
 
 
-@router.post("/pages")
+@router.post("/pages", response_model=PageSnapshot, response_model_exclude_unset=True)
 async def create_page(
     body: content.PageIn, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -127,7 +157,9 @@ async def create_page(
     return await docs.create_page(session, principal, body)
 
 
-@router.put("/pages/{page_id}")
+@router.put(
+    "/pages/{page_id}", response_model=PageSnapshot, response_model_exclude_unset=True
+)
 async def edit_page(
     page_id: UUID, body: content.PageEdit, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -135,7 +167,11 @@ async def edit_page(
     return await docs.edit_page(session, principal, page_id, body)
 
 
-@router.post("/pages/{page_id}/publish")
+@router.post(
+    "/pages/{page_id}/publish",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def publish_page(
     page_id: UUID, body: content.Expected, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -143,7 +179,7 @@ async def publish_page(
     return await docs.publish_page(session, principal, page_id, body)
 
 
-@router.get("/pages/{page_id}/history")
+@router.get("/pages/{page_id}/history", response_model=HistoryCollection)
 async def page_history(
     page_id: UUID,
     principal: CurrentUser,
@@ -155,7 +191,11 @@ async def page_history(
     return await docs.history(session, principal, page_id, limit, offset)
 
 
-@router.post("/pages/{page_id}/restore")
+@router.post(
+    "/pages/{page_id}/restore",
+    response_model=PageSnapshot,
+    response_model_exclude_unset=True,
+)
 async def restore_page(
     page_id: UUID, body: content.RestoreIn, principal: CurrentUser, session: DbSession
 ) -> dict:
@@ -163,7 +203,7 @@ async def restore_page(
     return await docs.restore(session, principal, page_id, body)
 
 
-@router.get("/search")
+@router.get("/search", response_model=PageCollection, response_model_exclude_unset=True)
 async def search(
     principal: CurrentUser,
     session: DbSession,
@@ -176,41 +216,34 @@ async def search(
     return await docs.pages(session, principal, view, limit, offset, q)
 
 
+# These are the only documentation asset endpoints; they share CAS and upload admission.
 def image_type(data: bytes) -> str:
     """Decode and verify an allowlisted raster image under a bounded pixel budget."""
-    allowed = {
-        "PNG": "image/png",
-        "JPEG": "image/jpeg",
-        "WEBP": "image/webp",
-        "GIF": "image/gif",
-    }
     try:
-        with warnings.catch_warnings():
-            warnings.simplefilter("error", Image.DecompressionBombWarning)
-            with Image.open(io.BytesIO(data)) as image:
-                content_type = allowed.get(image.format or "")
+        with Image.open(io.BytesIO(data)) as image:
+            content_type = IMAGE_TYPES.get(image.format or "")
+            if (
+                content_type is None
+                or image.width * image.height > MAX_IMAGE_DECODED_PIXELS
+            ):
+                raise HTTPException(
+                    422, "image must be PNG, JPEG, WebP or GIF under 25 megapixels"
+                )
+            image.verify()
+        with Image.open(io.BytesIO(data)) as image:
+            decoded_pixels = 0
+            for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
+                decoded_pixels += frame.width * frame.height
                 if (
-                    content_type is None
-                    or image.width * image.height > MAX_IMAGE_DECODED_PIXELS
+                    number > MAX_IMAGE_FRAMES
+                    or decoded_pixels > MAX_IMAGE_DECODED_PIXELS
                 ):
                     raise HTTPException(
-                        422, "image must be PNG, JPEG, WebP or GIF under 25 megapixels"
+                        422,
+                        f"images allow at most {MAX_IMAGE_FRAMES} frames and "
+                        f"{MAX_IMAGE_DECODED_PIXELS} total decoded pixels",
                     )
-                image.verify()
-            with Image.open(io.BytesIO(data)) as image:
-                decoded_pixels = 0
-                for number, frame in enumerate(ImageSequence.Iterator(image), start=1):
-                    decoded_pixels += frame.width * frame.height
-                    if (
-                        number > MAX_IMAGE_FRAMES
-                        or decoded_pixels > MAX_IMAGE_DECODED_PIXELS
-                    ):
-                        raise HTTPException(
-                            422,
-                            f"images allow at most {MAX_IMAGE_FRAMES} frames and "
-                            f"{MAX_IMAGE_DECODED_PIXELS} total decoded pixels",
-                        )
-                    frame.load()
+                frame.load()
     except (
         UnidentifiedImageError,
         OSError,
@@ -262,6 +295,26 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
         return reader.read()
 
 
+async def read_image_bounded(
+    request: Request, storage: ObjectStorage, digest: str, size: int
+) -> bytes:
+    """Bound concurrent CAS reads, including workers surviving cancellation."""
+    slots = getattr(request.app.state, "docs_image_read_slots", None)
+    if slots is None:
+        slots = request.app.state.docs_image_read_slots = asyncio.Semaphore(4)
+    await slots.acquire()
+    task = asyncio.create_task(asyncio.to_thread(read_image, storage, digest, size))
+
+    def release(finished: asyncio.Task[bytes]) -> None:
+        """Release only when the actual storage worker has finished."""
+        if not finished.cancelled():
+            finished.exception()
+        slots.release()
+
+    task.add_done_callback(release)
+    return await asyncio.shield(task)
+
+
 @router.get(
     "/images/{sha256}",
     response_class=Response,
@@ -270,13 +323,17 @@ def read_image(storage: ObjectStorage, digest: str, size: int) -> bytes:
             "description": "The requested image bytes",
             "content": {
                 mime: {"schema": {"type": "string", "format": "binary"}}
-                for mime in ("image/png", "image/jpeg", "image/webp", "image/gif")
+                for mime in IMAGE_TYPES.values()
             },
         }
     },
 )
 async def get_image(
-    sha256: str, principal: CurrentUser, session: DbSession, storage: Storage
+    sha256: str,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
 ) -> Response:
     """Serve authenticated images only when published content references them."""
     if not re.fullmatch(r"[a-f0-9]{64}", sha256):
@@ -301,12 +358,12 @@ async def get_image(
             for blocks in published
         ):
             raise HTTPException(404, "documentation image not found")
-    data = await asyncio.to_thread(
-        read_image, storage, f"sha256:{sha256}", image.size_bytes
-    )
+    image_size, media_type = image.size_bytes, image.content_type
+    await session.close()
+    data = await read_image_bounded(request, storage, f"sha256:{sha256}", image_size)
     return Response(
         data,
-        media_type=image.content_type,
+        media_type=media_type,
         headers={
             "Cache-Control": "private, no-store",
             "X-Content-Type-Options": "nosniff",
