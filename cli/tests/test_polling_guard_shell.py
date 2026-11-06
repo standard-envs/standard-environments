@@ -229,6 +229,21 @@ def test_shell_language_composes_embedded_literals_without_timer_duplicates(tmp_
     assert not policy.inventory(tmp_path, language="python")
 
 
+def test_shell_inventory_composes_python_fstring_fragments(tmp_path):
+    """Scan the command shape across interpolations under its Python owner."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    scripts = tmp_path / "scripts"
+    scripts.mkdir()
+    (scripts / "job.py").write_text(
+        "def launch(port):\n"
+        '    command = ("while :; do " f"probe {port} && exit 0; " "sleep 1; done")\n'
+    )
+    subprocess.run(["git", "add", "."], cwd=tmp_path, check=True)
+    assert policy.inventory(tmp_path, language="shell") == Counter(
+        {Site("scripts/job.py", "launch", "shell-loop-sleep"): 1}
+    )
+
+
 def test_shell_ledger_keeps_embedded_python_separate(tmp_path):
     """Embedded shell allowances belong to shell even when stored in Python files."""
     row = dict(
