@@ -170,6 +170,49 @@ async def test_a_task_qa_session_closes_at_its_terminal_time_or_legacy_heartbeat
     assert (attempt.vcpus, attempt.memory_mib) == (Decimal(2), 8192)
 
 
+async def test_task_qa_terminal_execution_without_heartbeat_is_backfilled(
+    sessions,
+) -> None:
+    """A launched sparse generation closes at its terminal timestamp."""
+    session_id = uuid4()
+    ended = SEPT + timedelta(minutes=17)
+    execution = (
+        "projects/review/locations/us-east1/jobs/ge-plugin-run/executions/current"
+    )
+    async with sessions() as session, session.begin():
+        session.add(
+            TaskQaSession(
+                session_id=session_id,
+                owner_id="dev-contributor",
+                plugin_version="1.0.0",
+                model="gpt-6-luna",
+                generation=3,
+                status="idle",
+                created_at=SEPT,
+                execution=execution,
+                execution_ended_at=ended,
+                heartbeat_at=None,
+            )
+        )
+
+    count = await backfill(sessions, now=NOW, shape=SHAPE)
+
+    assert count.task_qa == 1
+    async with sessions() as session:
+        attempt, close = (
+            await session.execute(
+                sa.select(ComputeUsageAttempt, ComputeUsageClose).join(
+                    ComputeUsageClose
+                )
+            )
+        ).one()
+    assert attempt.attempt_key == f"task_qa:{session_id}:3"
+    assert attempt.started_at == SEPT and attempt.source == UsageSource.BACKFILL
+    assert close.execution_name == execution
+    assert close.running_at == SEPT and close.ended_at == ended
+    assert {"session_start", "session_terminal_close"} <= set(close.approximations)
+
+
 async def test_a_rerun_writes_no_new_rows(sessions) -> None:
     """The live keys make the backfill idempotent."""
     await _september_job(sessions)
