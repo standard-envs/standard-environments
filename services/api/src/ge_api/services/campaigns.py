@@ -736,6 +736,8 @@ async def start_campaign(
         run=body.run,
     )
     try:
+        # The launch holds the benchmark FOR SHARE to commit, so an unpublish either
+        # waits and ends this campaign or lands first and refuses the launch.
         if source.custom_benchmark_id is not None:
             join = await _pinned(session, join, source.custom_benchmark_id)
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)

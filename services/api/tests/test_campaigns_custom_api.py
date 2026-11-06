@@ -121,6 +121,40 @@ async def test_a_published_benchmark_with_private_members_starts_and_pins_them(
     )
 
 
+async def test_an_unpublish_during_a_start_leaves_no_live_campaign(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """The start's reservation commits before its launch; an unpublish landing between
+    them refuses the launch, so no filling campaign outlives the close."""
+    from ge_api.services import campaigns
+
+    benchmark_id, run, _ = await _community(client, session, fake_catalogs)
+    reserve = campaigns._reserve
+
+    async def reserve_then_unpublish(*args: object, **kwargs: object) -> UUID:
+        """Commit the reservation, then close the benchmark before the launch."""
+        reserved = await reserve(*args, **kwargs)
+        await _publish(client, benchmark_id, published=False)
+        return reserved
+
+    monkeypatch.setattr(campaigns, "_reserve", reserve_then_unpublish)
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", custom_benchmark_id=benchmark_id),
+        headers=as_user(USER),
+    )
+
+    assert refused.status_code == 404, refused.text
+    assert refused.json()["detail"] == f"no custom benchmark {benchmark_id}"
+    left = await session.scalars(
+        sa.select(Campaign.status).where(
+            Campaign.custom_benchmark_id == UUID(benchmark_id)
+        )
+    )
+    assert list(left) == []
+
+
 @pytest.mark.parametrize("which", ["private", "unknown"])
 async def test_a_private_or_unknown_custom_benchmark_gets_one_refusal(
     client, session, users, fake_catalogs, which
