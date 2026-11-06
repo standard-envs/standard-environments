@@ -103,10 +103,11 @@ authorization request. A later write was not seen within 500 ms; that run did no
 confirm WAL delivery. The current proof waits for a separate allowed control.
 
 A separate raw-WebSocket case placed two sockets in one client group, with
-different fixed expiry times and independent message records. One run observed the
-selected socket's close 0 ms after expiry; a later barrier run observed 103 ms. The
-proof accepts a close from 0 to less than 1000 ms after expiry and requires its valid
-peer to stay open. A later write reached only that peer, without another authorization
+different fixed expiry times and independent message records. Earlier runs observed
+an error frame 0 ms and 103 ms after expiry; they did not timestamp socket closure.
+The later close-timestamp run observed closure 101 ms after expiry. The proof accepts
+a close from 0 to less than 1000 ms after expiry and requires its valid peer to stay
+open. A later write reached only that peer, without another authorization
 read. Grant removal delivered a decoded row deletion; later writes while denied
 delivered no row, and disabling the user closed the remaining socket. These
 clients used Zero's pinned `PokeHandler` to decode frames and had no auth refresh

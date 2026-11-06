@@ -48,6 +48,13 @@ export function assertOpenBeforeDeadline(closed: boolean, deadline: number, now:
   assertBeforeDeadline(deadline, now);
 }
 
+/** Require the socket close event within one second after expiry. */
+export function assertExpiryCloseTiming(expiresAt: number, closedAt: number): number {
+  const lateMs = closedAt - expiresAt;
+  assert.ok(lateMs >= 0 && lateMs < 1000, `shared-group close arrived ${lateMs}ms late`);
+  return lateMs;
+}
+
 /** Check both expired clients after an allowed client receives the same write. */
 export async function assertExpiryWithheldAfter(control: Promise<void>, received: (() => boolean)[]): Promise<void> {
   /** Check each expired client's retained updates. */

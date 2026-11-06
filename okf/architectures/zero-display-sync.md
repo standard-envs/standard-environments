@@ -149,9 +149,11 @@ proof waits for an allowed control to receive a later write before checking the
 expired clients. Valid fixture tokens with missing, unsafe or past server expiry
 metadata must receive the deadline guard's rejection and no row.
 
-Two independent raw sockets in one client group also passed: the selected socket
-closed 0 ms after expiry in one run and 103 ms after expiry in a later barrier run.
-The proof accepts a close from 0 to less than 1000 ms after expiry; its valid peer
+Two independent raw sockets in one client group also passed: the error frame
+arrived 0 ms after expiry in one run and 103 ms after expiry in a later barrier run;
+those runs did not timestamp socket closure. A later run observed the close event
+101 ms after expiry. The proof accepts a close from 0 to less than 1000 ms after
+expiry; its valid peer
 received a later write without another authorization call. Revocation delivered
 a row deletion and withheld later writes; disabling the user closed that peer.
 The proof waits for an allowed user in a separate group to receive each later

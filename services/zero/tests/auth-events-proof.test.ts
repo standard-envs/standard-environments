@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {assertBeforeDeadline, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
+import {assertBeforeDeadline, assertExpiryCloseTiming, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from '../proof/auth-events-checks.ts';
 
 /** Check the comparison prerequisites for both modes. */
 function verifyComparisonWindows() {
@@ -81,3 +81,14 @@ function verifyDisablementWitness() {
   assert.throws(/** Reject a close observed after the deadline. */ () => assertBeforeDeadline(100, 101), /expiry deadline/);
 }
 test('disablement requires an open witness and a close before expiry', verifyDisablementWitness);
+
+/** An immediate error frame cannot hide a socket close after the deadline. */
+function verifyActualCloseTiming() {
+  const expiry = 1000;
+  const promptError = 1000;
+  assert.equal(promptError - expiry, 0);
+  assert.throws(/** Reject a close one second after expiry. */ () => assertExpiryCloseTiming(expiry, 2000), /close arrived 1000ms late/);
+  assert.equal(assertExpiryCloseTiming(expiry, 1999), 999);
+  assert.throws(/** Reject a close before expiry. */ () => assertExpiryCloseTiming(expiry, 999), /close arrived -1ms late/);
+}
+test('expiry timing measures the actual close rather than the error frame', verifyActualCloseTiming);

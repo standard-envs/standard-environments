@@ -17,7 +17,7 @@ import type {Downstream} from '../node_modules/@rocicorp/zero/out/zero-protocol/
 import type {PatchOperationInternal} from '../node_modules/@rocicorp/zero/out/replicache/src/patch-operation.js';
 import {stopChildren} from '../src/processes.ts';
 import {applyAuthEventsProofPatch} from './auth-events-patch.ts';
-import {assertBeforeDeadline, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
+import {assertBeforeDeadline, assertExpiryCloseTiming, assertExpiryWithheldAfter, assertOpenBeforeDeadline, assertWindow, assertWithheldAfter, assertWithheldAfterBoth, decodeDownstream, windowCount} from './auth-events-checks.ts';
 import {cleanup} from './auth-events-cleanup.ts';
 
 const rows = table('rows').from('proof_rows').columns({id: string(), value: string()}).primaryKey('id');
@@ -253,7 +253,7 @@ async function main(): Promise<void> {
       });
       const group = randomUUID();
       /** Open a raw socket for the given user and group without an auth refresh. */
-      function rawClient(token: string, expiresAt: number, user = 'a', clientGroup = group): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean} {
+      function rawClient(token: string, expiresAt: number, user = 'a', clientGroup = group): {messages: {at: number; body: Downstream}[]; decoded: PatchOperationInternal[][]; wireChunks: Uint8Array[]; wireTexts: string[]; closed: boolean; closedAt: number | null} {
         tokens.set(token, {user, expiresAt});
         const clientID = randomUUID();
         const url = new URL(`ws://127.0.0.1:${port}/sync/v53/connect`);
@@ -267,7 +267,7 @@ async function main(): Promise<void> {
         socket.binaryType = 'arraybuffer';
         rawSockets.push(socket);
         const state = {messages: [] as {at: number; body: Downstream}[], decoded: [] as PatchOperationInternal[][],
-          wireChunks: [] as Uint8Array[], wireTexts: [] as string[], closed: false};
+          wireChunks: [] as Uint8Array[], wireTexts: [] as string[], closed: false, closedAt: null as number | null};
         /** Reject the active proof wait so its finally block still closes every process. */
         function failed(error: unknown): void {
           signals.failure = error instanceof Error ? error : new Error(String(error));
@@ -299,7 +299,7 @@ async function main(): Promise<void> {
             for (const signal of signals) signal();
           } catch (error) {failed(error);}
         });
-        socket.addEventListener('close', /** Record disconnect and wake pending assertions. */ () => {pokeHandler.handleDisconnect(); state.closed = true; for (const signal of signals) signal();});
+        socket.addEventListener('close', /** Record disconnect and wake pending assertions. */ () => {state.closedAt = Date.now(); pokeHandler.handleDisconnect(); state.closed = true; for (const signal of signals) signal();});
         socket.addEventListener('error', /** Fail pending assertions on socket error. */ () => failed(new Error('Raw proof WebSocket failed')));
         return state;
       }
@@ -360,8 +360,8 @@ async function main(): Promise<void> {
         expiredReceivedHeldRow: received(short, 'group-busy-first'), expiredReceivedQueuedRow: received(short, 'group-busy-queued'),
         validReceivedHeldRow: received(long, 'group-busy-first'), validReceivedQueuedRow: received(long, 'group-busy-queued')}));
       assert.ok(short.messages.some(/** Find an error frame. */ message => message.body[0] === 'error'));
-      const shortExpiryLateMs = short.messages.find(/** Find the expiry error frame. */ message => message.body[0] === 'error')!.at - shortExpiresAt;
-      assert.ok(shortExpiryLateMs >= 0 && shortExpiryLateMs < 1000, `shared-group expiry arrived ${shortExpiryLateMs}ms late`);
+      assert.notEqual(short.closedAt, null, 'expired socket must record its close event');
+      const shortExpiryLateMs = assertExpiryCloseTiming(shortExpiresAt, short.closedAt!);
       assert.equal(long.closed, false, 'a valid peer must survive another socket expiry');
       const callsAfterShortExpiry = calls.length;
       await sql`UPDATE proof_rows SET value = 'group-after-short-expiry' WHERE id = 'one'`;
