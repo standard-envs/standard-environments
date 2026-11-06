@@ -6,6 +6,10 @@ from __future__ import annotations
 import ast
 from collections.abc import Iterable
 
+TEMPORAL_WAIT_TARGETS = frozenset(
+    {"workflow.wait_condition", "temporalio.workflow.wait_condition"}
+)
+
 
 def dotted(node: ast.AST) -> str:
     """Return a syntactic callable name without resolving dynamic imports."""
@@ -18,6 +22,8 @@ def dotted(node: ast.AST) -> str:
 
 def is_timing_target(target: str) -> bool:
     """Recognize the timing targets shared by assignment and branch analysis."""
+    if target in TEMPORAL_WAIT_TARGETS:
+        return True
     return target.rsplit(".", 1)[-1] in {
         "call_later",
         "call_at",

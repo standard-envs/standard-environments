@@ -9,6 +9,7 @@ from copy import copy
 from dataclasses import dataclass
 
 from scripts.polling_guard.bindings import (
+    TEMPORAL_WAIT_TARGETS,
     ScopeImports,
     definition_expressions,
     dotted,
@@ -25,6 +26,7 @@ def directly_recursive(
     future_annotations: bool,
 ) -> bool:
     """Find direct self-calls without entering nested declarations."""
+    # Async self-calls may be unconsumed; verify coroutine consumption manually.
 
     class Calls(ast.NodeVisitor):
         """Collect direct calls made while this function executes."""
@@ -85,6 +87,16 @@ def directly_recursive(
             """Visit the eager outer iterable; review consumed generators manually."""
             self.visit(value.generators[0].iter)
 
+        def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+            """Visit evaluated local targets and values, not their annotations."""
+            if node.value is not None:
+                self.visit(node.value)
+            if not isinstance(node.target, ast.Name):
+                self.visit(node.target)
+
+        def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
+            """Leave a type alias's lazy value outside the execution scope."""
+
         def comprehension(
             self, node: ast.ListComp | ast.SetComp | ast.DictComp
         ) -> None:
@@ -92,6 +104,7 @@ def directly_recursive(
             old_shadowed = self.shadowed
             for generator in node.generators:
                 self.visit(generator.iter)
+                self.visit(generator.target)
                 targets = {
                     item.id
                     for item in ast.walk(generator.target)
@@ -223,6 +236,7 @@ class PythonSites(ast.NodeVisitor):
 
     def context_with(self, node: ast.With | ast.AsyncWith) -> None:
         """Bind context targets before scanning the body."""
+        # Branch summaries retain known timers; unresolved star imports need review.
         for item in node.items:
             self.visit(item.context_expr)
             if item.optional_vars is not None:
@@ -322,6 +336,7 @@ class PythonSites(ast.NodeVisitor):
             future = inherited.copy()
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             method = bool(self.owner_classes and self.owner_classes[-1])
+            # Python rejects assignment expressions in function annotations.
             local, global_names = function_bindings(node)
             if method:
                 # Aliased decorators and fully qualified nested-class calls need review.
@@ -384,6 +399,7 @@ class PythonSites(ast.NodeVisitor):
 
     def lambda_body(self, node: ast.Lambda, call: ast.Call | None = None) -> None:
         """Evaluate defaults and arguments before the optionally immediate body."""
+        # Deferred bodies may resolve later enclosing bindings; review them manually.
         for default in (*node.args.defaults, *node.args.kw_defaults):
             if default is not None:
                 self.visit(default)
@@ -488,6 +504,7 @@ class PythonSites(ast.NodeVisitor):
         for index, generator in enumerate(node.generators):
             if index:
                 self.visit(generator.iter)
+            self.visit(generator.target)
             targets = {
                 item.id
                 for item in ast.walk(generator.target)
@@ -505,7 +522,7 @@ class PythonSites(ast.NodeVisitor):
         else:
             self.visit(node.elt)
         self.loops -= 1
-        # Comprehension walrus bindings in the enclosing scope need manual review.
+        # Class-body lookup and enclosing-scope walrus bindings need manual review.
         self.aliases, self.shadowed = old_aliases, old_shadowed
         self.comprehension_targets = old_targets
 
@@ -586,11 +603,7 @@ class PythonSites(ast.NodeVisitor):
                     else 0,
                 )
             )
-            or (
-                name
-                in {"workflow.wait_condition", "temporalio.workflow.wait_condition"}
-                and timed_argument(node, None)
-            )
+            or (name in TEMPORAL_WAIT_TARGETS and timed_argument(node, None))
         ):
             self.add("loop-timeout")
         if isinstance(node.func, ast.Lambda):
@@ -609,7 +622,7 @@ class PythonSites(ast.NodeVisitor):
             self.visit(target)
             for name in ast.walk(target):
                 if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
-                    self.aliases.pop(name.id, None)
+                    self.aliases[name.id] = ""
             if timing and isinstance(target, ast.Name):
                 self.aliases[target.id] = timing
 
@@ -635,11 +648,18 @@ class PythonSites(ast.NodeVisitor):
             self.visit(node.value)
             self.visit(node.target)
             if isinstance(node.target, ast.Name):
-                self.aliases.pop(node.target.id, None)
+                self.aliases[node.target.id] = ""
                 if timing:
                     self.aliases[node.target.id] = timing
+        elif not isinstance(node.target, ast.Name):
+            self.visit(node.target)
         if not self.future_annotations and (not self.owners or self.owner_classes[-1]):
             self.visit(node.annotation)
+
+    def visit_TypeAlias(self, node: ast.TypeAlias) -> None:
+        """Mask the alias name without evaluating its lazy value."""
+        if isinstance(node.name, ast.Name):
+            self.aliases[node.name.id] = ""
 
     def visit_NamedExpr(self, node: ast.NamedExpr) -> None:
         """Bind a named expression after evaluating its value."""

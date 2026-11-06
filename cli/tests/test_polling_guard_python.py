@@ -1,5 +1,7 @@
 """Verify the Python-only polling scanner and its execution scopes."""
 
+# Scope regressions stay together; the repository has no per-file line cap.
+
 import pytest
 
 from scripts.polling_guard.common import Site
@@ -318,6 +320,81 @@ def test_annotated_assignment_preserves_timing_alias():
         "def poll():\n while True:\n  pause(1)\n"
     )
     assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("assignment", ["sleep = print", "sleep: object = print"])
+@pytest.mark.parametrize("scope", ["module", "class"])
+def test_rebound_bare_timer_is_not_a_candidate(assignment, scope):
+    """Module and class assignments mask a rebound bare timer name."""
+    body = f"{assignment}\nwhile ready():\n sleep(1)\n"
+    source = "from time import sleep\n" + (
+        body if scope == "module" else "class Watch:\n " + body.replace("\n", "\n ")
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+@pytest.mark.parametrize("prefix", ["", "def poll():\n "])
+@pytest.mark.parametrize(
+    "target", ["items[time.sleep(1)]", "holder(time.sleep(1)).field"]
+)
+def test_valueless_annotation_evaluates_target(prefix, target):
+    """A value-less attribute or subscript annotation still evaluates its target."""
+    indent = " " if prefix else ""
+    source = f"{prefix}while ready():\n {indent}{target}: int\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("suffix", ["", " = 1"])
+def test_local_annotation_does_not_create_recursion(suffix):
+    """A local variable annotation does not call the enclosing function."""
+    source = f"def poll():\n time.sleep(1)\n item: poll(){suffix}\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_local_annotated_value_can_call_current_owner():
+    """An evaluated value still makes the enclosing function recursive."""
+    source = "def poll():\n time.sleep(1)\n item: int = poll()\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_lazy_type_alias_does_not_execute_its_value_in_loop():
+    """A Python 3.13 type-alias value is not evaluated at declaration."""
+    source = "while ready():\n type Alias = tuple[time.sleep(1)]\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_lazy_type_alias_does_not_create_recursion():
+    """A call inside a type-alias value does not execute at declaration."""
+    source = "def poll():\n time.sleep(1)\n type Alias = tuple[poll()]\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_comprehension_target_can_contain_repeated_wait():
+    """A subscript target is evaluated for each comprehension item."""
+    source = "values = [item for slots[time.sleep(1)] in items]\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_comprehension_target_can_call_current_owner():
+    """A comprehension target expression can call its enclosing function."""
+    source = (
+        "def poll():\n time.sleep(1)\n values = [item for slots[poll()] in items]\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_temporal_wait_condition_assignment_retains_timing_alias():
+    """A direct alias keeps timed Temporal waits visible in a loop."""
+    source = (
+        "from temporalio import workflow\npause = workflow.wait_condition\n"
+        "async def poll():\n while ready():\n"
+        "  await pause(ready, timeout=5)\n"
+        "  await pause(ready)\n"
+        "  await pause(ready, timeout=None)\n"
+    )
+    sites = scan_python("scripts/example.py", source).sites
+    assert sum(sites.values()) == 1
+    assert next(iter(sites)).kind == "loop-timeout"
 
 
 def test_exception_group_keeps_no_exception_alias():
