@@ -451,7 +451,7 @@ def _folder_readers(path: str) -> list[str]:
 def _suites_naming(path: str) -> list[str]:
     """Select reader test files; a helper naming *path* selects the tests it reaches."""
     # A test names a file by its path, its pathlib parts, a root file's quoted
-    # name, or (for a script) its stem.
+    # name, or (for a direct script) its stem.
     parts = Path(path).parts
     names = {path, " / ".join(f'"{part}"' for part in parts)}
     if len(parts) == 1:
@@ -626,6 +626,18 @@ def _child_entries(text: str) -> set[str]:
             entries.add(f"scripts.{Path(constant).stem}")
         if not isinstance(node, ast.List | ast.Tuple):
             continue
+        for executable, argument in zip(node.elts, node.elts[1:], strict=False):
+            if (
+                isinstance(executable, ast.Attribute)
+                and isinstance(executable.value, ast.Name)
+                and executable.value.id == "sys"
+                and executable.attr == "executable"
+                and isinstance(argument, ast.Constant)
+                and isinstance(argument.value, str)
+                and argument.value.endswith(".py")
+                and Path(argument.value).name == argument.value
+            ):
+                entries.add(f"@script:{argument.value}")
         for flag, value in zip(node.elts, node.elts[1:], strict=False):
             if not (isinstance(flag, ast.Constant) and flag.value in {"-m", "-c"}):
                 continue
@@ -674,6 +686,8 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
         pending = list(entries)
         while pending:
             name = pending.pop()
+            if name.startswith("@script:"):
+                continue
             if name.endswith(".*"):
                 pending.extend(n for n in modules if n.startswith(name[:-1]))
                 continue
@@ -693,16 +707,20 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
 
     for test, text in _suite_texts(tree):
         if "sys.executable" in text:
-            reached[test] = closure(_child_entries(text))
+            entries = _child_entries(text)
+            reached[test] = closure(entries) | frozenset(
+                entry for entry in entries if entry.startswith("@script:")
+            )
     return tuple((test, files) for test, files in reached.items() if files)
 
 
 def launchers_reading(path: str) -> list[str]:
     """Test files whose child Python processes import *path*."""
+    marker = f"@script:{Path(path).name}" if path.startswith("scripts/") else None
     found = [
         reader
         for test, files in _launcher_reads(str(Path.cwd()))
-        if path in files
+        if path in files or (marker is not None and marker in files)
         for reader in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
@@ -872,6 +890,10 @@ def _pytest_plugins(text: str) -> set[str]:
             targets, declaration = node.targets, node.value
         elif isinstance(node, ast.AnnAssign):
             targets, declaration = [node.target], node.value
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add):
+            targets, declaration = [node.target], node.value
+            if not isinstance(declaration, (ast.List, ast.Tuple)):
+                continue
         else:
             continue
         if (
@@ -931,10 +953,17 @@ def _pytest_plugin_readers(path: str) -> list[str]:
     """Find explicit plugin readers even when the source file is gone."""
     tree = str(Path.cwd())
     names = set(_dotted_names(path))
+    test_root = python_test_root(path) if python_test_role(path) == "runnable" else None
+    if test_root:
+        names.add(Path(path).stem)
     if path.startswith("scripts/") and Path(path).name != "__init__.py":
         names.add(Path(path).stem)
     readers: list[str] = []
     for source in _pytest_plugin_sources(tree):
+        if test_root and (
+            "/tests/" not in source or python_test_root(source) != test_root
+        ):
+            continue
         declared = _pytest_plugins(_read(tree, source))
         if not names.intersection(declared) and not (
             Path(path).name == "__init__.py"
@@ -1257,9 +1286,11 @@ def _touched_surfaces(
             readers = _suites_naming(path)
             if path.endswith(".py"):
                 readers += launchers_reading(path) + confirmed_readers(path)
-                if path in _pytest_plugin_importers(str(Path.cwd())):
+                if coverage_map() is None or path in _pytest_plugin_importers(
+                    str(Path.cwd())
+                ):
                     readers += import_readers(path)
-                elif path.startswith("scripts/") and not _module_present(
+                if path.startswith("scripts/") and not _module_present(
                     str(Path.cwd()), path
                 ):
                     readers += _pytest_plugin_readers(path)
@@ -1475,13 +1506,21 @@ def execute(
             for target in tests_reaching(path)
         )
     )
+    plugin_roots = [
+        target
+        for path in python_files
+        if python_test_role(path) == "runnable"
+        for target in _pytest_plugin_readers(path)
+    ]
     runnable_paths = [
         path
         for path in python_paths
         if python_test_role(path) == "runnable"
         and not any(Path(path).is_relative_to(root) for root in support_roots)
     ]
-    candidates = list(dict.fromkeys([*python_roots, *support_roots, *runnable_paths]))
+    candidates = list(
+        dict.fromkeys([*python_roots, *support_roots, *plugin_roots, *runnable_paths])
+    )
     pytest_targets = [
         path
         for path in candidates

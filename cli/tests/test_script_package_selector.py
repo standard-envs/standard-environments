@@ -393,3 +393,127 @@ def test_root_conftest_plugin_selects_all_test_roots(tmp_path, monkeypatch, trac
             expected.add("services/worker/tests")
         assert set(roots) == expected
         assert not unknown
+
+
+def _index_fixture(root, files):
+    """Write and index a disposable selector fixture."""
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_no_map_selects_nested_script_import_reader(tmp_path, monkeypatch, deleted):
+    """Canonical script imports select their readers without a coverage map."""
+    path = "scripts/example_package/task.py"
+    reader = "services/worker/tests/test_import.py"
+    _index_fixture(
+        tmp_path,
+        {
+            path: "VALUE = 1\n",
+            reader: "from scripts.example_package.task import VALUE\n",
+            "services/worker/tests/test_noise.py": 'note = "task"\n',
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", path], check=True)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert reader in roots
+    assert "services/worker/tests/test_noise.py" not in roots
+
+
+@pytest.mark.parametrize("argument", ["task.py", "scripts/example_package/task.py"])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_literal_child_script_reference_selects_its_launcher(
+    tmp_path, monkeypatch, argument, deleted
+):
+    """A literal Python child argument selects candidate nested script readers."""
+    path = "scripts/example_package/task.py"
+    reader = "services/worker/tests/test_launch.py"
+    _index_fixture(
+        tmp_path,
+        {
+            path: "VALUE = 1\n",
+            "scripts/other/task.py": "VALUE = 2\n",
+            reader: (
+                "import subprocess, sys\nfrom pathlib import Path\n"
+                "ROOT = Path('.')\nPACKAGE = get_package()\n"
+                f'subprocess.run([sys.executable, "{argument}"], '
+                'cwd=ROOT / "scripts" / PACKAGE)\n'
+            ),
+            "services/worker/tests/test_noise.py": (
+                'import sys\nprint(sys.executable)\nnote = "task.py"\n'
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", path], check=True)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert reader in roots
+    assert "services/worker/tests/test_noise.py" not in roots
+    other, _, _ = gate.touched_surfaces(["scripts/other/task.py"])
+    assert (reader in other) is (argument == "task.py")
+
+
+@pytest.mark.parametrize(
+    "sequence", ['["scripts.lanes.extra"]', '("scripts.lanes.extra",)']
+)
+def test_literal_augmented_pytest_plugin_declaration_selects_reader(
+    tmp_path, monkeypatch, sequence
+):
+    """Literal list and tuple extensions provide plugin reader edges."""
+    path = "scripts/lanes/extra.py"
+    suite = "services/worker/tests"
+    initial = "[]" if sequence.startswith("[") else "()"
+    _index_fixture(
+        tmp_path,
+        {
+            path: "VALUE = 1\n",
+            f"{suite}/conftest.py": (
+                f"pytest_plugins = {initial}\npytest_plugins += {sequence}\n"
+            ),
+            f"{suite}/test_flow.py": "def test_flow(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    roots, _, _ = gate.touched_surfaces([path])
+    assert suite in roots
+    assert not gate._pytest_plugins("pytest_plugins += dynamic\n")
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+def test_changed_runnable_pytest_plugin_selects_declaring_tests(
+    tmp_path, monkeypatch, deleted
+):
+    """A runnable fixture plugin selects literal consumers in the same test root."""
+    plugin = "services/worker/tests/test_fixture_plugin.py"
+    consumer = "services/worker/tests/test_consumer.py"
+    _index_fixture(
+        tmp_path,
+        {
+            plugin: "def test_plugin(): pass\n",
+            consumer: 'pytest_plugins = ["test_fixture_plugin"]\n',
+            "services/api/tests/test_unrelated.py": (
+                'pytest_plugins = ["test_fixture_plugin"]\n'
+            ),
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    calls = []
+    monkeypatch.setattr(gate, "run", lambda command: calls.append(command))
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", plugin], check=True)
+    gate.execute([plugin], lint_python=False)
+    assert any(consumer in command for command in calls)
+    assert not any(
+        "services/api/tests/test_unrelated.py" in command for command in calls
+    )

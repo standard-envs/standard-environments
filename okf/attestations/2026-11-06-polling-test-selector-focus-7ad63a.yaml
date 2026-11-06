@@ -28,3 +28,9 @@
   kind: reread
   status: pass
   method: "Read root conftest and plugin reader statements against the clarified docstrings and complete-root test; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:32:40Z"
+  kind: reread
+  status: pass
+  method: "Read script import and launcher selection plus plugin reader scope against the changed selectors and regressions; other sections were not re-read."
