@@ -88,3 +88,6 @@ following keeps it open. Pending guidance remains visible when the dock is close
 including after the viewport widens. Manual selections
 add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.
+
+The operator client validates the private starter-guide import response, including
+created pages and existing page IDs for the editor handoff.

@@ -268,3 +268,9 @@ feedback queue expands one suggestion at a time and shows its diagrams as source
 publication changes while composing a passage comment, the composer requires a fresh
 selection or an explicit clear before posting. An unfinished section suggestion retains
 its starting revision and requires explicit review before using a newer revision.
+
+## Starter guides
+
+Operators can import seven checked-in guides as private drafts. The transaction
+serializes imports, preserves existing pages and published slug aliases, and never
+publishes automatically. Its response identifies created and existing pages.

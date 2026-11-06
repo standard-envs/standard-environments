@@ -1,0 +1,56 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the seed service, router, typed client and affected note sections against the import behavior."
+  details: "Documented private operator imports, existing-page preservation and the validated editor handoff."
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: reread
+  status: pass
+  method: "Reviewed the seed service, router, typed client and affected note sections against the import behavior."
+  details: "Documented private operator imports, existing-page preservation and the validated editor handoff."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/docs-11-starter-guides"
+  at: "2026-11-06T06:00:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected the OpenAPI diff and searched these notes for the docs seed endpoint and starter guides; unrelated flows and full notes were not re-verified."
+  details: "OpenAPI adds the operator-only documentation seed endpoint; existing API definitions are unchanged."
