@@ -1,0 +1,13 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-sector-pie"
+  at: "2026-11-06T17:49:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists analyze-board.md as a source. Searched it for sector, slot, pie, low-confidence and analyze-board text: none beyond the source entry. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-pie"
+  at: "2026-11-06T17:49:05Z"
+  kind: reread
+  status: pass
+  method: "Read the sector term bullet against analyze_sectors.term_slot and the term dict, the start-up backfill paragraph against analyze_stats.backfill_board_sections and its unslotted jsonpath, and the new Sector bullet against board-charts.sectorSlices/sectorPie, board-theme.SECTOR_HUES and board-sectors.SectorMix/PieLegend. The rest of the note was not re-read."
+  details: "Sector terms carry slot; the start-up pass rebuilds boards whose sector terms lack it; the composition card gains a Pie chart switch and plainly named label columns with help cards."

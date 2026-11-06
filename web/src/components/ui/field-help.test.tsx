@@ -24,6 +24,13 @@ describe("FieldHelp", () => {
     expect(tip.textContent).toContain("Not applied for Claude Code.");
   });
 
+  it("leaves out the Enter line when there is nothing to type", () => {
+    render(<FieldHelp label="Unsure labels" what="Tasks filed on a best guess." />);
+    const tip = screen.getByRole("tooltip");
+    expect(tip.textContent).toContain("Tasks filed on a best guess.");
+    expect(tip.textContent).not.toContain("Enter");
+  });
+
   it("pins open on click and closes on Escape or blur", () => {
     render(<FieldHelp label="Lanes" what="Requests served at once." enter="1 to 64" />);
     const button = screen.getByRole("button", { name: "About Lanes" });

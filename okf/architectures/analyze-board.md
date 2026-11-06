@@ -360,9 +360,10 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
 a section `BOARD_SECTIONS` names, holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, or holds statistics without a field `STATS_FIELDS` names
+`USAGE_ROUND_FIELDS` names, holds statistics without a field `STATS_FIELDS` names
 (`task_corr_marks`, which every statistics pass writes since the 2026-11-03 significance
-change), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
+change), or holds a sector term without `slot` (3 boards on production, read-only
+2026-11-06, 69 ms), and asks its owner's rebuild, in one commit (`backfill_board_sections`). On
 production (read-only, 2026-11-03) the statistics check matches 17 boards in 50 to 89 ms. It reads group and dataset boards (`analyze_group_stats`,
 `analyze_dataset_stats`) and every model setup's board (`SETUP_KINDS`), marking the setup
 as `mark_setups` does; a judge board's document never carries `usage`. Until then the
@@ -483,8 +484,9 @@ The board build adds three sections to the document, and the status read adds on
   every term it carries when it has none (no environment label has one); a task with no
   label is "unlabelled". Per axis (domain, capability, and environment only when half the
   tasks carry one), it stores:
-  - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
-    that carry the term but are not counted in it);
+  - terms with task counts, thin flags, low-confidence counts, secondary counts (tasks
+    that carry the term but are not counted in it), and `slot`, the term's place in
+    `TAXONOMY_REGISTRY`, which picks its colour on every board (2026-11-06);
   - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
     interval for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
@@ -1045,6 +1047,19 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
+- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
+  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
+  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
+  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
+  table's shares do (`board-charts.sectorSlices`). A sector's colour is
+  `SECTOR_HUES[slot % 8]`, the charting skill's eight validated hues in light and dark, with
+  a stripe from the ninth slot on, so a sector looks the same on every board. A board stored
+  before `slot` uses its own order until rebuilt. Slices of 4% or more carry a label, and
+  every slice is named in the legend (an HTML list under the canvas, which wraps at any
+  width) and on hover. The table's label columns are named
+  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
+  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
+  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed

@@ -1,7 +1,7 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, PALETTE, type Theme } from "./board-theme";
+import { alpha, isDark, PALETTE, SECTOR_HUES, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -821,4 +821,53 @@ export function lengthBias(v: View): Built {
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
       itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
+}
+
+/** One taxonomy axis of a board's sector section. */
+export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
+/** A slice of at least this share is labelled with its name and share; a smaller one is named only in the legend and on hover. */
+const PIE_LABEL_SHARE = 0.04;
+/** The pie's height in pixels; its legend is HTML under the canvas, so it wraps at any card width. */
+const PIE_HEIGHT = 420;
+
+/** One slice of a sector pie: the sector, its primary tasks, its hue, and the stripe drawn over sectors from the ninth slot on. */
+export interface SectorSlice { key: string; name: string; tasks: number; low?: number; also?: number; color: string; stripe: string | null }
+
+/** Every sector of one axis as a pie slice, in registry order so a sector keeps its colour and place on every board,
+    then the unlabelled tasks in grey; the pie and its legend both read these. */
+export function sectorSlices(v: View, axis: SectorAxis): SectorSlice[] {
+  const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
+  const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
+  // A board stored before slots keeps its own order until `backfill_board_sections` rebuilds it once.
+  const terms = axis.terms.map((t, i) => ({ ...t, place: t.slot ?? i })).sort((a, b) => a.place - b.place);
+  return [
+    ...terms.map((t) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
+      color: hues[t.place % hues.length], stripe: t.place >= hues.length ? stripe : null })),
+    ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
+  ];
+}
+
+/** A pie of what one axis is made of: each sector is a slice sized by its primary tasks, coloured by `sectorSlices`. */
+export function sectorPie(v: View, axis: SectorAxis): Built {
+  const slices = sectorSlices(v, axis);
+  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
+  if (!total) return empty(v, "No task on this axis carries a label.");
+  const share = (n: number) => fmt("percent", n / total);
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, low: s.low, also: s.also, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
+    itemStyle: { color: s.color, ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
+  /** A slice's hover card: its tasks and share, then its unsure and also-tagged counts. */
+  const card = (p: Params) => {
+    const d = p.data as (typeof data)[number];
+    const lines: [string, string][] = [["Tasks", String(d.value)], ["Share", share(d.value)]];
+    if (d.low !== undefined) lines.push(["Unsure labels", String(d.low)], ["Also tagged here", String(d.also ?? 0)]);
+    return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>` + lines.map(([k, x]) =>
+      `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
+  };
+  return { h: PIE_HEIGHT, opt: { ...base(v),
+    tooltip: tooltip(v, { formatter: card }),
+    series: [{ type: "pie", radius: PIE_HEIGHT * 0.32, center: ["50%", "50%"], startAngle: 90, avoidLabelOverlap: true, data,
+      itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 },
+      label: { formatter: (p: { name: string; value: number }) => `${p.name}\n${share(p.value)}`, color: v.T.ink, fontSize: 11, lineHeight: 14, width: 150, overflow: "break" },
+      labelLine: { length: 10, length2: 10, lineStyle: { color: v.T.muted } }, labelLayout: { hideOverlap: true },
+      emphasis: { scale: true, scaleSize: 5 } }] } };
 }

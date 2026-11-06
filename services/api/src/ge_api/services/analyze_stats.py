@@ -1581,7 +1581,8 @@ STATS_FIELDS = ("task_corr_marks",)
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
     """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`,
-    a round field `USAGE_ROUND_FIELDS` or a stats field `STATS_FIELDS`; a count."""
+    a round field `USAGE_ROUND_FIELDS`, a stats field `STATS_FIELDS` or a sector term's
+    `slot`; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -1596,12 +1597,15 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     stale = " || ".join(f"!(exists(@.{field}))" for field in STATS_FIELDS)
     # Read-only on production (2026-11-03): 17 boards with statistics, 50 to 89 ms.
     unstated = sa.cast(f"$.stats ? ({stale})", JSONPATH)
+    # Read-only on production (2026-11-06): 3 boards lack a sector slot, in 69 ms.
+    unslotted = sa.cast("$.sectors.axes[*].terms[*] ? (!(exists(@.slot)))", JSONPATH)
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
+            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unslotted),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

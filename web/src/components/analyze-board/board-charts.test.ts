@@ -4,8 +4,8 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View } from "./board-charts";
-import { PALETTE } from "./board-theme";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, sectorPie, type SectorAxis } from "./board-charts";
+import { PALETTE, SECTOR_HUES } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -1172,4 +1172,18 @@ it("draws length bias one series per run group, in each group's colour", () => {
   const series = built.opt.series as { name: string; data: number[][]; itemStyle: { color: string } }[];
   expect(series.map((s) => [s.name, s.data.length])).toEqual([[v.m.label[a], 2], [v.m.label[b], 1]]);
   expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
+});
+
+it("draws every sector of an axis as a slice in registry order, stripes slots past the eighth hue and names small slices on hover only", () => {
+  const v = view();
+  // A sector term as `analyze_sectors` stores it, with the registry slot that picks its colour.
+  const term = (key: string, slot: number, tasks: number) => ({ key, label: key, slot, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
+  const axis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: [term("big", 1, 60), term("striped", 9, 30), term("tiny", 4, 2)] } as unknown as SectorAxis;
+  const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
+  expect(series.data.map((d) => [d.name, d.value])).toEqual([["big", 60], ["tiny", 2], ["striped", 30], ["No label", 1]]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([SECTOR_HUES.light[1], SECTOR_HUES.light[4], SECTOR_HUES.light[1], T.grey]);
+  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([false, false, true, false]);
+  expect(series.data.map((d) => d.label.show)).toEqual([true, false, true, false]);
+  expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
 });
