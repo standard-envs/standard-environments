@@ -1,0 +1,126 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:00Z"
+  kind: reread
+  status: pass
+  method: "Read the user_runs kinds row and the migration paragraph against live_changes.py (LIVE_KINDS), 20261106_live_user_runs.py (USER_RUN_TABLES, live_user_runs) and the moved hooks in runs-hooks.ts, hooks.ts and run-groups-hooks.ts. The rest of the note was not re-read."
+  details: "user_runs subject (2026-11-06): a run appearing, finishing or going notifies its owner; run lists subscribe to it and keep job: and run_group: subjects for rows still moving."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:02Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraph against leaderboard-model-groups.tsx (settingsId, restQuery, shown, settingsQuery), routers/leaderboard_model_groups.py (summary routes, _opening) and read_model_summary. The rest of the note was not re-read."
+  details: "Model groups opens from /default and /summary with no settings read (2026-11-06); /settings runs when the editor opens."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences on the settle refresh and /default against useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, useCustomBenchmarkRounds and routers/leaderboard_model_groups.py (_opening, saved_setup_ids). The rest of each note was not re-read."
+  details: "Only a group seen settling after the first answer refreshes members; /default names each audience's saved setup (2026-11-06)."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:04Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences on the settle refresh and /default against useMembersRefreshOnSettle in custom-benchmarks-hooks.ts, useCustomBenchmarkRounds and routers/leaderboard_model_groups.py (_opening, saved_setup_ids). The rest of each note was not re-read."
+  details: "Only a group seen settling after the first answer refreshes members; /default names each audience's saved setup (2026-11-06)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against useBenchmarkTaskNames, useTaskRunBatch and usePlatformRun in hooks.ts and runs-hooks.ts. The rest of each note was not re-read."
+  details: "Graded-results pages and workbench run discovery listen on user_runs (2026-11-06)."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:06Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence in each note against useBenchmarkTaskNames, useTaskRunBatch and usePlatformRun in hooks.ts and runs-hooks.ts. The rest of each note was not re-read."
+  details: "Graded-results pages and workbench run discovery listen on user_runs (2026-11-06)."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because openapi.json, schema_revision.py, hooks.ts, leaderboard-table.tsx or zero-display-sync.md changed. Searched each for model-groups routes, the user: subject, prefetch, launch-options and useMembersRefreshOnSettle and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each for the settle refresh and /default and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T03:09:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched each for the settle refresh and /default and found no statement this PR changes; the notes themselves were not read."
+  details: "Dependency only (2026-11-06)."

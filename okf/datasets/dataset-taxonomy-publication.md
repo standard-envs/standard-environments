@@ -731,7 +731,8 @@ Each dataset card remembers its viewer's Standard or Model groups choice in brow
 per card, as custom benchmarks do (`okf/datasets/custom-benchmarks.md`; the URL no longer
 carries it). With no remembered choice a dataset card opens on Model groups when the
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
-else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which.
+else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
+names each audience's saved setup (`settings_ids`).
 Its rows follow the custom benchmark round rules: pass@k over every attempt, no "Next"
 marker or "partial" usage label, and an unfinished group unranked ("—") in a lighter font with
 its figures so far. The Standard view's closest-incomplete-round panel adds `score_so_far`,
