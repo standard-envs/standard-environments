@@ -2,14 +2,12 @@
 
 import asyncio
 import io
-import json
 import re
 from collections.abc import Callable, Coroutine
 from contextlib import asynccontextmanager
 from typing import Annotated, Any
 from uuid import UUID
 
-import sqlalchemy as sa
 from fastapi import (
     APIRouter,
     File,
@@ -23,7 +21,7 @@ from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 from starlette.types import Receive, Scope, Send
 
-from ge_api.db.tables.docs import DocImage, DocPage, DocRevision
+from ge_api.db.tables.docs import DocImage
 from ge_api.deps import CurrentUser, DbSession, Storage, get_current_user, upload_slot
 from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
@@ -382,22 +380,10 @@ async def get_image(
     image = await session.get(DocImage, sha256)
     if image is None:
         raise HTTPException(404, "documentation image not found")
-    if not principal.is_admin:
-        # The streaming tradeoff is measured in okf/architectures/in-app-docs.md.
-        published = await session.scalars(
-            sa.select(DocRevision.blocks)
-            .join(DocPage, DocPage.published_revision_id == DocRevision.id)
-            .where(DocRevision.blocks.contains(sha256))
-        )
-        if not any(
-            any(
-                b["type"] == "image"
-                and b.get("props", {}).get("url") == f"/api/ge/docs/images/{sha256}"
-                for b in docs.walk_blocks(json.loads(blocks))
-            )
-            for blocks in published
-        ):
-            raise HTTPException(404, "documentation image not found")
+    if not principal.is_admin and sha256 not in await docs.published_image_digests(
+        session, {sha256}
+    ):
+        raise HTTPException(404, "documentation image not found")
     image_size, media_type = image.size_bytes, image.content_type
     await session.close()
     slots = getattr(request.app.state, "docs_image_read_slots", None)

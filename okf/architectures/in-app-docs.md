@@ -21,6 +21,7 @@ covers:
   - "services/api/pyproject.toml"
   - "services/api/src/ge_api/routers/docs.py"
   - "services/api/tests/test_docs_pages.py"
+  - "services/api/tests/test_docs_image_candidates.py"
   - "web/src/proxy.test.ts"
   - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
@@ -134,5 +135,15 @@ A local in-process ASGI and PostgreSQL experiment read the same 75-byte image fr
 1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were
 4.625, 6.736 and 27.918 ms; streaming one candidate at a time measured 5.123, 6.321
 and 23.490 ms with identical bytes. The 15.9% improvement at 100 pages missed the
-predeclared 30% target, so the buffered query remains. These are synthetic warm reads,
-not production or operating-system cold-cache measurements.
+predeclared 30% latency target.
+
+A separate negative-authorization experiment used 100 published 244,875-byte snapshots
+that mention an image digest only in text. Buffering candidates peaked at 25,091,230
+traced Python bytes; an eight-row PostgreSQL cursor peaked at 3,035,523 bytes, an
+87.9% reduction. Six-read warm medians were 24.04 and 28.66 ms, within the predeclared
+29.04 ms ceiling, and the largest sampled 1 ms heartbeat gap fell from 12.4 to 1.76 ms.
+Both implementations denied the text-only reference and returned identical image bytes
+for a published image block. One-page warm medians were 4.75 and 5.16 ms. The cursor
+closes on completion or cancellation and yields between decoded candidates. These are
+synthetic local ASGI/PostgreSQL reads, not production or operating-system cold reads;
+the sparse process RSS samples did not establish a reliable memory comparison.
