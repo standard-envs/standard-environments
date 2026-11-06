@@ -76,18 +76,6 @@ def test_each_task_counts_once_per_axis_and_unlabelled_and_thin_are_named():
     assert sum(t["tasks"] for t in domain["terms"]) + domain["unlabelled"] == len(tasks)
 
 
-def test_each_sector_term_carries_its_registry_position_as_its_slot():
-    """A sector's slot is its place in the registry, whatever its size or order on this
-    board, so its colour is the same on every board."""
-    rows, cells, tasks = _board([3, 12, 12, 12], lambda c, d, j: 0.5)
-    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
-    for axis in out["axes"]:
-        keys = [t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis(axis["axis"]))]
-        assert {t["key"]: t["slot"] for t in axis["terms"]} == {
-            t["key"]: keys.index(t["key"]) for t in axis["terms"]
-        }
-
-
 def test_a_planted_gap_is_marked_and_a_flat_group_is_not():
     """cA scores 0.9 in one sector and about 0.3 elsewhere; cB is flat: only cA's
     sector is marked, strong, after Benjamini-Hochberg over its sectors."""

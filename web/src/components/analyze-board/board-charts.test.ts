@@ -1174,16 +1174,18 @@ it("draws length bias one series per run group, in each group's colour", () => {
   expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
 });
 
-it("draws every sector of an axis as a slice in registry order, stripes slots past the eighth hue and names small slices on hover only", () => {
+it("draws every sector of an axis as a slice in the board's order, stripes the ninth on and names small slices on hover only", () => {
   const v = view();
-  // A sector term as `analyze_sectors` stores it, with the registry slot that picks its colour.
-  const term = (key: string, slot: number, tasks: number) => ({ key, label: key, slot, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
+  // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
+  const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
+  const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
   const axis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
-    terms: [term("big", 1, 60), term("striped", 9, 30), term("tiny", 4, 2)] } as unknown as SectorAxis;
+    terms: sizes.map((n, i) => term(`s${i}`, n)) } as unknown as SectorAxis;
   const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
-  expect(series.data.map((d) => [d.name, d.value])).toEqual([["big", 60], ["tiny", 2], ["striped", 30], ["No label", 1]]);
-  expect(series.data.map((d) => d.itemStyle.color)).toEqual([SECTOR_HUES.light[1], SECTOR_HUES.light[4], SECTOR_HUES.light[1], T.grey]);
-  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([false, false, true, false]);
-  expect(series.data.map((d) => d.label.show)).toEqual([true, false, true, false]);
+  expect(series.data.map((d) => d.name)).toEqual([...sizes.map((_, i) => `s${i}`), "No label"]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
+  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
+  // 100 tasks: 4 or more is labelled on the slice.
+  expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
   expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
 });

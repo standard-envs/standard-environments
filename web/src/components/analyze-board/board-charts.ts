@@ -830,19 +830,18 @@ const PIE_LABEL_SHARE = 0.04;
 /** The pie's height in pixels; its legend is HTML under the canvas, so it wraps at any card width. */
 const PIE_HEIGHT = 420;
 
-/** One slice of a sector pie: the sector, its primary tasks, its hue, and the stripe drawn over sectors from the ninth slot on. */
+/** One slice of a sector pie: the sector, its primary tasks, its hue, and the stripe drawn over slices from the ninth on. */
 export interface SectorSlice { key: string; name: string; tasks: number; low?: number; also?: number; color: string; stripe: string | null }
 
-/** Every sector of one axis as a pie slice, in registry order so a sector keeps its colour and place on every board,
-    then the unlabelled tasks in grey; the pie and its legend both read these. */
+/** Every sector of one axis as a pie slice in the board's order, largest first as the table lists them, then the
+    unlabelled tasks in grey; the pie and its legend both read these. */
 export function sectorSlices(v: View, axis: SectorAxis): SectorSlice[] {
   const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
   const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
-  // A board stored before slots keeps its own order until `backfill_board_sections` rebuilds it once.
-  const terms = axis.terms.map((t, i) => ({ ...t, place: t.slot ?? i })).sort((a, b) => a.place - b.place);
+  // Hue by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06).
   return [
-    ...terms.map((t) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
-      color: hues[t.place % hues.length], stripe: t.place >= hues.length ? stripe : null })),
+    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
+      color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null })),
     ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
   ];
 }

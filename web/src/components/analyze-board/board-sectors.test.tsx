@@ -7,10 +7,14 @@ import { CARDS } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
 
+// Every chart option the stand-in was handed, in render order, so a test can tell a rebuild from a reuse.
+const handed = vi.hoisted(() => [] as unknown[]);
 vi.mock("./echart", () => ({
   /** Charts draw on canvas, which jsdom lacks; the view's own logic is what is tested. */
-  EChart: ({ label, built }: { label: string; built: { opt?: { series?: { data?: unknown[] }[] } } }) =>
-    <div role="img" aria-label={label} data-rows={built.opt?.series?.[0]?.data?.length} />,
+  EChart: ({ label, built }: { label: string; built: { opt?: { series?: { data?: unknown[] }[] } } }) => {
+    handed.push(built);
+    return <div role="img" aria-label={label} data-rows={built.opt?.series?.[0]?.data?.length} />;
+  },
 }));
 
 afterEach(cleanup);
@@ -120,6 +124,15 @@ it("swaps the composition table for a pie of every sector and the unlabelled, an
   fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   expect(screen.getByRole("table")).toBeTruthy();
+});
+
+it("keeps the built pie when the board re-renders with the same data, so an open hover card stays", () => {
+  const v = view();
+  const { rerender } = render(<SectorMix v={v} />);
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  const first = handed.at(-1);
+  rerender(<SectorMix v={v} />);
+  expect(handed.at(-1)).toBe(first);
 });
 
 it("offers no pie on an axis without primaries, whose tasks count in several sectors", () => {

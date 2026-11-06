@@ -6,7 +6,7 @@ export const PALETTE = ["#3fa7d6", "#7cbf4e", "#e07a9b", "#8f7be0", "#ef9a5f", "
   "#6553b8", "#c46d33", "#1f7f6c", "#a77d12", "#6b7f95", "#c2649a", "#5a9bd4", "#8aa33a", "#d27a5c", "#7d6ab0"];
 
 /** Eight sector hues per theme, the charting skill's reference palette in its validated order, checked against the
-    app's panels (2026-11-06). A sector's registry slot picks one, so its colour is the same on every board. */
+    app's panels (2026-11-06); a pie slice takes the hue of its place, so neighbouring slices are validated pairs. */
 export const SECTOR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],

@@ -37,6 +37,15 @@ function PieLegend({ v, axis }: { v: View; axis: SectorAxis }) {
       {s.name}<span className="font-mono text-muted">{fmt("percent", s.tasks / total)}</span></li>)}</ul>;
 }
 
+/** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
+function SectorPie({ v, axis }: { v: View; axis: SectorAxis }) {
+  const built = useMemo(() => sectorPie(v, axis), [v, axis]);
+  // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
+  const hub = useMemo<ChartHub>(() => new Set(), []);
+  return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
+    <PieLegend v={v} axis={axis} /></>;
+}
+
 /** A composition column's header with its "?" card saying what the column counts; the card opens leftward,
     since these columns sit at the table's right edge, whose scroll box would cut it off. */
 const helped = (label: string, what: string) => <span key={label} className="inline-flex items-center gap-1">{label}<FieldHelp label={label} what={what} align="right" /></span>;
@@ -47,8 +56,6 @@ export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const [drill, setDrill] = useState(false);
   const [pie, setPie] = useState(false);
-  // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
-  const hub = useMemo<ChartHub>(() => new Set(), []);
   if (!axis) return <SectorGate v={v} />;
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
@@ -69,8 +76,7 @@ export function SectorMix({ v }: { v: View }) {
             ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
       // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
       : pie && axis.primaries
-      ? <><EChart built={sectorPie(v, axis)} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
-        <PieLegend v={v} axis={axis} /></>
+      ? <SectorPie v={v} axis={axis} />
       : <Table head={["Sector", "Tasks", "Share",
           helped("Unsure labels", "Tasks counted in this sector on the classifier's best guess: their main label scored under 75% confidence."),
           helped("Also tagged here", "Tasks counted in another sector that also carry this one as an extra label, at 90% confidence or more.")]}

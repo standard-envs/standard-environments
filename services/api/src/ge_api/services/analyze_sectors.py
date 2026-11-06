@@ -80,13 +80,6 @@ def term_label(axis: TaxonomyAxis, key: str) -> str:
     return term.label if term else key
 
 
-def term_slot(axis: TaxonomyAxis, key: str) -> int | None:
-    """A term's place in the registry, which picks its colour on every board; None for
-    a key the registry has no row for."""
-    keys = [term.key for term in TAXONOMY_REGISTRY.terms_for(axis)]
-    return keys.index(key) if key in keys else None
-
-
 def _seed(*parts: str) -> int:
     """A seed fixed by its parts, so one sector's draws never move with another's."""
     return zlib.crc32("|".join(parts).encode())
@@ -224,7 +217,6 @@ def _axis(
             {
                 "key": t,
                 "label": term_label(axis, t),
-                "slot": term_slot(axis, t),
                 "tasks": len(members[t]),
                 "thin": t in thin,
                 "task_keys": members[t],
