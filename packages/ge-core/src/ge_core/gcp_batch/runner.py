@@ -403,28 +403,35 @@ async def run_phase(
                 handle = await runner.status(handle)
             if channel is not None and channel.failed:
                 cleanup_error = "source registry authentication renewal failed"
-            if live is not None and live_task is not None:
-                live_stop.set()
-                await live_task
-                await live.finish()
         finally:
-            if live_task is not None and not live_task.done():
-                live_stop.set()
-                live_task.cancel()
-            # Only the role-credential material goes; the evidence state dir is
-            # part of the receipt and must ship (`discard_secrets` would GC it).
-            disk_used["before_cleanup"] = _disk_gib(work)[0]
-            measured = await usage.stop() if usage is not None else None
             try:
-                await cleanup_image_builds(
-                    work / "runner" / ".image-builds" / str(job_id)
-                )
-            except Exception as exc:
-                cleanup_error = "; ".join(
-                    filter(None, (cleanup_error, f"task image cleanup failed: {exc}"))
-                )
-                logger.exception("task image cleanup failed")
-            shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
+                if live is not None and live_task is not None:
+                    live_stop.set()
+                    try:
+                        try:
+                            await asyncio.shield(live_task)
+                        except asyncio.CancelledError:
+                            await live_task
+                            raise
+                    finally:
+                        await live.finish()
+            finally:
+                # Only the role-credential material goes; the evidence state dir is
+                # part of the receipt and must ship (`discard_secrets` would GC it).
+                disk_used["before_cleanup"] = _disk_gib(work)[0]
+                measured = await usage.stop() if usage is not None else None
+                try:
+                    await cleanup_image_builds(
+                        work / "runner" / ".image-builds" / str(job_id)
+                    )
+                except Exception as exc:
+                    cleanup_error = "; ".join(
+                        filter(
+                            None, (cleanup_error, f"task image cleanup failed: {exc}")
+                        )
+                    )
+                    logger.exception("task image cleanup failed")
+                shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
 
     job_dir = runner.job_dir(job_id)
     if approvals:

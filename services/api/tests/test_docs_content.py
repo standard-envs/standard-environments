@@ -429,11 +429,50 @@ def test_table_rowspan_must_end_within_the_existing_rows():
     cell["props"]["rowspan"] = 1
     assert PageIn(slug="guide", title="Guide", blocks=[table])
     cell["props"]["rowspan"] = 2
-    table["content"]["rows"].append({"cells": [[]]})
+    table["content"]["rows"].append({"cells": []})
     assert PageIn(slug="guide", title="Guide", blocks=[table])
     cell["props"]["rowspan"] = 3
     with pytest.raises(ValueError):
         PageIn(slug="guide", title="Guide", blocks=[table])
+
+
+@pytest.mark.parametrize(
+    "rows",
+    [
+        [{"cells": [[], []]}, {"cells": [[]]}],
+        [{"cells": [[]]}, {"cells": [[], []]}],
+        [{"cells": []}],
+        [{"cells": [[], []]}, {"cells": []}],
+    ],
+)
+def test_table_rows_must_cover_the_first_row_width(rows):
+    """A table grid cannot contain uncovered or excess cells."""
+    from ge_api.services.docs_content import table_text
+
+    with pytest.raises(ValueError):
+        table_text({"type": "tableContent", "rows": rows})
+
+
+def test_table_allows_fully_rowspanned_empty_row():
+    """A row with no new cells is valid when earlier spans cover its width."""
+    from ge_api.services.docs_content import table_text
+
+    cell = {"type": "tableCell", "props": {"rowspan": 2, "colspan": 2}}
+    assert (
+        table_text({"type": "tableContent", "rows": [{"cells": [cell]}, {"cells": []}]})
+        == ""
+    )
+
+
+def test_deep_python_block_tree_is_rejected_before_serialization():
+    """The nesting guard precedes JSON recursion for programmatic inputs."""
+    from ge_api.services.docs_content import validate_blocks
+
+    blocks = []
+    for index in range(25_000):
+        blocks = [{"id": str(index), "type": "paragraph", "children": blocks}]
+    with pytest.raises(ValueError, match="nesting"):
+        validate_blocks(blocks)
 
 
 def test_block_count_and_nesting_limits():
