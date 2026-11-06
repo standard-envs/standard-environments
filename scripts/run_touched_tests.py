@@ -928,7 +928,9 @@ def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
 
 
 def _mapped_source_readers(path: str) -> list[str]:
-    """Confirmed source readers, before newer tests expand the selection."""
+    """Recorded or static source links, before newer tests expand the selection."""
+    # Static imports and named paths are dependency candidates, not execution proof.
+    # Only coverage-map entries record execution; admission does not attest it.
     current = coverage_map()
     if current is None:
         return []
@@ -1098,6 +1100,8 @@ def _touched_surfaces(
             if path.startswith("okf/"):
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
+            if path.endswith(".py"):
+                readers += launchers_reading(path) + confirmed_readers(path)
             python_roots.extend(readers or ["cli/tests"])
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))

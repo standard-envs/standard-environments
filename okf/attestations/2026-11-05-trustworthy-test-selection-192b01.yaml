@@ -82,3 +82,17 @@
   status: pass
   method: "Reread the changed selection, rename and cache paragraphs against the exact selector and manifest diff; unchanged recording and monitoring sections were not re-verified."
   details: "Version-2 base/head and paired Git changes preserve real rename identity, keep both endpoint readers, require an actual destination reader, and use exact tracked spellings for case-only paths; legacy manifests retain their earlier admission behavior."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-06T01:08:53Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed tooling selection, rename and static-link paragraphs against the shared tooling reader union, rename predicate and _mapped_source_readers note; read the real-Git omitted-reader and dead/type-only execution reproductions. Unchanged note sections were not re-verified."
+  details: "Select actual named, child-Python and recorded/import reader candidates before Python tooling fallback, including every candidate supporting rename admission. Preserve static import extraction; document that dependency links and historical map observations do not prove current runtime execution."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/trustworthy-test-selection"
+  at: "2026-11-06T01:08:53Z"
+  kind: reread
+  status: pass
+  method: "Reread the changed tooling selection, rename and static-link paragraphs against the shared tooling reader union, rename predicate and _mapped_source_readers note; read the real-Git omitted-reader and dead/type-only execution reproductions. Unchanged note sections were not re-verified."
+  details: "Select actual named, child-Python and recorded/import reader candidates before Python tooling fallback, including every candidate supporting rename admission. Preserve static import extraction; document that dependency links and historical map observations do not prove current runtime execution."

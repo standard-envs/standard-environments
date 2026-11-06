@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -847,6 +848,180 @@ def test_rename_into_tracked_python_tooling_keeps_named_reader_proof(
             gate.execute_groups(paths, groups, gate=True)
         assert old in str(failure.value)
         assert selected == []
+
+
+def _run_isolated_reader(repo: Path, reader: str) -> subprocess.CompletedProcess[str]:
+    """Run the real reader and its child processes in the fixture repository."""
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "--tb=short", reader],
+        cwd=repo,
+        env={
+            **os.environ,
+            "PYTHONPATH": f"{repo}{os.pathsep}{repo / 'services/api/src'}",
+        },
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.mark.parametrize("rename", [True, False])
+@pytest.mark.parametrize("reader_kind", ["launcher", "initializer_import", "combined"])
+def test_python_tooling_selects_unchanged_cross_suite_readers(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    rename: bool,
+    reader_kind: str,
+) -> None:
+    """Tooling selection retains its distinct runnable dependency candidates."""
+    monkeypatch.undo()
+    gate.coverage_map.cache_clear()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    old = "services/api/src/ge_api/legacy.py"
+    destination = (
+        "scripts/moved.py" if reader_kind == "launcher" else "scripts/__init__.py"
+    )
+    reader = "services/worker/tests/test_reader.py"
+    content = "".join(f"VALUE_{index} = {index}\n" for index in range(20))
+    body = (
+        "import subprocess\nimport sys\nfrom pathlib import Path\n\n"
+        "def test_child():\n"
+        "    for path in Path('scripts').glob('*.py'):\n"
+        "        tool = path.stem\n"
+        "        code = f'from scripts import {tool}; assert {tool}.VALUE_1 == 1'\n"
+        "        subprocess.run([sys.executable, '-c', code], check=True)\n"
+        if reader_kind == "launcher"
+        else "import scripts\n\ndef test_import():\n"
+        "    if hasattr(scripts, 'VALUE_1'):\n"
+        "        assert scripts.VALUE_1 == 1\n"
+    )
+    extra = (
+        {
+            "services/worker/tests/test_named.py": "from pathlib import Path\n\n"
+            "def test_named():\n"
+            "    target = Path('scripts/__init__.py')\n"
+            "    if target.exists():\n"
+            "        assert 'VALUE_1 = 1\\n' in target.read_text()\n",
+            "services/worker/tests/test_launcher.py": (
+                "import subprocess\nimport sys\n\ndef test_child():\n"
+                '    code = "import scripts; assert '
+                "getattr(scripts, 'VALUE_1', 1) == 1\"\n"
+                "    subprocess.run([sys.executable, '-c', code], check=True)\n"
+            ),
+        }
+        if reader_kind == "combined"
+        else {}
+    )
+    base = _commit(
+        tmp_path,
+        {
+            ".gitignore": "__pycache__/\n.pytest_cache/\n",
+            old if rename else destination: content,
+            "services/api/src/ge_api/__init__.py": "",
+            "scripts/stable.py": "VALUE_1 = 1\n",
+            reader: body,
+            **extra,
+        },
+    )
+    assert _run_isolated_reader(tmp_path, reader).returncode == 0
+    for additional in extra:
+        assert _run_isolated_reader(tmp_path, additional).returncode == 0
+    subprocess.run(
+        ["git", "-C", str(tmp_path), "update-ref", "refs/remotes/origin/main", base],
+        check=True,
+    )
+    if rename:
+        (tmp_path / old).unlink()
+    head = _commit(
+        tmp_path, {destination: content.replace("VALUE_1 = 1\n", "VALUE_1 = 99\n")}
+    )
+    monkeypatch.chdir(tmp_path)
+    gate.map_path().write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    loaded = gate.coverage_map()
+    assert loaded is not None and loaded.commit == base
+    updates = tmp_path / ".git/updates"
+    updates.write_text(f"refs/heads/topic {head} refs/heads/topic {base}\n")
+    manifest = tmp_path / ".git/paths.json"
+    assert gate.collect_paths("origin", updates, manifest) == 0
+    paths, groups = gate.read_manifest(manifest)
+    assert reader not in paths
+    named = ["services/worker/tests/test_named.py"] if extra else []
+    assert gate._suites_naming(destination) == named
+    if reader_kind == "launcher":
+        assert gate.launchers_reading(destination) == [reader]
+    else:
+        assert gate._mapped_source_readers(destination) == [reader]
+    roots, web, unknown = gate.touched_surfaces(paths, changes=groups[0].changes)
+    failed = _run_isolated_reader(tmp_path, reader)
+    assert failed.returncode == 1
+    expected = "AssertionError" if reader_kind == "launcher" else "assert 99 == 1"
+    assert expected in failed.stdout
+    assert (web, unknown) == (False, [])
+    launchers = ["services/worker/tests/test_launcher.py"] if extra else []
+    assert roots == ["cli/tests/test_temp_folder_guard.py", *named, *launchers, reader]
+    for additional in extra:
+        assert additional not in paths
+        failed = _run_isolated_reader(tmp_path, additional)
+        assert failed.returncode == 1
+        expected = "AssertionError" if "launcher" in additional else "VALUE_1 = 99"
+        assert expected in failed.stdout
+    assert any(change[0].startswith("R") for change in groups[0].changes) is rename
+
+
+@pytest.mark.parametrize(
+    "guard", ["if False:", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:"]
+)
+def test_static_import_candidates_do_not_attest_runtime_execution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, guard: str
+) -> None:
+    """Dead imports retain conservative candidates without claiming execution."""
+    monkeypatch.undo()
+    gate.coverage_map.cache_clear()
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    source = "services/api/src/ge_api/legacy.py"
+    reader = "services/worker/tests/test_reader.py"
+    base = _commit(
+        tmp_path,
+        {
+            ".gitignore": "__pycache__/\n.pytest_cache/\n",
+            source: "VALUE_1 = 1\n",
+            "services/api/src/ge_api/__init__.py": "",
+            reader: f"{guard}\n    from ge_api.legacy import VALUE_1\n\n"
+            "def test_unrelated():\n    assert True\n",
+        },
+    )
+    _commit(
+        tmp_path,
+        {
+            source: "from pathlib import Path\n"
+            "Path('executed.marker').write_text('executed')\n"
+            "raise RuntimeError('unexecuted source')\n"
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    gate.map_path().write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "commit": base,
+                "recorded": "2026-11-05T00:00:00+00:00",
+                "files": {},
+            }
+        )
+    )
+    loaded = gate.coverage_map()
+    assert loaded is not None and loaded.commit == base
+    assert gate.touched_surfaces([source]) == ([reader], False, [])
+    assert _run_isolated_reader(tmp_path, reader).returncode == 0
+    assert not (tmp_path / "executed.marker").exists()
 
 
 def _unlinked_source_repo(

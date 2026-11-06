@@ -97,13 +97,20 @@ a test importing or naming it, a selected test reached through its conftest,
 or a test whose child Python imports it. Support-file launches count only when
 a runnable test reaches that helper. Generic
 guards and tests added only because they changed since the map do not supply that
-link. A missing link stops the push before checks start; add an affected test that
-imports or reads the source. Empty initializers also require links: adding or
+link. These static import, named-path and launcher links are conservative candidates,
+not proof that the source executed; dead or type-only imports can still select a
+test. The map records historical execution; this dependency-link gate does not
+prove current runtime coverage of every changed file. A missing link stops the
+push before checks start; add an affected test that imports or reads the source.
+Empty initializers also require links: adding or
 removing one can change package resolution.
 
 Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
-Both names keep their normal readers. An unknown renamed-away Python source can
+Both names keep their normal readers, and every reader supporting rename admission
+is included in the selected execution. Python tooling includes named, child-Python
+and recorded/import readers; the CLI suite is its fallback when none are found.
+An unknown renamed-away Python source can
 use its present destination's confirmed reader, but generic fallbacks, copies,
 true deletions, test/document destinations and unlinked replacements supply no
 such proof. Exact Git path spellings preserve case-only renames on case-insensitive
