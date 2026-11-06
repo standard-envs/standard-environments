@@ -6,7 +6,7 @@ import { useRef, useState } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
 import { Button } from "@/components/ui/button";
-import { docsPageSchema, fetchDocsPageById, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
+import { docsPageSchema, fetchDocsPageById, type DocsBlock, type DocsPage, type DocsPageSummary } from "@/data/docs-client";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks } from "./docs-blocks";
@@ -22,6 +22,9 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
   const [title, setTitle] = useState("");
   const [slug, setSlug] = useState("");
   const editVersion = useRef(0);
+  const [submitted, setSubmitted] = useState(false);
+  /** Mark an edited form as an unsent draft. */
+  function markEdited() { editVersion.current += 1; setSubmitted(false); }
   const client = useQueryClient();
   const submit = useMutation({
     mutationFn: /** Submit the captured suggestion draft. */ (submitted: { kind: DocsProposal["kind"]; body: string; title: string; slug: string; page?: DocsPage; blockId?: string; version: number }) => docsDiscussionMutation("/proposals", {
@@ -31,34 +34,43 @@ export function DocsProposalForm({ page, blockId }: { page?: DocsPage; blockId?:
       blocks: proposalBlocks(submitted.body, submitted.kind === "replace" ? submitted.blockId : undefined),
     }),
     onSuccess: /** Clear only fields unchanged since submission. */ async (_, submitted) => {
-      if (editVersion.current === submitted.version) { setBody(""); setTitle(""); setSlug(""); }
+      if (editVersion.current === submitted.version) { setBody(""); setTitle(""); setSlug(""); setSubmitted(true); }
+      else setSubmitted(false);
       await client.invalidateQueries({ queryKey: ["docs", "proposals"] });
     },
   });
   return <details className="rounded border border-border-soft p-3">
     <summary className="cursor-pointer text-sm font-medium">Suggest a change or new page</summary>
-    <form className="mt-3 space-y-3" onSubmit={/** Submit the suggestion without navigating. */ (event) => { event.preventDefault(); submit.mutate({ kind, body, title, slug, page, blockId, version: editVersion.current }); }}>
+    <form className="mt-3 space-y-3" onSubmit={/** Submit the suggestion without navigating. */ (event) => { event.preventDefault(); setSubmitted(false); submit.mutate({ kind, body, title, slug, page, blockId, version: editVersion.current }); }}>
       <p className="text-xs text-muted">Suggestions enter the review queue. An operator can accept them into a draft before publication.</p>
-      <label className="block text-sm">Suggestion type<select className={field} value={kind} onChange={/** Choose the suggestion type. */ (event) => { editVersion.current += 1; setKind(event.target.value as DocsProposal["kind"]); }}>
+      <label className="block text-sm">Suggestion type<select className={field} value={kind} onChange={/** Choose the suggestion type. */ (event) => { markEdited(); setKind(event.target.value as DocsProposal["kind"]); }}>
         {page && <><option value="insert">Insert after selected section</option><option value="replace">Replace selected section</option></>}
         <option value="new_page">New page</option>
       </select></label>
       {kind === "new_page" && page && <p className="text-xs text-muted">The new page will be nested under {page.title}.</p>}
       {kind !== "new_page" && <p className="text-xs text-muted">{blockId ? `Selected section: ${blockId}` : "Select a document section before suggesting a change."}</p>}
       {kind === "new_page" && <>
-        <label className="block text-sm">Page title<input className={field} required value={title} onChange={/** Update the title setting. */ (event) => { editVersion.current += 1; setTitle(event.target.value); }} /></label>
-        <label className="block text-sm">Page slug<input className={field} required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="my-guide" value={slug} onChange={/** Update the slug setting. */ (event) => { editVersion.current += 1; setSlug(event.target.value); }} /></label>
+        <label className="block text-sm">Page title<input className={field} required value={title} onChange={/** Update the title setting. */ (event) => { markEdited(); setTitle(event.target.value); }} /></label>
+        <label className="block text-sm">Page slug<input className={field} required pattern="[a-z0-9]+(?:-[a-z0-9]+)*" placeholder="my-guide" value={slug} onChange={/** Update the slug setting. */ (event) => { markEdited(); setSlug(event.target.value); }} /></label>
       </>}
-      <label className="block text-sm">Suggested text<textarea className={field} rows={5} required value={body} onChange={/** Update the suggested text. */ (event) => { editVersion.current += 1; setBody(event.target.value); }} /></label>
+      <label className="block text-sm">Suggested text<textarea className={field} rows={5} required value={body} onChange={/** Update the suggested text. */ (event) => { markEdited(); setBody(event.target.value); }} /></label>
       {submit.error && <p role="alert" className="text-sm text-err">{submit.error.message}</p>}
-      {submit.isSuccess && <p role="status" className="text-sm text-ok">Suggestion submitted for review.</p>}
+      {submitted && <p role="status" className="text-sm text-ok">Suggestion submitted for review.</p>}
       <Button type="submit" disabled={submit.isPending || !body.trim() || (kind === "new_page" ? !title.trim() || !slug.trim() : !blockId)}>{submit.isPending ? "Submitting…" : "Submit suggestion"}</Button>
     </form>
   </details>;
 }
 
+/** Show untrusted suggestion diagrams as source without starting Mermaid rendering. */
+function suggestionSource(blocks: DocsBlock[]): DocsBlock[] {
+  return blocks.map(/** Keep nested content while showing diagram source as code. */ (block) => ({ ...block,
+    props: block.type === "codeBlock" && block.props?.language === "mermaid" ? { ...block.props, language: "text" } : block.props,
+    children: block.children ? suggestionSource(block.children) : undefined,
+  }));
+}
+
 /** Compare a proposal with its current draft before applying a guarded acceptance. */
-function ProposalCard({ proposal, page, pages }: { proposal: DocsProposal; page?: DocsPageSummary; pages?: DocsPageSummary[] }) {
+function ProposalCard({ proposal, page, pages, expanded, onToggle }: { proposal: DocsProposal; page?: DocsPageSummary; pages?: DocsPageSummary[]; expanded: boolean; onToggle: () => void }) {
   const { capabilities } = useIdentity();
   const router = useRouter();
   const client = useQueryClient();
@@ -92,7 +104,8 @@ function ProposalCard({ proposal, page, pages }: { proposal: DocsProposal; page?
       <p>Position: {proposal.position}</p>
     </div>}
     {proposal.target_block_id && <p className="text-xs text-muted">Section: {proposal.target_block_id}</p>}
-    <DocsBlocks blocks={proposal.blocks} idPrefix={`proposal-${proposal.id}-`} />
+    <Button size="sm" variant="ghost" aria-expanded={expanded} onClick={onToggle}>{expanded ? "Hide suggested content" : "Show suggested content"}</Button>
+    {expanded && <><p className="text-xs text-muted">Diagrams are shown as source in suggestions.</p><DocsBlocks blocks={suggestionSource(proposal.blocks)} idPrefix={`proposal-${proposal.id}-`} /></>}
     {proposal.decided_by && <p className="text-xs text-muted">Decided by {proposal.decided_by_name || proposal.decided_by}{proposal.decided_by_name && ` (${proposal.decided_by})`}{proposal.decided_at && ` · ${new Date(proposal.decided_at).toLocaleString()}`}</p>}
     {proposal.decision_note && <p className="whitespace-pre-wrap border-l-2 border-border pl-3 text-sm text-muted">Review decision: {proposal.decision_note}</p>}
     {capabilities.isAdmin && proposal.status === "pending" && <>
@@ -117,6 +130,7 @@ function ProposalCard({ proposal, page, pages }: { proposal: DocsProposal; page?
 /** Show proposals with explicit status filtering and bounded pagination. */
 export function DocsProposals({ page, pages, visible = true }: { page?: DocsPageSummary; pages?: DocsPageSummary[]; visible?: boolean }) {
   const [status, setStatus] = useState("pending");
+  const [expandedProposal, setExpandedProposal] = useState<string>();
   const { identity, capabilities } = useIdentity();
   const queryKey = ["docs", "proposals", identity.userId, capabilities.isAdmin ? "operator" : "reader", page?.id ?? "all", status];
   const proposals = useInfiniteQuery({
@@ -132,7 +146,7 @@ export function DocsProposals({ page, pages, visible = true }: { page?: DocsPage
     </div>
     {proposals.isPending && <p className="text-sm text-muted">Loading suggestions…</p>}
     {proposals.error && <p role="alert" className="text-sm text-err">{proposals.error.message}</p>}
-    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} pages={pages} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
+    {proposals.data?.pages.flatMap(/** Flatten the loaded result pages. */ (part) => part.items).map(/** Show one suggestion for review. */ (proposal) => <ProposalCard key={proposal.id} proposal={proposal} pages={pages} expanded={expandedProposal === proposal.id} onToggle={/** Show at most one suggestion at a time. */ () => setExpandedProposal(expandedProposal === proposal.id ? undefined : proposal.id)} page={page ?? pages?.find(/** Find the page associated with this suggestion. */ (item) => item.id === proposal.page_id)} />)}
     {proposals.data?.pages[0].total === 0 && <p className="text-sm text-muted">No {status} suggestions.</p>}
     {proposals.hasNextPage && <Button disabled={proposals.isFetchingNextPage} onClick={/** Load more suggestions. */ () => proposals.fetchNextPage()}>Load more suggestions</Button>}
   </section>;

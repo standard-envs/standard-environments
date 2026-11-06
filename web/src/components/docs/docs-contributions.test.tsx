@@ -182,6 +182,8 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(state.request.mock.calls.filter(/** Find suggestion-list requests. */ (call) => call[0].startsWith("/proposals"))).toHaveLength(0);
     expect(screen.queryByText("Suggested section")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
+    expect(await screen.findByRole("button", { name: "Show suggested content" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Show suggested content" }));
     expect(await screen.findByText("Suggested section")).toBeVisible();
   });
 
@@ -226,6 +228,30 @@ describe("documentation contributions", /** Group documentation contributions ch
     expect(screen.getByLabelText("Comment on selected section")).toHaveValue("Keep my draft");
   });
 
+  it("requires a new passage selection after the published revision changes", /** Do not silently submit a passage draft as a page comment. */ async () => {
+    const { client } = mount(<DocsReader slug="guide" />);
+    await screen.findByRole("heading", { name: "Guide" });
+    fireEvent.click(screen.getByRole("button", { name: "Discuss this heading block" }));
+    fireEvent.change(screen.getByLabelText("Comment on selected section"), { target: { value: "Keep this passage draft" } });
+    act(/** Update the published revision while the draft is open. */ () => { client.setQueryData(["docs", "page", "guide", "published", "reader"], page("revision-newer")); });
+    expect(await screen.findByText(/select the section again/i)).toBeVisible();
+    expect(screen.getByLabelText("Comment on selected section")).toHaveValue("Keep this passage draft");
+    expect(screen.getByRole("button", { name: "Post comment" })).toBeDisabled();
+  });
+
+  it("renders only one suggestion on demand and shows diagrams as source", /** Bound rendering work from untrusted suggestions. */ async () => {
+    const diagram = /** Build one untrusted diagram suggestion. */ (id: string, text: string) => ({ ...proposal(), id, blocks: [{ id: `${id}-block`, type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text }] }] });
+    state.request.mockResolvedValue({ items: [diagram("one", "flowchart LR; A-->B"), diagram("two", "flowchart LR; C-->D")], total: 2, offset: 0, limit: 30 });
+    mount(<DocsProposals />);
+    const buttons = await screen.findAllByRole("button", { name: "Show suggested content" });
+    expect(screen.queryByText("flowchart LR; A-->B")).toBeNull();
+    fireEvent.click(buttons[0]);
+    expect(screen.getByText("flowchart LR; A-->B").closest("pre")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show suggested content" }));
+    expect(screen.queryByText("flowchart LR; A-->B")).toBeNull();
+    expect(screen.getByText("flowchart LR; C-->D").closest("pre")).not.toBeNull();
+  });
+
   it("keeps newer comment text when an earlier submission finishes", /** Preserve text typed while the earlier comment is posting. */ async () => {
     let finish: (value: unknown) => void = /** Hold the pending comment response. */ () => {};
     state.request.mockImplementation(/** Hold only comment writes open. */ (path: string, init?: RequestInit) => init?.method === "POST" ? new Promise(/** Capture the pending resolver. */ (resolve) => { finish = resolve; }) : Promise.resolve({ items: [], total: 0, offset: 0, limit: 30 }));
@@ -249,6 +275,8 @@ describe("documentation contributions", /** Group documentation contributions ch
     fireEvent.change(screen.getByLabelText("Suggested text"), { target: { value: "Newer suggestion" } });
     await act(/** Complete the earlier submission. */ async () => finish({}));
     expect(screen.getByLabelText("Suggested text")).toHaveValue("Newer suggestion");
+    await waitFor(/** Wait for the submitted mutation to settle. */ () => expect(screen.getByRole("button", { name: "Submit suggestion" })).toBeEnabled());
+    expect(screen.queryByText("Suggestion submitted for review.")).not.toBeInTheDocument();
   });
 
   it("keeps a section anchor when a historical slug resolves to its canonical guide", /** Bind discussion to the resolved page rather than the old route alias. */ async () => {
@@ -317,6 +345,7 @@ describe("documentation contributions", /** Group documentation contributions ch
 it("drops cached private proposals when the same viewer loses operator access", /** Drops cached private proposals when the same viewer loses operator access. */ async () => {
   state.request.mockImplementation(/** Show private suggestions only to the operator fixture. */ async () => ({ items: state.admin ? [{ ...proposal(), blocks: [{ id: "private", type: "paragraph", content: [{ type: "text", text: "Operator-only suggestion" }] }] }] : [], total: state.admin ? 1 : 0, limit: 30, offset: 0 }));
   const view = mount(<DocsProposals />);
+  fireEvent.click(await screen.findByRole("button", { name: "Show suggested content" }));
   expect(await screen.findByText("Operator-only suggestion")).toBeInTheDocument();
   state.admin = false;
   view.rerender(<QueryClientProvider client={view.client}><DocsProposals /></QueryClientProvider>);

@@ -129,6 +129,17 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     await waitFor(/** Save the newer draft against the completed revision. */ () => expect(api.saveDocsPage).toHaveBeenLastCalledWith(page.id, "saved-in-background", expect.objectContaining({ title: "Newer" })));
   });
 
+  it("halts safely when the revision cannot be checked after a 409", /** Keep local work when conflict verification fails. */ async () => {
+    await load();
+    api.fetchDocsPageById.mockRejectedValueOnce(new Error("Network unavailable"));
+    api.saveDocsPage.mockRejectedValueOnce(new ApiRequestError("Draft changed", 409));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "My unsaved guide" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(await screen.findByText(/Your local edits are preserved/)).toBeVisible();
+    expect(screen.getByLabelText("Title")).toHaveValue("My unsaved guide");
+    expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
+  });
+
   it("reports a validation 409 without treating it as a concurrent edit", /** Keep validation errors separate from revision conflicts. */ async () => {
     await load();
     api.fetchDocsPageById.mockResolvedValue(page);
@@ -136,7 +147,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "existing" } });
     fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
     expect(await screen.findByText("this documentation slug is already in use")).toBeVisible();
-    expect(screen.queryByText(/Another operator changed this draft/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("URL slug"), { target: { value: "unique" } });
     expect(screen.getByRole("button", { name: "Save draft" })).toBeEnabled();
   });
@@ -178,7 +189,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     render(<DocsEditorVisual slug={page.id} />);
     await screen.findByDisplayValue("Own saved version");
     await act(/** Complete the save already reflected by the fresh page read. */ async () => finish({ ...page, title: "Own saved version", revision_id: "saved-in-background" }));
-    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/Another operator changed this draft/)).not.toBeInTheDocument());
+    await waitFor(/** The matching revision is not a concurrent edit. */ () => expect(screen.queryByText(/The draft may have changed or could not be checked/)).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Publish" })).toBeEnabled();
   });
 
@@ -244,7 +255,7 @@ describe("documentation editor", /** Group documentation editor checks. */ () =>
     expect(screen.getByRole("button", { name: "Publish" })).toBeDisabled();
     vi.useFakeTimers(); await act(/** Advance the test clock inside React. */ () => vi.advanceTimersByTimeAsync(3000));
     expect(api.saveDocsPage).not.toHaveBeenCalled();
-    expect(screen.getByText(/Another operator changed this draft/)).toBeVisible();
+    expect(screen.getByText(/The draft may have changed or could not be checked/)).toBeVisible();
   });
 
   it("keeps newer recovered edits when a save from the unmounted editor completes", /** Keeps newer recovered edits when a save from the unmounted editor completes. */ async () => {

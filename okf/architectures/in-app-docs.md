@@ -196,7 +196,8 @@ the authoring commit was created on 2026-11-05, more than 22 days later.
 
 The private editor keeps recoverable drafts scoped to the current operator and page.
 It serializes saves across editor remounts, verifies revision changes before presenting
-conflict recovery, and saves the chosen local version before publication. Operators can
+conflict recovery, halts safely if a conflict check fails, and saves the chosen local
+version before publication. Operators can
 reopen private drafts from the reader. Recovery remains in memory and is not durable
 across a hard reload.
 
@@ -207,5 +208,9 @@ keep an unfinished comment when its passage changes. Pointer and keyboard select
 single-block anchors; a cross-block highlight clears the previous anchor. Suggestions
 are fetched and rendered only while their discussion is open. Operator feedback reports
 draft-list errors instead of presenting a failed request as an empty queue. Resolved
-threads do not offer a reply form; operators can reopen them. New-page suggestion cards
-show the proposed slug, parent and position before an operator accepts a draft.
+threads do not offer a reply form; operators can reopen them. The API still accepts
+replies to resolved threads and retains their resolved state. New-page suggestion cards
+show the proposed slug, parent and position before an operator accepts a draft. The
+feedback queue expands one suggestion at a time and shows its diagrams as source. If a
+publication changes while composing a passage comment, the composer requires a fresh
+selection or an explicit clear before posting.

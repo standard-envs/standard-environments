@@ -35,7 +35,7 @@ function errorMessage(error: unknown) { return error instanceof Error ? error.me
 async function isRevisionConflict(error: unknown, pageId: string, baseRevisionId: string): Promise<boolean> {
   if (!(error instanceof ApiRequestError) || error.status !== 409) return false;
   try { return (await fetchDocsPageById(pageId, "draft")).revision_id !== baseRevisionId; }
-  catch { return false; }
+  catch { return true; }
 }
 
 /** Offer uploaded documentation assets instead of unsupported external embeds. */
@@ -255,7 +255,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
       savedDocsRecovery(userId, initial.id, snapshot, baseRevisionId, saved.revision_id);
       setPage(saved); setDirty(generation.current !== version);
       return saved;
-    })().catch(/** Halt saving only when the stored revision actually changed. */ async (error: unknown) => {
+    })().catch(/** Halt saving if the stored revision changed or cannot be checked. */ async (error: unknown) => {
       if (await isRevisionConflict(error, initial.id, revision.current)) { halted.current = true; setConflict(true); }
       setError(errorMessage(error));
       return null;
@@ -349,7 +349,7 @@ function EditorDocument({ initial, pages, userId }: { initial: DocsPage; pages: 
     </header>
     {(error || notice) && <p className={`border-b border-border px-5 py-3 text-sm ${error ? "text-danger" : "text-muted"}`} role={error ? "alert" : "status"}>{error || notice}</p>}
     {error && dirty && !conflict && <p className="border-b border-border px-5 py-2 text-xs text-muted">Autosave paused. Use Save draft to retry.</p>}
-    {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">Another operator changed this draft. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={/** Replace local edits with the server draft. */ () => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={/** Save the local draft over the latest revision. */ () => void resolveConflict(true)}>Save my version over latest draft</button></div>}
+    {conflict && <div className="flex flex-wrap items-center gap-3 border-b border-warning bg-warning/10 px-5 py-3 text-sm"><p className="mr-auto">The draft may have changed or could not be checked. Your local edits are preserved. Choose which version to keep.</p><button className={button} onClick={download}>Download local draft</button><button className={button} disabled={busy} onClick={/** Replace local edits with the server draft. */ () => void resolveConflict(false)}>Load server draft</button><button className={button} disabled={busy} onClick={/** Save the local draft over the latest revision. */ () => void resolveConflict(true)}>Save my version over latest draft</button></div>}
     <div className="flex min-h-0 flex-1 overflow-hidden">
       <aside className="w-72 shrink-0 space-y-5 overflow-y-auto border-r border-border p-5 max-md:w-56">
         <h2 className="text-sm font-semibold">Page settings</h2><fieldset disabled={busy} className="space-y-4"><label className="block text-sm">Title<input className={input} value={draft.title} onChange={/** Update the title setting. */ (event) => change({ title: event.target.value })} /></label><label className="block text-sm">URL slug<input className={input} value={draft.slug} onChange={/** Update the slug setting. */ (event) => change({ slug: event.target.value })} /></label><label className="block text-sm">Parent page<select className={input} value={draft.parent_id ?? ""} onChange={/** Update the draft’s parent page. */ (event) => change({ parent_id: event.target.value || null })}><option value="">Top level</option>{docsParentChoices(pages, page.id).map(/** Offer this page as a parent. */ (parent) => <option key={parent.id} value={parent.id}>{parent.title}</option>)}</select></label><label className="block text-sm">Order among siblings<input className={input} type="number" min="0" step="1" value={draft.position} onChange={/** Update the draft’s sibling position. */ (event) => change({ position: Number(event.target.value) })} /></label></fieldset>

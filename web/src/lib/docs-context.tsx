@@ -99,6 +99,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Restore a direct passage link or the user's previous layout. */
     function restore(event?: PopStateEvent) {
       const url = new URL(window.location.href);
+      setOpeningTarget(/** Discard context captured on a different route. */ (previous) => previous && previous.pathname !== url.pathname ? undefined : previous);
       setFollowedTarget(/** Keep a followed target only while navigation reaches its host. */ (pending) => {
         if (!pending) return pending;
         const inHost = docsTargetHostsPath(pending.key, url.pathname);

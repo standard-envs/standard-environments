@@ -7,13 +7,13 @@ import { docsPageSummarySchema, type DocsPage, type DocsPageSummary } from "@/da
 import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { DocsDock } from "./docs-dock";
 
-const requests = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), push: vi.fn(), pathname: "/benchmarks" }));
+const requests = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), push: vi.fn(), isAdmin: true, pathname: "/benchmarks" }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => requests.pathname, useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), useRouter: /** Return the mocked router. */ () => ({ push: requests.push }) }));
 vi.mock("next/dynamic", /** Provide the dynamic test mock. */ async () => {
   const { DocsReader } = await import("./docs-reader");
   return { default: /** Return the default guide test component. */ () => DocsReader };
 });
-vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "viewer" }, capabilities: { isAdmin: false } }) }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "viewer" }, capabilities: { isAdmin: requests.isAdmin } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: requests.pages, fetchDocsPage: requests.page, docsRequest: requests.request }));
 
@@ -37,7 +37,7 @@ function openWorkspace() {
 beforeEach(/** Reset default guide fixtures before each test. */ () => {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
-  requests.pathname = "/benchmarks";
+  requests.pathname = "/benchmarks"; requests.isAdmin = true;
   localStorage.clear(); localStorage.setItem("ge.docs.open", "true");
   window.history.replaceState(null, "", "/benchmarks");
   requests.pages.mockResolvedValue({ items: [metadata], total: 1, offset: 0, limit: 100 });
