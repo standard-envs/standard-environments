@@ -262,9 +262,22 @@ class PythonSites(ast.NodeVisitor):
             if default is not None:
                 self.visit(default)
         old_loops = self.loops
+        old_aliases = self.aliases
+        old_shadowed = self.shadowed
+        local = {
+            arg.arg
+            for arg in (*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs)
+        }
+        local.update(arg.arg for arg in (node.args.vararg, node.args.kwarg) if arg)
+        self.aliases = {
+            name: value for name, value in self.aliases.items() if name not in local
+        }
+        self.shadowed = self.shadowed | local
         self.loops = 0
         self.visit(node.body)
         self.loops = old_loops
+        self.aliases = old_aliases
+        self.shadowed = old_shadowed
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
         """Visit one-shot iterable and completion waits in their enclosing scope."""
@@ -525,11 +538,11 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             )
             if token[1]:
                 depth += 1
-                if re.match(r"(?:while|until)\s+sleep(?:\s|;)", word):
+                if re.match(r"(?:while|until)\s+(?:/[^\s;]*/)?sleep(?:\s|;)", word):
                     sites[Site(path, owner, "shell-loop-sleep")] += 1
             elif word == "done":
                 depth = max(0, depth - 1)
-            elif word == "sleep" and depth:
+            elif word.rsplit("/", 1)[-1] == "sleep" and depth:
                 sites[Site(path, owner, "shell-loop-sleep")] += 1
     return sites
 
@@ -953,9 +966,13 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         sites.update(shell_sites(path, source))
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
     config_source = yaml_run_commands(source) if suffix in {".yaml", ".yml"} else source
+    if suffix == ".toml":
+        commands = toml_commands(source)
+        if commands != [source]:
+            config_source += "\n" + "\n".join(commands)
     config = configuration_source(config_source, javascript=javascript)
     code = mask_javascript(source) if javascript else config
-    if suffix in {".yaml", ".yml"}:
+    if suffix in {".yaml", ".yml", ".toml", ".tf"}:
         code = mask_configuration_strings(config)
     elif suffix == ".sh" or not suffix:
         code = mask_shell(config)
@@ -1005,13 +1022,20 @@ def mask_configuration_strings(source: str) -> str:
     def masked(match: re.Match[str]) -> str:
         """Keep a literal setting key visible at its original offset."""
         text = match[0]
+        if text.startswith(("'''", '"""')):
+            return re.sub(r"[^\n]", " ", text)
         if text[1:-1] in CONFIG_NAMES and source[match.end() :].lstrip().startswith(
-            ":"
+            (":", "=")
         ):
             return " " + text[1:-1] + " "
         return mask_shell(text)
 
-    return re.sub(r"(?<![\w])'(?:''|[^'\n])*'|\"(?:\\.|[^\"\\\n])*\"", masked, source)
+    return re.sub(
+        r"(?<![\w])(?:'''[\s\S]*?'''|\"\"\"[\s\S]*?\"\"\"|"
+        r"'(?:''|[^'\n])*'|\"(?:\\.|[^\"\\\n])*\")",
+        masked,
+        source,
+    )
 
 
 def config_enabled(name: str, value: str) -> bool:

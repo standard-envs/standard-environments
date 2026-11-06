@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-guard-syntax-followup"
+  at: "2026-11-06T08:04:10Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard and touched-input passages against the scanner and its syntax controls; other runbook sections and deployment were not reverified."
+  details: "Quoted descriptions remain data, literal sleep paths remain executable and lambda parameters shadow imports."

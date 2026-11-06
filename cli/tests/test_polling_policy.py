@@ -1366,3 +1366,58 @@ def test_deployment_cadence_and_probe_changes_reach_the_guard():
     assert policy.scan_source(path, base) != policy.scan_source(
         path, base.replace("30s", "45s")
     )
+
+
+@pytest.mark.parametrize("path", ["mise.toml", "infra/job.tf"])
+def test_quoted_descriptions_do_not_enable_polling_in_toml_or_terraform(path):
+    """A quoted example does not set an actual polling variable."""
+    source = 'description = "Example: WATCHFILES_FORCE_POLLING=true"\n'
+    assert not policy.scan_source(path, source)
+
+
+def test_toml_run_command_keeps_quoted_executable_setting():
+    """Decoded task commands still expose actual polling assignments."""
+    source = '[tasks.watch]\nrun = "WATCHFILES_FORCE_POLLING=true ./watch"\n'
+    assert policy.Site("mise.toml", "WATCHFILES_FORCE_POLLING", "polling-config") in (
+        policy.scan_source("mise.toml", source)
+    )
+    multiline = '[tasks.watch]\nrun = """\nWATCHFILES_FORCE_POLLING=true ./watch\n"""\n'
+    assert sum(policy.scan_source("mise.toml", multiline).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("while true; do /usr/bin/sleep 1; done\n", 1),
+        ("while /bin/sleep 1; do read_state; done\n", 1),
+        ("while true; do echo /usr/bin/sleep; done\n", 0),
+    ],
+)
+def test_path_qualified_shell_sleep_at_command_position(source, count):
+    """Literal paths identify sleep only where a command executes."""
+    assert sum(policy.scan_source("infra/check.sh", source).values()) == count
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda pause: [pause() for _ in items])(callback)\n",
+            0,
+        ),
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda other: [pause(1) for _ in items])(callback)\n",
+            1,
+        ),
+        (
+            "from asyncio import sleep as pause\n"
+            "(lambda pause=[pause(1) for _ in items]: None)()\n",
+            1,
+        ),
+    ],
+)
+def test_lambda_parameters_shadow_timing_aliases_but_defaults_do_not(source, count):
+    """Parameters shadow imports only in the lambda body, not its defaults."""
+    assert sum(policy.scan_source("services/example.py", source).values()) == count
