@@ -19,3 +19,10 @@
   status: pass
   method: "Read the current-scope inventory paragraph and compared the helper description and limitations with scripts/polling_guard/bindings.py; did not reverify unrelated runtime owners or source files."
   details: "Describe lexical hints as subject to false positives and misses requiring manual review."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-bindings-focus"
+  at: "2026-11-06T19:24:55Z"
+  kind: reread
+  status: pass
+  method: "Read the current-scope paragraph and compared the new manual-review boundaries with scripts/polling_guard/bindings.py; did not reverify unrelated runtime owners or sources."
+  details: "State the direct-expression and annotation limits of the lexical helper."

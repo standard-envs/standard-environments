@@ -419,7 +419,9 @@ change does not report a runtime conversion.
 `scripts/polling_guard/bindings.py` provides AST-only Python scope and timing-alias
 tracking for a staged guard. It does not scan the repository or report polling sites.
 Its bounded lexical hints can miss candidates or report false positives; manual review
-is required, and a lack of hints does not prove that polling is absent.
+is required, and a lack of hints does not prove that polling is absent. Named-expression
+results assigned to an outer target and annotated-assignment annotation effects can
+execute but are outside the helper's hints and require manual review.
 
 `scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
 loops, comprehensions and directly recursive functions, using declaration-based site

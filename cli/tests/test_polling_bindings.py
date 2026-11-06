@@ -72,6 +72,11 @@ def test_dotted_and_timing_assignments() -> None:
             "except Exception:\n    import other as clock",
             {"clock": "time"},
         ),
+        (
+            "try:\n    pass\nexcept Exception:\n    pass\n"
+            "else:\n    from time import sleep as pause",
+            {"pause": "time.sleep"},
+        ),
         ("try:\n    import time as clock\nfinally:\n    clock = object()", {}),
         (
             "import time as clock\nfor item in items:\n    clock = object()",
