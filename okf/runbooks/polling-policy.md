@@ -79,4 +79,3 @@ YAML folded or multiline quoted commands and escapes outside the JSON string
 subset require manual review, as do dynamic setting construction and Terraform
 schedule values computed elsewhere. The inventory records syntax candidates and
 cannot establish the absence of polling through generated code or dependencies.
-
