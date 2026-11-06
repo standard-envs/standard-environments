@@ -1888,6 +1888,28 @@ def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
     assert guard in roots
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "tasks/new-case/environment/collect_report.py",
+        "tasks/new-case/steps/helper-1/workdir/setup.sh",
+    ],
+)
+def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
+    tail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generator test rebuilds every eval task and compares it, so it owns each task
+    file no test names; a new task's code is not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/run-analysis/evals/" + tail
+    # A recorded map that names no reader for the file, as a new generated task has.
+    monkeypatch.setattr(gate, "mapped_readers", lambda path, reader_lookup=None: [])
+    monkeypatch.setattr(gate, "_mapped_source_readers", lambda path: [])
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert path not in unknown
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
