@@ -884,6 +884,10 @@ def _pytest_plugins(text: str) -> set[str]:
             or declaration is None
         ):
             continue
+        if isinstance(declaration, ast.Constant) and isinstance(declaration.value, str):
+            if declaration.value:
+                plugins.update(declaration.value.split(","))
+            continue
         values = (
             declaration.elts
             if isinstance(declaration, (ast.List, ast.Tuple))

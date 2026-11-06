@@ -60,6 +60,50 @@ def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
     ]
 
 
+def test_only_bare_pytest_plugin_strings_are_comma_separated():
+    """Match pytest's distinction between a string and sequence elements."""
+    assert gate._pytest_plugins('pytest_plugins = "first, second"') == {
+        "first",
+        " second",
+    }
+    assert gate._pytest_plugins('pytest_plugins = ["first,second"]') == {"first,second"}
+    assert gate._pytest_plugins('pytest_plugins = ("first,second",)') == {
+        "first,second"
+    }
+    assert gate._pytest_plugins('args = ["-p", "first,second"]') == {"first,second"}
+    assert gate._pytest_plugins('args = ["-pfirst,second"]') == {"first,second"}
+
+
+@pytest.mark.parametrize("name", ["first", "second"])
+@pytest.mark.parametrize("deleted", [False, True])
+def test_comma_separated_plugin_string_selects_each_reader(
+    tmp_path, monkeypatch, name, deleted
+):
+    """A bare string declares each plugin, including when one was deleted."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    files = {
+        "scripts/lanes/first.py": "VALUE = 1\n",
+        "scripts/lanes/second.py": "VALUE = 1\n",
+        "services/api/tests/flows/conftest.py": (
+            'pytest_plugins = "scripts.lanes.first,scripts.lanes.second"\n'
+        ),
+        "services/api/tests/flows/test_flow.py": "def test_flow(): pass\n",
+    }
+    for path, source in files.items():
+        target = tmp_path / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(source)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(gate, "coverage_map", lambda: None)
+    path = f"scripts/lanes/{name}.py"
+    if deleted:
+        subprocess.run(["git", "rm", "-q", "-f", path], check=True)
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "services/api/tests/flows" in roots
+    assert not unknown
+
+
 @pytest.mark.parametrize(
     "path,expected",
     [

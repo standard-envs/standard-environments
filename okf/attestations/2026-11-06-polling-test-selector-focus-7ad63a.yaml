@@ -16,3 +16,9 @@
   kind: reread
   status: pass
   method: "Read plugin admission, root conftest and Python reader scope against the changed selector and focused tests; other sections were not re-read."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/polling-test-selector-focus"
+  at: "2026-11-06T17:04:50Z"
+  kind: reread
+  status: pass
+  method: "Read plugin declaration scope against installed pytest string and sequence handling and selector tests; other sections were not re-read."
