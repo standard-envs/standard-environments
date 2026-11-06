@@ -645,11 +645,13 @@ async def project_changes(
 
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
-    """Whether queue rows may remove or hide data: a family-wide row (a task's
-    visibility or state) or a job gone or purged; its rebuild starts at once."""
-    jobs = {row.job_id for row in rows}
-    if None in jobs:
+    """Whether queue rows may remove or hide data: a family-wide row a task's change
+    or delete queued, or a job gone or purged; its rebuild starts at once."""
+    if any(row.job_id is None and not row.queued_by_insert for row in rows):
         return True
+    jobs = {row.job_id for row in rows if row.job_id is not None}
+    if not jobs:
+        return False
     alive = await session.scalars(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.job_id == sa.any_(uuid_array(jobs)),
@@ -812,6 +814,7 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.task_org,
     ScoreRefreshQueue.task_name,
     ScoreRefreshQueue.job_id,
+    ScoreRefreshQueue.queued_by_insert,
 )
 
 

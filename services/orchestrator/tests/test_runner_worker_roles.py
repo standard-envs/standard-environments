@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from ge_api.services import score_drain
 from ge_api.temporal_client import WORKFLOW_RUNNER
 from ge_core.config import (
     RunnerCloudBuildSettings,
@@ -39,7 +40,9 @@ def install_worker(monkeypatch, module, settings):
 async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypatch):
     """Catalog workers retain publication storage without executing trusted builds."""
     settings = SimpleNamespace(
-        temporal=TemporalSettings(), runner_publication=RunnerPublicationSettings()
+        temporal=TemporalSettings(),
+        job_temporal=TemporalSettings(),
+        runner_publication=RunnerPublicationSettings(),
     )
     _, worker = install_worker(monkeypatch, dataset_main, settings)
     monkeypatch.setattr(
@@ -58,6 +61,33 @@ async def test_catalog_worker_registers_storage_but_no_signing_activity(monkeypa
     assert RunnerPublicationWorkflow in registered["workflows"]
     assert registered["activities"] == ["dataset", "catalog"]
     assert registered["workflow_runner"] is WORKFLOW_RUNNER
+
+
+async def test_catalog_worker_names_its_after_commit_starters_while_it_serves(
+    monkeypatch,
+):
+    """A publish's commit leaves a bulk score change to the drain, which only a
+    process with a drain starter can ask for; stopping clears the starters."""
+    settings = SimpleNamespace(
+        temporal=TemporalSettings(),
+        job_temporal=TemporalSettings(),
+        runner_publication=RunnerPublicationSettings(),
+    )
+    install_worker(monkeypatch, dataset_main, settings)
+    monkeypatch.setattr(
+        dataset_main, "DatasetActivities", lambda: SimpleNamespace(all=list)
+    )
+    monkeypatch.setattr(
+        dataset_main, "ImageActivities", lambda: SimpleNamespace(all=list)
+    )
+    serving: list[bool] = []
+    stop = dataset_main.asyncio.Event()
+    stop.wait.side_effect = lambda: serving.append(score_drain.can_drain())
+
+    await dataset_main.run()
+
+    assert serving == [True]
+    assert not score_drain.can_drain()
 
 
 @pytest.mark.parametrize(
