@@ -8,13 +8,17 @@ import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
-from decimal import Decimal, InvalidOperation
+from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
 
 import httpx
 
-from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
+from ge_core.credentials.grok_session import (
+    GrokSessionInvalid,
+    grok_access_token,
+    grok_user_id,
+)
 from ge_core.credentials.live_probe import PROBE_TIMEOUT_SECONDS
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.provider_upstreams import provider_upstream
@@ -229,8 +233,7 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
     """Agent SDK rate-limit events. `utilization` is the fraction already used."""
     if not isinstance(events, list):
         return _unavailable("unexpected usage response")
-    windows: list[UsageWindow] = []
-    seen: set[str] = set()
+    by_label: dict[str, UsageWindow] = {}
     rejected = False
     for event in events:
         if not isinstance(event, Mapping):
@@ -239,16 +242,16 @@ def parse_anthropic_rate_limits(events: object) -> UsageRead:
             rejected = True
         kind = event.get("rate_limit_type")
         label = _SDK_WINDOW_LABELS.get(kind) if isinstance(kind, str) else None
-        if label is None or label in seen:
+        if label is None:
             continue
         percents = _percent(_fraction_percent(event.get("utilization")))
         if percents is None:
             continue
         used, remaining = percents
-        windows.append(
-            UsageWindow(label, used, remaining, _reset_moment(event.get("resets_at")))
+        by_label[label] = UsageWindow(
+            label, used, remaining, _reset_moment(event.get("resets_at"))
         )
-        seen.add(label)
+    windows = list(by_label.values())
     detail = "This plan's limit was hit." if rejected else ""
     if windows:
         return UsageRead(UsageStatus.OK, detail, tuple(windows))
@@ -536,6 +539,23 @@ def _named_codex_windows(item: object) -> tuple[UsageWindow, ...]:
     return tuple(windows)
 
 
+def _legacy_grok_window(config: Mapping[object, object]) -> UsageWindow | None:
+    """A month window from the deprecated cent fields, when the percent is absent."""
+    limit = _amount_val(config.get("monthlyLimit"))
+    used = _amount_val(config.get("used"))
+    if limit is None or used is None or limit <= 0:
+        return None
+    used_percent = int((used / limit * Decimal(100)).to_integral_value(ROUND_HALF_UP))
+    used_percent = min(100, max(0, used_percent))
+    end = config.get("billingPeriodEnd")
+    return UsageWindow(
+        "month",
+        used_percent,
+        100 - used_percent,
+        _moment(end) if isinstance(end, str) else None,
+    )
+
+
 def _grok_label(period: object) -> str:
     """`week` or `month`, from the billing period type the CLI shows."""
     kind = period.get("type") if isinstance(period, Mapping) else None
@@ -597,7 +617,8 @@ def parse_grok_billing(body: object) -> UsageRead:
     has_money = any(
         key in config for key in ("onDemandCap", "onDemandUsed", "prepaidBalance")
     )
-    if not has_percent and not has_money:
+    has_legacy = "monthlyLimit" in config and "used" in config
+    if not has_percent and not has_money and not has_legacy:
         return _unavailable("unexpected usage response")
     period = config.get("currentPeriod")
     end = period.get("end") if isinstance(period, Mapping) else None
@@ -606,7 +627,7 @@ def parse_grok_billing(body: object) -> UsageRead:
     window = (
         _window(_grok_label(period), config.get("creditUsagePercent"), end)
         if has_percent
-        else None
+        else _legacy_grok_window(config)
     )
     balance = _grok_balance(body, config)
     if window is None and balance is None:
@@ -929,18 +950,17 @@ async def _xai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
     """The grok plan pool. The session bearer stays in the header."""
     try:
         token = grok_access_token(secret)
+        user_id = grok_user_id(secret)
     except GrokSessionInvalid:
         return _unavailable("The stored sign-in could not be read.")
-    return await _get_json(
-        http,
-        GROK_BILLING_URL,
-        {
-            "Authorization": f"Bearer {_token(token)}",
-            "X-XAI-Token-Auth": _GROK_CLI_AUTH,
-            "x-grok-client-version": _GROK_CLIENT_VERSION,
-        },
-        parse_grok_billing,
-    )
+    headers = {
+        "Authorization": f"Bearer {_token(token)}",
+        "X-XAI-Token-Auth": _GROK_CLI_AUTH,
+        "x-grok-client-version": _GROK_CLIENT_VERSION,
+    }
+    if user_id:
+        headers["x-userid"] = user_id
+    return await _get_json(http, GROK_BILLING_URL, headers, parse_grok_billing)
 
 
 def _readers() -> dict[tuple[CredentialProvider, CredentialKind], UsageReader]:

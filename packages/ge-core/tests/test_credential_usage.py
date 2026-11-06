@@ -688,6 +688,7 @@ GROK_SESSION = json.dumps(
             "oidc_client_id": "client",
             "oidc_issuer": "https://auth.x.ai",
             "refresh_token": "rt-grok",
+            "user_id": "user-1",
         }
     }
 )
@@ -1117,6 +1118,36 @@ def test_a_deepseek_balance_too_large_to_print_is_unavailable() -> None:
     assert read.balance is None
 
 
+def test_a_legacy_grok_month_is_used_over_the_limit() -> None:
+    """Without a percent, used and monthlyLimit are the month still left."""
+    read = parse_grok_billing(
+        {
+            "config": {
+                "monthlyLimit": {"val": 2000},
+                "used": {"val": 1234},
+                "billingPeriodEnd": "2026-12-01T00:00:00Z",
+            }
+        }
+    )
+    assert read.windows[0].label == "month"
+    assert read.windows[0].used_percent == 62
+    assert read.windows[0].remaining_percent == 38
+    assert read.windows[0].resets_at == datetime(2026, 12, 1, tzinfo=UTC)
+
+
+def test_the_later_anthropic_window_replaces_the_earlier_one() -> None:
+    """A later event for the same window is the one the chip shows."""
+    read = parse_anthropic_rate_limits(
+        [
+            {"rate_limit_type": "five_hour", "utilization": 0.1, "status": "allowed"},
+            {"rate_limit_type": "five_hour", "utilization": 1, "status": "rejected"},
+        ]
+    )
+    assert read.detail == "This plan's limit was hit."
+    assert len(read.windows) == 1
+    assert read.windows[0].remaining_percent == 0
+
+
 def test_an_empty_grok_cent_is_zero_spent() -> None:
     """A zero Cent arrives as an empty object and the cap is still left."""
     read = parse_grok_billing(
@@ -1286,6 +1317,7 @@ async def test_codex_and_grok_call_the_routes_their_clis_call() -> None:
     assert seen[1].headers["authorization"] == "Bearer grok-access-token"
     assert seen[1].headers["x-xai-token-auth"] == "xai-grok-cli"
     assert seen[1].headers["x-grok-client-version"] == "1.0.77"
+    assert seen[1].headers["x-userid"] == "user-1"
     rendered = str(dataclasses.asdict(codex)) + str(dataclasses.asdict(grok))
     assert "codex-access-token" not in rendered
     assert "grok-access-token" not in rendered
