@@ -339,7 +339,9 @@ def javascript_timers(
             else javascript_expression_end(masked, start)
         )
         prefix = masked[: match.start()]
-        immediate = arrow_iife_prefix(prefix) and re.match(r"\s*\)\s*\(", masked[end:])
+        immediate = bool(
+            arrow_iife_prefix(prefix) and re.match(r"\s*\)\s*\(", masked[end:])
+        )
         # Literal array callbacks are synchronous; an arbitrary receiver may override
         # these methods, so unknown receiver semantics require manual review.
         if (
@@ -362,7 +364,7 @@ def javascript_timers(
         start = match.end() - 1
         end = closing(masked, start, "{", "}")
         prefix = masked[: match.start()]
-        immediate = (
+        immediate = bool(
             re.match(r"\s*\)?\s*\(", masked[end + 1 :])
             or re.search(
                 r"\bnew\s+Promise\s*(?:<[^()]*>)?\s*\(\s*(?:async\s+)?$", prefix
@@ -454,6 +456,39 @@ def javascript_timers(
     return sites
 
 
+def javascript_query_member(source: str, offset: int) -> bool:
+    """Recognize option members in object values, excluding bindings and arguments."""
+    stack: list[tuple[str, int]] = []
+    pairs = {")": "(", "]": "[", "}": "{"}
+    for index, char in enumerate(source[:offset]):
+        if char in "([{":
+            stack.append((char, index))
+        elif char in pairs and stack and stack[-1][0] == pairs[char]:
+            stack.pop()
+    if not stack or stack[-1][0] != "{":
+        return False
+    if not re.search(r"[{,]\s*$", source[:offset]):
+        return False
+    prefix = source[: stack[-1][1]].rstrip()
+    if not re.search(r"(?:[=(:,\[{?]|\b(?:return|yield|default))$", prefix):
+        return False
+    for opener, index in reversed(stack):
+        end = closing(source, index, opener, {"(": ")", "[": "]", "{": "}"}[opener])
+        before, after = source[:index].rstrip(), source[end + 1 :].lstrip()
+        if re.match(r"=(?!=|>)", after):
+            return False
+        if re.search(r"\b(?:const|let|var)$", before):
+            return False
+        if prefix.endswith("="):
+            return True
+        if opener == "(" and (
+            after.startswith(("=>", "{"))
+            or re.search(r"\bfunction\s*\*?\s*(?:[\w$]+)?$", before)
+        ):
+            return False
+    return True
+
+
 def javascript_queries(
     path: str, masked: str, owners: list[JavaScriptOwner]
 ) -> Counter[Site]:
@@ -462,7 +497,7 @@ def javascript_queries(
     for match in re.finditer(
         r"\brefetchInterval\s*(?::\s*([^,}\n]+)|(?=[,}]))", masked
     ):
-        if match[1] is None and not re.search(r"[{,]\s*$", masked[: match.start()]):
+        if not javascript_query_member(masked, match.start()):
             continue
         value = match[1]
         if value is None:

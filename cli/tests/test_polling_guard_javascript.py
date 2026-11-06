@@ -567,6 +567,28 @@ def test_shorthand_disabled_binding_does_not_hide_shadowed_parameter():
     )
 
 
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("consume(first, refetchInterval, last);", 0),
+        ("const { refetchInterval } = options;", 0),
+        ("const { refetchInterval: delay } = options;", 0),
+        ("function query({refetchInterval}) { return options; }", 0),
+        ("const query = ({refetchInterval}) => options;", 0),
+        ("const query = { refetchInterval };", 1),
+        ("consume(first, { refetchInterval }, last);", 1),
+        ("const {nested: { refetchInterval }} = options;", 0),
+        ("function query({nested: {refetchInterval}}) { return options; }", 0),
+        ("const query = { nested: {refetchInterval} };", 1),
+    ],
+)
+def test_refetch_shorthand_requires_an_object_value(source, count):
+    """Reading a name or destructuring a property does not configure a query."""
+    assert (
+        sum(javascript.scan_javascript("web/src/example.ts", source).values()) == count
+    )
+
+
 def test_jsx_like_strings_do_not_hide_executable_timers():
     """Tag-shaped string literals cannot mask code between them."""
     source = 'const a = "<p>"; setInterval(read, 1); const b = "</p>";'

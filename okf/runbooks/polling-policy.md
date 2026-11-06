@@ -47,7 +47,8 @@ recursive calls are recognized. Deferred callbacks do not inherit the registerin
 loop; Promise executors, directly invoked functions and callbacks on array literals
 run immediately. Unknown callback receivers, complex unbraced statements, indirect
 recursion, dynamic bindings and complex JSX require manual review. Shorthand query
-intervals are candidates unless an adjacent constant is visibly disabled. Embedded shell literals
+intervals in object values are candidates unless an adjacent constant is visibly
+disabled; arguments and destructuring only read an option. Embedded shell literals
 and environment settings remain outside this stage, including production Zero
 authorization configuration.
 
