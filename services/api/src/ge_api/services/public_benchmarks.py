@@ -1,0 +1,526 @@
+"""The public site's stored documents: every figure is read as a stranger through the
+app's own reads, and a document is rewritten only when its content changed."""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any, cast
+from uuid import UUID
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.tables import (
+    AnalyzeModelStats,
+    CustomBenchmark,
+    JobSubmission,
+    LeaderboardModelSettings,
+    PublicBenchmark,
+    PublicBenchmarkPart,
+    TrialOutcome,
+)
+from ge_api.public_benchmark_schemas import (
+    PublicLeaderboard,
+    PublicLeaderboardRow,
+    PublicRun,
+    PublicRunChunk,
+    PublicStatus,
+    PublicTask,
+    PublicTaskChunk,
+)
+from ge_api.schemas import (
+    BenchmarkLeaderboardRow,
+    RunConfigurationTotalRead,
+    RunRead,
+    RunTrialSummaryRead,
+    TaskRead,
+)
+from ge_api.services.analyze_parts import Part
+from ge_api.services.custom_benchmarks import MemberRow, list_members, load_owned
+from ge_api.services.leaderboard_model_groups import (
+    ModelGroupOwner,
+    model_group_context,
+    model_group_page,
+)
+from ge_api.services.leaderboard_sort import COLUMNS, model_label
+from ge_api.services.public_run_labels import (
+    Usage,
+    cost_label,
+    harness_label,
+    reasoning_label,
+    tokens_label,
+)
+from ge_api.services.public_run_labels import model_label as run_model_label
+from ge_api.services.run_totals import TaskRunTotals, task_run_totals
+from ge_api.services.runs import (
+    RunRow,
+    list_graded_runs_by_tasks,
+    read_trial_summaries,
+    run_read,
+)
+from ge_api.services.stored_leaderboard import page_orders
+from ge_api.services.task_reads import task_reads
+from ge_core.ports.identity import Principal, Role
+
+#: A signed-in account with no runs of its own, so the page counts what any other
+#: account sees; owner-only and draft runs fall out with no filter of their own.
+STRANGER = Principal(user_id="public-benchmarks", role=Role.CONTRIBUTOR)
+#: Members per stored chunk, the app's smallest page size: Zero sends a changed row
+#: whole, so a finished run rewrites one chunk.
+CHUNK = 50
+#: Rows asked of each app read at a time; a chunk's runs take the reads they need.
+_READ_PAGE = 500
+LEADERBOARD = "leaderboard"
+STATUS = "status"
+TASKS = "tasks"
+RUNS = "runs"
+#: The status part's digest: the trigger rewrites its value, so nothing compares it.
+_STATUS_DIGEST = "flag"
+#: The orders the page can pick: its sortable columns and the one pass@k it shows.
+_SHOWN_ORDERS = frozenset({*COLUMNS, "pass@1"})
+_PARTS = cast(sa.Table, PublicBenchmarkPart.__table__)
+Stored = dict[str, tuple[str, str | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Document:
+    """One part to store, and the digest of what it was built from when that decides
+    whether a pass rebuilds it."""
+
+    part: str
+    content: dict[str, Any]
+    source_digest: str | None = None
+
+    @property
+    def digest(self) -> str:
+        """The content's hash, which decides whether Zero sees a new row."""
+        return _digest(self.content)
+
+
+@dataclass(frozen=True, slots=True)
+class _RunGroup:
+    """The runs of one table row, and the server's total when they share one."""
+
+    members: list[RunRead]
+    total: RunConfigurationTotalRead | None
+
+
+def _digest(value: Any) -> str:
+    """The hash `analyze_parts` gives a stored document."""
+    return Part("", value).digest
+
+
+def _part(kind: str, chunk: int) -> str:
+    """The name of a chunk's stored part."""
+    return f"{kind}:{chunk}"
+
+
+async def _stored(session: AsyncSession, listing_id: UUID) -> Stored:
+    """Each stored part's content and source digests."""
+    rows = await session.execute(
+        sa.select(
+            PublicBenchmarkPart.part,
+            PublicBenchmarkPart.digest,
+            PublicBenchmarkPart.source_digest,
+        ).where(PublicBenchmarkPart.listing_id == listing_id)
+    )
+    return {part: (digest, source) for part, digest, source in rows}
+
+
+async def _members(session: AsyncSession, benchmark_id: UUID) -> list[MemberRow]:
+    """Every member in saved order, as the stranger reads them."""
+    members: list[MemberRow] = []
+    while True:
+        page, total = await list_members(
+            session, STRANGER, benchmark_id, limit=_READ_PAGE, offset=len(members)
+        )
+        members.extend(page)
+        if not page or len(members) >= total:
+            return members
+
+
+def _chunks(members: Sequence[MemberRow]) -> dict[int, list[MemberRow]]:
+    """Members by chunk, split on ordinal so removing one shifts no other chunk."""
+    chunks: dict[int, list[MemberRow]] = {}
+    for member in members:
+        chunks.setdefault(member.membership.ordinal // CHUNK, []).append(member)
+    return chunks
+
+
+def _public_task(member: MemberRow, read: TaskRead) -> PublicTask:
+    """One member as the task list shows it."""
+    source = read.source_benchmark
+    return PublicTask(
+        ordinal=member.membership.ordinal,
+        org=read.org,
+        name=read.name,
+        version=read.version,
+        title=read.title,
+        benchmark=source.split("/")[-1] if source else None,
+        domain=read.domain,
+        capability=read.category,
+        graded_trials=member.graded_trial_count,
+    )
+
+
+async def _task_documents(
+    session: AsyncSession, chunks: Mapping[int, Sequence[MemberRow]]
+) -> list[_Document]:
+    """Each chunk's task list."""
+    members = [member for chunk in chunks.values() for member in chunk]
+    reads = await task_reads(session, [member.task for member in members])
+    by_id = {read.task_id: read for read in reads}
+    return [
+        _Document(
+            _part(TASKS, number),
+            PublicTaskChunk(
+                tasks=[
+                    _public_task(member, by_id[member.task.task_id]) for member in chunk
+                ]
+            ).model_dump(mode="json"),
+        )
+        for number, chunk in chunks.items()
+    ]
+
+
+async def _fingerprints(
+    session: AsyncSession, chunks: Mapping[int, Sequence[MemberRow]]
+) -> dict[int, str]:
+    """A cheap hash per chunk of what its graded runs rest on, so only a chunk whose
+    runs, statuses, purges, rewards or projections moved goes through the app's read."""
+    families: dict[tuple[str, str], list[int]] = {}
+    for number, chunk in chunks.items():
+        for member in chunk:
+            family = (member.task.org, member.task.name)
+            families.setdefault(family, []).append(number)
+    seen: dict[int, list[list[str]]] = {
+        number: [[str(member.task.task_id) for member in chunk]]
+        for number, chunk in chunks.items()
+    }
+    rows = await session.execute(
+        sa.select(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.job_id,
+            JobSubmission.status,
+            JobSubmission.purged_at.is_not(None),
+            sa.func.count(),
+            sa.func.sum(TrialOutcome.display_reward),
+            sa.func.max(TrialOutcome.projected_at),
+        )
+        .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+        .where(
+            sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(
+                sorted(families)
+            )
+        )
+        .group_by(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.job_id,
+            JobSubmission.status,
+            JobSubmission.purged_at.is_not(None),
+        )
+    )
+    for org, name, *facts in rows:
+        for number in families[(org, name)]:
+            seen[number].append([str(fact) for fact in facts])
+    return {number: _digest(sorted(lines)) for number, lines in seen.items()}
+
+
+async def _graded_runs(
+    session: AsyncSession, task_ids: Sequence[UUID]
+) -> dict[UUID, list[RunRow]]:
+    """Every graded run of each task, newest first, across as many reads as it takes."""
+    runs: dict[UUID, list[RunRow]] = {task_id: [] for task_id in task_ids}
+    waiting, offset = list(runs), 0
+    while waiting:
+        pages = await list_graded_runs_by_tasks(
+            session, STRANGER, task_ids=waiting, limit=_READ_PAGE, offset=offset
+        )
+        for task_id, (rows, _) in pages.items():
+            runs[task_id].extend(rows)
+        waiting = [task_id for task_id, (_, more) in pages.items() if more]
+        offset += _READ_PAGE
+    return runs
+
+
+def _one_configuration(run: RunRead) -> bool:
+    """Whether a run proves a single configuration the server can total."""
+    return (
+        run.task_id is not None
+        and len(run.evaluation_configurations) == 1
+        and not run.evaluation_configuration_unresolved_count
+    )
+
+
+def _group_key(run: RunRead) -> Any:
+    """Only proven matching configurations of one task version share a row."""
+    if run.task_version is None or not _one_configuration(run):
+        return run.job_id
+    return run.task_id, run.task_version, run.evaluation_configurations[0].digest
+
+
+def _groups(reads: Sequence[RunRead], totals: TaskRunTotals) -> list[_RunGroup]:
+    """Rows as the app's table groups them, each with the server's total if any."""
+    by_digest = {
+        (total.task_id, total.configuration_digest): total
+        for total in totals.configurations
+    }
+    groups: dict[Any, list[RunRead]] = {}
+    for read in reads:
+        groups.setdefault(_group_key(read), []).append(read)
+    rows = []
+    for members in groups.values():
+        first = members[0]
+        total = None
+        if _one_configuration(first):
+            digest = first.evaluation_configurations[0].digest
+            total = by_digest.get((first.task_id, digest))  # type: ignore[arg-type]
+        rows.append(_RunGroup(members, total))
+    return rows
+
+
+def _best(group: _RunGroup) -> tuple[UUID | None, float | None]:
+    """The server's best trial, or the best-graded loaded one with no total."""
+    if group.total is not None:
+        return group.total.best_trial_id, group.total.best_reward
+    best: tuple[UUID, float] | None = None
+    for member in group.members:
+        for trial_id in member.trial_ids:
+            reward = member.trial_rewards.get(trial_id)
+            if reward is None or not math.isfinite(reward):
+                continue
+            if (
+                best is None
+                or reward > best[1]
+                or (reward == best[1] and str(trial_id) < str(best[0]))
+            ):
+                best = (trial_id, reward)
+    return best if best is not None else (None, None)
+
+
+def _elapsed(run: RunRead) -> float | None:
+    """Run start to completion; missing or reversed times are no duration."""
+    if run.started_at is None or run.finished_at is None:
+        return None
+    seconds = (run.finished_at - run.started_at).total_seconds()
+    return seconds if seconds >= 0 else None
+
+
+def _public_run(
+    group: _RunGroup, ordinal: int, evidence: Mapping[UUID, RunTrialSummaryRead]
+) -> PublicRun:
+    """One row: newest run's date and labels, best trial's tokens and cost."""
+    first = group.members[0]
+    trial_ids = {trial for member in group.members for trial in member.trial_ids}
+    best_id, best_reward = _best(group)
+    count = group.total.trial_count if group.total else len(trial_ids)
+    grouped = len(group.members) > 1 or count > len(trial_ids)
+    usage: Usage | None = None if trial_ids else first
+    if best_id is not None:
+        usage = evidence.get(best_id)
+    return PublicRun(
+        ordinal=ordinal,
+        ran_at=first.started_at or first.submitted_at,
+        version=first.task_version,
+        elapsed_seconds=_elapsed(first),
+        grouped=grouped,
+        model=run_model_label(first),
+        harness=harness_label(first),
+        reasoning=reasoning_label(first),
+        best_grade=best_reward
+        if grouped or best_reward is not None
+        else first.best_reward,
+        pass_at_k=group.total.pass_at_k if group.total else {},
+        trials=count,
+        tokens=tokens_label(usage),
+        cost=cost_label(usage),
+    )
+
+
+async def _run_chunk(
+    session: AsyncSession, members: Sequence[MemberRow]
+) -> PublicRunChunk:
+    """One chunk's run rows, in member order."""
+    pages = await _graded_runs(
+        session, list(dict.fromkeys(member.task.task_id for member in members))
+    )
+    totals = await task_run_totals(session, STRANGER, pages)
+    rows = [
+        (
+            member,
+            _groups(
+                [run_read(row, STRANGER) for row in pages[member.task.task_id]],
+                totals[member.task.task_id],
+            ),
+        )
+        for member in members
+    ]
+    best_ids = [
+        best
+        for _, groups in rows
+        for group in groups
+        if (best := _best(group)[0]) is not None
+    ]
+    evidence = await read_trial_summaries(session, best_ids, STRANGER)
+    return PublicRunChunk(
+        runs=[
+            _public_run(group, member.membership.ordinal, evidence)
+            for member, groups in rows
+            for group in groups
+        ]
+    )
+
+
+def _public_row(row: BenchmarkLeaderboardRow) -> PublicLeaderboardRow:
+    """One leaderboard row as the page shows it."""
+    configuration, usage = row.configuration, row.usage
+    per_round = usage.per_round
+    return PublicLeaderboardRow(
+        rank=row.rank,
+        model=model_label(row),
+        harness=f"{configuration.harness} / {configuration.harness_version}",
+        reasoning=configuration.reasoning_effort,
+        mean_score=row.mean_score,
+        rounds=row.completed_rounds,
+        covered_tasks=row.covered_tasks,
+        task_count=row.task_count,
+        tokens_per_round=per_round.total_tokens if per_round else None,
+        completion_seconds_per_round=per_round.completion_seconds
+        if per_round
+        else None,
+        cost_per_round=per_round.cost_usd if per_round else None,
+        cost_estimated=usage.cost_is_estimated,
+        pass_at_1=row.pass_at_k.get("1"),
+        unfinished=row.unfinished,
+    )
+
+
+async def _leaderboard(
+    session: AsyncSession, listing: PublicBenchmark, name: str, task_count: int
+) -> PublicLeaderboard:
+    """The saved setup's board built as the stranger, with the sort orders it shows."""
+    benchmark = await load_owned(session, STRANGER, listing.benchmark_id, edit=False)
+    settings = await session.get(LeaderboardModelSettings, listing.settings_id)
+    assert settings is not None
+    owner = ModelGroupOwner(listing.benchmark_id, STRANGER, benchmark, settings.kind)
+    context = await model_group_context(session, owner)
+    items: Sequence[BenchmarkLeaderboardRow] = []
+    if context.groups:
+        page = await model_group_page(
+            session, context, limit=len(context.groups), use_prepared=False
+        )
+        items = page.items
+    return PublicLeaderboard(
+        name=name,
+        task_count=task_count,
+        rows=[_public_row(row) for row in items],
+        orders={
+            key: order
+            for key, order in page_orders(items).items()
+            if key.rpartition(":")[0] in _SHOWN_ORDERS
+        },
+    )
+
+
+async def _store(
+    session: AsyncSession,
+    listing_id: UUID,
+    documents: Sequence[_Document],
+    gone: set[str],
+    stored: Stored,
+) -> int:
+    """Write each document that moved and delete the parts no longer named; returns how
+    many documents it wrote."""
+    if gone:
+        await session.execute(
+            sa.delete(PublicBenchmarkPart).where(
+                PublicBenchmarkPart.listing_id == listing_id,
+                PublicBenchmarkPart.part.in_(sorted(gone)),
+            )
+        )
+    changed = [
+        document
+        for document in documents
+        if stored.get(document.part) != (document.digest, document.source_digest)
+    ]
+    for document in changed:
+        # The table's own column names: the `content` attribute is the `value` column.
+        statement = insert(_PARTS).values(
+            listing_id=listing_id,
+            part=document.part,
+            digest=document.digest,
+            value=document.content,
+            source_digest=document.source_digest,
+        )
+        await session.execute(
+            statement.on_conflict_do_update(
+                index_elements=["listing_id", "part"],
+                set_={
+                    "digest": statement.excluded.digest,
+                    "value": statement.excluded.value,
+                    "source_digest": statement.excluded.source_digest,
+                },
+            )
+        )
+    return len(changed)
+
+
+async def refresh_listing(session: AsyncSession, listing: PublicBenchmark) -> int:
+    """Bring a listing's stored documents up to date; returns how many it wrote. A
+    benchmark the stranger can no longer read raises, and leaves every part in place."""
+    stored = await _stored(session, listing.listing_id)
+    members = await _members(session, listing.benchmark_id)
+    chunks = _chunks(members)
+    documents = await _task_documents(session, chunks)
+    fingerprints = await _fingerprints(session, chunks)
+    for number, chunk in chunks.items():
+        part, fingerprint = _part(RUNS, number), fingerprints[number]
+        if stored.get(part, ("", None))[1] != fingerprint:
+            content = (await _run_chunk(session, chunk)).model_dump(mode="json")
+            documents.append(_Document(part, content, fingerprint))
+    benchmark = await session.get(CustomBenchmark, listing.benchmark_id)
+    assert benchmark is not None
+    page = (
+        await session.execute(
+            sa.select(
+                AnalyzeModelStats.page,
+                AnalyzeModelStats.page_orders,
+                AnalyzeModelStats.scores_updating,
+            ).where(AnalyzeModelStats.settings_id == listing.settings_id)
+        )
+    ).one_or_none()
+    # `page_id` hashes ids only, so a re-projection that moves a value keeps it.
+    source = _digest(
+        [benchmark.name, len(members)]
+        + ([page.page, page.page_orders] if page is not None else [])
+    )
+    if stored.get(LEADERBOARD, ("", None))[1] != source:
+        board = await _leaderboard(session, listing, benchmark.name, len(members))
+        documents.append(_Document(LEADERBOARD, board.model_dump(mode="json"), source))
+    await session.execute(
+        insert(_PARTS)
+        .values(
+            listing_id=listing.listing_id,
+            part=STATUS,
+            digest=_STATUS_DIGEST,
+            value=PublicStatus(
+                updating=bool(page is not None and page.scores_updating)
+            ).model_dump(mode="json"),
+        )
+        .on_conflict_do_nothing(index_elements=["listing_id", "part"])
+    )
+    named = {LEADERBOARD, STATUS} | {
+        _part(kind, number) for kind in (TASKS, RUNS) for number in chunks
+    }
+    written = await _store(
+        session, listing.listing_id, documents, set(stored) - named, stored
+    )
+    listing.refreshed_at = datetime.now(UTC)
+    await session.flush()
+    return written

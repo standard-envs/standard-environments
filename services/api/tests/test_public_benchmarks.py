@@ -1,0 +1,368 @@
+"""The public documents hold what any other account sees on the published benchmark,
+hold nothing else, and are rewritten only when their content changed."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+import sqlalchemy as sa
+from test_analyze_board import _scored
+from test_custom_benchmark_rounds_api import (
+    ADMIN,
+    FINISHED,
+    OWNER,
+    STRANGER,
+    _group,
+    _slot_revision,
+    _trial,
+)
+from test_leaderboard_model_refresh import _settings
+
+from ge_api.db.tables import (
+    CustomBenchmarkTask,
+    DraftRevision,
+    DraftRevisionRun,
+    JobSubmission,
+    PublicBenchmark,
+    PublicBenchmarkPart,
+    ScoreRefreshQueue,
+    Trial,
+)
+from ge_api.services import public_benchmarks
+from ge_api.services.benchmark_publishing import set_published
+from ge_api.services.public_benchmarks import refresh_listing
+from ge_api.testing import drain_score_queue
+from ge_core.ports.identity import Principal, Role
+
+#: One model over two tasks: enough for a complete round and a graded run per task.
+REWARDS = {"model-a": (1.0, 0.5)}
+
+
+async def _listed(session, rewards=REWARDS):
+    """A published, listed benchmark with a saved setup and its scored runs drained."""
+    benchmark, tasks, group = await _scored(session, rewards)
+    await drain_score_queue(session)
+    settings, _ = await _settings(session, benchmark, tasks)
+    await drain_score_queue(session)
+    await set_published(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        benchmark.benchmark_id,
+        published=True,
+    )
+    listing = PublicBenchmark(
+        benchmark_id=benchmark.benchmark_id, settings_id=settings.id, listed_by=ADMIN
+    )
+    session.add(listing)
+    await session.flush()
+    return listing, benchmark, tasks, group
+
+
+async def _parts(session, listing) -> dict[str, dict]:
+    """Each stored document by part."""
+    rows = await session.execute(
+        sa.select(PublicBenchmarkPart.part, PublicBenchmarkPart.content)
+        .where(PublicBenchmarkPart.listing_id == listing.listing_id)
+        .execution_options(populate_existing=True)
+    )
+    return dict(rows.tuples().all())
+
+
+async def _settle(session) -> None:
+    """Reach the rebuilt state: the stored flag's triggers fire at commit, which a test
+    session never reaches."""
+    await drain_score_queue(session)
+    await session.execute(sa.text("SET CONSTRAINTS ALL IMMEDIATE"))
+    await session.execute(sa.text("SET CONSTRAINTS ALL DEFERRED"))
+
+
+async def _refresh(session, listing) -> int:
+    """One pass after the scores a test wrote reach the projection."""
+    await _settle(session)
+    return await refresh_listing(session, listing)
+
+
+async def test_a_listing_stores_every_column_the_page_shows(session, users):
+    """A benchmark with two tasks and a ranked row writes all of its parts."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    assert await _refresh(session, listing) > 0
+    parts = await _parts(session, listing)
+    assert set(parts) == {"leaderboard", "status", "tasks:0", "runs:0"}
+    board = parts["leaderboard"]
+    assert (board["name"], board["task_count"]) == (benchmark.name, 2)
+    row = board["rows"][0]
+    assert row["rank"] == 1
+    assert row["model"] == "model-a"
+    assert row["harness"] == "codex / 1.0.0"
+    assert row["reasoning"] == "high"
+    assert row["mean_score"] == pytest.approx(0.75)
+    assert (row["rounds"], row["covered_tasks"], row["task_count"]) == (1, 2, 2)
+    assert row["tokens_per_round"] == pytest.approx(2400)
+    assert row["cost_per_round"] == pytest.approx(0.5)
+    assert row["completion_seconds_per_round"] == pytest.approx(120)
+    assert set(board["orders"]) >= {"rank:asc", "mean_score:desc", "cost:asc"}
+    assert parts["status"] == {"updating": False}
+    assert [task["title"] for task in parts["tasks:0"]["tasks"]] == [
+        task.title for task in tasks
+    ]
+    assert [task["graded_trials"] for task in parts["tasks:0"]["tasks"]] == [1, 1]
+    run = parts["runs:0"]["runs"][0]
+    assert run["model"] == "openai/model-a"
+    assert run["harness"] == "codex 1.0.0"
+    assert run["reasoning"] == "high"
+    assert run["best_grade"] == pytest.approx(1.0)
+    assert (run["trials"], run["version"], run["grouped"]) == (1, 1, False)
+    assert run["tokens"] == "1,200 total"
+    assert run["cost"] == "$0.25"
+
+
+async def _second_run(session, benchmark, tasks, *, by=OWNER, reward=0.9, at=1):
+    """Another full round of model-a, launched by `by`."""
+    group = await _group(session, benchmark, tasks, submitted_by=by)
+    jobs = [
+        await _trial(
+            session,
+            group,
+            task,
+            reward=reward,
+            cost=0.25,
+            tokens=(1000, 400, 200),
+            submitted_by=by,
+            finished_at=FINISHED + timedelta(hours=at),
+        )
+        for task in tasks
+    ]
+    return group, jobs
+
+
+async def test_another_users_run_counts_and_shows_no_name(session, users):
+    """An ordinary run by someone else moves the row and appears in the graded runs."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    row = parts["leaderboard"]["rows"][0]
+    assert before["rounds"] == 1
+    assert row["rounds"] == 2
+    runs = parts["runs:0"]["runs"]
+    assert [run["trials"] for run in runs] == [2, 2]
+    assert all(run["grouped"] for run in runs)
+    assert runs[0]["best_grade"] == pytest.approx(1.0)
+    assert runs[0]["pass_at_k"]
+    assert STRANGER not in json.dumps(parts)
+
+
+@pytest.mark.parametrize("launcher", [OWNER, STRANGER])
+async def test_an_owner_only_run_appears_nowhere_and_moves_nothing(
+    session, users, launcher
+):
+    """Hidden from any other account, so hidden here, even when the owner ran it."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    group, jobs = await _second_run(session, benchmark, tasks, by=launcher)
+    group.owner_only = True
+    for job, trial in jobs:
+        job.harbor_job_config = {"owner_only": True}
+        trial.owner_only = True
+    await session.flush()
+    await _refresh(session, listing)
+    assert await _parts(session, listing) == before
+
+
+async def test_a_draft_revision_run_appears_nowhere_and_moves_nothing(session, users):
+    """A run of a private draft stays off the page, including the owner's own."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    group = await _group(session, benchmark, tasks[:1])
+    digest = await _slot_revision(session, group, tasks[0])
+    job, _ = await _trial(session, group, tasks[0], reward=0.1, digest=digest)
+    revision = await session.scalar(
+        sa.select(DraftRevision.revision_id).where(
+            DraftRevision.harbor_digest == digest
+        )
+    )
+    session.add(
+        DraftRevisionRun(job_id=job.job_id, revision_id=revision, digest=digest)
+    )
+    await session.flush()
+    await _refresh(session, listing)
+    assert await _parts(session, listing) == before
+
+
+async def test_a_task_with_no_graded_run_has_an_entry_and_no_runs(session, users):
+    """A member nobody ran is listed at zero."""
+    listing, *_ = await _listed(session, {"model-a": (1.0, None)})
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    assert [task["graded_trials"] for task in parts["tasks:0"]["tasks"]] == [1, 0]
+    ordinals = [task["ordinal"] for task in parts["tasks:0"]["tasks"]]
+    assert {run["ordinal"] for run in parts["runs:0"]["runs"]} == {ordinals[0]}
+
+
+async def test_a_rows_trials_add_up_to_its_tasks_graded_trials(session, users):
+    """The two numbers a visitor can compare agree."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    for task in parts["tasks:0"]["tasks"]:
+        rows = [
+            run for run in parts["runs:0"]["runs"] if run["ordinal"] == task["ordinal"]
+        ]
+        assert sum(run["trials"] for run in rows) == task["graded_trials"]
+
+
+async def test_a_second_pass_with_no_change_writes_nothing(session, users):
+    """An unchanged benchmark costs Zero no row."""
+    listing, *_ = await _listed(session)
+    assert await _refresh(session, listing) > 0
+    assert await refresh_listing(session, listing) == 0
+
+
+async def test_a_cost_changed_in_place_rewrites_the_leaderboard(session, users):
+    """A re-projection keeps `page_id`, so the stored page's content decides."""
+    listing, _, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    await session.execute(
+        sa.update(Trial)
+        .where(Trial.task_id.in_([task.task_id for task in tasks]))
+        .values(cost_usd=1.25)
+    )
+    session.add_all(
+        ScoreRefreshQueue(task_org=task.org, task_name=task.name) for task in tasks
+    )
+    await session.flush()
+    await _refresh(session, listing)
+    row = (await _parts(session, listing))["leaderboard"]["rows"][0]
+    assert row["cost_per_round"] != before["cost_per_round"]
+    assert row["cost_per_round"] == pytest.approx(2.5)
+
+
+async def test_one_new_run_rewrites_only_its_own_chunk(session, users, monkeypatch):
+    """A finished run touches its task's parts and leaves the other chunk's alone."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    before = await _parts(session, listing)
+    assert {"tasks:0", "tasks:1", "runs:0", "runs:1"} <= set(before)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(
+        session,
+        group,
+        tasks[0],
+        reward=0.2,
+        finished_at=FINISHED + timedelta(hours=2),
+    )
+    await drain_score_queue(session)
+    assert await refresh_listing(session, listing) in {2, 3}
+    after = await _parts(session, listing)
+    assert after["runs:0"] != before["runs:0"]
+    assert after["tasks:0"] != before["tasks:0"]
+    assert after["runs:1"] == before["runs:1"]
+    assert after["tasks:1"] == before["tasks:1"]
+
+
+async def test_a_purged_run_leaves_its_chunk(session, users):
+    """An admin's purge reaches the page at the next pass."""
+    listing, _, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    assert len((await _parts(session, listing))["runs:0"]["runs"]) == 2
+    job = await session.scalar(
+        sa.select(JobSubmission).where(JobSubmission.task_id == tasks[0].task_id)
+    )
+    job.purged_at = datetime.now(UTC)
+    await session.flush()
+    await _refresh(session, listing)
+    runs = (await _parts(session, listing))["runs:0"]["runs"]
+    assert len(runs) == 1
+
+
+async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypatch):
+    """Removing the last member of a chunk removes its parts."""
+    monkeypatch.setattr(public_benchmarks, "CHUNK", 1)
+    listing, benchmark, tasks, _ = await _listed(session)
+    await _refresh(session, listing)
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+    await _refresh(session, listing)
+    assert set(await _parts(session, listing)) == {
+        "leaderboard",
+        "status",
+        "tasks:0",
+        "runs:0",
+    }
+
+
+def _keys(value: Any) -> set[str]:
+    """Every key anywhere in a stored document."""
+    if isinstance(value, dict):
+        return set(value) | {key for item in value.values() for key in _keys(item)}
+    if isinstance(value, list):
+        return {key for item in value for key in _keys(item)}
+    return set()
+
+
+async def test_stored_documents_hold_no_private_identifier(session, users):
+    """Known ids exist in every read the writer uses, and none reach a stored value."""
+    listing, benchmark, tasks, group = await _listed(session)
+    await _second_run(session, benchmark, tasks, by=STRANGER)
+    await _refresh(session, listing)
+    parts = await _parts(session, listing)
+    text = json.dumps(parts)
+    jobs = await session.scalars(sa.select(JobSubmission.job_id))
+    trials = await session.scalars(sa.select(Trial.trial_id))
+    private = [
+        str(group.group_id),
+        str(benchmark.benchmark_id),
+        STRANGER,
+        *(str(job) for job in jobs),
+        *(str(trial) for trial in trials),
+        *(str(task.task_id) for task in tasks),
+        *(task.digest for task in tasks),
+    ]
+    assert [value for value in private if value in text] == []
+    assert not _keys(parts) & {
+        "evidence",
+        "configuration",
+        "credential_source",
+        "original_configurations",
+        "model_group_name",
+        "model_group_id",
+    }
+
+
+async def test_the_page_never_names_a_model_group(session, users):
+    """The saved group's name and the words themselves stay out of every part."""
+    listing, *_ = await _listed(session)
+    await _refresh(session, listing)
+    text = json.dumps(await _parts(session, listing)).lower()
+    assert "model group" not in text
+    assert "model a" not in text
+
+
+async def test_an_unpublished_benchmark_cannot_be_refreshed(session, users):
+    """The stranger's own read refuses, and the parts stay until a closer acts."""
+    from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+
+    listing, benchmark, *_ = await _listed(session)
+    await _refresh(session, listing)
+    await set_published(
+        session,
+        Principal(user_id=ADMIN, role=Role.ADMIN),
+        benchmark.benchmark_id,
+        published=False,
+    )
+    with pytest.raises(CustomBenchmarkNotFound):
+        await refresh_listing(session, listing)

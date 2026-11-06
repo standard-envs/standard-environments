@@ -26,7 +26,9 @@ class PublicLeaderboardRow(_Closed):
     tokens_per_round: float | None
     completion_seconds_per_round: float | None
     cost_per_round: float | None
+    cost_estimated: bool
     pass_at_1: float | None
+    unfinished: bool
 
 
 class PublicLeaderboard(_Closed):
@@ -73,6 +75,8 @@ class PublicRun(_Closed):
     ran_at: datetime | None
     version: int | None
     elapsed_seconds: float | None
+    #: A row of several runs, whose Run elapsed cell counts rounds instead.
+    grouped: bool
     model: str
     harness: str
     reasoning: str
