@@ -5,12 +5,13 @@ from __future__ import annotations
 import asyncio
 import json
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 from enum import StrEnum
 from types import MappingProxyType
+from typing import cast
 
 import httpx
 
@@ -441,10 +442,10 @@ def _codex_credits(value: object) -> UsageBalance | None:
         parsed = amount if isinstance(amount, Decimal) else Decimal(str(amount))
     except InvalidOperation:
         return None
-    parsed = _displayable(parsed)
-    if parsed is None:
+    shown = _displayable(parsed)
+    if shown is None:
         return None
-    return UsageBalance(_money(parsed), "credits", "credits left")
+    return UsageBalance(_money(shown), "credits", "credits left")
 
 
 #: A plan has a handful of named limits. More than this is not a usage document.
@@ -690,12 +691,14 @@ def _profile_scope_refused(raw: bytes) -> bool:
     return isinstance(scopes, list) and "user:profile" in scopes
 
 
-def _usage_stream(response: httpx.Response) -> object:
+def _usage_stream(response: httpx.Response) -> AsyncIterator[bytes]:
     """Raw bytes. A loaded body is already decoded; a live gzip chunk is not."""
     if hasattr(response, "_content"):
         return response.aiter_bytes()
     raw = getattr(response, "aiter_raw", None)
-    return response.aiter_bytes() if raw is None else raw()
+    if callable(raw):
+        return cast(AsyncIterator[bytes], raw())
+    return response.aiter_bytes()
 
 
 async def _capped_body(response: httpx.Response) -> bytes | None:
@@ -817,7 +820,7 @@ def _rate_limit_event(message: object) -> Mapping[str, object] | None:
 
 async def _sdk_query(
     prompt: str, env: Mapping[str, str], cwd: str
-) -> AsyncIterator[object]:
+) -> AsyncGenerator[object, None]:
     """One Agent SDK turn. No tools, and no login except the given env."""
     from claude_agent_sdk import ClaudeAgentOptions, query
 
