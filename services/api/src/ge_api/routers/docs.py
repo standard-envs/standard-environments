@@ -113,7 +113,7 @@ IMAGE_TYPES = {
 }
 
 Limit = Annotated[int, Query(ge=1, le=100)]
-Offset = Annotated[int, Query(ge=0, le=100_000)]
+Offset = Annotated[int, Query(ge=0, le=2**63 - 1)]
 
 
 @router.get("/pages", response_model=PageCollection, response_model_exclude_unset=True)
@@ -257,10 +257,14 @@ async def comment_queue(
 
 @router.post("/pages/{page_id}/comments")
 async def add_comment(
-    page_id: UUID, body: content.CommentIn, principal: CurrentUser, session: DbSession
+    page_id: UUID,
+    body: content.CommentIn,
+    principal: CurrentUser,
+    session: DbSession,
+    view: content.View | None = None,
 ) -> dict:
     """Add a page thread, selected-text comment, or one-level reply."""
-    return await comments.add_comment(session, principal, page_id, body)
+    return await comments.add_comment(session, principal, page_id, body, view)
 
 
 @router.post("/comments/{comment_id}/resolve", operation_id="resolveDocsComment")
@@ -300,10 +304,13 @@ async def list_proposals(
     },
 )
 async def add_proposal(
-    body: content.ProposalIn, principal: CurrentUser, session: DbSession
+    body: content.ProposalIn,
+    principal: CurrentUser,
+    session: DbSession,
+    view: content.View | None = None,
 ) -> dict:
     """Public suggestions require published images; unpublishing revokes access."""
-    return await proposals.add_proposal(session, principal, body)
+    return await proposals.add_proposal(session, principal, body, view)
 
 
 @router.post("/proposals/{proposal_id}/accept")
