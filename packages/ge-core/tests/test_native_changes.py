@@ -11,7 +11,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from ge_core.adapters.local_runner import _runner_state_event
-from ge_core.live.vm import _AsyncTreeChanges, _NativeTreeChanges
+from ge_core.filesystem_events import _AsyncTreeChanges, _NativeTreeChanges
 
 
 def test_native_roots_tolerate_a_stale_exists_result(
@@ -35,7 +35,7 @@ def test_native_roots_tolerate_a_stale_exists_result(
 
 def test_native_subscribe_retries_a_removed_root(tmp_path: Path, monkeypatch) -> None:
     """A native subscription racing a rename retries against the surviving ancestor."""
-    from ge_core.live import vm
+    from ge_core import filesystem_events as vm
 
     root = tmp_path / "parent"
     root.mkdir()

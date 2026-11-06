@@ -412,10 +412,11 @@ async def test_phase_refuses_to_launch_when_native_watch_setup_fails(
     assert submissions == []
 
 
+@pytest.mark.parametrize("recover", [False, True])
 async def test_watch_failure_holds_live_channel_until_native_recovery(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recover: bool
 ) -> None:
-    """A live phase retains its token and cancels once while watch setup fails."""
+    """A live phase retains its token until a receipt or watcher recovery."""
     options, _ = await setup_source_phase(tmp_path, monkeypatch)
     release = tmp_path / "release-child"
     options["harbor_bin"] = str(
@@ -479,10 +480,13 @@ async def test_watch_failure_holds_live_channel_until_native_recovery(
         await asyncio.sleep(0.2)
         assert not task.done() and cancellations == [options["job_id"]]
         assert channels[0].path is not None and channels[0].path.exists()
-        allow_recovery = True
-        await asyncio.wait_for(recovered.wait(), 5)
+        if recover:
+            allow_recovery = True
+            await asyncio.wait_for(recovered.wait(), 5)
         release.write_text("go")
-        done = await asyncio.wait_for(asyncio.shield(task), 15)
+        done = await asyncio.wait_for(asyncio.shield(task), 5)
+        if not recover:
+            assert not recovered.is_set()
         assert done.status is RunStatus.SUCCEEDED
         assert channels[0].path is not None and not channels[0].path.parent.exists()
     finally:
@@ -590,4 +594,129 @@ async def test_phase_consumes_receipt_before_supervisor_callback(
     finally:
         if not task.done() and runners and runners[0].on_supervisor_exit:
             runners[0].on_supervisor_exit(manifest.job_id)
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("phase", [BatchPhase.AGENT, BatchPhase.GRADER])
+@pytest.mark.parametrize("transition", ["group", "intent"])
+async def test_phase_checks_only_after_runtime_group_exit(
+    tmp_path, monkeypatch, phase, transition
+):
+    """Wait for a live group or launch intent to become inactive."""
+    import time
+
+    from ge_core.harbor_runtime import (
+        LaunchIntent,
+        _publish_launch_intent,
+        runtime_state,
+    )
+    from ge_core.ports.runner import RuntimeState
+
+    options, _ = await setup_source_phase(
+        tmp_path, monkeypatch, kind="shared", phase=phase
+    )
+    group_gone = asyncio.Event()
+    started = asyncio.Event()
+    reads = []
+    runners = []
+
+    class Changes:
+        """Keep the native receipt watcher quiet during the liveness transition."""
+
+        def __init__(self, paths, *, predicate):
+            """Expose a quiet event."""
+            self.changed = asyncio.Event()
+            self.error = None
+
+        async def close(self):
+            """Close the fixture watcher."""
+
+    class Runner:
+        """Report active until the owned group transition occurs."""
+
+        def __init__(self, root, **kwargs):
+            """Keep the phase root and callback."""
+            self.root = root
+            self.on_supervisor_exit = None
+            self._launch_intent_timeout_seconds = 0.5
+            runners.append(self)
+
+        def job_dir(self, job_id):
+            """Create a phase directory."""
+            path = self.root / str(job_id)
+            path.mkdir(parents=True, exist_ok=True)
+            return path
+
+        async def submit(self, spec):
+            """Return a running phase with a dead owner's near-expiry intent."""
+            if transition == "intent":
+                _publish_launch_intent(
+                    self.job_dir(options["job_id"]) / "runtime.json",
+                    LaunchIntent(str(options["job_id"]), 999999, "dead", time.time()),
+                )
+            return RunHandle(job_id=options["job_id"], status=RunStatus.RUNNING)
+
+        async def status(self, handle):
+            """Count authoritative reads before and after the terminal transition."""
+            done = (
+                group_gone.is_set()
+                if transition == "group"
+                else (
+                    runtime_state(
+                        self.job_dir(handle.job_id) / "runtime.json",
+                        launch_intent_timeout_seconds=self._launch_intent_timeout_seconds,
+                    )
+                    is RuntimeState.INACTIVE
+                )
+            )
+            reads.append(done)
+            return handle.model_copy(
+                update={"status": RunStatus.SUCCEEDED if done else RunStatus.RUNNING}
+            )
+
+    def read_record(_path):
+        """Expose the owned runtime group's recorded identity."""
+        from types import SimpleNamespace
+
+        return SimpleNamespace(pgid=42)
+
+    def group_probe(pgid, signum):
+        """Report the kernel transition without reading receipt state."""
+        assert (pgid, signum) == (42, 0)
+        if group_gone.is_set():
+            raise ProcessLookupError
+
+    async def on_started(_handle):
+        """Notify the test that the supervisor is registered."""
+        started.set()
+
+    def missing_owner(_pid):
+        """Represent the dead owner of the launch intent."""
+        return None
+
+    monkeypatch.setattr("ge_core.gcp_batch.runner._AsyncTreeChanges", Changes)
+    monkeypatch.setattr("ge_core.gcp_batch.runner.LocalHarborRunner", Runner)
+    if transition == "group":
+        monkeypatch.setattr("ge_core.gcp_batch.runner.read_runtime_record", read_record)
+        monkeypatch.setattr("ge_core.gcp_batch.runner.os.killpg", group_probe)
+    else:
+        monkeypatch.setattr(
+            "ge_core.harbor_runtime.process_start_identity", missing_owner
+        )
+    task = asyncio.create_task(run_phase(**options, on_started=on_started))
+    try:
+        await asyncio.wait_for(started.wait(), 5)
+        runners[0].on_supervisor_exit(options["job_id"])
+        await asyncio.sleep(0.2)
+        assert reads == [False]
+        if transition == "group":
+            group_gone.set()
+        assert (
+            await asyncio.wait_for(asyncio.shield(task), 3)
+        ).status is RunStatus.SUCCEEDED
+        assert reads == [False, True]
+    finally:
+        group_gone.set()
+        if not task.done():
+            task.cancel()
         await asyncio.gather(task, return_exceptions=True)

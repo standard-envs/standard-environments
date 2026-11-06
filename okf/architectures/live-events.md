@@ -77,6 +77,7 @@ covers:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "packages/ge-core/src/ge_core/filesystem_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
   - "packages/ge-core/src/ge_core/adapters/local_runner.py"
   - "scripts/bake_batch_boot_image.py"
@@ -403,9 +404,12 @@ authorization and durable evidence rules.
 1. `services/api/src/ge_api/services/image_compose.py` races each build child against
    `wait_cancelled` and its deadline. The worker subscribes to job and owner subjects
    before a short-session read of cancellation and suspension, then waits for events.
-2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
-   `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
-   channel-failure cancellation paths.
+2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` arms native receipt and runtime
+   changes before submission. File events, supervisor exit, Stop and channel failure
+   wake the phase; failed subscriptions retry with backoff while exit and group events
+   remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
+   does not reread receipts on each tick. Existing receipt and process identity limits
+   remain; the separate AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short
    claim/replay after an actionable event. Generation, credential, lifetime and usage

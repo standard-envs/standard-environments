@@ -152,3 +152,43 @@ def test_cancel_observes_atomic_receipt_published_during_initial_read(
     monkeypatch.setattr("ge_core.adapters.local_runner.signal_runtime", ignore_signal)
     result = runner._cancel_sync(handle)
     assert result.status is RunStatus.CANCELLED
+
+
+@pytest.mark.parametrize("failure", ["setup", "wait"])
+def test_cancel_recovers_receipt_after_native_watcher_failure(
+    tmp_path, monkeypatch, failure
+):
+    """Rearming checks a receipt published during a watcher failure gap."""
+    runner = LocalHarborRunner(tmp_path / "work", harbor_bin="true")
+    handle = RunHandle(job_id=uuid4(), status=RunStatus.RUNNING)
+    job = runner.job_dir(handle.job_id)
+    job.mkdir(parents=True)
+    attempts = []
+
+    class Changes:
+        """Fail once, then publish while the replacement is armed."""
+
+        def __init__(self, paths, *, predicate):
+            """Control whether setup or the first wait loses its subscription."""
+            attempts.append(len(attempts))
+            if len(attempts) == 1 and failure == "setup":
+                raise RuntimeError("setup lost")
+            if len(attempts) == 2:
+                (job / "exit_code").write_text(str(128 + signal.SIGTERM))
+
+        def wait(self, timeout):
+            """Fail the first wait before rearming."""
+            assert failure == "wait" and len(attempts) == 1
+            raise RuntimeError("watch lost")
+
+        def close(self):
+            """Close the controlled watcher."""
+
+    monkeypatch.setattr("ge_core.adapters.local_runner._NativeTreeChanges", Changes)
+    monkeypatch.setattr(
+        "ge_core.adapters.local_runner.signal_runtime", lambda *_: False
+    )
+    monkeypatch.setattr(runner, "_status_sync", lambda _: handle)
+    monkeypatch.setattr(runner, "_write_handle", lambda _: None)
+    assert runner._cancel_sync(handle).status is RunStatus.CANCELLED
+    assert len(attempts) == 2

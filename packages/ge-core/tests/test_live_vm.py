@@ -261,7 +261,6 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
     tmp_path: Path, monkeypatch, caplog
 ) -> None:
     """A native thread failure wakes the async waiter and still permits finish."""
-    from ge_core.live import vm
 
     failed = threading.Event()
     closed = []
@@ -285,7 +284,7 @@ async def test_runtime_native_failure_closes_and_preserves_the_final_snapshot(
             """Record native descriptor cleanup after the waiter thread joins."""
             closed.append(True)
 
-    monkeypatch.setattr(vm, "_NativeTreeChanges", FailingNative)
+    monkeypatch.setattr("ge_core.filesystem_events._NativeTreeChanges", FailingNative)
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),
@@ -535,7 +534,7 @@ async def test_an_unavailable_native_backend_keeps_the_final_snapshot(
             """Record cleanup of the rejected fallback instance."""
             closed.append(True)
 
-    monkeypatch.setattr("ge_core.live.vm.RustNotify", Fallback)
+    monkeypatch.setattr("ge_core.filesystem_events.RustNotify", Fallback)
     publication = _ObservedPublication(
         LocalNamedObjectStore(tmp_path / "bucket"),
         job_id=uuid4(),

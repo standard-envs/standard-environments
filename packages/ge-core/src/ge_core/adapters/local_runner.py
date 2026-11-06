@@ -55,6 +55,7 @@ from harbor.environments.docker.utils import default_docker_platform
 from harbor.models.trial.config import EnvironmentConfig as HarborEnvironmentConfig
 
 from ge_core.credential_channel import SERVICE_CHANNEL_PATH_ENV, RoleCredentialChannel
+from ge_core.filesystem_events import _NativeTreeChanges
 from ge_core.gcp_batch.egress import sidecar_local_name
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -88,6 +89,7 @@ from ge_core.harbor.task_env import (
     verifier_fills,
 )
 from ge_core.harbor_runtime import (
+    LAUNCH_INTENT_TIMEOUT_SECONDS,
     abandon_launch_intent,
     abandon_owned_launch_intent,
     read_runtime_record,
@@ -95,7 +97,6 @@ from ge_core.harbor_runtime import (
     write_launch_intent,
 )
 from ge_core.harbor_runtime import runtime_state as probe_runtime_state
-from ge_core.live.vm import _NativeTreeChanges
 from ge_core.models.credential import AGENT_CREDENTIAL_FILES
 from ge_core.models.job_env import JOB_ENV_SELECTOR_NAMES
 from ge_core.models.model_providers import litellm_byok_provider_for_model
@@ -377,7 +378,7 @@ class LocalHarborRunner:
         harbor_bin: str = "harbor",
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
-        launch_intent_timeout_seconds: float = 30.0,
+        launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS,
         assume_egress_kernel_support: bool = False,
         source_image_builds: bool = False,
         source_build_images: dict[str, str] | None = None,
