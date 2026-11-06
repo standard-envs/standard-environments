@@ -40,3 +40,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against context-target and declaration handling; the remaining architecture was not reread."
   details: "Confirm bounded scope hints after preserving declaration-local target state."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:59:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against the generator recursion visitor; the remaining architecture was not reread."
+  details: "Record immediately consumed generator bodies as a manual-review boundary."

@@ -26,6 +26,11 @@ from scripts.polling_guard.python import scan_python
             "loop-timeout",
             1,
         ),
+        (
+            "async def poll():\n while True:\n  await asyncio.wait(tasks, timeout=5)\n",
+            "loop-timeout",
+            1,
+        ),
         ("def poll():\n while not stop.wait(5):\n  read()\n", "loop-timeout", 1),
     ],
 )
@@ -348,6 +353,26 @@ def test_nested_deferred_body_does_not_make_outer_recursive():
     """A nested function body is not executed by defining the function."""
     source = "def poll():\n time.sleep(1)\n def later():\n  poll()\n"
     assert not scan_python("scripts/example.py", source).sites
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "(poll() for item in items)",
+        "(item for item in items if poll())",
+        "(item for item in items for other in poll())",
+    ],
+)
+def test_deferred_generator_body_does_not_make_outer_recursive(expression):
+    """Generator bodies and later iterables do not run at construction."""
+    source = f"def poll():\n time.sleep(1)\n pending = {expression}\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_generator_outer_iterable_can_make_owner_recursive():
+    """A generator's outer iterable executes when the generator is created."""
+    source = "def poll():\n time.sleep(1)\n pending = (item for item in poll())\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
 
 
 @pytest.mark.parametrize("late_import,count", [(False, 1), (True, 0)])

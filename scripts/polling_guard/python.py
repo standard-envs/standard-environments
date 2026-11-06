@@ -81,6 +81,10 @@ def directly_recursive(
                 if default is not None:
                     self.visit(default)
 
+        def visit_GeneratorExp(self, value: ast.GeneratorExp) -> None:
+            """Visit the eager outer iterable; review consumed generators manually."""
+            self.visit(value.generators[0].iter)
+
     visitor = Calls()
     for statement in node.body:
         visitor.visit(statement)
