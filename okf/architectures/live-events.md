@@ -176,9 +176,10 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
+columns gets only the insert-and-delete trigger. Two trigger pairs live outside `LIVE_TABLES`:
 migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
-(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
+migration `6b8e2a41c9f0` installs the worker's `users` pair described below.
 
 | Kind | Key | Who may hear it |
 |---|---|---|

@@ -328,7 +328,8 @@ async def test_compose_timeout_drains_noisy_stderr_and_reaps_process(
 async def test_compose_cancellation_terminates_process_group(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """Terminate the process group on composition cancellation."""
+    """Keep the fake Docker PID observable until cancellation reaps its group."""
+    # Code rule 2 requires a docstring for test functions as well.
     pid_file = tmp_path / "pid"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
