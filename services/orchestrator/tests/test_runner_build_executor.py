@@ -12,7 +12,7 @@ import tarfile
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from temporalio.exceptions import ApplicationError
@@ -22,7 +22,7 @@ from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
-from ge_orchestrator.runner_build_events import BuildEvents
+from ge_orchestrator.runner_build_events import BuildEvents, build_notice
 from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 
@@ -198,6 +198,76 @@ async def test_running_build_reads_only_after_a_notice_or_reconnect(
     assert reads == 2 and len(service.builds) == 1
 
 
+@pytest.mark.parametrize("status", ["SUCCESS", "FAILURE"])
+async def test_terminal_notice_wakes_authoritative_build_read(
+    context, config, archive_stub, image_request, tmp_path, monkeypatch, status
+):
+    """Terminal hints wake the accepted owner to read the provider's actual state."""
+    service = ManagedService(status="WORKING")
+    reads, parked = [], asyncio.Event()
+    get, wait_until = service.get, module.build_events.wait_until
+
+    async def observed_get(build_id):
+        """Record authoritative reads of the accepted build ID."""
+        reads.append(build_id)
+        return await get(build_id)
+
+    async def observed_wait(tag, ready):
+        """Signal when the first nonterminal snapshot is complete."""
+
+        async def snapshot():
+            """Expose parking without replacing the real snapshot."""
+            result = await ready()
+            if not result:
+                parked.set()
+            return result
+
+        await wait_until(tag, snapshot)
+
+    service.get = observed_get
+    monkeypatch.setattr(module.build_events, "wait_until", observed_wait)
+    task = asyncio.create_task(
+        module.remote_build(image_request, tmp_path, {}, no_command, client=service)
+    )
+    try:
+        await asyncio.wait_for(parked.wait(), 1)
+        build_id = service.intent.data["build_id"]
+        body = {
+            "id": build_id,
+            "status": status,
+            "projectId": config.project,
+            "name": f"projects/123456789/locations/{config.location}/builds/{build_id}",
+            "tags": [service.intent.data["tag"]],
+        }
+        message = SimpleNamespace(
+            data=json.dumps(body).encode(),
+            attributes={"buildId": build_id, "status": status},
+            ack=MagicMock(),
+        )
+        assert build_notice(message, config) == {
+            "tag": body["tags"][0],
+            "build_id": build_id,
+            "status": status,
+        }
+        service.status = status
+        if status == "FAILURE":
+            service.probe_exit = 1
+        await module.build_events.handle(message, config)
+        message.ack.assert_called_once()
+        if status == "SUCCESS":
+            assert await asyncio.wait_for(task, 1) == (
+                image_request.repository + "@sha256:" + "d" * 64
+            )
+        else:
+            with pytest.raises(RuntimeError, match="managed runner image build failed"):
+                await asyncio.wait_for(task, 1)
+        assert reads == [build_id, build_id] and len(service.builds) == 1
+    finally:
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+
 async def test_retry_after_listener_loss_adopts_one_paid_build_through_all_attempts(
     context, archive_stub, image_request, tmp_path
 ):
@@ -228,7 +298,7 @@ async def test_retry_after_listener_loss_adopts_one_paid_build_through_all_attem
 
 
 async def test_cross_host_retry_keeps_the_original_build_topic(
-    context, archive_stub, image_request, tmp_path, monkeypatch
+    context, config, archive_stub, image_request, tmp_path, monkeypatch
 ):
     """A successor adopts the same build while its original topic remains isolated."""
     from ge_orchestrator import runner_build_events
@@ -243,7 +313,9 @@ async def test_cross_host_retry_keeps_the_original_build_topic(
             image_request, tmp_path, {}, no_command, client=service
         )
     original_topic = service.intent.data["config"]["options"]["pubsubTopic"]
-    assert original_topic.endswith("/runner-events-first-host")
+    assert original_topic == (
+        f"projects/{config.project}/topics/{config.events_subscription_prefix}-first-host"
+    )
     host[0] = "second-host"
     context[0].attempt = 2
     service.status = "WORKING"
