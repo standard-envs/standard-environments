@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-lock-strength"
+  at: "2026-11-06T02:30:57Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation passages against the refreshed job lock and retry path. The parent-lock guard failed for FOR UPDATE and passed with FOR NO KEY UPDATE; the real-child cancellation and charged-retry controls were rerun. Other note sections and deployment were not reverified."
+  details: "The cancellation recheck serializes non-key job updates while allowing foreign-key checks."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-lock-strength"
+  at: "2026-11-06T02:30:57Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation passages against the refreshed job lock and retry path. The parent-lock guard failed for FOR UPDATE and passed with FOR NO KEY UPDATE; the real-child cancellation and charged-retry controls were rerun. Other note sections and deployment were not reverified."
+  details: "The cancellation recheck serializes non-key job updates while allowing foreign-key checks."

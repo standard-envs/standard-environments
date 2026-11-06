@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-worker-cancel-race"
+  at: "2026-11-06T02:13:51Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation passages against the locked job refresh, suspension callback and listener-loss retry path. Two real-child cancellation cases and three charged-retry or suspension controls passed; other note sections and deployment were not reverified."
+  details: "Committed cancellation or owner suspension wins after listener loss; otherwise the started attempt retains its existing retry and exhaustion behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/polling-worker-cancel-race"
+  at: "2026-11-06T02:13:51Z"
+  kind: reread
+  status: pass
+  method: "Read the worker cancellation passages against the locked job refresh, suspension callback and listener-loss retry path. Two real-child cancellation cases and three charged-retry or suspension controls passed; other note sections and deployment were not reverified."
+  details: "Committed cancellation or owner suspension wins after listener loss; otherwise the started attempt retains its existing retry and exhaustion behavior."
