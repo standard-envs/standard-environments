@@ -14,10 +14,11 @@ covers:
 # Documentation rendering
 
 The typed client validates page, hierarchy and search responses before use and preserves
-cancellation while reading response bodies. The shared
+cancellation while reading response bodies and reports validation details through
+the shared API error policy. The shared
 block renderer preserves block anchors, line breaks, table headers, widths and
 merged cells. Empty table cells default to empty content. Consecutive bullet and
-numbered items use accessible lists, toggleable headings provide disclosures,
+numbered items use accessible lists, legacy toggleable headings provide disclosures,
 and read-only checklist controls expose their
 checked state. Invalid preview spans are limited before table layout, and invalid
 numbered-list starts continue the current sequence. An overlapping preview span
