@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, ChevronRight, Search } from "lucide-react";
@@ -59,6 +59,7 @@ function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; sel
 export function DocsReader({ slug }: { slug?: string }) {
   const docs = useDocs();
   const pathname = usePathname();
+  const appSearch = useSearchParams();
   const { identity } = useIdentity();
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -81,7 +82,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   useLiveSubjects([Boolean(search) && "docs"], searchKey);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
-    if (nextSlug === docs.slug && blockId && blockId === docs.blockId) scrollToBlock(blockId);
+    if (blockId && (nextSlug === selectedSlug || nextSlug === page.data?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     if (docs.follow) {
       const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (page.data?.slug === nextSlug ? page.data : undefined);
@@ -104,7 +105,11 @@ export function DocsReader({ slug }: { slug?: string }) {
   }, [docs, pathname, tree.data]);
   /** Reveal a passage in the documentation pane. */
   function scrollToBlock(id: string) {
-    Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id)?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const target = Array.from(article.current?.querySelectorAll<HTMLElement>("[data-doc-block-id]") ?? []).find(/** Find the selected block by its stable ID. */ (node) => node.dataset.docBlockId === id);
+    for (let parent = target?.parentElement; parent && parent !== article.current; parent = parent.parentElement) {
+      if (parent instanceof HTMLDetailsElement) parent.open = true;
+    }
+    target?.scrollIntoView({ block: "start", behavior: "smooth" });
   }
   /** Handle ordinary links to published guides without remounting the workspace. */
   function followArticleLink(event: React.MouseEvent<HTMLDivElement>) {
@@ -129,6 +134,12 @@ export function DocsReader({ slug }: { slug?: string }) {
     }
     scrolledSlug.current = selectedSlug;
   }, [docs.blockId, docs.slug, page.data, selectedSlug]);
+  /** Preserve the current app view in a shareable section link. */
+  function sectionHref(pageSlug: string, blockId: string) {
+    const params = new URLSearchParams(appSearch.toString());
+    params.set("docs", pageSlug); params.set("docsBlock", blockId);
+    return `?${params}`;
+  }
   const headings = docsOutline(page.data?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
     <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
@@ -154,7 +165,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
         {tree.data && <DocsTree pages={tree.data} selected={page.data?.slug ?? selectedSlug} onSelect={select} />}
-        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={`?docs=${encodeURIComponent(page.data!.slug)}&docsBlock=${encodeURIComponent(block.id)}`} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(page.data!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
+        {headings.length > 0 && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(page.data!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(page.data!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
         </div>
       </div>}
       </div>
@@ -162,7 +173,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     <section aria-label="Documentation content" className={styles.content}><div className="mx-auto max-w-[72ch] space-y-5">
         {page.isPending && selectedSlug && <p className="text-sm text-muted">Loading guide…</p>}
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
-        {!selectedSlug && !tree.isPending && <p className="text-sm text-muted">No documentation has been published yet.</p>}
+        {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {page.data && <div key={page.data.id} className="space-y-4">
           <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{page.data.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(page.data.updated_at).toLocaleDateString()}</p>
           </div></header>

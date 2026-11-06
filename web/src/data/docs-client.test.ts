@@ -28,3 +28,12 @@ describe("documentation API contract", /** Check serialized blocks and metadata 
     await expect(fetchDocsPage("guide")).rejects.toThrow();
   });
 });
+
+
+it("preserves a body-read cancellation instead of reporting a schema error", /** Propagate an abort while parsing a documentation response. */ async () => {
+  const error = new DOMException("cancelled", "AbortError");
+  const response = new Response();
+  vi.spyOn(response, "json").mockRejectedValue(error);
+  vi.spyOn(globalThis, "fetch").mockResolvedValue(response);
+  await expect(fetchDocsPage("guide")).rejects.toBe(error);
+});

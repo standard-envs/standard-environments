@@ -10214,6 +10214,7 @@
             "anyOf": [
               {
                 "maxLength": 100,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -10231,6 +10232,7 @@
           "end": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
@@ -10256,6 +10258,7 @@
             "anyOf": [
               {
                 "maxLength": 10000,
+                "minLength": 1,
                 "type": "string"
               },
               {
@@ -10272,6 +10275,7 @@
           "start": {
             "anyOf": [
               {
+                "maximum": 2147483647.0,
                 "minimum": 0.0,
                 "type": "integer"
               },
