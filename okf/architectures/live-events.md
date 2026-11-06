@@ -44,6 +44,8 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/src/ge_api/services/worker_wakes.py"
+  - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
   - "web/src/lib/api-transport.ts"
@@ -189,9 +191,11 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger. One trigger pair lives outside `LIVE_TABLES`:
-migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
-(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express.
+columns gets only the insert-and-delete trigger. The standalone migration `cbcb6d8445ff`
+sends `community` from `custom_benchmarks` only for a row that is or was public
+(an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
+migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
+worker's `users` function and update trigger described below.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
@@ -277,6 +281,29 @@ runs one heartbeat timer per process while any stream is open. A quiet stream se
 `event: heartbeat` frame, which keeps the tunnel from closing an idle stream and is when the
 tab retries any subscription whose last read failed.
 
+## Worker cancellation
+
+Each worker process that serves job activities adds `ge_live_changes` to its own
+`TaskShareAuthorizationListener` after schema admission. Startup cleanup closes a
+created listener and releases the instance lock. `WorkerWakes` routes subjects without
+the SSE heartbeat. Image composition subscribes to the job and its owner's subjects before
+reading cancellation and `User.is_active`, then closes the read session before waiting.
+A `job_submissions.cancel_requested_at` commit sends `job:<id>`; migration
+`20261105_worker_user_wakes` sends `user:<id>` when `users.is_active` changes.
+
+Each Docker subprocess races completion, that cancellation wait and its deadline.
+Cancellation stops the process group during base checks, builds and certification.
+Before composition, a listener availability check defers an unstarted build without
+charging its launch attempt. Listener loss or worker shutdown during a Docker wait
+stops and reaps the subprocess. The worker locks the job and checks committed cancellation
+and owner suspension; either cancels the job and leaves the shared spec pending.
+Otherwise the charged attempt uses its normal retry budget. An exhausted attempt fails
+both the job and its build spec; the original start time is retained. Reconnection
+subscribes every channel before enabling retries to read fresh state, including changes
+committed while the listener was disconnected.
+There is no idle state timer or new reconcile in this path. Other worker waits remain
+for later work; Zero's authorization timers remain unchanged.
+
 ## Browser: one EventSource, many queries
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
@@ -356,10 +383,9 @@ authorization and durable evidence rules.
 
 ### Original conversion groups
 
-1. `services/api/src/ge_api/services/image_compose.py` checks its `cancelled` callback
-   every 100 ms while a build child runs. The callback in `services/worker/src/ge_worker/service.py`
-   queries `cancel_requested_at` and owner suspension on each call. A wake must still
-   check both conditions before it signals the child.
+1. `services/api/src/ge_api/services/image_compose.py` races each build child against
+   `wait_cancelled` and its deadline. The worker subscribes to job and owner subjects
+   before a short-session read of cancellation and suspension, then waits for events.
 2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
    `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
    channel-failure cancellation paths.
@@ -376,7 +402,8 @@ authorization and durable evidence rules.
    and the shared recovery pass must wake the consumer without a timer per request.
 6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
    image and image-publication state remains pending; job status and cancellation reads
-   are also repeated by worker activities. CLI model listing has its own 30 s schedule.
+   are also repeated by other worker activities. Image-build cancellation now waits on
+   subject events. CLI model listing has its own 30 s schedule.
    Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
    through the durable awaiter; the remaining waiters still need conversion.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications

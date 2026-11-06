@@ -24,6 +24,7 @@ from ge_api.db.tables import (
 from ge_api.services import image_compose
 from ge_api.services.image_compose import ComposeCancelled, record_composition
 from ge_api.services.image_spec import SPEC_SCHEMA, BuildSpec, resolve_catalog_component
+from ge_api.services.worker_wakes import WorkerWakesUnavailable
 from ge_core.live.native_tail import MAX_SOURCE_BYTES
 from ge_core.live.watcher import TrialWatcher
 from ge_core.live_trajectory import LiveStreamState, read_meta, read_steps
@@ -409,6 +410,7 @@ async def process_image_build(
     output_root: Path,
     watcher: TrialWatcher,
     cancel_requested: Callable[[], Awaitable[bool]],
+    wait_cancelled: Callable[[], Awaitable[None]],
 ) -> LiveStreamState | None:
     """Resolve, compose, record, and acknowledge one admitted image-build job."""
     if job.kind != IMAGE_BUILD_KIND:
@@ -453,11 +455,28 @@ async def process_image_build(
         # Docker and certification can take minutes; the launch activity
         # heartbeats Temporal while no database transaction is held here.
         await session.commit()
-        result = await image_compose.compose_build_spec(
-            spec,
-            progress=publish_progress,
-            cancelled=cancel_requested,
-        )
+        try:
+            result = await image_compose.compose_build_spec(
+                spec,
+                progress=publish_progress,
+                wait_cancelled=wait_cancelled,
+            )
+        except WorkerWakesUnavailable as exc:
+            # key_share without read=True emits FOR NO KEY UPDATE: it fences writes
+            # while allowing foreign-key references to the job.
+            await session.refresh(
+                job,
+                attribute_names=["workflow_run_id", "status", "cancel_requested_at"],
+                with_for_update={"key_share": True},
+            )
+            if job.workflow_run_id != run_id or job.status is not RunStatus.RUNNING:
+                raise store.StaleRun(
+                    f"image_build job {job.job_id} changed run after listener loss"
+                ) from None
+            if job.cancel_requested_at is not None or await cancel_requested():
+                await store.ack(session, job, status=RunStatus.CANCELLED)
+                return LiveStreamState.CANCELLED
+            raise ImageBuildJobError(f"WorkerWakesUnavailable: {exc}") from exc
         if result.spec.digest != row.spec_digest:
             raise ImageBuildJobError(
                 "composer returned a result for a different content address"

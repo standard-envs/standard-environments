@@ -196,6 +196,9 @@ covers:
   - "services/orchestrator/src/ge_orchestrator/*.py"
   - "services/worker/src/ge_worker/workflows/*.py"
   - "services/worker/src/ge_worker/activities.py"
+  - "services/worker/src/ge_worker/image_build.py"
+  - "services/worker/src/ge_worker/main.py"
+  - "services/worker/src/ge_worker/service.py"
   - "services/worker/src/ge_worker/activity_heartbeat.py"
   - "services/worker/src/ge_worker/phases.py"
   - "services/worker/src/ge_worker/schedules.py"
@@ -360,6 +363,20 @@ through `_legacy_pause`. Every activity heartbeats, and its heartbeat timeout
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
 the worker with the reason it is allowed.
+
+Image-build launch activities use the process's `TaskShareAuthorizationListener`
+connection for committed job cancellation and owner suspension events. The timerless
+`WorkerWakes` registry subscribes before each initial cancellation read; each read uses
+a short session that closes before the wait. Base-image checks, Docker build and
+certification all race the cancellation wait against child exit and a deadline.
+An unavailable listener before composition defers the claim without charging work.
+Listener loss or worker shutdown after a child starts stops and reaps it. A locked
+recheck cancels the job if cancellation or owner suspension committed; the shared spec
+stays pending. Otherwise the charged attempt keeps its normal retry budget and original
+start time. Exhaustion fails the job and its build spec together. After resubscription,
+retried work reads fresh state before waiting. This conversion adds no
+reconcile and changes no Temporal schedule or Zero authorization timer. The event
+producer and connection lifecycle are described in [Live events](live-events.md).
 
 ## Task queues
 

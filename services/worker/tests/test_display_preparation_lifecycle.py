@@ -41,7 +41,6 @@ async def lifecycle(monkeypatch, tmp_path):
         watch_supervisors=Mock(),
         close=AsyncMock(side_effect=lambda: events.append("service closed")),
         _lane_output_storage=object(),
-        # Startup binds the watched-group launcher to the service's model catalogs.
         model_catalogs=object(),
     )
     lease = SimpleNamespace(
@@ -89,24 +88,37 @@ async def lifecycle(monkeypatch, tmp_path):
             events.append("consumer stopped")
 
     class Worker:
-        """Record when Temporal polling starts and when its context is closed."""
+        """Match Temporal's context and shutdown methods without external work."""
 
-        def __init__(self, *_args):
-            """Take the real factory's arguments."""
+        def __init__(self, *_args) -> None:
+            """Accept the arguments passed to either worker factory."""
 
         async def __aenter__(self):
-            """Start polling."""
+            """Record when the worker begins serving its queues."""
             events.append("worker entered")
             state.entered.set()
             return self
 
-        async def __aexit__(self, *_exc):
-            """Close the worker's context."""
+        async def __aexit__(self, *_exc) -> None:
+            """Record when the worker context closes."""
             events.append("worker exited")
 
-        async def shutdown(self):
-            """Stop polling, as the drain does before the context closes."""
+        async def shutdown(self) -> None:
+            """Complete shutdown without holding any fake activities."""
 
+    state.listener = SimpleNamespace(
+        start=AsyncMock(), close=AsyncMock(), connected=True, closed=False
+    )
+
+    def close_listener() -> None:
+        """Match listener shutdown, including its change-wait interruption."""
+        state.listener.closed = True
+        main.worker_wakes.disconnect()
+
+    state.listener.close.side_effect = close_listener
+    monkeypatch.setattr(
+        main, "TaskShareAuthorizationListener", lambda *_args, **_kwargs: state.listener
+    )
     state.consumer = AsyncMock(side_effect=prepare)
 
     state.trace_refresh = AsyncMock(return_value={})
@@ -178,6 +190,47 @@ async def lifecycle(monkeypatch, tmp_path):
     return state
 
 
+async def test_schema_refusal_does_not_initialize_listener(lifecycle, monkeypatch):
+    """Schema admission precedes listener construction and releases the lock."""
+    failure = WorkerFailFast("schema refused")
+    main.assert_database_schema_current.side_effect = failure
+    constructor = Mock()
+    monkeypatch.setattr(main, "TaskShareAuthorizationListener", constructor)
+
+    with pytest.raises(WorkerFailFast) as stopped:
+        await main.run()
+
+    assert stopped.value is failure
+    constructor.assert_not_called()
+    assert lifecycle.events == ["locks released", "engine disposed"]
+
+
+@pytest.mark.parametrize(
+    "stage", ["sessionmaker", "listener_constructor", "listener_start"]
+)
+async def test_startup_failure_releases_resources(lifecycle, monkeypatch, stage):
+    """Setup failures release the lock and close an initialized listener."""
+    failure = RuntimeError(stage)
+    if stage == "sessionmaker":
+        monkeypatch.setattr(main, "get_sessionmaker", Mock(side_effect=failure))
+    elif stage == "listener_constructor":
+        monkeypatch.setattr(
+            main, "TaskShareAuthorizationListener", Mock(side_effect=failure)
+        )
+    else:
+        lifecycle.listener.start.side_effect = failure
+
+    with pytest.raises(RuntimeError) as stopped:
+        await main.run()
+
+    assert stopped.value is failure
+    assert lifecycle.events == ["locks released", "engine disposed"]
+    if stage == "listener_start":
+        lifecycle.listener.close.assert_awaited_once()
+    else:
+        lifecycle.listener.close.assert_not_awaited()
+
+
 async def test_shutdown_consumer_failure_propagates_after_cleanup(lifecycle):
     """Gathering consumers still surfaces errors raised while draining shutdown."""
     lifecycle.mode = "drain_error"
@@ -209,6 +262,7 @@ async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
     running = asyncio.create_task(main.run())
     try:
         await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        lifecycle.listener.start.assert_awaited_once()
         if scope == "control":
             await asyncio.wait_for(lifecycle.started.wait(), 2)
             lifecycle.consumer.assert_awaited_once_with(
@@ -233,6 +287,7 @@ async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
         else ["engine disposed", "locks released"]
     )
     assert lifecycle.events[-2:] == expected
+    lifecycle.listener.close.assert_awaited_once()
 
 
 @pytest.mark.parametrize("mode", ["return", "cancel", "error"])
@@ -345,3 +400,35 @@ async def test_queued_scores_are_projected_once_by_the_process_serving_scores(
         if not running.done():
             running.cancel()
         await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):
+    """A stopping worker releases pending change waits before activity shutdown."""
+    from ge_api.services.worker_wakes import WorkerWakes, WorkerWakesUnavailable
+
+    wakes = WorkerWakes()
+    monkeypatch.setattr(main, "worker_wakes", wakes)
+    snapshot = asyncio.Event()
+
+    async def ready() -> bool:
+        """Expose the first state read before the worker receives SIGTERM."""
+        snapshot.set()
+        return False
+
+    running = asyncio.create_task(main.run())
+    waiting = None
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        waiting = asyncio.create_task(wakes.wait_until(["job:one"], ready))
+        await asyncio.wait_for(snapshot.wait(), 2)
+        lifecycle.signals[signal.SIGTERM]()
+        with pytest.raises(WorkerWakesUnavailable):
+            await asyncio.wait_for(waiting, 2)
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        if waiting is not None:
+            waiting.cancel()
+        await asyncio.gather(
+            running, *([waiting] if waiting is not None else []), return_exceptions=True
+        )

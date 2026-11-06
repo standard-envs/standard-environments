@@ -328,6 +328,8 @@ async def test_compose_timeout_drains_noisy_stderr_and_reaps_process(
 async def test_compose_cancellation_terminates_process_group(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """Keep the fake Docker PID observable until cancellation reaps its group."""
+    # Code rule 2 requires a docstring for test functions as well.
     pid_file = tmp_path / "pid"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -362,15 +364,16 @@ async def test_compose_cancellation_terminates_process_group(
     started = asyncio.Event()
     cancel = asyncio.Event()
 
-    async def cancelled() -> bool:
-        return cancel.is_set()
+    async def wait_cancelled() -> None:
+        """Block until the test requests cancellation."""
+        await cancel.wait()
 
     composing = asyncio.create_task(
         compose_build_spec(
             spec,
             certify=False,
             progress=lambda chunk: started.set() if chunk else None,
-            cancelled=cancelled,
+            wait_cancelled=wait_cancelled,
         )
     )
     await asyncio.wait_for(started.wait(), timeout=2)
@@ -386,6 +389,7 @@ async def test_compose_cancellation_terminates_process_group(
 async def test_cache_hit_cancellation_terminates_certification_process(
     tmp_path: Path, monkeypatch
 ) -> None:
+    """Terminate certification on cancellation after a cache hit."""
     pid_file = tmp_path / "pid"
     fake_bin = tmp_path / "bin"
     fake_bin.mkdir()
@@ -420,10 +424,13 @@ async def test_cache_hit_cancellation_terminates_certification_process(
     monkeypatch.setattr("ge_api.services.image_contract.resolve_image", resolved_image)
     cancel = asyncio.Event()
 
-    async def cancelled() -> bool:
-        return cancel.is_set()
+    async def wait_cancelled() -> None:
+        """Block until the test requests cancellation."""
+        await cancel.wait()
 
-    composing = asyncio.create_task(compose_build_spec(spec, cancelled=cancelled))
+    composing = asyncio.create_task(
+        compose_build_spec(spec, wait_cancelled=wait_cancelled)
+    )
     try:
         for _ in range(100):
             if pid_file.exists():
@@ -451,6 +458,7 @@ async def test_cache_hit_cancellation_terminates_certification_process(
 async def test_compose_cancellation_terminates_precheck_process(
     tmp_path: Path, monkeypatch, phase: str
 ) -> None:
+    """Terminate the precheck process on composition cancellation."""
     pid_file = tmp_path / "pid"
     count_file = tmp_path / "count"
     fake_bin = tmp_path / "bin"
@@ -477,11 +485,12 @@ async def test_compose_cancellation_terminates_precheck_process(
     monkeypatch.setenv("GE_TEST_IMAGE_BUILD_PHASE", phase)
     cancel = asyncio.Event()
 
-    async def cancelled() -> bool:
-        return cancel.is_set()
+    async def wait_cancelled() -> None:
+        """Block until the test requests cancellation."""
+        await cancel.wait()
 
     composing = asyncio.create_task(
-        compose_build_spec(_resolve("two-mcp.toml"), cancelled=cancelled)
+        compose_build_spec(_resolve("two-mcp.toml"), wait_cancelled=wait_cancelled)
     )
     try:
         for _ in range(100):
