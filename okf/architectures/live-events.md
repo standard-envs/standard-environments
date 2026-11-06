@@ -191,16 +191,18 @@ database clock) and `useRunGroups` and `useRunGroup` re-read once when it is up.
 watched, so the imports page shows Open benchmark as soon as a publish stores it. A
 repository source's delete cascades to its imports after the source row is gone, so
 `repo_sources` notifies its owner's `repo_imports:` itself; a registry row with no watched
-columns gets only the insert-and-delete trigger. Two trigger pairs live outside `LIVE_TABLES`:
-migration `cbcb6d8445ff` sends `community` from `custom_benchmarks` only for a row that is or was public
+columns gets only the insert-and-delete trigger. The standalone migration `cbcb6d8445ff`
+sends `community` from `custom_benchmarks` only for a row that is or was public
 (an update `WHEN` that tests both `OLD` and `NEW`), which a registry row cannot express;
-migration `6b8e2a41c9f0`, after docs revision `09c37f5a812d`, installs the worker's `users` pair described below.
+migration `6b8e2a41c9f0`, after user-runs revision `8494e917aa03`, installs the
+worker's `users` function and update trigger described below.
 
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
+| `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `endpoints`, `listings`, `repo_imports`, `skill2env` | user id | that user, kept apart from `user` so a busy run wakes none of these pages |
 | `scores` | none | any signed-in viewer: the score drain finishing |
 | `docs` | none | any signed-in viewer: publication and public contributions |
@@ -208,6 +210,19 @@ migration `6b8e2a41c9f0`, after docs revision `09c37f5a812d`, installs the worke
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
+`user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
+`job_submissions`, for harbor runs only, and `run_groups`, on an update of `finished_at` or `purged_at` in the first, and
+on the second's five `LIVE_TABLES` columns: a settled group has no `run_group:` subscription, and
+a task deletion shrinks a group in a commit after its runs have gone. Run lists subscribe to it,
+and keep `job:` or `run_group:` subjects for rows still moving, so a list re-reads at most once
+per finished run plus once per move of a row it shows. A list filtered to an active status or
+sorted by status stays on `user`: a run starting adds a row to the first and reorders the second,
+which `user_runs` leaves out and a listed job cannot announce for a row off the page. `finished_at` is the last write of a run's
+end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
+only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
+it listens only while its gate is active.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
@@ -293,7 +308,9 @@ for later work; Zero's authorization timers remain unchanged.
 
 `LiveEventsProvider` (in the `(app)` layout) opens one `EventSource` per tab while any
 subscription exists. `useLiveSubjects(subjects, queryKey)` registers a query's subjects and
-invalidates that key when one changes; falsy subjects subscribe to nothing, which is how a
+re-reads that key when one changes, through one gate per key, held only while a re-read runs or
+waits: a change that lands during a read waits for it, never aborts it, and causes one read after it (`cancelRefetch: false`), and a
+heartbeat skips a failed read already being retried. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
 stream once, and the old stream stays open until the new one sends `ready`, so no change
 falls between them. `readUntil` and `waitForQuery` serve the two imperative waits (a first
@@ -538,4 +555,4 @@ or public contribution commits. Private draft writes notify `docs_drafts`, admit
 only for Admin and Dev operators, with event-driven revalidation for open subscriptions.
 Comment events follow their stored, immutable
 audience, so publication does not expose a draft-created thread. Both subjects reuse
-the tab's existing SSE stream; this foundation adds no docs reader or API.
+the tab's existing SSE stream. The page API is now available; the reader is a later layer.

@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T03:21:43Z"
+  kind: reread
+  status: pass
+  method: "Read editor conflict handling and verified failed revision-check regression."
+  details: "An unverified 409 halts saving and preserves recovery choices."

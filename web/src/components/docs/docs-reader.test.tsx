@@ -1,0 +1,258 @@
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { beforeEach, expect, it, vi } from "vitest";
+import { ApiRequestError } from "@/data/client";
+import { DocsReader, fetchDocsTree } from "./docs-reader";
+
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
+vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
+vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
+const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
+/** Mount the reader with retry-free cached queries. */
+function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
+beforeEach(/** Reset reader fixtures before each test. */ () => {
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
+  state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
+  state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
+});
+it("keeps the current workspace and selected passage in editor links", /** Return operators to their current app context. */ async () => {
+  state.admin = true; state.pathname = "/settings"; state.blockId = "section";
+  window.history.replaceState(null, "", "/settings?tab=profile#security");
+  mount();
+  const create = await screen.findByRole("link", { name: "Create page" });
+  expect(new URL(create.getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+});
+
+it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
+  state.pages.mockResolvedValueOnce({ items: [summary], total: 2 }).mockResolvedValueOnce({ items: [{ ...summary, id: "child" }], total: 2 });
+  expect(await fetchDocsTree("published")).toHaveLength(2);
+  expect(state.pages.mock.calls.map(/** Read the requested page offset. */ (call) => call[2])).toEqual([0, 1]);
+});
+it("shows navigation, preserves manual collapse across remounts, and selects sections", /** Shows navigation, preserves manual collapse across remounts, and selects sections. */ async () => {
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "First section" }));
+  expect(state.select).toHaveBeenCalledWith("guide", "section");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse guide navigation" }));
+  expect(screen.queryByRole("navigation", { name: "Documentation pages" })).not.toBeInTheDocument();
+  view.unmount(); mount();
+  expect(await screen.findByRole("button", { name: "Expand guide navigation" })).toBeVisible();
+});
+it("searches and selects a metadata-only match", /** Searches and selects a metadata-only match. */ async () => {
+  mount();
+  fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: "matching" } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Guide Matching content" }));
+  expect(state.select).toHaveBeenCalledWith("guide", undefined);
+  expect(state.search).toHaveBeenCalledWith("matching", expect.any(AbortSignal));
+});
+
+it("resolves a followed target after its page metadata arrives", /** Resolves a followed target after its page metadata arrives. */ async () => {
+  let finish!: (value: unknown) => void;
+  state.pages.mockImplementation(/** Hold the page-tree response until the test resolves it. */ () => new Promise(/** Retain the resolver for the pending request. */ (resolve) => { finish = resolve; }));
+  state.followedTarget = { key: "benchmarks", source: "/benchmarks", arrived: true };
+  mount();
+  await waitFor(/** Wait for the page-tree request. */ () => expect(state.pages).toHaveBeenCalled());
+  await act(/** Resolve the pending request inside React. */ async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));
+  await waitFor(/** Wait for the guide selection. */ () => expect(state.select).toHaveBeenCalledWith("guide", "section", "replace"));
+});
+
+it("abandons a followed target when navigation leaves its route before metadata arrives", /** Abandons a followed target when navigation leaves its route before metadata arrives. */ async () => {
+  let finish!: (value: unknown) => void;
+  state.pages.mockImplementation(/** Hold the page-tree response until the test resolves it. */ () => new Promise(/** Retain the resolver for the pending request. */ (resolve) => { finish = resolve; }));
+  state.followedTarget = { key: "benchmarks", source: "/benchmarks", arrived: true };
+  const view = mount();
+  await waitFor(/** Wait for the page-tree request. */ () => expect(state.pages).toHaveBeenCalled());
+  state.pathname = "/settings"; window.history.pushState(null, "", "/settings");
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  await act(/** Resolve the pending request inside React. */ async () => finish({ items: [{ ...summary, targets: [{ key: "benchmarks", block_id: "section" }] }], total: 1 }));
+  expect(state.select).not.toHaveBeenCalled();
+});
+
+
+it("shows creation and stable-ID draft links to operators only", /** Shows creation and stable-ID draft links to operators only. */ async () => {
+  state.admin = true;
+  const view = mount();
+  expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/page/edit");
+  expect(new URL(screen.getByRole("link", { name: "Create page" }).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/new/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Edit draft" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Create page" })).not.toBeInTheDocument();
+});
+
+it.each(["a", "x".repeat(201)])("rejects out-of-range search input without making an API request", /** Rejects out-of-range search input without making an API request. */ async (query) => {
+  mount();
+  fireEvent.change(screen.getByLabelText("Search documentation"), { target: { value: query } });
+  fireEvent.click(screen.getByRole("button", { name: "Search" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter 2 to 200 characters");
+  expect(state.search).not.toHaveBeenCalled();
+});
+
+it("opens inline guide links inside the reader without navigating the workspace", /** Check ordinary guide links select the dock guide. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/other#part", content: [{ type: "text", text: "Other guide" }] }] }] });
+  mount();
+  const link = await screen.findByRole("link", { name: "Other guide" });
+  const click = createEvent.click(link, { button: 0 }); fireEvent(link, click);
+  expect(click.defaultPrevented).toBe(true);
+  expect(state.select).toHaveBeenCalledWith("other", "part");
+});
+
+it("keeps modified clicks on guide links available to the browser", /** Check new-tab intent is not intercepted. */ async () => {
+  mount();
+  const link = await screen.findByRole("link", { name: "Guide" });
+  const click = createEvent.click(link, { button: 0, ctrlKey: true }); fireEvent(link, click);
+  expect(click.defaultPrevented).toBe(false);
+  expect(state.select).not.toHaveBeenCalled();
+});
+
+it("scrolls to the same section when its outline link is clicked again", /** Check repeat selections still reveal the passage. */ async () => {
+  const view = mount();
+  const link = await screen.findByRole("link", { name: "First section" });
+  fireEvent.click(link);
+  state.blockId = "section";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  vi.mocked(Element.prototype.scrollIntoView).mockClear();
+  fireEvent.click(link);
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+it("gives an empty heading a named outline link", /** Check empty saved headings remain accessible. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "empty", type: "heading", content: [] }] });
+  mount();
+  expect(await screen.findByRole("link", { name: "Section" })).toBeVisible();
+});
+
+it("resets the reader scroll when switching guides without a passage", /** Check a new guide opens at its title. */ async () => {
+  state.page.mockImplementation(/** Return a distinct guide for each slug. */ async (slug: string) => ({ ...summary, id: slug, slug, title: slug === "guide" ? "Guide" : "Other", blocks: [] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="guide" /></div></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Guide" });
+  const scroll = view.container.querySelector<HTMLElement>("[data-docs-scroll]")!; scroll.scrollTop = 240;
+  view.rerender(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="other" /></div></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Other" });
+  await waitFor(/** Wait until the new guide resets its scroll. */ () => expect(scroll.scrollTop).toBe(0));
+});
+
+it("renders and selects a nested guide", /** Check children remain reachable in the hierarchy. */ async () => {
+  state.pages.mockResolvedValue({ items: [summary, { ...summary, id: "child", slug: "child", title: "Child", parent_id: "page" }], total: 2, offset: 0, limit: 100 });
+  mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Child" }));
+  expect(state.select).toHaveBeenCalledWith("child", undefined);
+});
+
+it("marks the canonical tree entry when a historical slug resolves", /** Keep the active navigation marker on the returned page. */ async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  state.page.mockResolvedValue({ ...summary, blocks: [] });
+  render(<QueryClientProvider client={client}><DocsReader slug="old-guide" /></QueryClientProvider>);
+  expect(await screen.findByRole("heading", { name: "Guide" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Guide" })).toHaveAttribute("aria-current", "page");
+});
+
+it("resets the reader scroll when a historical slug resolves to a current guide", /** Reveal the title even when the API canonicalizes an old slug. */ async () => {
+  let finish!: (page: unknown) => void;
+  state.page.mockImplementation(/** Hold the response until the reader is scrolled. */ () => new Promise(/** Capture the response resolver. */ (resolve) => { finish = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><div data-docs-scroll><DocsReader slug="old-guide" /></div></QueryClientProvider>);
+  const scroll = view.container.querySelector<HTMLElement>("[data-docs-scroll]")!; scroll.scrollTop = 240;
+  await waitFor(/** Wait for the page request to start. */ () => expect(state.page).toHaveBeenCalled());
+  finish({ ...summary, blocks: [] });
+  await screen.findByRole("heading", { name: "Guide" });
+  await waitFor(/** Wait for the canonical guide to reset its scroll. */ () => expect(scroll.scrollTop).toBe(0));
+});
+
+it("lets operators reopen never-published drafts without exposing them to readers", /** Provide a stable editor link to each private draft. */ async () => {
+  state.admin = true;
+  state.pages.mockImplementation(/** Return the separate published and draft lists. */ async (view: string) => ({ items: view === "draft" ? [{ ...summary, id: "private-page", slug: "private", title: "Unpublished guide", published_revision_id: null }] : [summary], total: 1, offset: 0, limit: 100 }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Drafts" }));
+  expect(new URL((await screen.findByRole("link", { name: "Unpublished guide" })).getAttribute("href")!, window.location.origin).pathname).toBe("/docs/private-page/edit");
+  state.admin = false;
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(screen.queryByRole("link", { name: "Unpublished guide" })).not.toBeInTheDocument();
+});
+
+it("preserves workspace query parameters in section links", /** Keep modified-click destinations in the same app view. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter#workspace-one");
+  mount();
+  const link = await screen.findByRole("link", { name: "First section" });
+  const url = new URL(link.getAttribute("href")!, window.location.href);
+  expect(url.searchParams.get("view")).toBe("qa");
+  expect(url.searchParams.get("issue")).toBe("case");
+  expect(url.searchParams.get("q")).toBe("filter");
+  expect(url.searchParams.get("docsBlock")).toBe("section");
+  expect(url.hash).toBe("#workspace-one");
+  act(/** Signal an app fragment change. */ () => { window.history.replaceState(null, "", "/benchmarks?view=qa&issue=case&q=filter#workspace-two"); fireEvent(window, new HashChangeEvent("hashchange")); });
+  expect(new URL(link.getAttribute("href")!, window.location.href).hash).toBe("#workspace-two");
+});
+
+it("does not report an empty catalog when hierarchy loading fails", /** Distinguish an outage from an empty published catalog. */ async () => {
+  state.pages.mockRejectedValue(new Error("Hierarchy unavailable"));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader /></QueryClientProvider>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Hierarchy unavailable");
+  expect(screen.queryByText("No documentation has been published yet.")).not.toBeInTheDocument();
+});
+
+it("opens a collapsed heading when selecting a nested passage", /** Make outline destinations visible inside authored disclosures. */ async () => {
+  state.page.mockResolvedValue({ ...summary, blocks: [{ id: "outer", type: "heading", props: { isToggleable: true, level: 1 }, content: [{ type: "text", text: "Outer" }], children: [{ id: "nested", type: "heading", content: [{ type: "text", text: "Nested" }] }] }] });
+  mount();
+  const link = await screen.findByRole("link", { name: "Nested" });
+  const details = screen.getByText("Outer", { selector: "h2" }).closest("details")!;
+  fireEvent.click(details.querySelector("summary")!);
+  expect(details).not.toHaveAttribute("open");
+  fireEvent.click(link);
+  expect(details).toHaveAttribute("open");
+  expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+
+it("keeps the inferred guide when the hierarchy is reordered", /** Avoid replacing the guide a person is reading during live refresh. */ async () => {
+  state.currentSlug = "missing-default";
+  const first = { ...summary, id: "first", slug: "first", title: "First" };
+  const newer = { ...summary, id: "new", slug: "new", title: "New", position: -1 };
+  state.pages.mockResolvedValue({ items: [first], total: 1 });
+  state.page.mockImplementation(/** Return the requested guide. */ async (slug: string) => ({ ...(slug === "first" ? first : newer), blocks: [] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "First" });
+  act(/** Publish a reordered hierarchy. */ () => client.setQueryData(["docs", "pages", "published", "reader"], [newer, first]));
+  await waitFor(/** Wait until the new guide is present in the tree. */ () => expect(screen.getByRole("link", { name: "New" })).toBeVisible());
+  expect(screen.getByRole("heading", { name: "First" })).toBeVisible();
+});
+
+it("hides cached content after a published guide becomes unavailable", /** Do not expose a page after a definitive access failure. */ async () => {
+  const view = mount();
+  await screen.findByText("First section", { selector: "h2" });
+  state.page.mockRejectedValue(new ApiRequestError("Guide not found", 404));
+  await act(/** Refetch the open guide after unpublishing. */ async () => { await view.client.refetchQueries({ queryKey: ["docs", "page", "guide", "published", "reader"] }); });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Guide not found");
+  expect(screen.queryByText("First section", { selector: "h2" })).not.toBeInTheDocument();
+});
+
+
+it("reveals a renamed guide's target after its alias resolves", /** Preserve follow intent while an old slug loads. */ async () => {
+  state.follow = true;
+  state.page.mockImplementation(/** Return a linked guide under its canonical slug. */ async (slug: string) => slug === "old-guide" ? { ...summary, id: "other", slug: "other", title: "Other", targets: [{ key: "settings", block_id: null }], blocks: [] } : { ...summary, blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/old-guide", content: [{ type: "text", text: "Old guide" }] }] }] });
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Old guide" }));
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="old-guide" /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Other" });
+  await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings", "automatic"));
+});
+
+it("does not offer an admin-only Task QA target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
+  state.admin = false; state.follow = true;
+  const restricted = { ...summary, targets: [{ key: "task-qa", block_id: null }] };
+  state.pages.mockResolvedValue({ items: [restricted], total: 1 });
+  state.page.mockResolvedValue({ ...restricted, blocks: [] });
+  mount();
+  await screen.findByRole("heading", { name: "Guide" });
+  expect(screen.queryByRole("button", { name: "Show Task QA conversation in app" })).not.toBeInTheDocument();
+  fireEvent.click(await screen.findByRole("link", { name: "Guide" }));
+  expect(state.showInApp).not.toHaveBeenCalled();
+});

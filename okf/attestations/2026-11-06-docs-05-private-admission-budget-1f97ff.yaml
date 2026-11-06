@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-proposals"
+  at: "2026-11-06T03:42:32Z"
+  kind: reread
+  status: pass
+  method: "Read contribution admission, immutable audiences, current-page pointers, slug ownership and collection SQL against docs_proposals.py and the actual red/green HTTP and same-flow byte/memory experiments; other sections were not reverified."
+  details: "Private-source proposals remain private; active draft slugs are reserved; suggestion pages select a byte-bounded prefix before decoding block arrays."

@@ -1,0 +1,35 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:30:25Z"
+  kind: reread
+  status: pass
+  method: "Read the rendering note against DocsBlocks, DocsImageLink and the native editor image wrapper; inspected shared admission and retry tests."
+  details: "Native editor previews share the two-slot reader queue and release pending work on removal."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:30:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Task QA and web dependency references; reviewed the package diff, not Task QA flows or the full note."
+  details: "The web manifest adds BlockNote packages; no Task QA source changes in this layer."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:30:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the lockfile diff for Undici and inspected added BlockNote dependencies; the security research and deployed versions were not re-verified."
+  details: "The web lockfile changes for BlockNote; no security remediation or deployment claim is made."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:30:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the lockfile diff for Undici and inspected added BlockNote dependencies; the security research and deployed versions were not re-verified."
+  details: "The web lockfile changes for BlockNote; no security remediation or deployment claim is made."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/docs-09-authoring"
+  at: "2026-11-06T05:30:28Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Inspected app-shell recovery clearing and searched auth references; did not re-verify the WorkOS runbook or provider flow."
+  details: "Recovery is cleared on sign-out; the authentication bridge and session contract are unchanged."

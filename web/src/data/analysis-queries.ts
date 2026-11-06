@@ -1,5 +1,14 @@
 import { queryOptions } from "@tanstack/react-query";
-import { analysesKey, fetchAnalyses, fetchAnalysis, fetchAnalysisFiles, type AnalysisTarget } from "./analyses-client";
+import { analysesKey, fetchAnalyses, fetchAnalysis, fetchAnalysisFiles, fetchAnalysisLaunchOptions, launchOptionsKey, type AnalysisTarget } from "./analyses-client";
+
+/** Whether this caller may launch an analysis, one read for every surface that asks. */
+export function launchOptionsQuery(userId: string | undefined, role: string) {
+  return queryOptions({
+    queryKey: launchOptionsKey(userId, role),
+    queryFn: ({ signal }) => fetchAnalysisLaunchOptions(signal),
+    staleTime: 60_000,
+  });
+}
 
 /** Reuse a target's recent history when its row opens the same report. */
 export function analysesQuery(userId: string | undefined, target: AnalysisTarget) {

@@ -22,7 +22,7 @@ afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(
 describe("run group reads wait for their run group's changes", () => {
   it.each([
     ["the run group page", () => vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
-      () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), [`run_group:${GROUP}`, "user:dev-contributor"]],
+      () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), [`run_group:${GROUP}`, "user_runs:dev-contributor"]],
     ["one run group", () => vi.spyOn(api, "fetchRunGroup").mockResolvedValue(working as unknown as api.RunGroup),
       () => useRunGroup("dev-contributor", GROUP), [`run_group:${GROUP}`]],
     ["its cohort", () => vi.spyOn(api, "fetchRunGroupCohort").mockResolvedValue({ contributorCount: 1, runCount: 1, limit: 50, offset: 0, members: [] } as unknown as api.RunGroupCohort),

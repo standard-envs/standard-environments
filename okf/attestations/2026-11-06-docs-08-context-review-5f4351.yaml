@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T01:35:30Z"
+  kind: reread
+  status: pass
+  method: "Read the updated following and reveal contracts against the provider, target registry and reader. Six behavior regressions and both plugin identity cases were exercised; 69 focused tests pass. No browser acceptance is attested."

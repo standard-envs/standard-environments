@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/docs-stack-10-contributions"
+  at: "2026-11-05T22:47:19Z"
+  kind: reread
+  status: pass
+  method: "Read discussion and review components, nullable decision payload and reader integration against this note. Thirty-eight focused web tests, project tsc and changed-file eslint passed. Browser and provider flows remain unverified."

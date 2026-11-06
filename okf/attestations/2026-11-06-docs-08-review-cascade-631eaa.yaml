@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "codex/docs-08"
+  at: "2026-11-06T01:52:28Z"
+  kind: reread
+  status: pass
+  method: "Read the combined rendering, navigation and following sections against merged source. Eighty-six focused cascade tests pass; twenty-two additional tests cover production run targets and follow cancellation. No browser acceptance is attested."

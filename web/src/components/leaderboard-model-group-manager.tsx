@@ -1,11 +1,11 @@
 "use client";
 
 import { useId, useState, type ReactNode } from "react";
-import { type ModelGroup, type ModelGroupSettings } from "@/data/leaderboard-model-groups";
+import { type ModelGroup, type ModelGroupSummary } from "@/data/leaderboard-model-groups";
 import { isNewModelGroupSettings, PRIMARY, SECONDARY } from "./leaderboard-model-group-editor";
 
 type Props = {
-  settings: ModelGroupSettings; writable: boolean; editorOpen: boolean; children?: ReactNode;
+  settings: ModelGroupSummary; writable: boolean; editorOpen: boolean; children?: ReactNode;
   onCreate: () => void; onEditTasks: () => void; onEditGroup: (group: ModelGroup) => void; onDuplicate: (group: ModelGroup) => void;
 };
 
@@ -23,7 +23,7 @@ export function ModelGroupManager({ settings, writable, editorOpen, children, on
   const reason = `${empty}:${settings.unavailable}`;
   const [chosen, setChosen] = useState<{ open: boolean; over: string }>();
   const open = editorOpen || (chosen?.over === reason ? chosen.open : empty || settings.unavailable);
-  const taskCount = isNewModelGroupSettings(settings) ? settings.tasks.length : settings.task_ids.length;
+  const taskCount = isNewModelGroupSettings(settings) ? settings.task_count : settings.task_ids.length;
   return <div className="space-y-3">
     <button type="button" aria-expanded={open} aria-controls={panelId} disabled={editorOpen} onClick={/** Show or hide the management panel. */ () => setChosen({ open: !open, over: reason })} className={`${SECONDARY} gap-2`}>
       <span aria-hidden className={`inline-block text-[10px] transition-transform ${open ? "rotate-90" : ""}`}>▶</span>

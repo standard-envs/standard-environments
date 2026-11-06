@@ -1301,7 +1301,7 @@ export function EmptyRun({
               Failed to load harnesses: {agentsError.message}
             </p>
           ) : null}
-          <fieldset className="min-w-0 grid gap-3">
+          <fieldset data-docs-target="run-agent" tabIndex={-1} className="min-w-0 grid gap-3">
             <legend className="mb-2 text-sm font-semibold text-text">Agent</legend>
             {/* Workbench has no Studio settings editor; admission verifies saved preferences
                 against live loaded context, lanes and explicit variant. */}
@@ -1322,7 +1322,7 @@ export function EmptyRun({
               onRelist={relistCard}
             />
           </fieldset>
-          <fieldset className="min-w-0 grid gap-3">
+          <fieldset data-docs-target="run-grading" tabIndex={-1} className="min-w-0 grid gap-3">
             <legend className="mb-2 text-sm font-semibold text-text">Grading</legend>
             <JudgeControls
               judgeCredentialId={judgeCredentialId}
@@ -1343,7 +1343,7 @@ export function EmptyRun({
               onRetryJudgeCredentials={onRetryJudgeCredentials}
             />
           </fieldset>
-          <fieldset className="min-w-0 grid gap-3 border-t border-border-soft pt-3">
+          <fieldset data-docs-target="run-execution" tabIndex={-1} className="min-w-0 grid gap-3 border-t border-border-soft pt-3">
             <legend className="pr-3 text-sm font-semibold text-text">Execution</legend>
             <label className="grid min-w-0 gap-1 text-xs text-muted">
               run on

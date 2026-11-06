@@ -41,6 +41,7 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner
     "run_group": "sync",
     "analysis": "rest",
     "user": "self",
+    "user_runs": "self",
     "endpoints": "self",
     "listings": "self",
     "repo_imports": "self",

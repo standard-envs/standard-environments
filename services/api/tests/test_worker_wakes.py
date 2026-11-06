@@ -10,7 +10,9 @@ from pathlib import Path
 
 import pytest
 import sqlalchemy as sa
+from alembic import command
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from test_migrations import _alembic_config
 from test_trial_stream_invalidation import _FakeListenerConnection
 
 import ge_api.services.task_share_invalidation as invalidation_module
@@ -23,18 +25,60 @@ from ge_api.services.worker_wakes import (
     WorkerWakes,
     WorkerWakesUnavailable,
 )
+from ge_api.testing import temporary_migrated_database
 from ge_core.ports.identity import Role
 
 
-def test_worker_wake_migration_follows_docs_revision() -> None:
-    """The worker trigger migration follows the committed docs foundation."""
+def test_worker_wake_migration_follows_user_runs_revision() -> None:
+    """The worker trigger migration follows the committed user-runs revision."""
     path = Path("services/api/migrations/versions/20261105_worker_user_wakes.py")
     spec = importlib.util.spec_from_file_location("worker_wake_migration", path)
     assert spec is not None and spec.loader is not None
     migration = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(migration)
     assert migration.revision == "6b8e2a41c9f0"
-    assert migration.down_revision == "09c37f5a812d"
+    assert migration.down_revision == "8494e917aa03"
+
+
+def test_worker_wake_upgrade_preserves_docs_and_user_runs(database_url: str) -> None:
+    """Install the user wake without changing docs or run-list triggers."""
+    with temporary_migrated_database(
+        database_url, purpose="worker-wake-upgrade"
+    ) as url:
+        config = _alembic_config(url)
+        engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
+        trigger = sa.text(
+            "SELECT EXISTS (SELECT 1 FROM pg_trigger t "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE c.relname = 'users' AND t.tgname = 'live_change_update' "
+            "AND NOT t.tgisinternal)"
+        )
+        run_triggers = sa.text(
+            "SELECT count(*) FROM pg_trigger "
+            "WHERE tgname IN ('live_user_runs_write', 'live_user_runs_update') "
+            "AND NOT tgisinternal"
+        )
+        try:
+            command.downgrade(config, "8494e917aa03")
+            with engine.connect() as connection:
+                before = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("doc_proposals")
+                }
+                assert {"decided_by", "decided_by_name", "decided_at"} <= before
+                assert not connection.scalar(trigger)
+                assert connection.scalar(run_triggers) == 4
+            command.upgrade(config, "6b8e2a41c9f0")
+            with engine.connect() as connection:
+                after = {
+                    column["name"]
+                    for column in sa.inspect(connection).get_columns("doc_proposals")
+                }
+                assert after == before
+                assert connection.scalar(trigger)
+                assert connection.scalar(run_triggers) == 4
+        finally:
+            engine.dispose()
 
 
 async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:
@@ -67,7 +111,12 @@ async def test_idle_child_reads_once_then_cancels_on_subject_change() -> None:
         await asyncio.wait_for(read.wait(), timeout=2)
         await asyncio.sleep(0.35)
         assert reads == 1
+        assert len(wakes._waiters["job:one"]) == 1
+        waiting = next(iter(wakes._waiters["job:one"]))
+        assert not waiting.is_set()
         wakes.receive(None, 0, LIVE_CHANNEL, "job:other")
+        assert not waiting.is_set(), "unrelated notice woke the job waiter"
+        await asyncio.sleep(0)
         assert reads == 1
         requested = True
         wakes.receive(None, 0, LIVE_CHANNEL, "job:one")
