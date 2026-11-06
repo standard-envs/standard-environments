@@ -442,9 +442,11 @@ is required, and a lack of hints does not prove that polling is absent. Named-ex
 results assigned to an outer target and annotated-assignment annotation effects can
 execute but are outside the helper's hints and require manual review.
 
-`scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
-loops, comprehensions and directly recursive functions, using declaration-based site
-identities. It does not prove a repeated read of application state; dynamic calls,
+`scripts/polling_guard/python.py` reports syntactic sleep, timed-wait and callback
+sites in loops, comprehensions and directly recursive functions, recurring signal
+timers, schedule constructors and named configuration writes, using declaration-based
+site identities. It collects non-docstring strings and static f-string shapes for a later
+shell scan. It does not prove a repeated read of application state; dynamic calls,
 star-import resolution, helper-mediated recurrence, recursion through nested class bodies
 and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else
 break paths, unknown module bindings inside compound statements, class-comprehension name
@@ -453,8 +455,7 @@ lambda parameters, cumulative effects across `except*` handlers, exception-match
 wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
 enclosing-scope alias effects of comprehension assignment expressions,
 recurrence in immediately consumed generator bodies, and method recursion with aliased
-decorators or fully qualified nested-class calls. Callback scheduling, signal timers,
-literal settings and embedded shell strings are deferred; this partial scanner is not
+decorators or fully qualified nested-class calls. This partial scanner is not
 repository inventory or enforcement.
 
 Unknown module unpacking retains conservative bare-name candidates; this pass does
