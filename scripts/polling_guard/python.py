@@ -27,36 +27,37 @@ def directly_recursive(
     class Calls(ast.NodeVisitor):
         """Collect direct calls made while this function executes."""
 
-        found = False
+        def __init__(self) -> None:
+            """Track the result and names shadowed by immediate lambdas."""
+            self.found = False
+            self.shadowed: set[str] = set()
 
         def visit_Call(self, call: ast.Call) -> None:
             """Recognize bare self-calls and self or cls method calls."""
             name = dotted(call.func)
-            if name in names:
+            if name in names and name.partition(".")[0] not in self.shadowed:
                 self.found = True
             self.generic_visit(call)
+            if isinstance(call.func, ast.Lambda):
+                args = call.func.args
+                local = {
+                    arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)
+                }
+                local.update(arg.arg for arg in (args.vararg, args.kwarg) if arg)
+                old_shadowed = self.shadowed
+                self.shadowed = old_shadowed | local
+                self.visit(call.func.body)
+                self.shadowed = old_shadowed
 
         def visit_FunctionDef(
             self, value: ast.FunctionDef | ast.AsyncFunctionDef
         ) -> None:
             """Visit expressions evaluated when the nested function is defined."""
-            expressions = [
-                *value.decorator_list,
-                *value.args.defaults,
-                *value.args.kw_defaults,
-            ]
-            if not future_annotations:
-                expressions.extend(
-                    arg.annotation
-                    for arg in (
-                        *value.args.posonlyargs,
-                        *value.args.args,
-                        *value.args.kwonlyargs,
-                        *([value.args.vararg] if value.args.vararg else []),
-                        *([value.args.kwarg] if value.args.kwarg else []),
-                    )
-                )
-                expressions.append(value.returns)
+            expressions = (
+                (*value.decorator_list, *value.args.defaults, *value.args.kw_defaults)
+                if future_annotations
+                else definition_expressions(value)
+            )
             for expression in expressions:
                 if expression is not None:
                     self.visit(expression)
@@ -66,10 +67,17 @@ def directly_recursive(
             self.visit_FunctionDef(value)
 
         def visit_ClassDef(self, value: ast.ClassDef) -> None:
-            """Skip nested classes."""
+            """Visit class headers without entering their bodies."""
+            for expression in (*value.decorator_list, *value.bases):
+                self.visit(expression)
+            for keyword in value.keywords:
+                self.visit(keyword.value)
 
         def visit_Lambda(self, value: ast.Lambda) -> None:
-            """Skip independently invoked lambdas."""
+            """Visit defaults but leave deferred lambda bodies alone."""
+            for default in (*value.args.defaults, *value.args.kw_defaults):
+                if default is not None:
+                    self.visit(default)
 
     visitor = Calls()
     for statement in node.body:

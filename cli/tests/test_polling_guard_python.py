@@ -316,6 +316,47 @@ def test_nested_deferred_body_does_not_make_outer_recursive():
     assert not scan_python("scripts/example.py", source).sites
 
 
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "(lambda: poll())()",
+        "callback = lambda value=poll(): None",
+        "(lambda poll=poll(): poll())()",
+        "@poll()\n class Later:\n  pass",
+        "class Later(poll()):\n  pass",
+        "class Later(metaclass=poll()):\n  pass",
+    ],
+)
+def test_executed_nested_expressions_can_call_current_owner(statement):
+    """Immediate lambda and class-header calls execute within the outer function."""
+    source = f"def poll():\n time.sleep(1)\n {statement}\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize(
+    "statement", ["callback = lambda: poll()", "(lambda poll: poll())(callback)"]
+)
+def test_deferred_or_shadowed_lambda_does_not_make_outer_recursive(statement):
+    """A deferred body or shadowed parameter does not call the outer owner."""
+    source = f"def poll():\n time.sleep(1)\n {statement}\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_immediate_lambda_receiver_shadows_recursive_method():
+    """A lambda parameter also shadows the receiver of a method call."""
+    source = (
+        "class Watch:\n def poll(self):\n  time.sleep(1)\n"
+        "  (lambda self: self.poll())(other)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_nested_class_body_is_outside_direct_recursion_hint():
+    """Nested class bodies remain outside the direct-recursion hint."""
+    source = "def poll():\n time.sleep(1)\n class Later:\n  poll()\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
 @pytest.mark.parametrize("loop", ["for item in callbacks:", "while enabled:"])
 def test_zero_iteration_loop_preserves_possible_prior_alias(loop):
     """A loop body may not execute before a deferred lookup."""

@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched for live-events, polling_guard and polling inventory; the note was not re-read."
   details: "The live-events dependency describes a partial Python scanner."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T19:41:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner scope paragraph against the recursion visitor and direct test cases; the remaining architecture was not reread."
+  details: "Clarify the nested class-body manual review boundary."
