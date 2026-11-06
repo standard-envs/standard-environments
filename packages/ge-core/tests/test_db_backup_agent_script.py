@@ -697,7 +697,7 @@ def test_a_changed_run_file_replaces_its_older_mirror_copy(mac: Mac) -> None:
     assert (dest / run).read_text() == '{"trials": 3, "done": true}'
 
 
-# gcloud's line for a live file a running job replaced after listing (2026-11-06).
+# gcloud's line, copied from a production rerun, for a file a running job replaced.
 LIVE_FILE_GONE = (
     f"ERROR: gs://{BATCH}/jobs%2Fjob-1%2Fagent%2Flive%2Fharbor.log.tail"
     "#1793962107042153 not found: 404."
@@ -729,9 +729,8 @@ DENIED = (
 
 
 def _failing_jobs_mirror(mac: Mac, *errors: str, then: str = "exit 1") -> None:
-    """Fake gcloud whose jobs/ rsync prints *errors* before 30 copies, then runs *then*.
-
-    Each error follows progress dots with no newline, as gcloud writes under launchd."""
+    """Fake gcloud whose jobs/ rsync prints *errors*, each after progress dots with no
+    newline as gcloud writes them, then 30 copies, then runs *then*."""
     lines = "".join(f"printf '....' >&2; echo '{e}' >&2\n" for e in errors)
     copies = "".join(
         f"echo 'Copying gs://{BATCH}/jobs/job-{n}/manifest.json' >&2\n"
@@ -769,7 +768,7 @@ def test_a_live_file_replaced_mid_copy_does_not_fail_the_night(mac: Mac) -> None
     ]
     assert len(jobs) == 1
     assert not [c for c in mac.calls() if c.startswith("osascript")]
-    assert "1 live files changed during the copy" in done.stdout
+    assert "1 files were replaced or removed after the listing" in done.stdout
 
 
 def test_a_replaced_live_file_does_not_hide_another_error(mac: Mac) -> None:

@@ -95,8 +95,9 @@ Stopping a run (`launchctl kickstart -k`, logout) also stops its copy.
    two minutes listing before it copies, so any job running during the copy replaces that file
    after the listing. gcloud then reports `ERROR: gs://...#<generation> not found: 404.` for the
    listed version. A newer version exists, and a later night copies the final one once the job
-   ends. A mirror whose only errors are these 404s therefore passes, and logs how many files
-   changed. Any other error fails it. The same free-space floor and lock apply, and a failed
+   ends. An admin purge that deletes a run during the copy produces the same 404; those files
+   are gone from the cloud either way. A mirror whose only errors are these 404s therefore
+   passes, and logs how many files were replaced or removed. Any other error fails it. The same free-space floor and lock apply, and a failed
    mirror is named in the notification.
 
 Any failure raises a macOS notification ("GE backup failed") and is logged to

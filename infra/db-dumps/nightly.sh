@@ -259,7 +259,9 @@ mirror_copy() {
   moved="$(copy_errors "${out}" | grep -cE '^ERROR: gs://[^ ]+#[0-9]+ not found: 404\.$')"
   # gcloud exits 1 for files it could not copy; 128+n means a signal killed it mid-copy.
   ((copy_exit == 1 && moved > 0 && moved == errors)) || return 1
-  log "mirror ${spec}: ${moved} live files changed during the copy; a later night copies them"
+  # Review (2026-11-06): an admin purge deleting files mid-copy lands here too. Those files are
+  # gone from the cloud either way, so failing the night would only alert on an intended delete.
+  log "mirror ${spec}: ${moved} files were replaced or removed after the listing"
 }
 
 if [[ -n "${mirrors}" ]]; then
