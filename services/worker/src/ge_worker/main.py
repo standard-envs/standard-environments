@@ -277,6 +277,7 @@ async def serve(settings: WorkerSettings) -> None:
 
     from ge_api.services.cli_evidence_storage import build_private_evidence_storage
     from ge_api.services.display_preparation import run_display_preparation
+    from ge_api.services.run_group_summaries import run_group_summaries
     from ge_api.services.score_projection import project_queued
     from ge_api.services.trace_metrics import refresh_stale_metrics
     from ge_api.services.trial_records import refresh_stale_records
@@ -313,6 +314,11 @@ async def serve(settings: WorkerSettings) -> None:
                         evidence,
                     )
                 )
+                if "control" in queues
+                else None
+            )
+            summaries = (
+                asyncio.create_task(run_group_summaries(sessionmaker, stop))
                 if "control" in queues
                 else None
             )
@@ -378,6 +384,7 @@ async def serve(settings: WorkerSettings) -> None:
                 for name, task in (
                     ("display preparation", preparation),
                     ("cli listing", listings),
+                    ("run group summary", summaries),
                 )
                 if task is not None
             }

@@ -431,6 +431,15 @@ a committed marker before checking the request update's notice and claim. One
 ten-second test deadline stays below the retired
 30-second cadence without imposing a subsecond CLI completion requirement.
 
+The control worker also runs the run group summary consumer (`run_group_summaries`,
+`okf/architectures/run-submission.md`), started beside display preparation and CLI
+listing and watched by the same fail-fast `consumers` map. It subscribes to
+`queue:run-group-summaries` on the live channel, and at its first pass asks once for every
+group with no stored row or a row of an older shape. It drains at startup and on reconnect.
+An empty queue holds no session or timer; after a pass that did work it rests 5 seconds,
+and after a failed group it rests one to 30 seconds, doubling, with new asks waiting
+for either rest.
+
 A job held on an image publish has `wait_reason='image_publish'` and sits in
 the PREPARE phase. New histories call `job_prepare_once` for one look at the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
@@ -1283,8 +1292,13 @@ arrived during a pass runs one more. Pages read the waiting rows as updating
 (`score_state.family_states`) until they leave, so a retried run group's scores can lag
 its commit by the length of the drain. The result is the one `project_family` writes in a
 commit. Three cases still project in the commit: one family, a change that removes or
-hides data (`_removes`: a family-wide row or a gone or purged job), and a process with no
-starter, such as a migration or a script. A family that fails keeps its row, marked
+hides data (`_removes`: a family-wide row a task's change or delete queued, or a gone or
+purged job), and a process with no starter, such as a migration or a script. A row an
+insert queued (`queued_by_insert`) removes nothing, so a dataset publish's new task rows,
+one family each, wait for the drain; until 2026-11-06 they projected in the publish's
+commit, which held one transaction open for hours and blocked that day's migration. The
+API, the job worker and the dataset orchestrator on beast name a starter; only the score
+worker, which is the drain, does not. A family that fails keeps its row, marked
 stale, and no drain retries it until its next change or the next start. The `score-drain-ask`
 Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.

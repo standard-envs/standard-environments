@@ -74,7 +74,7 @@ def _rest_commits(api_app, session, monkeypatch):
     api_app.state.sessionmaker = sessions
     started = []
 
-    def record(owners):
+    def record(owners, _run_finished=()):
         """Keep each committed, deduplicated owner batch without starting Temporal."""
         started.append(set(owners))
 

@@ -500,7 +500,7 @@ function BenchmarkRunLauncherIntent({
     };
   }, []);
 
-  // A join's judge is the campaign's; it can be read once the catalog has loaded.
+  // A join starts on the starter's judge, read once the catalog loads; the joiner may pick another.
   // Review finding shown invalid: `/judges/models` sends one row per judge provider, so a
   // loaded list is never empty, and a loading or failed one already blocks the launch.
   const judgeSeeded = useRef(false);
@@ -961,7 +961,6 @@ function BenchmarkRunLauncherIntent({
               judgeCredentialsError={judge.judgeCredentialsError}
               onRetryJudgeCredentials={() => void judge.retryJudgeCredentials()}
               disabled={isSubmitting}
-              selectionLocked={Boolean(locked)}
             />
 
             {(() => {

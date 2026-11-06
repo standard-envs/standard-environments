@@ -645,11 +645,13 @@ async def project_changes(
 
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
-    """Whether queue rows may remove or hide data: a family-wide row (a task's
-    visibility or state) or a job gone or purged; its rebuild starts at once."""
-    jobs = {row.job_id for row in rows}
-    if None in jobs:
+    """Whether queue rows may remove or hide data: a family-wide row a task's change
+    or delete queued, or a job gone or purged; its rebuild starts at once."""
+    if any(row.job_id is None and not row.queued_by_insert for row in rows):
         return True
+    jobs = {row.job_id for row in rows if row.job_id is not None}
+    if not jobs:
+        return False
     alive = await session.scalars(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.job_id == sa.any_(uuid_array(jobs)),
@@ -715,14 +717,17 @@ async def _dequeue(session: AsyncSession, ids: Sequence[int]) -> None:
 
 
 async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
-    """Project *queued* rows per family, mark the boards a board can read (a removal
-    asks for a rebuild after commit) and move campaign cells; returns the failures."""
+    """Project *queued* rows per family, mark the boards holding them, ask for their
+    rebuild after commit and move campaign cells; returns the failures."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.campaign_cells import follow_queued_jobs
     from ge_api.services.comparison_verdicts import follow_comparisons
-    from ge_api.services.watched_groups import finished_watched_owners
+    from ge_api.services.watched_groups import (
+        finished_watched_owners,
+        run_finished,
+    )
 
     failed = 0
     projected: set[UUID] = set()
@@ -738,27 +743,33 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     digests = await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
-                    removes = await _removes(session, rows)
+                    # A removal or any family-wide row marks the family's boards, an
+                    # insert's too: it only waits for the drain, a board still reads it.
+                    marks_family = await _removes(session, rows) or any(
+                        row.job_id is None for row in rows
+                    )
                     owners = (
                         await mark_family_boards(session, {(org, name)})
-                        if removes or await _holds_a_trial(session, rows)
+                        if marks_family or await _holds_a_trial(session, rows)
                         else []
                     )
-                    asked = (
-                        owners
-                        if removes
-                        else await finished_watched_owners(
-                            session,
-                            {(org, name)},
-                            {row.job_id for row in rows if row.job_id},
-                        )
+                    jobs = {row.job_id for row in rows if row.job_id}
+                    watched = (
+                        []
+                        if marks_family
+                        else await finished_watched_owners(session, {(org, name)}, jobs)
                     )
                     # Review (PR 1381), kept: a start that fails after this commit
                     # loses the ask until the next event. Production logged none in
                     # the 30 days to 2026-11-01, and holding the row until Temporal
                     # answers needs a second commit.
-                    if asked:
-                        request_rebuilds(session, asked)
+                    # Review (#1525, cap this fan-out) does not hold: this is the pass a
+                    # reader already started, one per owner at a time. Production holds
+                    # 14 saved groups, at most 6 on a benchmark (2026-11-06), and a cap
+                    # needs a measured reason.
+                    if asked := {*owners, *watched}:
+                        ended = not marks_family and await run_finished(session, jobs)
+                        request_rebuilds(session, asked, run_finished=ended)
                     # A scored trial only signals: the stored cells follow after the
                     # commit, off the scoring transaction, and may lag it.
                     # Review finding (#1458, bound the fan-out) does not hold: one
@@ -807,6 +818,7 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.task_org,
     ScoreRefreshQueue.task_name,
     ScoreRefreshQueue.job_id,
+    ScoreRefreshQueue.queued_by_insert,
 )
 
 

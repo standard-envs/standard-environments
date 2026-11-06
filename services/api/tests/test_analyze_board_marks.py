@@ -2,14 +2,19 @@
 the document, a rebuild never erases one set during it, and it dies with its board."""
 
 import asyncio
+import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import timedelta
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyze_board import _boards, _scored
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
+from test_watched_groups import _slot
 
 from ge_api.db.tables import (
     AnalyzeBoardPart,
@@ -23,12 +28,60 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.services import analyze_parts, analyze_rebuild, analyze_stats
-from ge_api.services.analyze_rebuild import REBUILD_KEY, request_rebuilds
+from ge_api.services.analyze_rebuild import (
+    REBUILD_KEY,
+    RUN_FINISHED_KEY,
+    request_rebuilds,
+)
 from ge_api.testing import drain_score_queue, worker_sessions
 from ge_core.harbor.reward_errors import JUDGE_KINDS
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
+
+
+@contextmanager
+def _statements(session) -> Iterator[list[str]]:
+    """Every statement sent on *session*'s connection while the block runs."""
+    seen: list[str] = []
+
+    def record(_conn, _cursor, statement, *_rest) -> None:  # noqa: ANN001
+        """Keep the statement's text."""
+        seen.append(statement)
+
+    target = session.bind.sync_connection
+    event.listen(target, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(target, "before_cursor_execute", record)
+
+
+async def _stamp(session, board_id):
+    """A board row's stored `computed_at`, read past the identity map."""
+    return await session.scalar(
+        sa.select(AnalyzeGroupStats.computed_at)
+        .where(AnalyzeGroupStats.board_id == board_id)
+        .execution_options(populate_existing=True)
+    )
+
+
+async def _row_versions(session, board_id) -> set:
+    """Each stored row of a board by its row version, which a write replaces; a guarded
+    upsert that finds nothing changed is sent and leaves it."""
+    versions: set = set()
+    for table in (
+        "analyze_board_parts",
+        "analyze_board_configs",
+        "analyze_board_trials",
+        "analyze_board_cells",
+    ):
+        rows = await session.execute(
+            sa.text(f"SELECT xmin::text, ctid::text FROM {table} WHERE board_id = :id"),
+            {"id": board_id},
+        )
+        versions |= {(table, *row) for row in rows}
+    return versions
 
 
 async def _board(session):
@@ -314,15 +367,192 @@ async def test_a_task_visibility_change_asks_for_a_rebuild(session, users):
     ]
 
 
-async def test_a_scored_change_marks_without_asking_for_a_rebuild(session, users):
-    """A job end is lazy: it marks, and the next reader or permission pass starts."""
+async def test_a_new_version_of_a_family_on_a_board_marks_it(session, users):
+    """A task insert waits for the drain, as it hides nothing, but the drain still marks
+    a board that holds its family, as it did when every family-wide row marked."""
+    benchmark, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    assert await _marked(session, benchmark) == {}
+    held = tasks[0]
+    session.add(
+        Task(
+            org=held.org,
+            name=held.name,
+            version=held.version + 1,
+            digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            archive_digest=f"sha256:{uuid4().hex}{uuid4().hex}",
+            contributor_id=held.contributor_id,
+            title=held.title,
+        )
+    )
+    await session.flush()
+
+    await drain_score_queue(session, rebuild=False)
+
+    assert await _marked(session, benchmark)
+
+
+async def test_a_scored_change_asks_for_the_rebuild_it_marked(session, users):
+    """A job end asks after its commit, so a board moves with nobody viewing it."""
     benchmark, tasks, group = await _scored(session)
     await drain_score_queue(session)
     session.sync_session.info.pop(REBUILD_KEY, None)
     await _trial(session, group, tasks[0], model="model-q", reward=0.4)
     await drain_score_queue(session, rebuild=False)
     assert await _marked(session, benchmark)
+    assert session.sync_session.info[REBUILD_KEY] == {
+        ("benchmark", benchmark.benchmark_id)
+    }
+
+
+async def test_a_job_with_no_trial_asks_for_nothing(session, users):
+    """It marked nothing, so there is nothing for a pass to do."""
+    _, tasks, _ = await _scored(session)
+    await drain_score_queue(session)
+    session.sync_session.info.pop(REBUILD_KEY, None)
+    job = await _trialless_job(session, tasks[0], RunStatus.PENDING)
+    job.status = RunStatus.CANCELLED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
     assert REBUILD_KEY not in session.sync_session.info
+
+
+async def test_only_the_runs_last_job_asks_past_the_gap(session, users):
+    """A job with a sibling still going waits out the gap; the last one skips it."""
+    benchmark, tasks, launch = await _scored(session)
+    await drain_score_queue(session)
+    info = session.sync_session.info
+    info.pop(REBUILD_KEY, None)
+    going, _ = await _trial(session, launch, tasks[0], model="model-g")
+    going.status = RunStatus.RUNNING
+    await _slot(session, launch, tasks[0], going)
+    ended, _ = await _trial(session, launch, tasks[1], model="model-e")
+    await _slot(session, launch, tasks[1], ended)
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    owner = ("benchmark", benchmark.benchmark_id)
+    assert info.pop(REBUILD_KEY) == {owner}
+    assert RUN_FINISHED_KEY not in info
+    going.status = RunStatus.SUCCEEDED
+    await session.flush()
+    await drain_score_queue(session, rebuild=False)
+    assert info.pop(REBUILD_KEY) == {owner}
+    assert info.pop(RUN_FINISHED_KEY) == {owner}
+
+
+async def test_a_job_in_no_run_never_asks_past_the_gap(session, users):
+    """Nothing ends with it, so a burst of such jobs still shares passes."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    info = session.sync_session.info
+    info.pop(REBUILD_KEY, None)
+    await _trial(session, group, tasks[0], model="model-q", reward=0.4)
+    await drain_score_queue(session, rebuild=False)
+    assert info.pop(REBUILD_KEY) == {("benchmark", benchmark.benchmark_id)}
+    assert RUN_FINISHED_KEY not in info
+
+
+async def test_a_failed_start_leaves_the_mark_for_the_next_read(
+    isolated_engine, monkeypatch
+):
+    """The ask is lost, the mark is not, and the next read asks again."""
+    tried: list[tuple[str, object, bool]] = []
+
+    async def down(kind, owner, run_finished):
+        """Temporal is unreachable."""
+        tried.append((kind, owner, run_finished))
+        raise RuntimeError("temporal is down")
+
+    monkeypatch.setattr(analyze_rebuild, "_starter", down)
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    board, owner = uuid4(), ("benchmark", uuid4())
+    async with factory() as session:
+        await analyze_parts.mark_boards(session, [board])
+        request_rebuilds(session, [owner], run_finished=True)
+        await session.commit()
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    assert tried == [(*owner, True)]
+    async with factory() as session:
+        assert board in await analyze_parts.marks_of(session, [board])
+
+
+async def test_a_pass_over_an_unchanged_board_writes_nothing(session, users):
+    """A pass that finds the same numbers leaves the row, its parts and its stamp."""
+    benchmark, stored = await _board(session)
+    before = await _stamp(session, stored.board_id)
+    versions = await _row_versions(session, stored.board_id)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.flush()
+    with _statements(session) as seen:
+        await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    updates = [s for s in seen if "UPDATE analyze_group_stats" in s]
+    assert not [s for s in updates if "computed_at" in s]
+    assert await _marked(session, benchmark) == {}
+    assert before == await _stamp(session, stored.board_id)
+    assert versions == await _row_versions(session, stored.board_id)
+
+
+async def test_numbering_groups_already_in_place_writes_no_row(session, users):
+    """Every pass numbers the groups, so a row already in place keeps its version."""
+    benchmark, stored = await _board(session)
+    version = sa.text(
+        "SELECT xmin::text, ctid::text FROM analyze_group_stats WHERE board_id = :id"
+    ).bindparams(id=stored.board_id)
+    before = (await session.execute(version)).one()
+    await analyze_stats._renumber_groups(session, benchmark)
+    assert before == (await session.execute(version)).one()
+
+
+async def test_a_pass_that_finds_a_new_trial_moves_the_stamp(session, users):
+    """The stamp means the numbers moved, so a change still moves it."""
+    benchmark, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    [stored] = await _boards(session, benchmark)
+    before = await _stamp(session, stored.board_id)
+    await _trial(session, group, tasks[0], model="model-q", reward=0.4)
+    await drain_score_queue(session)
+    assert before < await _stamp(session, stored.board_id)
+
+
+async def test_a_pass_that_only_removes_a_part_moves_the_stamp(session, users):
+    """A part the numbers no longer have is a change, though no part was rewritten."""
+    _, stored = await _board(session)
+    gone = analyze_parts._name("stats", "gone")
+    session.add(
+        analyze_parts.AnalyzeBoardPart(
+            board_id=stored.board_id, part=gone, digest="old", content={}
+        )
+    )
+    await session.flush()
+    before = await _stamp(session, stored.board_id)
+    await analyze_parts.mark_boards(session, [stored.board_id])
+    await session.flush()
+    await analyze_rebuild.rebuild_all_marked(worker_sessions(session))
+    assert before < await _stamp(session, stored.board_id)
+    left = await session.scalars(
+        sa.select(analyze_parts.AnalyzeBoardPart.part).where(
+            analyze_parts.AnalyzeBoardPart.board_id == stored.board_id
+        )
+    )
+    assert gone not in set(left)
+
+
+async def test_a_job_commit_never_touches_a_stored_page(session, users):
+    """Only the worker's pass reads or writes a page, so a job end stays cheap."""
+    _, tasks, group = await _scored(session)
+    await drain_score_queue(session)
+    await _trial(session, group, tasks[0], model="model-q", reward=0.4)
+    with _statements(session) as seen:
+        await drain_score_queue(session, rebuild=False)
+    assert seen
+    touched = [
+        s
+        for s in seen
+        if re.search(r"\banalyze_group_stats\.page\b", s)
+        or re.search(r"UPDATE analyze_group_stats\b", s)
+    ]
+    assert touched == []
 
 
 async def test_an_agent_retry_of_a_scored_job_marks_no_board(session, users):
@@ -421,7 +651,7 @@ async def test_a_rolled_back_savepoint_keeps_its_transactions_rebuild_asks(
     the rollback of the whole transaction forgets it."""
     started: list[tuple[str, object]] = []
 
-    async def start(kind, owner):
+    async def start(kind, owner, _run_finished):
         """Record the start instead of calling Temporal."""
         started.append((kind, owner))
 

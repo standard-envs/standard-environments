@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { launchCampaignRange, type Campaign, type CampaignTask } from "@/data/campaigns-client";
 import { campaignKeys } from "@/data/campaigns-hooks";
 import { cancelRunGroup, datasetSource } from "@/data/run-groups-client";
-import { PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
+import { OWN_ROUTE_NOTE, PLEDGE_NOTE, PUBLIC_NAME_NOTE } from "@/lib/campaign-copy";
 import { openInRange, type CampaignRange } from "@/lib/campaign-range";
 
 /** The range form, the locked launcher, and handing back tasks that have not started. */
@@ -38,7 +38,9 @@ export function CampaignJoin({
   const [givingBack, setGivingBack] = useState(false);
   const { campaignId, setup, taskTotal, viewerRef, viewerGroupIds } = campaign;
   const filling = campaign.status === "filling";
-  const notice = filling ? `${PLEDGE_NOTE} ${PUBLIC_NAME_NOTE}` : PUBLIC_NAME_NOTE;
+  const notice = filling
+    ? `${PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`
+    : `${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`;
   const waiting = tiles.filter((tile) => tile.contributorRef === viewerRef && tile.state === "claimed").length;
   const open = openInRange(tiles, range);
   // A retry replays its claimed pieces under their keys, so it keeps the count first shown.

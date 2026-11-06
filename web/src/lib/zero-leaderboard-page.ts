@@ -7,11 +7,15 @@ import { hashKey, useQueryClient, type QueryKey, type UseQueryResult } from "@ta
 import { normalizedPage, pageKey, pageSelection } from "../../../services/zero/src/queries";
 import { pageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
+import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
+/** How long a row that left stays shown: one allow-list re-check and a second for its answer. A rebuild that
+ *  adds a trial moves the row's `page_id`, so it leaves until that re-check names the new id. */
+export const ROW_HOLD_MS = (AUTH_RECHECK_SECONDS + 1) * 1000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
@@ -116,7 +120,7 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
-  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number }>();
+  const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; held?: boolean }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
   if (!enabled && fallbackKey) setFallbackKey("");
@@ -146,17 +150,23 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       if (!active) return;
       const row = rowFor(args, value);
       setSnapshot((previous) => {
-        let removedAt = 0;
-        if (previous?.key === key) {
-          removedAt = previous.removedAt;
-          // A row that was shown and is gone (revoked, or its coverage changed): REST may show only a read made after this.
-          if (!row && previous.row) removedAt = nextRevocationBoundary(previous.removedAt);
-        }
-        return { key, zero, row, removedAt };
+        // A row that was shown and is gone (revoked, or a rebuild moved its id) stays until the next re-check.
+        // Review finding (PR 1525, a revoked row stays for ROW_HOLD_MS) stands as decided: the two cases look
+        // alike here, only a row this viewer already rendered stays, and nothing new reaches them (PR rules box).
+        if (previous?.key === key && !row && previous.row) return { ...previous, held: true };
+        return { key, zero, row, removedAt: previous?.key === key ? previous.removedAt : 0 };
       });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, connected, enabled, args, key]);
+  const held = !!snapshot?.held && !!snapshot.row;
+  useEffect(() => {
+    if (!held) return;
+    // Past the hold it was a revocation: REST may show only a read made after this.
+    const timer = setTimeout(() => setSnapshot((previous) => previous?.held && previous.row
+      ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous), ROW_HOLD_MS);
+    return () => clearTimeout(timer);
+  }, [held, snapshot?.row]);
   useEffect(() => {
     if (!enabled) return;
     const timer = setTimeout(() => setFallbackKey(key), 750);
@@ -181,14 +191,24 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut
  *  (two sort keys, an unstored column) follows later scores as a cut page does. */
-export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number }, revision: string | null = null): void {
+export function useRestFollowsStoredRow(queryKey: QueryKey, live: { page?: unknown; updatedAt?: number; row?: { scoresUpdating: boolean; scoresStale: boolean } }, revision: string | null = null): void {
   const client = useQueryClient();
   const key = hashKey(queryKey);
   // A named revision's REST page is not the stored row, which is the current revision's.
-  const at = revision === null && live.page === undefined ? live.updatedAt : undefined;
-  const [seen, setSeen] = useState({ key, at, changedAt: 0, first: false });
-  if (seen.key !== key || seen.at !== at) setSeen({ key, at, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined });
+  const following = revision === null && live.page === undefined;
+  const at = following ? live.updatedAt : undefined;
+  const flagged = following && !!live.row && (live.row.scoresUpdating || live.row.scoresStale);
+  const stale = following && !!live.row?.scoresStale;
+  const [seen, setSeen] = useState({ key, at, flagged, stale, changedAt: 0, first: false, flagReads: 0 });
+  if (seen.key !== key || seen.at !== at) setSeen({ key, at, flagged, stale, changedAt: seen.key === key && at !== undefined ? at : 0, first: seen.key === key && seen.at === undefined, flagReads: seen.key === key ? seen.flagReads : 0 });
+  // A pass that changed no number keeps the stamp, so its flags are what retire a page's "updating" line
+  // and raise its stale warning; an "updating" mark alone reads nothing.
+  else if (seen.flagged !== flagged || seen.stale !== stale) setSeen({ ...seen, flagged, stale, flagReads: seen.flagReads + ((seen.flagged && !flagged) || (stale && !seen.stale) ? 1 : 0) });
   const changedAt = seen.key === key ? seen.changedAt : 0, first = seen.key === key && seen.first;
+  const flagReads = seen.key === key ? seen.flagReads : 0;
+  useEffect(/** Re-read the REST page once per cleared flag or new stale mark. */ () => {
+    if (flagReads) void client.invalidateQueries({ queryKey: JSON.parse(key) as QueryKey, exact: true });
+  }, [flagReads, key, client]);
   useEffect(/** Re-read the REST page once per stored-row change. */ () => {
     if (!changedAt) return undefined;
     const queryKey = JSON.parse(key) as QueryKey;
