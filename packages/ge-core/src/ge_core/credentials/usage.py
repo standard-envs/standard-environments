@@ -42,6 +42,7 @@ _SDK_WINDOW_LABELS = MappingProxyType(
         "seven_day": "week",
         "seven_day_opus": "week · Opus",
         "seven_day_sonnet": "week · Sonnet",
+        "seven_day_overage_included": "week · Fable",
         "overage": "overage",
     }
 )

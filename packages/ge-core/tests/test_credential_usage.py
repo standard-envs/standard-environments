@@ -78,6 +78,28 @@ def test_six_percent_used_is_ninety_four_percent_left() -> None:
     assert TOKEN not in str(dataclasses.asdict(read))
 
 
+def test_a_fable_week_is_its_own_chip() -> None:
+    """The Fable weekly window is not folded into the all-model week."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "seven_day",
+                "utilization": 0.2,
+                "status": "allowed",
+            },
+            {
+                "rate_limit_type": "seven_day_overage_included",
+                "utilization": 1,
+                "status": "rejected",
+            },
+        ]
+    )
+    by_label = {window.label: window for window in read.windows}
+    assert by_label["week"].remaining_percent == 80
+    assert by_label["week · Fable"].remaining_percent == 0
+    assert read.detail == "This plan's limit was hit."
+
+
 def test_model_windows_and_overage_are_their_own_chips() -> None:
     """Opus, Sonnet, and overage stay separate. A missing fraction is skipped."""
     read = parse_anthropic_rate_limits(
