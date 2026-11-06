@@ -1,0 +1,7 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/docs-05-integration"
+  at: "2026-11-06T00:05:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read merged discussions and proposal architecture, reviewed merged routes and regenerated OpenAPI; ran 24 proposal tests, scoped Ruff, mypy, OpenAPI and migration-head checks."
+  details: "Preserved discussion anchor and cache behavior, image review evidence and proposal decisions through the parent merge."

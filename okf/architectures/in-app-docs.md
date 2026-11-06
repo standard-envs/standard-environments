@@ -25,6 +25,8 @@ covers:
   - "services/api/src/ge_api/services/docs_proposals.py"
   - "services/api/migrations/versions/20261105_docs_proposal_decision.py"
   - "services/api/tests/test_docs_proposals.py"
+  - "web/src/proxy.test.ts"
+  - "web/src/app/api/ge/[[]...path[]]/route.test.ts"
 ---
 
 # In-app documentation persistence
@@ -91,9 +93,10 @@ Page API authorization is covered below; browser behavior belongs to later rollo
 Document and proposal inputs share a bounded BlockNote subset. Blocks have unique IDs,
 links use web, mail, fragment or application-relative destinations, and images reference
 uploaded documentation assets. Snapshots reject dangling contextual targets and reserve
-the creation route slug. Malformed link arrays and block type values produce validation
-errors rather than uncaught type errors. The page API uses these contracts for complete
-revisions.
+the creation route slug. Backslashes and protocol-relative links are rejected. Comment
+selections require paired, ordered offsets and contributions require nonblank text.
+Malformed link arrays and block type values produce validation errors rather than uncaught
+type errors. The page API uses these contracts for complete revisions.
 
 ## Page and image API
 
@@ -104,16 +107,28 @@ and image references are validated before writes. Image uploads use the shared C
 byte, frame and decoded-pixel limits. The image upload route bounds the request body to
 8 MiB plus 64 KiB of multipart overhead before parsing, then bounds the file to 8 MiB.
 Readers can fetch an image only when a published snapshot references it; responses use
-private no-store caching and advertise PNG, JPEG, WebP and GIF binary content. The API
+private no-store caching, including errors, and advertise PNG, JPEG, WebP and GIF binary
+content. All bridge sign-in lanes admit image uploads under the same request-body limit.
+The API
 pins Pillow at the version already resolved in the shared lock for image validation.
+
+A local in-process ASGI and PostgreSQL experiment read the same 75-byte image from
+1, 10 and 100 published pages with 245,271-byte blocks. Six-read warm medians were
+4.625, 6.736 and 27.918 ms; streaming one candidate at a time measured 5.123, 6.321
+and 23.490 ms with identical bytes. The 15.9% improvement at 100 pages missed the
+predeclared 30% target, so the buffered query remains. These are synthetic warm reads,
+not production or operating-system cold-cache measurements.
 
 ## Discussions
 
 Signed-in viewers can comment on the current published revision, and operators can
-comment on the current draft. Anchors validate selection offsets and retain original
-text when content changes. A thread's audience is fixed at creation and replies inherit
-it; publishing a page does not expose a private thread. Only operators resolve threads
-and read the cross-page queue. Committed events follow the stored audience.
+comment on the current draft. Block anchors tolerate whitespace-only changes; a selection
+anchor stays current only while its stored offsets still identify the quoted text. Changed
+anchors retain their original text. Each response flattens a revision once for its anchored
+comments and skips that work for page-level comments. A thread's audience is fixed at
+creation and replies inherit it; publishing a page does not expose a private thread. Only
+operators resolve threads and read the cross-page queue. Committed events follow the stored
+audience.
 
 ## Proposals and decisions
 
