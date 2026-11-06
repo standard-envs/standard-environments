@@ -499,3 +499,29 @@ def test_definition_decorator_precedes_default() -> None:
         "@decorate(saved := clock.sleep)\n"
         "def f(arg=(clock := other)):\n    pass"
     ) == {"saved": "time.sleep"}
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "expected"),
+    [
+        ("asyncio.wait", "time.sleep", "time.sleep"),
+        ("time.sleep", "asyncio.wait", "time.sleep"),
+        ("asyncio.wait", "asyncio.sleep", "asyncio.sleep"),
+        ("asyncio.sleep", "asyncio.wait", "asyncio.sleep"),
+        ("custom.sleep", "asyncio.wait", "asyncio.wait"),
+        ("asyncio.wait", "custom.sleep", "asyncio.wait"),
+        ("custom.sleep", "time.sleep", "time.sleep"),
+        ("time.sleep", "custom.sleep", "time.sleep"),
+    ],
+)
+def test_branch_merge_prefers_recognized_sleep(
+    first: str, second: str, expected: str
+) -> None:
+    """Preserve recognized sleeps without promoting unknown sleep methods."""
+    first_module, first_name = first.rsplit(".", 1)
+    second_module, second_name = second.rsplit(".", 1)
+    assert aliases(
+        f"if condition:\n    from {first_module} import {first_name} as pause\n"
+        f"else:\n    from {second_module} import {second_name} as pause\n"
+        "later = pause"
+    ) == {"pause": expected, "later": expected}
