@@ -84,14 +84,54 @@ async def test_a_disabled_estate_sweep_is_never_scheduled(temporal) -> None:
     assert "remote-lane-reconcile.prod" not in await _schedule_ids(temporal.client)
 
 
-async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
-    """Startup removes the old timer while its workflow activity remains callable."""
+async def test_legacy_cli_listing_schedule_is_removed(temporal, monkeypatch) -> None:
+    """Delete a listed legacy schedule without testing search-index propagation."""
+    from temporalio.api.schedule.v1 import ScheduleListEntry
+    from temporalio.client import (
+        ScheduleActionStartWorkflow,
+        ScheduleListActionStartWorkflow,
+        ScheduleListDescription,
+        ScheduleListSchedule,
+        ScheduleListState,
+    )
+
     from ge_worker.schedules import Sweep, _schedule
 
     legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
     await temporal.client.create_schedule(
         "cli-model-listing.prod", _schedule(legacy, "control", 120, PROD)
     )
+    description = await temporal.client.get_schedule_handle(
+        "cli-model-listing.prod"
+    ).describe()
+    action = description.schedule.action
+    assert isinstance(action, ScheduleActionStartWorkflow)
+    entry = ScheduleListDescription(
+        id=description.id,
+        schedule=ScheduleListSchedule(
+            action=ScheduleListActionStartWorkflow(workflow=action.workflow),
+            spec=description.schedule.spec,
+            state=ScheduleListState(
+                note=description.schedule.state.note,
+                paused=description.schedule.state.paused,
+            ),
+        ),
+        info=None,
+        typed_search_attributes=description.typed_search_attributes,
+        search_attributes=description.search_attributes,
+        data_converter=description.data_converter,
+        raw_entry=ScheduleListEntry(schedule_id=description.id),
+    )
+
+    async def listed_entries():
+        """Provide the listed shape only after the real schedule is describable."""
+        yield entry
+
+    async def list_visible():
+        """Give cleanup the provider's list result without waiting on its index."""
+        return listed_entries()
+
+    monkeypatch.setattr(temporal.client, "list_schedules", list_visible)
     await ensure_schedules(
         temporal.client, "control", WorkerSettings(), deployment=PROD
     )
