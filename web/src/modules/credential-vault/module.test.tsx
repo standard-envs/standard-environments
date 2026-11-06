@@ -105,6 +105,7 @@ function renderVault(
   const revoke = actions["credentials.revoke"] ?? vi.fn(async () => {});
   const setDefault = actions["credentials.setDefault"] ?? vi.fn(async () => {});
   const update = actions["credentials.update"] ?? vi.fn(async () => {});
+  const checkUsage = actions["credentials.checkUsage"] ?? vi.fn(async () => []);
   const result = render(
     <CredentialVault
       instanceId="cv"
@@ -115,14 +116,93 @@ function renderVault(
         "credentials.revoke": revoke,
         "credentials.setDefault": setDefault,
         "credentials.update": update,
+        "credentials.checkUsage": checkUsage,
       }}
       capabilities={CAPS}
     />,
   );
-  return { ...result, add, revoke, setDefault, update };
+  return { ...result, add, revoke, setDefault, update, checkUsage };
 }
 
 describe("what the vault shows", () => {
+  it("hides check usage until the layout asks, and then checks once", async () => {
+    const interval = vi.spyOn(global, "setInterval");
+    renderVault([credential()]);
+    expect(screen.queryByRole("button", { name: "Check usage" })).not.toBeInTheDocument();
+
+    cleanup();
+    const user = userEvent.setup();
+    const checkUsage = vi.fn(async () => [
+      {
+        credentialId: "cred",
+        status: "ok" as const,
+        detail: "",
+        windows: [
+          {
+            label: "5h",
+            usedPercent: 6,
+            remainingPercent: 94,
+            resetsAt: "2026-11-05T18:59:59.000Z",
+          },
+        ],
+        checkedAt: "2026-11-05T18:00:00.000Z",
+      },
+      {
+        credentialId: "other",
+        status: "ok" as const,
+        detail: "",
+        windows: [
+          {
+            label: "week",
+            usedPercent: 21,
+            remainingPercent: 79,
+            resetsAt: "2026-11-08T01:53:09.930Z",
+          },
+        ],
+        checkedAt: "2026-11-05T18:00:00.000Z",
+      },
+      {
+        credentialId: "hf",
+        status: "unsupported" as const,
+        detail: "This key proves the Hugging Face account. It does not report credits.",
+        windows: [],
+        checkedAt: "2026-11-05T18:00:00.000Z",
+      },
+    ]);
+    renderVault(
+      [
+        credential(),
+        credential({
+          id: "other",
+          label: "grok",
+          provider: "xai",
+          kind: "oauth_subscription",
+        }),
+        credential({
+          id: "hf",
+          label: "hf",
+          provider: "huggingface",
+          kind: "api_key",
+        }),
+      ],
+      { allowUsageCheck: true },
+      { "credentials.checkUsage": checkUsage },
+    );
+
+    const names = screen.getAllByRole("button").map((button) => button.textContent);
+    expect(names.indexOf("Check usage")).toBeLessThan(names.indexOf("+ Add credential"));
+
+    await user.click(screen.getByRole("button", { name: "Check usage" }));
+
+    expect(checkUsage).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/5h 94% left/)).toBeInTheDocument();
+    expect(screen.getByText(/week 79% left/)).toBeInTheDocument();
+    expect(screen.getByText(/does not report credits/)).toBeInTheDocument();
+    expect(screen.getByText("Checked 3 · 1 has no usage read")).toBeInTheDocument();
+    expect(interval).not.toHaveBeenCalled();
+    interval.mockRestore();
+  });
+
   it("lets the owner explicitly make a runnable credential the path default", async () => {
     const user = userEvent.setup();
     const setDefault = vi.fn(async () => {});

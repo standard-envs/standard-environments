@@ -1,0 +1,241 @@
+"""POST /settings/credentials/usage reads the caller's live credentials only."""
+
+from __future__ import annotations
+
+import base64
+import dataclasses
+import json
+
+import httpx
+import pytest
+
+from ge_api.testing import as_user
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+
+ANTHROPIC = "sk-ant-oat01-" + "A9x_Kd3" * 8
+DEEPSEEK = "sk-deepseek-" + "Qw8Ex2m" * 4
+OTHER = "sk-ant-oat01-" + "Zm4Qp7n" * 8
+GROK_ACCESS = "grok-access-not-for-the-wire"
+
+
+def _jwt(exp: int) -> str:
+    """An unverified JWT whose only claim is `exp`, so refresh stays not due."""
+    payload = base64.urlsafe_b64encode(json.dumps({"exp": exp}).encode()).decode()
+    return f"eyJhbGciOiJub25lIn0.{payload.rstrip('=')}.sig"
+
+
+OPENAI = json.dumps(
+    {
+        "tokens": {
+            "access_token": _jwt(2_000_000_000),
+            "refresh_token": "rt_usage_check_not_for_the_wire",
+            "account_id": "acct-usage",
+        },
+        "auth_mode": "chatgpt",
+    }
+)
+GROK = json.dumps(
+    {
+        "https://auth.x.ai::client": {
+            "key": GROK_ACCESS,
+            "oidc_client_id": "client",
+            "oidc_issuer": "https://auth.x.ai",
+            "refresh_token": "rt-grok-usage",
+            "expires_at": "2033-05-18T03:33:20Z",
+        }
+    }
+)
+
+
+@pytest.fixture(autouse=True)
+def secret_store(api_app, tmp_path):
+    """Keep credential material in the test temp directory, and allow BYOK keys."""
+    store = LocalFileSecretStore(tmp_path / "secrets")
+    settings = api_app.state.services.settings.model_copy(
+        update={"cheaperinference_byok_enabled": True}
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services, secrets=store, settings=settings
+    )
+    return store
+
+
+def _body(**overrides: object) -> dict[str, object]:
+    return {
+        "provider": "anthropic",
+        "kind": "oauth_subscription",
+        "label": "claude",
+        "secret": ANTHROPIC,
+    } | overrides
+
+
+def _respond(request: httpx.Request) -> httpx.Response:
+    if request.url.path == "/user/balance":
+        return httpx.Response(503, json={"error": DEEPSEEK})
+    if request.url.path == "/backend-api/wham/usage":
+        return httpx.Response(
+            200,
+            json={
+                "rate_limit": {
+                    "primary_window": {
+                        "used_percent": 11,
+                        "limit_window_seconds": 18000,
+                        "reset_at": 1762376399,
+                    }
+                }
+            },
+        )
+    if request.url.path == "/v1/billing":
+        return httpx.Response(
+            200,
+            json={
+                "config": {
+                    "creditUsagePercent": 21,
+                    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY"},
+                }
+            },
+        )
+    raise AssertionError(f"unexpected usage call {request.url}")
+
+
+@pytest.fixture
+def no_provider_validation(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Registration's catalog probe is a different read from usage."""
+
+    async def allow(provider, kind, secret, store) -> None:
+        del provider, kind, secret, store
+
+    monkeypatch.setattr("ge_api.routers.settings.validate_credential_material", allow)
+
+
+@pytest.fixture
+def usage_transport(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """The click's HTTP client, with the calls it actually made."""
+    seen: list[httpx.Request] = []
+
+    def client() -> httpx.AsyncClient:
+        def respond(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return _respond(request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr("ge_api.routers.settings.usage_http_client", client)
+
+    async def claude_events(token: str) -> list[dict[str, object]]:
+        del token
+        return [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 0.06,
+                "resets_at": 1762376399,
+                "status": "allowed",
+            }
+        ]
+
+    monkeypatch.setattr(
+        "ge_core.credentials.usage._anthropic_sdk_events", claude_events
+    )
+    return seen
+
+
+async def test_usage_is_the_callers_live_credentials_and_hides_secrets(
+    client: httpx.AsyncClient,
+    users: dict[str, str],
+    no_provider_validation: None,
+    usage_transport: list[httpx.Request],
+) -> None:
+    """A failed reader stays in the list, and nobody else's secret is read."""
+    del no_provider_validation
+    owner = as_user(users["contributor"])
+    other = as_user(users["reviewer"])
+    anthropic = await client.post("/settings/credentials", json=_body(), headers=owner)
+    deepseek = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="deepseek", kind="api_key", label="deepseek", secret=DEEPSEEK
+        ),
+        headers=owner,
+    )
+    openai = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="openai",
+            kind="oauth_subscription",
+            label="codex",
+            secret=OPENAI,
+        ),
+        headers=owner,
+    )
+    grok = await client.post(
+        "/settings/credentials",
+        json=_body(
+            provider="xai", kind="oauth_subscription", label="grok", secret=GROK
+        ),
+        headers=owner,
+    )
+    revoked = await client.post(
+        "/settings/credentials",
+        json=_body(label="old", secret=ANTHROPIC + "revoked"),
+        headers=owner,
+    )
+    foreign = await client.post(
+        "/settings/credentials",
+        json=_body(label="theirs", secret=OTHER),
+        headers=other,
+    )
+    created = [anthropic, deepseek, openai, grok, revoked, foreign]
+    assert [item.status_code for item in created] == [201, 201, 201, 201, 201, 201]
+    revoked_id = revoked.json()["credential_id"]
+    gone = await client.delete(f"/settings/credentials/{revoked_id}", headers=owner)
+    assert gone.status_code == 200, gone.text
+
+    response = await client.post("/settings/credentials/usage", headers=owner)
+
+    assert response.status_code == 200, response.text
+    body = response.text
+    for secret in (
+        ANTHROPIC,
+        DEEPSEEK,
+        OTHER,
+        OPENAI,
+        "rt_usage_check_not_for_the_wire",
+        GROK_ACCESS,
+        "rt-grok-usage",
+    ):
+        assert secret not in body
+    rows = {row["credential_id"]: row for row in response.json()}
+    assert foreign.json()["credential_id"] not in rows
+    assert revoked_id not in rows
+    assert set(rows) == {
+        anthropic.json()["credential_id"],
+        deepseek.json()["credential_id"],
+        openai.json()["credential_id"],
+        grok.json()["credential_id"],
+    }
+    claude = rows[anthropic.json()["credential_id"]]
+    assert claude["status"] == "ok"
+    assert claude["windows"][0]["used_percent"] == 6
+    assert claude["windows"][0]["remaining_percent"] == 94
+    assert claude["windows"][0]["label"] == "5h"
+    assert rows[deepseek.json()["credential_id"]]["status"] == "unavailable"
+    assert "503" in rows[deepseek.json()["credential_id"]]["detail"]
+    codex = rows[openai.json()["credential_id"]]
+    assert codex["status"] == "ok"
+    assert codex["windows"][0]["label"] == "5h"
+    assert codex["windows"][0]["remaining_percent"] == 89
+    grok_row = rows[grok.json()["credential_id"]]
+    assert grok_row["status"] == "ok"
+    assert grok_row["windows"][0]["label"] == "week"
+    assert grok_row["windows"][0]["remaining_percent"] == 79
+    assert {request.url.path for request in usage_transport} == {
+        "/user/balance",
+        "/backend-api/wham/usage",
+        "/v1/billing",
+    }
+    codex_call = next(
+        request
+        for request in usage_transport
+        if request.url.path == "/backend-api/wham/usage"
+    )
+    assert codex_call.headers["chatgpt-account-id"] == "acct-usage"

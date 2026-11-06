@@ -43,6 +43,7 @@ import {
   type CredentialKind,
   type CredentialPatch,
   type CredentialProvider,
+  type CredentialUsage,
 } from "@/contracts";
 import {
   KIND_LABEL,
@@ -66,6 +67,7 @@ type Props = ModuleProps<
   | "credentials.revoke"
   | "credentials.setDefault"
   | "credentials.update"
+  | "credentials.checkUsage"
 >;
 
 export default function CredentialVault({
@@ -76,6 +78,11 @@ export default function CredentialVault({
 }: Props) {
   const [adding, setAdding] = useState(false);
   const [showRevoked, setShowRevoked] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const [usageError, setUsageError] = useState<string | null>(null);
+  const [usageById, setUsageById] = useState<ReadonlyMap<string, CredentialUsage>>(
+    () => new Map(),
+  );
   // Stored rows read their task marker here too: only `providers` narrows this list,
   // and no layout sets it (settings-credentials in layouts.ts), so no row loses it.
   const options = useMemo(
@@ -86,6 +93,21 @@ export default function CredentialVault({
   const live = data.credentials.filter((credential) => !credential.revokedAt);
   const revoked = data.credentials.filter((credential) => credential.revokedAt);
   const shown = showRevoked ? data.credentials : live;
+  const usageRows = [...usageById.values()];
+
+  async function checkUsage() {
+    setChecking(true);
+    setUsageError(null);
+    try {
+      const reported = await actions["credentials.checkUsage"]();
+      if (!Array.isArray(reported)) return;
+      setUsageById(new Map(reported.map((row) => [row.credentialId, row])));
+    } catch (error) {
+      setUsageError(error instanceof Error ? error.message : "Usage check failed.");
+    } finally {
+      setChecking(false);
+    }
+  }
 
   return (
     <div>
@@ -101,6 +123,16 @@ export default function CredentialVault({
             onClick={() => setShowRevoked((v) => !v)}
           >
             {showRevoked ? "Hide revoked" : `Show revoked (${revoked.length})`}
+          </Button>
+        ) : null}
+        {config.allowUsageCheck && live.length > 0 ? (
+          <Button
+            variant="ghost"
+            size="sm"
+            disabled={checking}
+            onClick={() => void checkUsage()}
+          >
+            {checking ? "Checking…" : "Check usage"}
           </Button>
         ) : null}
         {config.allowAdd ? (
@@ -127,6 +159,17 @@ export default function CredentialVault({
         </p>
       ) : null}
 
+      {usageError ? (
+        <p className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-warn">
+          {usageError}
+        </p>
+      ) : null}
+      {usageRows.length > 0 ? (
+        <p className="border-b border-border-soft px-3 py-2 font-mono text-[10.5px] text-faint">
+          {usageSummary(usageRows)}
+        </p>
+      ) : null}
+
       {adding && config.allowAdd ? (
         <AddCredentialForm
           instanceId={instanceId}
@@ -149,6 +192,8 @@ export default function CredentialVault({
           }
           allowRevoke={config.allowRevoke}
           allowEdit={config.allowEdit}
+          usage={usageById.get(credential.id)}
+          checking={checking}
           onSetDefault={() =>
             void actions["credentials.setDefault"](credential.id)
           }
@@ -171,11 +216,65 @@ export default function CredentialVault({
   );
 }
 
+function usageSummary(rows: readonly CredentialUsage[]): string {
+  const unsupported = rows.filter((row) => row.status === "unsupported").length;
+  const failed = rows.filter((row) => row.status === "unavailable").length;
+  const parts = [`Checked ${rows.length}`];
+  if (unsupported === 1) parts.push("1 has no usage read");
+  else if (unsupported > 1) parts.push(`${unsupported} have no usage read`);
+  if (failed === 1) parts.push("1 failed");
+  else if (failed > 1) parts.push(`${failed} failed`);
+  return parts.join(" · ");
+}
+
+function clock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+function UsageLine({ usage }: { usage: CredentialUsage }) {
+  const tone = usage.status === "ok" ? "text-faint" : "text-warn";
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-1.5">
+      {usage.windows.map((window) => (
+        <Chip key={window.label}>
+          {window.label} {Math.round(window.remainingPercent)}% left
+          {window.resetsAt ? ` · resets ${clock(window.resetsAt)}` : ""}
+        </Chip>
+      ))}
+      {usage.spent ? (
+        <Chip>
+          {usage.spent.label} {usage.spent.amount} {usage.spent.currency}
+        </Chip>
+      ) : null}
+      {usage.balance ? (
+        <Chip>
+          {usage.balance.label} {usage.balance.amount} {usage.balance.currency}
+        </Chip>
+      ) : null}
+      {usage.detail ? (
+        <span className={cn("font-mono text-[10.5px]", tone)}>{usage.detail}</span>
+      ) : null}
+      <span className="font-mono text-[10.5px] text-faint">
+        checked {clock(usage.checkedAt)}
+      </span>
+    </div>
+  );
+}
+
 function CredentialRow({
   credential,
   taskSecretEnv,
   allowRevoke,
   allowEdit,
+  usage,
+  checking,
   onRevoke,
   onSetDefault,
   onUpdate,
@@ -184,6 +283,8 @@ function CredentialRow({
   taskSecretEnv: readonly string[];
   allowRevoke: boolean;
   allowEdit: boolean;
+  usage: CredentialUsage | undefined;
+  checking: boolean;
   onRevoke: () => void;
   onSetDefault: () => void;
   onUpdate: (patch: CredentialPatch) => Promise<void>;
@@ -250,6 +351,10 @@ function CredentialRow({
             <p className="mt-1 font-mono text-[10.5px] text-warn">
               {credential.unusableReason}
             </p>
+          ) : null}
+          {usage ? <UsageLine usage={usage} /> : null}
+          {!usage && checking && !revoked ? (
+            <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
           ) : null}
         </div>
 

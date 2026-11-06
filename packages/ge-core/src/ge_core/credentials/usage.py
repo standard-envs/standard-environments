@@ -1,0 +1,769 @@
+"""Provider allowance reads: one registry row per provider and kind."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import tempfile
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal, InvalidOperation
+from enum import StrEnum
+from types import MappingProxyType
+
+import httpx
+
+from ge_core.credentials.grok_session import GrokSessionInvalid, grok_access_token
+from ge_core.credentials.live_probe import PROBE_TIMEOUT_SECONDS
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.provider_upstreams import provider_upstream
+
+#: One Agent SDK turn. `claude-agent-sdk` 0.2.169 reports plan windows only there.
+_ANTHROPIC_SDK_PROMPT = "Reply with ok."
+#: Codex CLI 0.166.0 joins this path onto `chatgpt_base_url`.
+CODEX_USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+#: grok CLI 1.0.77's billing read. The management API is a different key.
+GROK_BILLING_URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
+_GROK_CLI_AUTH = "xai-grok-cli"
+#: The client version grok 1.0.77 puts on that same billing request.
+_GROK_CLIENT_VERSION = "1.0.77"
+_OPENROUTER_KEY_PATH = "/key"
+_DEEPSEEK_BALANCE_PATH = "/user/balance"
+
+_SDK_WINDOW_LABELS = MappingProxyType(
+    {
+        "five_hour": "5h",
+        "seven_day": "week",
+        "seven_day_opus": "week · Opus",
+        "seven_day_sonnet": "week · Sonnet",
+        "overage": "overage",
+    }
+)
+
+
+class UsageStatus(StrEnum):
+    """Whether a click learned an allowance, or why it did not."""
+
+    OK = "ok"
+    UNAVAILABLE = "unavailable"
+    UNSUPPORTED = "unsupported"
+
+
+@dataclass(frozen=True, slots=True)
+class UsageWindow:
+    """One plan window. `used_percent` is what the provider reported consumed."""
+
+    label: str
+    used_percent: float
+    remaining_percent: float
+    resets_at: datetime | None
+
+
+@dataclass(frozen=True, slots=True)
+class UsageBalance:
+    """Money still available, as a decimal string so a float cannot round it."""
+
+    amount: str
+    currency: str
+    label: str
+
+
+@dataclass(frozen=True, slots=True)
+class UsageRead:
+    """One provider's answer. No field here is a secret or a request header."""
+
+    status: UsageStatus
+    detail: str
+    windows: tuple[UsageWindow, ...] = ()
+    balance: UsageBalance | None = None
+    spent: UsageBalance | None = None
+
+
+def _unsupported(detail: str) -> UsageRead:
+    """A named no-read: the credential stays, and nothing is called."""
+    return UsageRead(UsageStatus.UNSUPPORTED, detail)
+
+
+def _unavailable(detail: str) -> UsageRead:
+    """The read was attempted and did not yield an allowance."""
+    return UsageRead(UsageStatus.UNAVAILABLE, detail)
+
+
+#: Why a stored pair has no allowance read. A new pair is a row here, or a reader.
+UNSUPPORTED_USAGE: Mapping[tuple[CredentialProvider, CredentialKind], str] = (
+    MappingProxyType(
+        {
+            (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY): (
+                "A standard API key has no remaining-credit read. "
+                "Console balance needs an admin key."
+            ),
+            (CredentialProvider.OPENAI, CredentialKind.API_KEY): (
+                "A standard API key has no remaining-credit read. "
+                "Organization usage needs an admin key."
+            ),
+            (CredentialProvider.XAI, CredentialKind.API_KEY): (
+                "Prepaid balance needs an xAI management key and a team id, "
+                "which an inference key is not."
+            ),
+            (CredentialProvider.HUGGINGFACE, CredentialKind.API_KEY): (
+                "This key proves the Hugging Face account. It does not report credits."
+            ),
+            (CredentialProvider.GOOGLE, CredentialKind.API_KEY): (
+                "A Gemini API key has no remaining-credit read."
+            ),
+            (CredentialProvider.GOOGLE, CredentialKind.OAUTH_SUBSCRIPTION): (
+                "Gemini subscription usage is not readable from this credential."
+            ),
+            (CredentialProvider.ANTIGRAVITY, CredentialKind.OAUTH_SUBSCRIPTION): (
+                "Antigravity has no usage read on the stored sign-in."
+            ),
+        }
+    )
+)
+
+
+def unsupported_usage(provider: CredentialProvider, kind: CredentialKind) -> UsageRead:
+    """The no-read sentence for a pair, or a generic one when none was written."""
+    detail = UNSUPPORTED_USAGE.get(
+        (provider, kind),
+        f"No usage read for {provider.value} {kind.value}.",
+    )
+    return _unsupported(detail)
+
+
+def _percent(value: object) -> tuple[float, float] | None:
+    """Percent used and percent left, or None when the number is not 0–100."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    used = Decimal(str(value)) if not isinstance(value, Decimal) else value
+    if not used.is_finite() or used < 0 or used > 100:
+        return None
+    remaining = Decimal(100) - used
+    return float(used), float(remaining)
+
+
+def _moment(value: object) -> datetime | None:
+    """An ISO-8601 timestamp, or None when the field is absent or unreadable."""
+    if not isinstance(value, str) or not value:
+        return None
+    text = value.replace("Z", "+00:00")
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _fraction_percent(value: object) -> Decimal | None:
+    """A 0–1 utilization as percent used, or None when it is not that fraction."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        return None
+    used = value if isinstance(value, Decimal) else Decimal(str(value))
+    if not used.is_finite() or used < 0 or used > 1:
+        return None
+    return used * 100
+
+
+def _window(label: str, used: object, resets: object) -> UsageWindow | None:
+    """One window, dropped when its used-percent is not a 0–100 number."""
+    percents = _percent(used)
+    if percents is None:
+        return None
+    used_percent, remaining = percents
+    return UsageWindow(label, used_percent, remaining, _moment(resets))
+
+
+def _plain_amount(value: object) -> Decimal | None:
+    """A finite non-negative amount, or None when the field is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal, str)):
+        return None
+    if isinstance(value, str) and not value.strip():
+        return None
+    try:
+        amount = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation:
+        return None
+    if not amount.is_finite() or amount < 0:
+        return None
+    return amount
+
+
+def _money_balance(value: object, currency: object, label: str) -> UsageBalance | None:
+    """One money chip, dropped when the amount is not a number."""
+    amount = _plain_amount(value)
+    if amount is None:
+        return None
+    code = currency if isinstance(currency, str) and currency else "USD"
+    return UsageBalance(_money(amount), code, label)
+
+
+def _money(amount: Decimal) -> str:
+    """A decimal string with no exponent and no trailing zeros."""
+    text = format(amount, "f")
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
+def parse_anthropic_rate_limits(events: object) -> UsageRead:
+    """Agent SDK rate-limit events. `utilization` is the fraction already used."""
+    if not isinstance(events, list):
+        return _unavailable("unexpected usage response")
+    windows: list[UsageWindow] = []
+    seen: set[str] = set()
+    rejected = False
+    for event in events:
+        if not isinstance(event, Mapping):
+            continue
+        if event.get("status") == "rejected":
+            rejected = True
+        kind = event.get("rate_limit_type")
+        label = _SDK_WINDOW_LABELS.get(kind) if isinstance(kind, str) else None
+        if label is None or label in seen:
+            continue
+        percents = _percent(_fraction_percent(event.get("utilization")))
+        if percents is None:
+            continue
+        used, remaining = percents
+        windows.append(
+            UsageWindow(label, used, remaining, _reset_moment(event.get("resets_at")))
+        )
+        seen.add(label)
+    if windows:
+        return UsageRead(UsageStatus.OK, "", tuple(windows))
+    if rejected:
+        return UsageRead(UsageStatus.OK, "This plan's limit was hit.")
+    return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
+
+
+def parse_openrouter_key(body: object) -> UsageRead:
+    """The inference key's own spend, plus its cap when one is set."""
+    if not isinstance(body, Mapping) or not isinstance(body.get("data"), Mapping):
+        return _unavailable("unexpected usage response")
+    data = body["data"]
+    spent = _money_balance(data.get("usage"), "USD", "spent")
+    remaining = None
+    if data.get("limit") is not None:
+        remaining = _money_balance(
+            data.get("limit_remaining"), "USD", "limit remaining"
+        )
+        if remaining is None:
+            return _unavailable("unexpected usage response")
+    if spent is None and remaining is None:
+        if data.get("limit") is None:
+            return UsageRead(UsageStatus.OK, "No spending cap on this key.")
+        return _unavailable("unexpected usage response")
+    detail = "No spending cap on this key." if data.get("limit") is None else ""
+    return UsageRead(UsageStatus.OK, detail, balance=remaining, spent=spent)
+
+
+def parse_cheaperinference_balance(body: object) -> UsageRead:
+    """Wallet money that can still fund a call. `available_usd` is that number."""
+    if not isinstance(body, Mapping):
+        return _unavailable("unexpected usage response")
+    available = _money_balance(
+        body.get("available_usd"), body.get("currency"), "available"
+    )
+    if available is None:
+        return _unavailable("unexpected usage response")
+    return UsageRead(UsageStatus.OK, "", balance=available)
+
+
+def parse_cheaperinference_spend(body: object) -> UsageRead:
+    """Settled spend. With no dates the API returns the preceding 30 days."""
+    if not isinstance(body, Mapping):
+        return _unavailable("unexpected usage response")
+    spent = _money_balance(body.get("spend_usd"), body.get("currency"), "spent 30d")
+    if spent is None:
+        return _unavailable("unexpected usage response")
+    return UsageRead(UsageStatus.OK, "", spent=spent)
+
+
+def parse_deepseek_balance(body: object) -> UsageRead:
+    """DeepSeek's balance document: the first currency's total still on the key."""
+    if not isinstance(body, Mapping):
+        return _unavailable("unexpected usage response")
+    infos = body.get("balance_infos")
+    if not isinstance(infos, list) or not infos or not isinstance(infos[0], Mapping):
+        return _unavailable("unexpected usage response")
+    info = infos[0]
+    currency = info.get("currency")
+    total = info.get("total_balance")
+    if not isinstance(currency, str) or not currency or not isinstance(total, str):
+        return _unavailable("unexpected usage response")
+    try:
+        amount = Decimal(total)
+    except InvalidOperation:
+        return _unavailable("unexpected usage response")
+    if not amount.is_finite() or amount < 0:
+        return _unavailable("unexpected usage response")
+    detail = (
+        ""
+        if body.get("is_available") is True
+        else ("This balance cannot fund new calls.")
+    )
+    return UsageRead(
+        UsageStatus.OK,
+        detail,
+        balance=UsageBalance(_money(amount), currency, "balance"),
+    )
+
+
+def _unix_moment(value: object) -> datetime | None:
+    """A unix time in seconds or milliseconds, or None when it is not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    seconds = value / 1000 if value > 10_000_000_000 else value
+    try:
+        return datetime.fromtimestamp(seconds, UTC)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def _reset_moment(value: object) -> datetime | None:
+    """An ISO-8601 string or a unix timestamp, or None when neither parses."""
+    if isinstance(value, str):
+        return _moment(value)
+    return _unix_moment(value)
+
+
+def _duration_label(seconds: object) -> str | None:
+    """The chip label for a Codex window, from its length in seconds."""
+    if isinstance(seconds, bool) or not isinstance(seconds, (int, float)):
+        return None
+    if seconds <= 0:
+        return None
+    if abs(seconds - 5 * 3600) <= 60:
+        return "5h"
+    days = seconds / 86400
+    if abs(days - 7) <= (1 / 24):
+        return "week"
+    if seconds >= 86400:
+        return f"{round(days)}d"
+    return f"{max(1, round(seconds / 3600))}h"
+
+
+def _codex_window(snapshot: object) -> UsageWindow | None:
+    """One Codex rate-limit window. Its percent field is already used."""
+    if not isinstance(snapshot, Mapping):
+        return None
+    label = _duration_label(snapshot.get("limit_window_seconds"))
+    percents = _percent(snapshot.get("used_percent"))
+    if label is None or percents is None:
+        return None
+    used, remaining = percents
+    return UsageWindow(label, used, remaining, _reset_moment(snapshot.get("reset_at")))
+
+
+def _codex_credits(value: object) -> UsageBalance | None:
+    """A finite credit balance, omitted when the plan has none or no cap."""
+    if not isinstance(value, Mapping) or value.get("has_credits") is not True:
+        return None
+    if value.get("unlimited") is True:
+        return None
+    amount = value.get("balance")
+    if isinstance(amount, bool) or not isinstance(amount, (int, float, Decimal)):
+        return None
+    parsed = amount if isinstance(amount, Decimal) else Decimal(str(amount))
+    if not parsed.is_finite() or parsed < 0:
+        return None
+    return UsageBalance(_money(parsed), "credits", "credits left")
+
+
+def parse_codex_usage(body: object) -> UsageRead:
+    """Codex `/wham/usage`. Windows are percent used, and the chips are left."""
+    if not isinstance(body, Mapping):
+        return _unavailable("unexpected usage response")
+    windows: list[UsageWindow] = []
+    rate = body.get("rate_limit")
+    if isinstance(rate, Mapping):
+        for key in ("primary_window", "secondary_window"):
+            window = _codex_window(rate.get(key))
+            if window is not None:
+                windows.append(window)
+    extras = body.get("additional_rate_limits")
+    if isinstance(extras, list):
+        for item in extras:
+            window = _named_codex_window(item)
+            if window is not None:
+                windows.append(window)
+    balance = _codex_credits(body.get("credits"))
+    if not windows and balance is None:
+        if isinstance(rate, Mapping):
+            return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
+        return _unavailable("unexpected usage response")
+    return UsageRead(UsageStatus.OK, "", tuple(windows), balance)
+
+
+def _named_codex_window(item: object) -> UsageWindow | None:
+    """An extra Codex limit, labeled with the name the CLI shows."""
+    if not isinstance(item, Mapping):
+        return None
+    name = item.get("limit_name")
+    nested = item.get("rate_limit")
+    if not isinstance(name, str) or not name.strip() or not isinstance(nested, Mapping):
+        return None
+    window = _codex_window(nested.get("primary_window"))
+    if window is None:
+        return None
+    return UsageWindow(
+        f"{window.label} · {name.strip()}",
+        window.used_percent,
+        window.remaining_percent,
+        window.resets_at,
+    )
+
+
+def _grok_label(period: object) -> str:
+    """`week` or `month`, from the billing period type the CLI shows."""
+    kind = period.get("type") if isinstance(period, Mapping) else None
+    text = kind.upper() if isinstance(kind, str) else ""
+    return "month" if "MONTH" in text else "week"
+
+
+def _amount_val(value: object) -> Decimal | None:
+    """A `{val: n}` amount, or None when it is missing or not a number."""
+    raw = value.get("val") if isinstance(value, Mapping) else value
+    if isinstance(raw, bool) or raw is None:
+        return None
+    if not isinstance(raw, (int, float, Decimal, str)):
+        return None
+    try:
+        amount = raw if isinstance(raw, Decimal) else Decimal(str(raw))
+    except InvalidOperation:
+        return None
+    if not amount.is_finite() or amount < 0:
+        return None
+    return amount
+
+
+def _grok_balance(
+    body: Mapping[object, object], config: Mapping[object, object]
+) -> UsageBalance | None:
+    """Pay-as-you-go room when that pool is on, else a positive prepaid balance."""
+    if body.get("on_demand_enabled") is True:
+        cap = _amount_val(config.get("onDemandCap"))
+        used = _amount_val(config.get("onDemandUsed"))
+        if cap is not None and used is not None and cap > 0:
+            return UsageBalance(_money(cap - used), "credits", "pay-as-you-go left")
+    prepaid = _amount_val(config.get("prepaidBalance"))
+    if prepaid is not None and prepaid > 0:
+        return UsageBalance(_money(prepaid), "credits", "credits left")
+    return None
+
+
+def parse_grok_billing(body: object) -> UsageRead:
+    """grok's credits config. `creditUsagePercent` is used, and the chip is left."""
+    if not isinstance(body, Mapping):
+        return _unavailable("unexpected usage response")
+    wrapped = body.get("config")
+    config = wrapped if isinstance(wrapped, Mapping) else body
+    if "creditUsagePercent" not in config:
+        return _unavailable("unexpected usage response")
+    period = config.get("currentPeriod")
+    end = period.get("end") if isinstance(period, Mapping) else None
+    if not isinstance(end, str):
+        end = config.get("billingPeriodEnd")
+    window = _window(_grok_label(period), config.get("creditUsagePercent"), end)
+    balance = _grok_balance(body, config)
+    if window is None and balance is None:
+        if config.get("creditUsagePercent") is None:
+            return UsageRead(UsageStatus.OK, "This plan did not report a usage window.")
+        return _unavailable("unexpected usage response")
+    windows = (window,) if window is not None else ()
+    return UsageRead(UsageStatus.OK, "", windows, balance)
+
+
+UsageParser = Callable[[object], UsageRead]
+
+
+def _upstream(provider: CredentialProvider, path: str) -> str:
+    """A usage path on the provider's own catalog base, not a second host copy."""
+    row = provider_upstream(provider)
+    if row is None:
+        raise RuntimeError(f"{provider.value} has no upstream row")
+    return f"{row.api_base.rstrip('/')}{path}"
+
+
+def _token(secret: str) -> str:
+    """The credential with pasted line breaks removed. They are not part of it."""
+    return "".join(secret.split())
+
+
+def _profile_scope_refused(response: httpx.Response) -> bool:
+    """True when Anthropic refused because the sign-in lacks `user:profile`."""
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+    error = body.get("error") if isinstance(body, Mapping) else None
+    if not isinstance(error, Mapping):
+        return False
+    details = error.get("details")
+    scopes = details.get("required_scopes") if isinstance(details, Mapping) else None
+    return isinstance(scopes, list) and "user:profile" in scopes
+
+
+async def _get_json(
+    http: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    parse: UsageParser,
+) -> UsageRead:
+    """GET one allowance document. The body is parsed and not logged."""
+    try:
+        response = await http.get(url, headers=headers, timeout=PROBE_TIMEOUT_SECONDS)
+    except httpx.HTTPError:
+        return _unavailable("The provider did not answer.")
+    if response.status_code == 403 and _profile_scope_refused(response):
+        return _unavailable(
+            "This sign-in is missing the profile scope. Connect it again."
+        )
+    if response.status_code in (401, 403):
+        return _unavailable("The provider rejected this credential.")
+    if not 200 <= response.status_code < 300:
+        return _unavailable(f"The provider answered {response.status_code}.")
+    try:
+        body = response.json()
+    except ValueError:
+        return _unavailable("unexpected usage response")
+    return parse(body)
+
+
+class _AnthropicSdkRejected(Exception):
+    """The Agent SDK turn failed. Callers keep its text off the row."""
+
+
+def _anthropic_sdk_env(token: str, directory: str) -> dict[str, str]:
+    """This stored sign-in only. An inherited API key would replace it."""
+    return {
+        "CLAUDE_CODE_OAUTH_TOKEN": token,
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_AUTH_TOKEN": "",
+        "CLAUDE_CONFIG_DIR": directory,
+        "CLAUDE_CODE_DISABLE_AUTO_MEMORY": "1",
+        "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
+        "CLAUDECODE": "",
+    }
+
+
+def _rate_limit_event(message: object) -> Mapping[str, object] | None:
+    """One Agent SDK rate-limit event, or None for any other message."""
+    info = getattr(message, "rate_limit_info", None)
+    if info is None:
+        return None
+    return {
+        "status": getattr(info, "status", None),
+        "rate_limit_type": getattr(info, "rate_limit_type", None),
+        "utilization": getattr(info, "utilization", None),
+        "resets_at": getattr(info, "resets_at", None),
+    }
+
+
+async def _sdk_query(
+    prompt: str, env: Mapping[str, str], cwd: str
+) -> AsyncIterator[object]:
+    """One Agent SDK turn. No tools, and no login except the given env."""
+    from claude_agent_sdk import ClaudeAgentOptions, query
+
+    options = ClaudeAgentOptions(
+        tools=[],
+        max_turns=1,
+        setting_sources=[],
+        strict_mcp_config=True,
+        cwd=cwd,
+        env=dict(env),
+        system_prompt=prompt,
+    )
+    async for message in query(prompt=prompt, options=options):
+        yield message
+
+
+async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
+    """Rate-limit events from one Agent SDK turn for this stored sign-in."""
+    events: list[Mapping[str, object]] = []
+    failed = False
+    with tempfile.TemporaryDirectory(prefix="ge-claude-usage-") as directory:
+        try:
+            async for message in _sdk_query(
+                _ANTHROPIC_SDK_PROMPT, _anthropic_sdk_env(token, directory), directory
+            ):
+                event = _rate_limit_event(message)
+                if event is not None:
+                    events.append(event)
+                elif getattr(message, "is_error", False) is True:
+                    failed = True
+        except Exception:
+            raise _AnthropicSdkRejected from None
+    if failed and not events:
+        raise _AnthropicSdkRejected
+    return events
+
+
+async def _anthropic_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """Plan windows for this stored sign-in, from one Agent SDK turn."""
+    del http
+    token = _token(secret)
+    if not token:
+        return _unavailable("The stored sign-in could not be read.")
+    try:
+        events = await asyncio.wait_for(
+            _anthropic_sdk_events(token), PROBE_TIMEOUT_SECONDS
+        )
+    except TimeoutError:
+        return _unavailable("The provider did not answer.")
+    except _AnthropicSdkRejected:
+        return _unavailable("The provider rejected this credential.")
+    return parse_anthropic_rate_limits(events)
+
+
+def _bearer(provider: CredentialProvider, path: str, parse: UsageParser) -> UsageReader:
+    """A bearer-key read on that provider's upstream base."""
+
+    async def read(secret: str, http: httpx.AsyncClient) -> UsageRead:
+        return await _get_json(
+            http,
+            _upstream(provider, path),
+            {"Authorization": f"Bearer {_token(secret)}"},
+            parse,
+        )
+
+    return read
+
+
+UsageReader = Callable[[str, httpx.AsyncClient], Awaitable[UsageRead]]
+
+
+def _codex_material(secret: str) -> tuple[str, str] | None:
+    """The access token and ChatGPT account id a Codex auth.json carries."""
+    try:
+        parsed = json.loads(secret)
+    except ValueError:
+        return None
+    tokens = parsed.get("tokens") if isinstance(parsed, dict) else None
+    if not isinstance(tokens, dict):
+        return None
+    access = tokens.get("access_token")
+    account = tokens.get("account_id")
+    if not isinstance(access, str) or not access:
+        return None
+    if not isinstance(account, str) or not account:
+        return None
+    return access, account
+
+
+async def _openai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """Codex plan windows. The auth.json stays on the server."""
+    material = _codex_material(secret)
+    if material is None:
+        return _unavailable("The stored sign-in could not be read.")
+    access, account = material
+    return await _get_json(
+        http,
+        CODEX_USAGE_URL,
+        {
+            "Authorization": f"Bearer {_token(access)}",
+            "ChatGPT-Account-Id": account,
+        },
+        parse_codex_usage,
+    )
+
+
+def _scope_note(detail: str, scope: str) -> str:
+    """A 403 from a scoped route, named as the scope the key is missing."""
+    if detail == "The provider rejected this credential.":
+        return f"This key is missing the {scope} scope."
+    return detail
+
+
+async def _cheaperinference(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """Wallet left and 30-day spend. Each call needs its own scope on the key."""
+    token = _token(secret)
+    if not token:
+        return _unavailable("The stored credential could not be read.")
+    headers = {"Authorization": f"Bearer {token}"}
+    left = await _get_json(
+        http,
+        _upstream(CredentialProvider.CHEAPERINFERENCE, "/account/balance"),
+        headers,
+        parse_cheaperinference_balance,
+    )
+    spent_read = await _get_json(
+        http,
+        _upstream(CredentialProvider.CHEAPERINFERENCE, "/usage/daily"),
+        headers,
+        parse_cheaperinference_spend,
+    )
+    notes: list[str] = []
+    if left.balance is None and left.detail:
+        notes.append(_scope_note(left.detail, "account:read"))
+    if spent_read.spent is None and spent_read.detail:
+        notes.append(_scope_note(spent_read.detail, "usage:read"))
+    if left.balance is None and spent_read.spent is None:
+        return UsageRead(
+            left.status,
+            notes[0] if notes else left.detail,
+        )
+    return UsageRead(
+        UsageStatus.OK,
+        " ".join(notes),
+        balance=left.balance,
+        spent=spent_read.spent,
+    )
+
+
+async def _xai_oauth(secret: str, http: httpx.AsyncClient) -> UsageRead:
+    """The grok plan pool. The session bearer stays in the header."""
+    try:
+        token = grok_access_token(secret)
+    except GrokSessionInvalid:
+        return _unavailable("The stored sign-in could not be read.")
+    return await _get_json(
+        http,
+        GROK_BILLING_URL,
+        {
+            "Authorization": f"Bearer {_token(token)}",
+            "X-XAI-Token-Auth": _GROK_CLI_AUTH,
+            "x-grok-client-version": _GROK_CLIENT_VERSION,
+        },
+        parse_grok_billing,
+    )
+
+
+def _readers() -> dict[tuple[CredentialProvider, CredentialKind], UsageReader]:
+    """The shipped readers. The next provider is a row, not a branch at the call."""
+    return {
+        (CredentialProvider.ANTHROPIC, CredentialKind.OAUTH_SUBSCRIPTION): (
+            _anthropic_oauth
+        ),
+        (CredentialProvider.OPENAI, CredentialKind.OAUTH_SUBSCRIPTION): _openai_oauth,
+        (CredentialProvider.XAI, CredentialKind.OAUTH_SUBSCRIPTION): _xai_oauth,
+        (CredentialProvider.OPENROUTER, CredentialKind.API_KEY): _bearer(
+            CredentialProvider.OPENROUTER, _OPENROUTER_KEY_PATH, parse_openrouter_key
+        ),
+        (CredentialProvider.DEEPSEEK, CredentialKind.API_KEY): _bearer(
+            CredentialProvider.DEEPSEEK, _DEEPSEEK_BALANCE_PATH, parse_deepseek_balance
+        ),
+        (CredentialProvider.CHEAPERINFERENCE, CredentialKind.API_KEY): (
+            _cheaperinference
+        ),
+    }
+
+
+USAGE_READERS: Mapping[tuple[CredentialProvider, CredentialKind], UsageReader] = (
+    MappingProxyType(_readers())
+)
+
+
+async def read_usage(
+    provider: CredentialProvider,
+    kind: CredentialKind,
+    secret: str,
+    *,
+    http: httpx.AsyncClient,
+) -> UsageRead:
+    """This credential's allowance, or the named reason it cannot be read."""
+    reader = USAGE_READERS.get((provider, kind))
+    if reader is None:
+        return unsupported_usage(provider, kind)
+    return await reader(secret, http)

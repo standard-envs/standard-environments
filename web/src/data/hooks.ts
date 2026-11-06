@@ -2362,6 +2362,8 @@ export function useVault(
         await api.updateCredential(credentialId, patch);
         await invalidatePrivateMetadata();
       },
+      // Not stored, so a click does not invalidate the credential list.
+      "credentials.checkUsage": () => api.checkCredentialUsage(),
       // The upstream key in a draft is write-only, so no useMutation here
       // either — see the credential note above.
       "endpoints.create": async (draft: EndpointDraft) => {

@@ -3048,6 +3048,7 @@ describe("credentials", () => {
     // `refreshCredentialModels` returns the harness/version pairs it queued.
     expect(names.sort()).toEqual([
       "addCredential",
+      "checkCredentialUsage",
       "credentialFromWire",
       "credentialSourceWireSchema",
       "credentialWireSchema",

@@ -179,6 +179,37 @@ export interface Credential {
   readonly revokedAt?: string;
 }
 
+/** One plan window from a usage check. `usedPercent` is consumed. */
+export interface CredentialUsageWindow {
+  readonly label: string;
+  readonly usedPercent: number;
+  readonly remainingPercent: number;
+  readonly resetsAt?: string;
+}
+
+/** Money still available on a credential, as a decimal string. */
+export interface CredentialUsageBalance {
+  readonly amount: string;
+  readonly currency: string;
+  readonly label: string;
+}
+
+/**
+ * One credential's allowance from a click on Check usage.
+ *
+ * There is no secret field. The page holds this until the user leaves or
+ * clicks again; nothing polls for a fresher number.
+ */
+export interface CredentialUsage {
+  readonly credentialId: string;
+  readonly status: "ok" | "unavailable" | "unsupported";
+  readonly detail: string;
+  readonly windows: readonly CredentialUsageWindow[];
+  readonly balance?: CredentialUsageBalance;
+  readonly spent?: CredentialUsageBalance;
+  readonly checkedAt: string;
+}
+
 /** What the add form sends. `secret` exists here and in no read model. */
 export interface CredentialDraft {
   readonly provider: CredentialProvider;

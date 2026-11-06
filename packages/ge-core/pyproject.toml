@@ -62,6 +62,8 @@ requires-python = ">=3.12"
 # had never heard of `agy` (job 3990fc52). The Dockerfile now names no version
 # at all, so there is nothing left to drift from.
 dependencies = [
+    # Claude OAuth allowance is one Agent SDK turn. The wheel bundles the CLI.
+    "claude-agent-sdk==0.2.169",
     "cryptography==50.0.0",
     "ge-cloud-run-identity",
     "google-cloud-batch==0.22.2",

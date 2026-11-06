@@ -64,10 +64,13 @@ from ge_api.schemas import (
     CredentialModelsRead,
     CredentialModelsRefreshRead,
     CredentialOptionRead,
+    CredentialUsageRead,
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
     SpendLimitRead,
+    UsageBalanceRead,
+    UsageWindowRead,
     UserCredentialCreate,
     UserCredentialRead,
     UserCredentialUpdate,
@@ -79,6 +82,11 @@ from ge_api.services.api_keys import (
     issue_own_key,
     list_own_keys,
     revoke_own_key,
+)
+from ge_api.services.credential_usage import (
+    CredentialUsageReport,
+    check_credential_usage,
+    usage_http_client,
 )
 from ge_api.services.credentials import (
     CredentialConflict,
@@ -340,6 +348,46 @@ def _read(credential: UserCredential) -> UserCredentialRead:
     )
 
 
+def _usage(report: CredentialUsageReport) -> CredentialUsageRead:
+    """The wire form of one allowance. The report has no secret to copy."""
+    read = report.read
+    balance = read.balance
+    spent = read.spent
+    return CredentialUsageRead(
+        credential_id=report.credential_id,
+        status=read.status,
+        detail=read.detail,
+        windows=[
+            UsageWindowRead(
+                label=window.label,
+                used_percent=window.used_percent,
+                remaining_percent=window.remaining_percent,
+                resets_at=window.resets_at,
+            )
+            for window in read.windows
+        ],
+        balance=(
+            None
+            if balance is None
+            else UsageBalanceRead(
+                amount=balance.amount,
+                currency=balance.currency,
+                label=balance.label,
+            )
+        ),
+        spent=(
+            None
+            if spent is None
+            else UsageBalanceRead(
+                amount=spent.amount,
+                currency=spent.currency,
+                label=spent.label,
+            )
+        ),
+        checked_at=report.checked_at,
+    )
+
+
 def _refuse_disabled_byok(provider: CredentialProvider, services: Services) -> None:
     """409 for new custody of a gateway-only key while user-funded routing is off."""
     if (
@@ -407,6 +455,27 @@ async def list_user_credentials(
         session, user_id=principal.user_id, include_revoked=include_revoked
     )
     return [_read(credential) for credential in credentials]
+
+
+@router.post(
+    "/credentials/usage",
+    response_model=list[CredentialUsageRead],
+    summary="Check allowance on your own live credentials",
+)
+async def check_user_credential_usage(
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+) -> list[CredentialUsageRead]:
+    """One click for every live credential. Nothing is stored and no secret returns."""
+    async with usage_http_client() as http:
+        reports = await check_credential_usage(
+            session,
+            services.secrets,
+            user_id=principal.user_id,
+            http=http,
+        )
+    return [_usage(report) for report in reports]
 
 
 @router.post(

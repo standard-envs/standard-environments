@@ -1,0 +1,645 @@
+"""Allowance readers: percent left is the complement of percent used."""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+from datetime import UTC, datetime
+
+import httpx
+import pytest
+
+from ge_core.credentials.usage import (
+    CODEX_USAGE_URL,
+    GROK_BILLING_URL,
+    USAGE_READERS,
+    UsageStatus,
+    parse_anthropic_rate_limits,
+    parse_codex_usage,
+    parse_deepseek_balance,
+    parse_grok_billing,
+    parse_openrouter_key,
+    read_usage,
+)
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.provider_upstreams import provider_upstream
+
+TOKEN = "sk-ant-oat01-example-token"
+DEEPSEEK_KEY = "sk-deepseek-example"
+
+
+def _client(handler) -> httpx.AsyncClient:
+    return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def test_six_percent_used_is_ninety_four_percent_left() -> None:
+    """SDK utilization is a fraction used. The chip is percent left."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": 0.06,
+                "resets_at": 1762376399,
+                "status": "allowed",
+            },
+            {
+                "rate_limit_type": "seven_day",
+                "utilization": 0.35,
+                "resets_at": 1762966799,
+                "status": "allowed",
+            },
+        ]
+    )
+    assert read.status is UsageStatus.OK
+    by_label = {window.label: window for window in read.windows}
+    assert by_label["5h"].used_percent == 6
+    assert by_label["5h"].remaining_percent == 94
+    assert by_label["week"].remaining_percent == 65
+    assert by_label["5h"].resets_at is not None
+    assert by_label["5h"].resets_at.tzinfo is not None
+    assert TOKEN not in str(dataclasses.asdict(read))
+
+
+def test_model_windows_and_overage_are_their_own_chips() -> None:
+    """Opus, Sonnet, and overage stay separate. A missing fraction is skipped."""
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "seven_day_opus",
+                "utilization": 0,
+                "resets_at": 1762966799,
+                "status": "allowed",
+            },
+            {
+                "rate_limit_type": "seven_day_sonnet",
+                "utilization": 0.12,
+                "resets_at": 1762966799,
+                "status": "allowed",
+            },
+            {
+                "rate_limit_type": "overage",
+                "utilization": 0.5,
+                "resets_at": 1762966799,
+                "status": "allowed_warning",
+            },
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": None,
+                "status": "allowed",
+            },
+        ]
+    )
+    by_label = {window.label: window for window in read.windows}
+    assert by_label["week · Opus"].remaining_percent == 100
+    assert by_label["week · Sonnet"].remaining_percent == 88
+    assert by_label["overage"].remaining_percent == 50
+    assert "5h" not in by_label
+
+
+def test_a_plan_that_omits_the_fraction_says_so() -> None:
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "five_hour",
+                "utilization": None,
+                "status": "allowed",
+            }
+        ]
+    )
+    assert read.status is UsageStatus.OK
+    assert read.windows == ()
+    assert read.detail == "This plan did not report a usage window."
+
+
+def test_a_rejected_plan_without_a_fraction_says_the_limit_was_hit() -> None:
+    read = parse_anthropic_rate_limits(
+        [
+            {
+                "rate_limit_type": "seven_day",
+                "utilization": None,
+                "status": "rejected",
+            }
+        ]
+    )
+    assert read.status is UsageStatus.OK
+    assert read.detail == "This plan's limit was hit."
+
+
+def test_a_non_object_usage_body_is_unavailable() -> None:
+    assert parse_anthropic_rate_limits({"nope": True}).status is UsageStatus.UNAVAILABLE
+    assert parse_openrouter_key({}).status is UsageStatus.UNAVAILABLE
+    assert parse_deepseek_balance({"balance_infos": []}).status is (
+        UsageStatus.UNAVAILABLE
+    )
+
+
+def test_an_uncapped_openrouter_key_says_so() -> None:
+    read = parse_openrouter_key({"data": {"limit": None, "usage": 3}})
+    assert read.status is UsageStatus.OK
+    assert read.balance is None
+    assert read.spent is not None
+    assert read.spent.amount == "3"
+    assert read.spent.label == "spent"
+    assert read.detail == "No spending cap on this key."
+
+
+def test_openrouter_limit_remaining_is_the_balance() -> None:
+    read = parse_openrouter_key(
+        {"data": {"limit": 100, "limit_remaining": 70.5, "usage": 29.5}}
+    )
+    assert read.balance is not None
+    assert read.balance.amount == "70.5"
+    assert read.balance.label == "limit remaining"
+    assert read.spent is not None
+    assert read.spent.amount == "29.5"
+
+
+async def test_cheaperinference_shows_wallet_left_and_thirty_day_spend() -> None:
+    """available_usd is money left. spend_usd with no dates is the last 30 days."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if request.url.path.endswith("/account/balance"):
+            return httpx.Response(
+                200,
+                json={
+                    "object": "account.balance",
+                    "currency": "USD",
+                    "balance_usd": 124.5,
+                    "available_usd": 118.02,
+                    "reserved_usd": 6.48,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"object": "usage.daily", "currency": "USD", "spend_usd": "1.50"},
+        )
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci_live_example",
+            http=http,
+        )
+    assert read.balance is not None
+    assert read.balance.amount == "118.02"
+    assert read.balance.label == "available"
+    assert read.spent is not None
+    assert read.spent.amount == "1.5"
+    assert read.spent.label == "spent 30d"
+    assert {request.url.path for request in seen} == {
+        "/v1/account/balance",
+        "/v1/usage/daily",
+    }
+    assert all(
+        request.headers["authorization"] == "Bearer ci_live_example" for request in seen
+    )
+
+
+async def test_a_cheaperinference_key_without_the_wallet_scope_says_so() -> None:
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/account/balance"):
+            return httpx.Response(403, json={"error": "ci_live_example"})
+        return httpx.Response(
+            200,
+            json={"currency": "USD", "spend_usd": "0"},
+        )
+
+    async with _client(respond) as http:
+        read = await read_usage(
+            CredentialProvider.CHEAPERINFERENCE,
+            CredentialKind.API_KEY,
+            "ci_live_example",
+            http=http,
+        )
+    assert read.balance is None
+    assert read.spent is not None
+    assert read.detail == "This key is missing the account:read scope."
+    assert "ci_live_example" not in read.detail
+
+
+def test_deepseek_total_balance_is_what_is_left() -> None:
+    read = parse_deepseek_balance(
+        {
+            "is_available": True,
+            "balance_infos": [
+                {
+                    "currency": "USD",
+                    "total_balance": "10.00",
+                    "granted_balance": "0",
+                    "topped_up_balance": "10.00",
+                }
+            ],
+        }
+    )
+    assert read.balance is not None
+    assert read.balance.amount == "10"
+    assert read.balance.currency == "USD"
+    assert read.detail == ""
+
+
+@pytest.mark.parametrize(
+    ("provider", "kind", "phrase"),
+    [
+        (CredentialProvider.ANTHROPIC, CredentialKind.API_KEY, "admin key"),
+        (CredentialProvider.OPENAI, CredentialKind.API_KEY, "admin key"),
+        (CredentialProvider.XAI, CredentialKind.API_KEY, "management key"),
+        (CredentialProvider.HUGGINGFACE, CredentialKind.API_KEY, "does not report"),
+    ],
+)
+async def test_a_pair_without_a_reader_is_named_and_not_called(provider, kind, phrase):
+    def explode(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("unsupported usage must not call the provider")
+
+    async with _client(explode) as http:
+        read = await read_usage(provider, kind, "secret-value", http=http)
+    assert read.status is UsageStatus.UNSUPPORTED
+    assert phrase in read.detail
+    assert (provider, kind) not in USAGE_READERS
+
+
+class _RateLimit:
+    """A stand-in for the Agent SDK's rate-limit info."""
+
+    def __init__(self, utilization: float) -> None:
+        self.status = "allowed"
+        self.rate_limit_type = "five_hour"
+        self.utilization = utilization
+        self.resets_at = 1762376399
+
+
+class _RateLimitEvent:
+    """A stand-in for the Agent SDK's rate-limit message."""
+
+    def __init__(self, utilization: float) -> None:
+        self.rate_limit_info = _RateLimit(utilization)
+
+
+def _no_http(request: httpx.Request) -> httpx.Response:
+    raise AssertionError(f"anthropic oauth must not call {request.url}")
+
+
+async def test_anthropic_oauth_uses_the_stored_token_with_the_agent_sdk(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The stored sign-in is the only login, and the chip is percent left."""
+    seen: list[tuple[str, dict[str, str], str]] = []
+
+    async def fake(prompt: str, env: dict[str, str], cwd: str) -> object:
+        seen.append((prompt, dict(env), cwd))
+        yield _RateLimitEvent(0.06)
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", fake)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    prompt, env, cwd = seen[0]
+    assert prompt == "Reply with ok."
+    assert TOKEN not in prompt
+    assert env["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
+    assert env["ANTHROPIC_API_KEY"] == ""
+    assert env["CLAUDE_CONFIG_DIR"] == cwd
+    assert read.windows[0].label == "5h"
+    assert read.windows[0].remaining_percent == 94
+    assert TOKEN not in str(dataclasses.asdict(read))
+
+
+async def test_a_line_break_in_the_anthropic_token_is_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pasted newline is not part of the token, and must not drop the turn."""
+    seen: list[str] = []
+
+    async def fake(prompt: str, env: dict[str, str], cwd: str) -> object:
+        del prompt, cwd
+        seen.append(env["CLAUDE_CODE_OAUTH_TOKEN"])
+        yield _RateLimitEvent(0.08)
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", fake)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN[:20] + "\r\n" + TOKEN[20:],
+            http=http,
+        )
+    assert seen == [TOKEN]
+    assert read.windows[0].remaining_percent == 92
+
+
+async def test_an_sdk_failure_hides_the_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def boom(prompt: str, env: dict[str, str], cwd: str) -> object:
+        del prompt, cwd
+        raise RuntimeError(env["CLAUDE_CODE_OAUTH_TOKEN"])
+        yield None
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", boom)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider rejected this credential."
+    assert TOKEN not in read.detail
+
+
+async def test_a_blank_sign_in_is_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def explode(prompt: str, env: dict[str, str], cwd: str) -> object:
+        del prompt, env, cwd
+        raise AssertionError("a blank sign-in must not start a turn")
+        yield None
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", explode)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            " \n\t ",
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The stored sign-in could not be read."
+
+
+async def test_an_anthropic_turn_that_runs_long_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("ge_core.credentials.usage.PROBE_TIMEOUT_SECONDS", 0.01)
+
+    async def hang(prompt: str, env: dict[str, str], cwd: str) -> object:
+        del prompt, env, cwd
+        await asyncio.sleep(5)
+        yield None
+
+    monkeypatch.setattr("ge_core.credentials.usage._sdk_query", hang)
+    async with _client(_no_http) as http:
+        read = await read_usage(
+            CredentialProvider.ANTHROPIC,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            TOKEN,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."
+
+
+async def test_a_timeout_is_unavailable() -> None:
+    def explode(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("no route")
+
+    async with _client(explode) as http:
+        read = await read_usage(
+            CredentialProvider.DEEPSEEK,
+            CredentialKind.API_KEY,
+            DEEPSEEK_KEY,
+            http=http,
+        )
+    assert read.status is UsageStatus.UNAVAILABLE
+    assert read.detail == "The provider did not answer."
+
+
+async def test_deepseek_and_openrouter_use_their_upstream_bases() -> None:
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        if request.url.path.endswith("/user/balance"):
+            return httpx.Response(
+                200,
+                json={
+                    "is_available": False,
+                    "balance_infos": [{"currency": "CNY", "total_balance": "1.50"}],
+                },
+            )
+        return httpx.Response(
+            500, json={"error": "openrouter down", "key": "sk-or-secret"}
+        )
+
+    async with _client(respond) as http:
+        deepseek = await read_usage(
+            CredentialProvider.DEEPSEEK, CredentialKind.API_KEY, DEEPSEEK_KEY, http=http
+        )
+        openrouter = await read_usage(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-secret",
+            http=http,
+        )
+    deepseek_base = provider_upstream(CredentialProvider.DEEPSEEK)
+    openrouter_base = provider_upstream(CredentialProvider.OPENROUTER)
+    assert deepseek_base is not None and openrouter_base is not None
+    assert seen == [
+        f"{deepseek_base.api_base.rstrip('/')}/user/balance",
+        f"{openrouter_base.api_base.rstrip('/')}/key",
+    ]
+    assert deepseek.balance is not None and deepseek.balance.amount == "1.5"
+    assert deepseek.detail == "This balance cannot fund new calls."
+    assert openrouter.status is UsageStatus.UNAVAILABLE
+    assert "sk-or-secret" not in openrouter.detail
+    assert "500" in openrouter.detail
+
+
+_FIVE_HOUR_RESET = datetime(2026, 11, 5, 18, 59, 59, tzinfo=UTC)
+_WEEK_RESET = datetime(2026, 11, 12, 16, 59, 59, tzinfo=UTC)
+CODEX_AUTH = json.dumps(
+    {"tokens": {"access_token": "codex-access-token", "account_id": "acct-1"}}
+)
+GROK_SESSION = json.dumps(
+    {
+        "https://auth.x.ai::client": {
+            "key": "grok-access-token",
+            "oidc_client_id": "client",
+            "oidc_issuer": "https://auth.x.ai",
+            "refresh_token": "rt-grok",
+        }
+    }
+)
+
+
+def test_codex_windows_are_percent_left_and_credits_stay() -> None:
+    """11% of the 5h window used is 89% left, and a named extra limit stays."""
+    read = parse_codex_usage(
+        {
+            "plan_type": "plus",
+            "rate_limit": {
+                "primary_window": {
+                    "used_percent": 11,
+                    "limit_window_seconds": 18000,
+                    "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                },
+                "secondary_window": {
+                    "used_percent": 18,
+                    "limit_window_seconds": 604800,
+                    "reset_at": int(_WEEK_RESET.timestamp()),
+                },
+            },
+            "additional_rate_limits": [
+                {
+                    "limit_name": "Spark",
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 40,
+                            "limit_window_seconds": 604800,
+                            "reset_at": int(_WEEK_RESET.timestamp()),
+                        }
+                    },
+                }
+            ],
+            "credits": {"has_credits": True, "unlimited": False, "balance": 4.5},
+        }
+    )
+    by_label = {window.label: window for window in read.windows}
+    assert by_label["5h"].remaining_percent == 89
+    assert by_label["5h"].resets_at == _FIVE_HOUR_RESET
+    assert by_label["week"].remaining_percent == 82
+    assert by_label["week · Spark"].remaining_percent == 60
+    assert read.balance is not None
+    assert read.balance.amount == "4.5"
+    assert read.balance.label == "credits left"
+
+
+def test_a_codex_plan_with_no_window_says_so() -> None:
+    read = parse_codex_usage({"rate_limit": {"primary_window": None}})
+    assert read.status is UsageStatus.OK
+    assert read.detail == "This plan did not report a usage window."
+
+
+def test_grok_weekly_percent_used_is_percent_left() -> None:
+    """21% of the weekly pool used is 79% left, and a zero prepaid is omitted."""
+    read = parse_grok_billing(
+        {
+            "config": {
+                "creditUsagePercent": 21,
+                "currentPeriod": {
+                    "type": "USAGE_PERIOD_TYPE_WEEKLY",
+                    "end": "2026-11-08T01:53:09.930537+00:00",
+                },
+                "prepaidBalance": {"val": 0},
+                "onDemandCap": {"val": 0},
+                "onDemandUsed": {"val": 0},
+            },
+            "on_demand_enabled": False,
+        }
+    )
+    assert read.windows[0].label == "week"
+    assert read.windows[0].used_percent == 21
+    assert read.windows[0].remaining_percent == 79
+    assert read.windows[0].resets_at == datetime(
+        2026, 11, 8, 1, 53, 9, 930537, tzinfo=UTC
+    )
+    assert read.balance is None
+
+
+def test_grok_pay_as_you_go_room_is_cap_minus_used() -> None:
+    read = parse_grok_billing(
+        {
+            "config": {
+                "creditUsagePercent": None,
+                "onDemandCap": {"val": 20},
+                "onDemandUsed": {"val": "3.50"},
+            },
+            "on_demand_enabled": True,
+        }
+    )
+    assert read.windows == ()
+    assert read.balance is not None
+    assert read.balance.amount == "16.5"
+    assert read.balance.label == "pay-as-you-go left"
+
+
+def test_grok_without_a_percent_says_the_plan_reported_none() -> None:
+    read = parse_grok_billing({"config": {"creditUsagePercent": None}})
+    assert read.status is UsageStatus.OK
+    assert read.detail == "This plan did not report a usage window."
+
+
+async def test_codex_and_grok_call_the_routes_their_clis_call() -> None:
+    """The stored sign-in is the bearer, and neither token comes back."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        if str(request.url) == CODEX_USAGE_URL:
+            return httpx.Response(
+                200,
+                json={
+                    "rate_limit": {
+                        "primary_window": {
+                            "used_percent": 11,
+                            "limit_window_seconds": 18000,
+                            "reset_at": int(_FIVE_HOUR_RESET.timestamp()),
+                        }
+                    }
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "config": {
+                    "creditUsagePercent": 21,
+                    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY"},
+                }
+            },
+        )
+
+    async with _client(respond) as http:
+        codex = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            CODEX_AUTH,
+            http=http,
+        )
+        grok = await read_usage(
+            CredentialProvider.XAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            GROK_SESSION,
+            http=http,
+        )
+    assert codex.windows[0].remaining_percent == 89
+    assert grok.windows[0].remaining_percent == 79
+    assert str(seen[0].url) == CODEX_USAGE_URL
+    assert seen[0].headers["authorization"] == "Bearer codex-access-token"
+    assert seen[0].headers["chatgpt-account-id"] == "acct-1"
+    assert str(seen[1].url) == GROK_BILLING_URL
+    assert seen[1].headers["authorization"] == "Bearer grok-access-token"
+    assert seen[1].headers["x-xai-token-auth"] == "xai-grok-cli"
+    assert seen[1].headers["x-grok-client-version"] == "1.0.77"
+    rendered = str(dataclasses.asdict(codex)) + str(dataclasses.asdict(grok))
+    assert "codex-access-token" not in rendered
+    assert "grok-access-token" not in rendered
+
+
+async def test_a_sign_in_that_is_not_the_cli_file_is_not_sent() -> None:
+    def explode(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("a malformed sign-in must not call the provider")
+
+    async with _client(explode) as http:
+        codex = await read_usage(
+            CredentialProvider.OPENAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            "not-auth-json",
+            http=http,
+        )
+        grok = await read_usage(
+            CredentialProvider.XAI,
+            CredentialKind.OAUTH_SUBSCRIPTION,
+            "{}",
+            http=http,
+        )
+    assert codex.status is UsageStatus.UNAVAILABLE
+    assert grok.status is UsageStatus.UNAVAILABLE
+    assert codex.detail == "The stored sign-in could not be read."
