@@ -31,12 +31,18 @@ from ge_api.db.tables import (
     JobSubmission,
     RunGroup,
     RunGroupJob,
+    Task,
     Trial,
     User,
 )
-from ge_api.services import campaigns
-from ge_api.services.campaign_reconcile import ABANDONED_AFTER, _free_abandoned
+from ge_api.services import campaign_cells, campaigns
+from ge_api.services.campaign_reconcile import (
+    ABANDONED_AFTER,
+    _free_abandoned,
+    reconcile_campaigns,
+)
 from ge_api.services.dataset_leaderboard import contributor_label
+from ge_api.services.score_projection import project_family
 from ge_api.testing import as_user
 
 LIBRARY_ROUND = {"kind": "dataset", "config_digest": ROUND_DIGEST}
@@ -259,7 +265,8 @@ async def test_a_converted_campaigns_round_trials_are_its_own_in_the_comparison(
 async def test_a_carried_tile_whose_trial_was_purged_goes_back_to_the_pool(
     client, session, users, fake_catalogs
 ) -> None:
-    """A purge clears the tile's trial; the sweep reopens it so a pledge can run it."""
+    """Deleting the trial nulls the tile's key, and the sweep reopens it so a pledge
+    can run the task again."""
     converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
     scored_task = children[0].task_id
     assert converted.status_code == 202, converted.text
@@ -334,6 +341,95 @@ async def test_a_carried_tile_reopens_when_a_regrade_stops_counting(
         "open",
         None,
         None,
+    )
+
+
+async def _carried(session, campaign_id: str, task_id) -> object:
+    """The campaign's tile for *task_id*."""
+    [tile] = [t for t in await _cells(session, campaign_id) if t.task_id == task_id]
+    return tile
+
+
+async def test_a_carried_tile_whose_run_is_purged_goes_back_to_the_pool(
+    client, session, users, fake_catalogs
+) -> None:
+    """A purge keeps the trial but its outcome stops counting, so the sweep reopens
+    the carried tile for a pledge instead of keeping a score the round dropped."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    campaign_id = converted.json()["campaign_id"]
+    scored_task, scored_job = children[0].task_id, children[0].job_id
+    task = await session.get(Task, scored_task)
+    org, name = task.org, task.name
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == scored_job)
+        .values(purged_at=sa.func.now())
+    )
+    await project_family(session, org, name)
+    await session.commit()
+
+    await reconcile_campaigns(session)
+
+    tile = await _carried(session, campaign_id, scored_task)
+    assert (tile.state, tile.trial_id, tile.contributor_user_id) == ("open", None, None)
+
+
+async def test_a_carried_tile_reopens_when_its_regrade_lands_in_another_round(
+    client, session, users, fake_catalogs
+) -> None:
+    """A regrade on another lane lands in another round; following it would split the
+    campaign's publish, so the carried tile reopens instead."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    campaign_id = converted.json()["campaign_id"]
+    scored_task, scored_job = children[0].task_id, children[0]
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == scored_job.job_id)
+    )
+
+    regrade = await _grading(session, scored_job, original)
+    await _land(
+        session, regrade, reward=0.75, version="0.155.0", digest="sha256:" + "6" * 64
+    )
+
+    tile = await _carried(session, campaign_id, scored_task)
+    assert (tile.state, tile.trial_id) == ("open", None)
+
+
+async def test_the_sweep_follows_a_carried_regrade_whose_event_failed(
+    client, session, users, fake_catalogs, monkeypatch
+) -> None:
+    """A failed campaign hook still commits the regrade's score, so the reconcile moves
+    the carried tile onto it as the event would have."""
+    converted, children, _, _ = await _convert_library(client, session, fake_catalogs)
+    campaign_id = converted.json()["campaign_id"]
+    scored_task, scored_job = children[0].task_id, children[0]
+    original = await session.scalar(
+        sa.select(Trial).where(Trial.job_id == scored_job.job_id)
+    )
+    original_trial = original.trial_id
+    follow = campaign_cells.follow_jobs
+
+    async def failing(*_args, **_kwargs) -> set:
+        """The campaign hook raising, which `follow_queued_jobs` logs and swallows."""
+        raise RuntimeError("campaign hook failed")
+
+    monkeypatch.setattr(campaign_cells, "follow_jobs", failing)
+    regrade = await _grading(session, scored_job, original)
+    regrade_job = regrade.job_id
+    regraded = (await _land(session, regrade, reward=0.75, version="0.155.0")).trial_id
+    monkeypatch.setattr(campaign_cells, "follow_jobs", follow)
+    assert (
+        await _carried(session, campaign_id, scored_task)
+    ).trial_id == original_trial
+
+    await reconcile_campaigns(session)
+
+    tile = await _carried(session, campaign_id, scored_task)
+    assert (tile.state, tile.trial_id, tile.job_id, tile.reward) == (
+        "finished",
+        regraded,
+        regrade_job,
+        0.75,
     )
 
 

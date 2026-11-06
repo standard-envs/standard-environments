@@ -280,6 +280,8 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 graded.eligible.label("graded_eligible"),
                 graded.score_reward.label("graded_reward"),
                 graded.finished_at.label("graded_at"),
+                graded.evaluation_config_digest.label("graded_digest"),
+                held.evaluation_config_digest.label("held_digest"),
             )
             .join(
                 touched,
@@ -306,12 +308,23 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
     ).all()
     cells = [row for row in rows if row.group_id is not None]
     moved = await recompute_cells(session, cells) if cells else set()
-    now = datetime.now(UTC)
     carried = [row for row in rows if row.group_id is None and row.graded_trial]
-    for row in carried:
-        # A regrade moves a carried tile as it moves a group's; one that stops
-        # counting reopens it, since the round no longer holds that task.
-        counts = row.graded_eligible and row.graded_reward is not None
+    return moved | await follow_carried(session, carried, datetime.now(UTC))
+
+
+async def follow_carried(
+    session: AsyncSession, rows: Sequence[Any], now: datetime
+) -> set[UUID]:
+    """Move each carried tile in *rows* onto its lineage's authoritative grade, or
+    reopen it when that grade no longer counts in the round it was carried from."""
+    for row in rows:
+        # A grade in another round (another lane) would split the campaign's publish.
+        counts = (
+            row.graded_trial is not None
+            and row.graded_eligible
+            and row.graded_reward is not None
+            and row.graded_digest == row.held_digest
+        )
         await session.execute(
             sa.update(CampaignTask)
             .where(
@@ -332,7 +345,7 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
                 )
             )
         )
-    return moved | {row.campaign_id for row in carried}
+    return {row.campaign_id for row in rows}
 
 
 def _regraded_carry(select: sa.Select[Any], jobs: Any) -> sa.Select[Any]:

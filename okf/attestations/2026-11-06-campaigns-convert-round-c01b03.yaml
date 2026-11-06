@@ -89,3 +89,10 @@
   status: pass
   method: "Re-read the carried-tile regrade sentence against campaign_cells.follow_jobs and _regraded_carry, and the convert claim paragraph against launchCampaignRange's stop condition in web/src/data/campaigns-client.ts"
   details: "PR 1547 review round 5: names the real carried-regrade code (follow_jobs via _regraded_carry, not _follow_carried) and states that the client sends no join after a convert's start."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T17:36:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carried-tile regrade and purge sentences against campaign_cells.follow_jobs and follow_carried, campaign_reconcile._refollow_carried and _free_abandoned, and run_purge (keeps the Trial row) with score_projection's purged_at handling"
+  details: "PR 1547 review round 6: a carried tile follows a regrade only within its round and reopens otherwise, and the reconcile re-follows carried tiles a purge, failed hook or reprojection left behind."
