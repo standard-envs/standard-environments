@@ -112,7 +112,8 @@ def shell_settings(path: str, source: str) -> Counter[Site]:
     sites: Counter[Site] = Counter()
     code = mask_shell(source)
     literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s,'\";}}]+))"
-    prefix = r"\s*(?:(?:export|env|do|then|else)\s+|[\w]+=[^\s]*\s+)*"
+    declaration = r"(?:declare|typeset|local)\s+-(?:x|rx|xr|gx|xg)\s+"
+    prefix = rf"\s*(?:(?:export|env|do|then|else)\s+|{declaration}|[\w]+=[^\s]*\s+)*"
     for name in CONFIG_NAMES:
         for match in re.finditer(rf"\b{re.escape(name)}=(?!=)" + literal, source):
             start = max(code.rfind(c, 0, match.start()) for c in "\n;&|(){}") + 1
@@ -122,6 +123,21 @@ def shell_settings(path: str, source: str) -> Counter[Site]:
                 and re.fullmatch(prefix, code[start : match.start()])
                 and config_enabled(name, value)
             ):
+                sites[Site(path, name, "polling-config")] += 1
+    return sites
+
+
+def dotenv_settings(path: str, source: str) -> Counter[Site]:
+    """Count literal dotenv assignments at the start of each line."""
+    sites: Counter[Site] = Counter()
+    literal = r"(?:\"([^\"\n]*)\"|'([^'\n]*)'|([^\s#]*))"
+    for name in CONFIG_NAMES:
+        for match in re.finditer(
+            rf"(?m)^[ \t]*(?:export[ \t]+)?{re.escape(name)}[ \t]*=[ \t]*" + literal,
+            source,
+        ):
+            value = next(group for group in match.groups() if group is not None)
+            if config_enabled(name, value):
                 sites[Site(path, name, "polling-config")] += 1
     return sites
 
@@ -165,7 +181,6 @@ def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
 def yaml_sites(path: str, source: str) -> Counter[Site]:
     """Scan safely composed YAML nodes and stop recursive aliases at their path."""
     # A cron trigger alone does not prove polling; inspect the job's reads.
-    # Both formats share inherited shell and alias traversal; extraction stays here.
     sites: Counter[Site] = Counter()
     compose = bool(re.search(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$", path))
 
@@ -184,7 +199,6 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
     def walk(
         node: yaml.Node,
         parents: frozenset[int],
-        inherited_shell: str = "",
         in_env: bool = False,
     ) -> None:
         """Visit every occurrence while refusing a cycle through the current path."""
@@ -198,20 +212,11 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
                     if name in CONFIG_NAMES and config_enabled(name, value):
                         sites[Site(path, name, "polling-config")] += 1
                 else:
-                    walk(item, parents, inherited_shell, in_env)
+                    walk(item, parents, in_env)
             return
         fields = yaml_mapping(node)
         if not fields:
             return
-        defaults = (
-            yaml_mapping(fields.get("defaults")) if fields.get("defaults") else {}
-        )
-        run_defaults = yaml_mapping(defaults.get("run")) if defaults.get("run") else {}
-        shell = (
-            yaml_scalar(fields.get("shell"))
-            or yaml_scalar(run_defaults.get("shell"))
-            or inherited_shell
-        )
         if in_env:
             name, value = (
                 yaml_scalar(fields.get("name")),
@@ -227,26 +232,48 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
             value = yaml_scalar(fields.get(name))
             if value is not None and config_enabled(name, value):
                 sites[Site(path, name, "polling-config")] += 1
-        run = yaml_scalar(fields.get("run"))
-        if run is not None:
-            script(run, shell)
-        if compose:
-            command = yaml_command(fields.get("command"), fields.get("entrypoint"))
-            if command is not None:
-                script(command, "")
-            if fields.get("healthcheck") is not None:
-                sites.update(yaml_healthcheck(path, source, fields["healthcheck"]))
         for key, child in fields.items():
             if key not in {"run", "command", "healthcheck"}:
-                walk(child, parents, shell, key in {"env", "environment"})
+                walk(child, parents, key in {"env", "environment"})
+
+    def default_shell(fields: dict[str, yaml.Node], inherited: str = "") -> str:
+        """Read literal workflow defaults at the workflow or job level."""
+        defaults = yaml_mapping(fields["defaults"]) if "defaults" in fields else {}
+        run = yaml_mapping(defaults["run"]) if "run" in defaults else {}
+        return yaml_scalar(run.get("shell")) or inherited
+
+    def steps(node: yaml.Node | None, inherited: str = "") -> None:
+        """Scan literal commands in an executable sequence of action steps."""
+        if not isinstance(node, yaml.SequenceNode):
+            return
+        for item in node.value:
+            fields = yaml_mapping(item)
+            run = yaml_scalar(fields.get("run"))
+            if run is not None:
+                script(run, yaml_scalar(fields.get("shell")) or inherited)
 
     for document in yaml.compose_all(source, Loader=yaml.SafeLoader):
         if document is None:
             continue
         root = yaml_mapping(document)
+        if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path):
+            jobs = yaml_mapping(root["jobs"]) if "jobs" in root else {}
+            for job in jobs.values():
+                fields = yaml_mapping(job)
+                steps(fields.get("steps"), default_shell(fields, default_shell(root)))
+        elif Path(path).name in {"action.yml", "action.yaml"} and "runs" in root:
+            runs = yaml_mapping(root["runs"])
+            if yaml_scalar(runs.get("using")) == "composite":
+                steps(runs.get("steps"))
         services = root.get("services") if compose else None
         if isinstance(services, yaml.MappingNode):
             for service in yaml_mapping(services).values():
+                fields = yaml_mapping(service)
+                command = yaml_command(fields.get("command"), fields.get("entrypoint"))
+                if command is not None:
+                    script(command, "")
+                if "healthcheck" in fields:
+                    sites.update(yaml_healthcheck(path, source, fields["healthcheck"]))
                 walk(service, frozenset({id(document), id(services)}))
         else:
             walk(document, frozenset())
@@ -369,6 +396,9 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     """Count configuration settings, schedules, and decoded deployment commands."""
     sites: Counter[Site] = Counter()
     suffix = Path(path).suffix
+    name = Path(path).name
+    if name == ".env" or name.startswith((".env.", "env.")):
+        return dotenv_settings(path, source)
     if suffix == ".py":
         return sites
     if suffix == ".astro":

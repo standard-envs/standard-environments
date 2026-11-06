@@ -42,8 +42,16 @@ def test_quoted_configuration_examples_do_not_enable_polling(path, source):
     [
         ("infra/run.sh", 'export WATCHFILES_FORCE_POLLING="true"'),
         ("infra/run.sh", 'echo "$(WATCHFILES_FORCE_POLLING=true run)"'),
-        ("infra/job.yaml", 'run: "export WATCHFILES_FORCE_POLLING=true"'),
-        ("infra/job.yaml", "run: 'echo \"$(WATCHFILES_FORCE_POLLING=true run)\"'"),
+        (
+            ".github/workflows/job.yml",
+            "jobs:\n  job:\n    steps:\n"
+            '      - run: "export WATCHFILES_FORCE_POLLING=true"',
+        ),
+        (
+            ".github/workflows/job.yml",
+            "jobs:\n  job:\n    steps:\n"
+            "      - run: 'echo \"$(WATCHFILES_FORCE_POLLING=true run)\"'",
+        ),
         ("infra/job.yaml", '"WATCHFILES_FORCE_POLLING": "true"'),
         (
             "infra/job.yaml",
@@ -128,7 +136,8 @@ def test_toml_run_values_are_shell_commands(source):
 )
 def test_yaml_run_values_are_shell_commands(value):
     """Workflow scalar quotes surround the command, not its shell arguments."""
-    sites = configuration_sites(".github/workflows/example.yml", f"run: {value}\n")
+    source = f"jobs:\n  job:\n    steps:\n      - run: {value}\n"
+    sites = configuration_sites(".github/workflows/example.yml", source)
     assert sum(sites.values()) == 1
 
 
@@ -938,3 +947,85 @@ def test_javascript_literal_logical_environment_assignment(target, operator):
         {Site(path, "WATCHFILES_FORCE_POLLING", "polling-config"): 1}
     )
     assert not configuration_sites(path, f'{target} {operator} "false"')
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("declare -x WATCHFILES_FORCE_POLLING=true", 1),
+        ("declare -rx WATCHFILES_FORCE_POLLING=true", 1),
+        ("typeset -x WATCHFILES_FORCE_POLLING=true", 1),
+        ("f() { local -x WATCHFILES_FORCE_POLLING=true; }", 1),
+        ("declare WATCHFILES_FORCE_POLLING=true", 0),
+        ("declare +x WATCHFILES_FORCE_POLLING=true", 0),
+        ("echo declare -x WATCHFILES_FORCE_POLLING=true", 0),
+    ],
+)
+def test_exporting_bash_declarations(command, expected):
+    """Only literal declarations with an export attribute export this setting."""
+    assert sum(configuration_sites("scripts/example.sh", command).values()) == expected
+
+
+@pytest.mark.parametrize(
+    "path,source",
+    [
+        (
+            "Dockerfile",
+            'SHELL ["/bin/bash", "-c"]\nRUN declare -x WATCHFILES_FORCE_POLLING=true',
+        ),
+        (
+            ".github/workflows/check.yml",
+            "jobs:\n  check:\n    steps:\n      - shell: bash\n"
+            "        run: declare -x WATCHFILES_FORCE_POLLING=true\n",
+        ),
+        (
+            "infra/compose.yaml",
+            "services:\n  web:\n    command: "
+            "bash -c 'declare -x WATCHFILES_FORCE_POLLING=true'\n",
+        ),
+    ],
+)
+def test_exporting_declarations_in_decoded_commands(path, source):
+    """Decoded shell entrypoints use the same exporting declaration rules."""
+    assert sum(configuration_sites(path, source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "path", ["infra/.env", "infra/.env.example", "scripts/env.example"]
+)
+def test_dotenv_whitespace_and_shell_data(path):
+    """Dotenv spacing sets values without interpreting printed shell text."""
+    name = "WATCHFILES_FORCE_POLLING"
+    assert configuration_sites(path, f"{name} = true\n") == Counter(
+        {Site(path, name, "polling-config"): 1}
+    )
+    assert not configuration_sites(path, f"{name} = false\n")
+    assert not configuration_sites(path, f"echo {name} = true\n")
+    assert not configuration_sites("scripts/example.sh", f"{name} = true\n")
+
+
+def test_yaml_run_only_in_workflow_and_composite_steps():
+    """Decode executable step fields, but leave data and job metadata alone."""
+    command = "while :; do sleep 5; done"
+    assert not configuration_sites("infra/config.yaml", f"run: '{command}'\n")
+    workflow = ".github/workflows/build.yml"
+    source = (
+        f"run: '{command}'\njobs:\n  build:\n    run: '{command}'\n"
+        f"    steps:\n      - run: '{command}'\n"
+        f"      - with: {{run: '{command}'}}\n"
+    )
+    assert configuration_sites(workflow, source) == Counter(
+        {Site(workflow, "<shell>", "shell-loop-sleep"): 1}
+    )
+    action = ".github/actions/build/action.yml"
+    composite = (
+        "runs:\n  using: composite\n  steps:\n    - shell: bash\n"
+        f"      run: '{command}'\n"
+    )
+    assert configuration_sites(action, composite) == Counter(
+        {Site(action, "<shell>", "shell-loop-sleep"): 1}
+    )
+    assert not configuration_sites(action, composite.replace("composite", "node20"))
+    assert not configuration_sites(
+        "infra/compose.yaml", f"services:\n  web:\n    run: '{command}'\n"
+    )

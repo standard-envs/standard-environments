@@ -75,3 +75,10 @@
   status: pass
   method: "Read the configuration selection passage against config.py and its focused tests; searched tracked Terraform files for local-exec and remote-exec, and did not re-read the other language sections."
   details: "Record literal Compose entrypoint precedence, shell setting positions, logical environment assignments, and the Terraform provisioner boundary."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-06T18:15:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed configuration selection passage against config.py, focused Config and contract tests, and the tracked composite action; did not re-read the other language sections."
+  details: "Record executable workflow and composite steps, bounded Bash export declarations, and dotenv assignment spacing."

@@ -89,11 +89,14 @@ workflow/Compose commands, Terraform `.tf` scheduler resources, `.timer`
 systemd units, and Compose and Docker health probes. YAML is composed as nodes
 without constructing objects; recursive aliases stop at a cycle, and unparseable
 YAML stops the check.
-Literal workflow Python runs use the Python scanner, and shell commands are
-isolated from YAML metadata; workflow expressions are masked, not evaluated. Make exported
+Literal workflow job steps and composite action steps use their selected shell;
+Python runs use the Python scanner. Other YAML `run` fields remain data. Workflow
+expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
 Literal Compose shell entrypoints supply their own script before command arguments.
-Shell setting candidates require an assignment or export position; JavaScript
+Shell setting candidates require an assignment or export position, including Bash
+declarations with `-x` and combined `-rx`, `-xr`, `-gx` or `-xg`. Other declaration
+option forms require manual review. Dotenv settings allow spaces around `=`; JavaScript
 environment settings include literal logical assignments.
 
 Schedule and health-probe identities include their recorded cadence and probe,
