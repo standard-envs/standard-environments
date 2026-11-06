@@ -163,6 +163,19 @@ def test_unicode_document_limit_counts_utf8_bytes():
     assert document.blocks[0]["content"][0]["text"] == "é" * 50_000
 
 
+@pytest.mark.parametrize("field", ["title", "blocks", "source_refs"])
+def test_snapshot_rejects_nested_postgres_invalid_text(field):
+    """Text and JSON array fields reject NUL before reaching PostgreSQL."""
+    body = {"slug": "guide", "title": "Guide", "blocks": [block()]}
+    body[field] = {
+        "title": "bad\x00text",
+        "blocks": [block("bad\x00text")],
+        "source_refs": ["bad\x00text"],
+    }[field]
+    with pytest.raises(ValueError):
+        PageIn(**body)
+
+
 def test_reserved_slug_is_rejected_for_pages_and_new_proposals():
     """The creation route cannot be claimed by either page admission path."""
     from ge_api.services.docs_content import ProposalIn

@@ -13,9 +13,6 @@ covers:
   - "services/api/src/ge_api/db/schema_revision.py"
   - "services/api/migrations/versions/20261105_collaborative_docs.py"
   - "services/api/tests/test_docs_foundation.py"
-  - "services/api/src/ge_api/services/docs_content.py"
-  - "services/api/tests/test_docs_content.py"
-  - "services/api/tests/fixtures/docs-editor-blocknote.json"
 ---
 
 # In-app documentation persistence
@@ -28,6 +25,8 @@ API, reader, editor, seed import or published guides.
 `doc_pages` keeps separate draft and published revision pointers. Composite foreign keys
 require each pointer to name a revision of that same page. `doc_revisions` stores complete
 snapshots, including blocks, navigation metadata, search text and source references.
+The snapshot arrays and proposal blocks remain serialized text; database checks reject
+malformed JSON and non-array roots. Typed block validation belongs to the later API.
 Database triggers refuse updates and deletes of revisions and publication records.
 `doc_publications` records who published a revision and when, separately from its content.
 The published pointer also requires that record at commit. Its foreign key is deferred
@@ -72,6 +71,9 @@ Focused database tests cover this round trip, model/schema parity, immutable rec
 page and contribution revision ownership, publication autoflush, nested threads,
 proposal base kinds, accepted result/status coupling, rejection reasons and notification
 audiences. Decision tests reject invalid inserts and updates after valid outcome controls.
+SQLAlchemy 2.0.52 recognizes a phantom `spac` token in the rejection regex during text
+construction, but PostgreSQL compilation has no bound parameters and fresh migrations
+execute the unchanged POSIX expression successfully.
 Delete regressions also verify rollback silence, row removal and preservation of other data.
 Comment inserts and updates retain their stored audience; unpublishing a page wakes readers.
 Documentation API authorization and browser behavior belong to later rollout steps.
@@ -84,6 +86,7 @@ uploaded documentation assets. Snapshots reject dangling contextual targets and 
 the creation route slug. Snapshot size is measured in UTF-8 bytes, including its JSON
 envelope. Backslashes and protocol-relative links are rejected. Comment selections require
 a quote with paired, ordered offsets; page, block and inherited reply anchors remain valid.
-Comment text and anchors reject NUL and invalid Unicode, and contributions require nonblank text.
+All input strings, including nested snapshot strings, reject NUL and invalid Unicode before
+PostgreSQL checks; contributions require nonblank text.
 Malformed link arrays and block type values produce validation errors rather than uncaught
 type errors. This layer defines contracts only; it adds no routes.

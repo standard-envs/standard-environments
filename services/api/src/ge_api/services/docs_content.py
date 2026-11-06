@@ -69,6 +69,27 @@ class Input(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    @model_validator(mode="before")
+    @classmethod
+    def valid_database_text(cls, value: Any) -> Any:
+        """Reject invalid PostgreSQL text, including nested snapshot strings."""
+        pending = [value]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, str):
+                if "\x00" in item:
+                    raise ValueError("text contains invalid Unicode")
+                try:
+                    item.encode("utf-8")
+                except UnicodeEncodeError as exc:
+                    raise ValueError("text contains invalid Unicode") from exc
+            elif isinstance(item, dict):
+                pending.extend(item.keys())
+                pending.extend(item.values())
+            elif isinstance(item, (list, tuple)):
+                pending.extend(item)
+        return value
+
 
 def safe_link(value: str) -> bool:
     """Allow navigable web, mail, and application-relative links without script
@@ -412,16 +433,6 @@ class CommentIn(Input):
     end: int | None = Field(default=None, ge=0)
     body: str = Field(min_length=1, max_length=10_000)
     parent_id: UUID | None = None
-
-    @field_validator("body", "quote", "block_id")
-    @classmethod
-    def valid_database_text(cls, value: str | None) -> str | None:
-        """Reject strings that PostgreSQL text cannot store."""
-        if value is not None and (
-            "\x00" in value or any(0xD800 <= ord(c) <= 0xDFFF for c in value)
-        ):
-            raise ValueError("text contains invalid Unicode")
-        return value
 
     @field_validator("body")
     @classmethod

@@ -13,7 +13,7 @@ import httpx
 import jwt
 
 from ge_core.config import IdentitySettings
-from ge_core.ports.identity import Principal, PrincipalRepository
+from ge_core.ports.identity import IdentityUnavailable, Principal, PrincipalRepository
 
 #: One deadline for the whole JWKS fetch; httpx times out per chunk (Macroscope, 239).
 _JWKS_DEADLINE_SECONDS = 5.0
@@ -46,6 +46,8 @@ def _email_claim(claims: Mapping[str, object]) -> str | None:
 
 
 class OidcIdentity:
+    """Verify OIDC credentials and resolve the authenticated account."""
+
     def __init__(
         self,
         settings: IdentitySettings,
@@ -54,6 +56,7 @@ class OidcIdentity:
         transport: httpx.AsyncBaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        """Configure the trusted issuer, key cache and account repository."""
         provider = workos_provider(settings)
         client_id = settings.workos_client_id
         issuer = settings.oidc_issuer
@@ -67,9 +70,11 @@ class OidcIdentity:
         self._keys: dict[str, jwt.PyJWK] = {}
         self._expires_at = 0.0
         self._refresh_after = 0.0
+        self._discovery_unavailable = False
         self._lock = asyncio.Lock()
 
     async def _key(self, kid: str) -> jwt.PyJWK | None:
+        """Resolve a key and distinguish discovery failure from an unknown key."""
         now = self._clock()
         if now < self._expires_at and kid in self._keys:
             return self._keys[kid]
@@ -78,8 +83,11 @@ class OidcIdentity:
             if now < self._expires_at and kid in self._keys:
                 return self._keys[kid]
             if now < self._refresh_after:
+                if self._discovery_unavailable:
+                    raise IdentityUnavailable("signing key discovery unavailable")
                 return None
             self._refresh_after = now + 30
+            self._discovery_unavailable = True
             try:
                 async with (
                     asyncio.timeout(_JWKS_DEADLINE_SECONDS),
@@ -93,11 +101,11 @@ class OidcIdentity:
                     async for chunk in response.aiter_bytes():
                         body.extend(chunk)
                         if len(body) > 128_000:
-                            return None
+                            raise IdentityUnavailable("invalid signing key response")
                 document = json.loads(body)
                 rows = document.get("keys") if isinstance(document, dict) else None
                 if not isinstance(rows, list) or not 1 <= len(rows) <= 50:
-                    return None
+                    raise IdentityUnavailable("invalid signing key response")
                 keys: dict[str, jwt.PyJWK] = {}
                 for row in rows:
                     if not isinstance(row, dict) or row.get("kty") != "RSA":
@@ -113,13 +121,15 @@ class OidcIdentity:
                     if not isinstance(name, str) or not name or len(name) > 256:
                         continue
                     if name in keys:
-                        return None
+                        raise IdentityUnavailable("invalid signing key response")
                     keys[name] = jwt.PyJWK.from_dict(row, algorithm="RS256")
                 self._keys = keys
+                self._discovery_unavailable = False
                 self._expires_at = self._clock() + 300
             except asyncio.CancelledError:
                 # A cancelled fetch must not hold the 30s backoff (Macroscope, 239).
                 self._refresh_after = 0.0
+                self._discovery_unavailable = False
                 raise
             except (
                 httpx.HTTPError,
@@ -127,11 +137,25 @@ class OidcIdentity:
                 ValueError,
                 TypeError,
                 jwt.PyJWTError,
-            ):
-                return None
+            ) as exc:
+                raise IdentityUnavailable("signing key discovery unavailable") from exc
             return self._keys.get(kid)
 
     async def authenticate(self, headers: Mapping[str, str]) -> Principal | None:
+        """Fail ordinary authentication closed when signing keys are unavailable."""
+        try:
+            return await self._authenticate(headers)
+        except IdentityUnavailable:
+            return None
+
+    async def authenticate_for_stream(
+        self, headers: Mapping[str, str]
+    ) -> Principal | None:
+        """Distinguish temporary key discovery failure for an already-open stream."""
+        return await self._authenticate(headers)
+
+    async def _authenticate(self, headers: Mapping[str, str]) -> Principal | None:
+        """Verify the presented token and resolve its current account."""
         authorization = next(
             (
                 value
