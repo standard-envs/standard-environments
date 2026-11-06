@@ -136,6 +136,8 @@ def polling_runtime_source(path: str, *, root: Path | None = None) -> bool:
     ) or path in {"mise.toml", "Makefile"}
     if not admitted:
         return False
+    if file.name == ".env" or file.name.startswith((".env.", "env.")):
+        return True
     if not file.suffix and file.name not in {"Makefile", "Dockerfile"}:
         target = (root or Path.cwd()) / file
         if path.startswith(".githooks/") or not target.is_file():
@@ -156,6 +158,7 @@ def polling_runtime_source(path: str, *, root: Path | None = None) -> bool:
             ".mts",
             ".cts",
             ".astro",
+            ".tf",
             ".js",
             ".jsx",
             ".mjs",
@@ -1030,6 +1033,10 @@ def touched_surfaces(paths: list[str]) -> tuple[list[str], bool, list[str]]:
             # `contracts-temp`, which runs it, for every infra path.
             python_roots.extend(_suites_naming(path))
             python_roots.extend(_folder_readers(path))
+        elif path.startswith("catalog/mcp/"):
+            python_roots.extend(_suites_naming(path))
+            python_roots.extend(_folder_readers(path))
+            python_roots.extend(recorded_readers(path))
         elif path.startswith("ramp-up/public/media/"):
             # The tour's capture scripts run by hand with no suite of their own, so
             # `lint` covers them; a test naming one still runs.

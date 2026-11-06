@@ -14,6 +14,8 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+# The shared classifier and its imports use the standard library; importing the gate
+# neither runs it nor acquires the suite lock.
 try:
     from run_touched_tests import polling_runtime_source as runtime_source
 except ModuleNotFoundError:
@@ -245,6 +247,43 @@ class PythonSites(ast.NodeVisitor):
             symbol = ".".join(self.owners) or "<module>"
             self.sites.update(shell_sites(self.path, node.value, symbol))
 
+    def config(self, key: ast.AST, value: ast.AST) -> None:
+        """Count named settings in assignments and dictionary construction."""
+        if isinstance(key, ast.Subscript):
+            key = key.slice
+        name = (
+            key.id
+            if isinstance(key, ast.Name)
+            else key.value
+            if isinstance(key, ast.Constant)
+            else None
+        )
+        if (
+            isinstance(name, str)
+            and name in CONFIG_NAMES
+            and config_enabled(name, ast.unparse(value).strip("'\""))
+        ):
+            self.sites[Site(self.path, name, "polling-config")] += 1
+
+    def visit_Assign(self, node: ast.Assign) -> None:
+        """Inspect assignment targets without treating text literals as settings."""
+        for target in node.targets:
+            self.config(target, node.value)
+        self.generic_visit(node)
+
+    def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
+        """Inspect annotated assignments with values."""
+        if node.value is not None:
+            self.config(node.target, node.value)
+        self.generic_visit(node)
+
+    def visit_Dict(self, node: ast.Dict) -> None:
+        """Inspect configuration dictionary keys and values."""
+        for key, value in zip(node.keys, node.values, strict=True):
+            if key is not None:
+                self.config(key, value)
+        self.generic_visit(node)
+
 
 def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") -> bool:
     """Literal None disables a timeout; dynamic expressions remain candidates."""
@@ -324,10 +363,20 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
                 )
             chunks[-1].append(line)
     shell = "".join(mask_shell("".join(chunk)) for chunk in chunks)
+    while function := re.search(r"\b(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", shell):
+        start = function.end() - 1
+        end = closing(shell, start, "{", "}")
+        if end == len(shell):
+            break
+        sites.update(
+            shell_sites(path, shell[start + 1 : end], f"{symbol}.{function[1]}")
+        )
+        shell = (
+            shell[: function.start()]
+            + re.sub(r"[^\n]", " ", shell[function.start() : end + 1])
+            + shell[end + 1 :]
+        )
     for line in shell.splitlines():
-        function = re.match(r"\s*(?:function\s+)?([\w-]+)\s*\(\s*\)\s*\{", line)
-        if function:
-            owner = f"{symbol}.{function[1]}"
         command = True
         for token in re.finditer(
             r"(for\s*\(\([^\n]*?\)\)\s*;?\s*do\b|"
@@ -341,15 +390,18 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
                 continue
             if not command:
                 continue
-            command = bool(token[1]) or word in {"then", "else"}
+            command = (
+                bool(token[1])
+                or word in {"then", "else", "command", "env", "time"}
+                or word.startswith("-")
+                or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word))
+            )
             if token[1]:
                 depth += 1
             elif word == "done":
                 depth = max(0, depth - 1)
             elif word == "sleep" and depth:
                 sites[Site(path, owner, "shell-loop-sleep")] += 1
-        if line.strip() == "}" and not depth:
-            owner = symbol
     return sites
 
 
@@ -357,13 +409,14 @@ def mask_javascript(source: str, *, strings: bool = True) -> str:
     """Mask comments and string bodies while preserving offsets and newlines."""
     pattern = (
         r"//[^\n]*|/\*[\s\S]*?\*/|'(?:\\.|[^'\\\n])*'|"
-        r'"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`'
+        r'"(?:\\.|[^"\\\n])*"|`(?:\\.|[^`\\])*`|'
+        r"(?<==)[ \t]*/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\[\n])+/[a-z]*"
     )
 
     def masked(match: re.Match[str]) -> str:
         """Keep actual quoted setting keys while masking example string values."""
         text = match[0]
-        if not text.startswith(("//", "/*")):
+        if not text.lstrip().startswith("/"):
             if not strings:
                 return text
             if (
@@ -388,6 +441,23 @@ def closing(source: str, start: int, left: str, right: str) -> int:
             if depth == 0:
                 return offset
     return len(source)
+
+
+def mask_types(source: str, code: str) -> str:
+    """Mask simple TypeScript interface and object type declaration bodies."""
+    pattern = (
+        r"\b(?:interface\s+[\w$]+(?:\s+extends\s+[\w$.,\s]+)?|"
+        r"type\s+[\w$]+\s*=)\s*\{"
+    )
+    for match in list(re.finditer(pattern, code)):
+        end = closing(code, match.end() - 1, "{", "}")
+        if end < len(code):
+            source = (
+                source[: match.start()]
+                + re.sub(r"[^\n]", " ", source[match.start() : end + 1])
+                + source[end + 1 :]
+            )
+    return source
 
 
 def javascript_owners(source: str) -> list[JavaScriptOwner]:
@@ -438,7 +508,8 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
 
 def javascript_sites(path: str, source: str) -> Counter[Site]:
     """Find repeated timers and direct recursive timeouts outside the web lint scope."""
-    masked = mask_javascript(source)
+    code = mask_javascript(source)
+    masked = mask_types(code, code)
     owners = javascript_owners(masked)
     sites: Counter[Site] = Counter()
     callbacks = []
@@ -447,6 +518,13 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
     ):
         start = match.end() - 1
         callbacks.append((start, closing(masked, start, "{", "}")))
+    for match in re.finditer(
+        r"\bfunction\s*" + JAVASCRIPT_PARAMETERS + r"\s*\{", masked
+    ):
+        start = match.end() - 1
+        end = closing(masked, start, "{", "}")
+        if not re.match(r"\s*\)?\s*\(", masked[end + 1 :]):
+            callbacks.append((start, end))
     loops = []
     for match in re.finditer(r"\b(?:while|for(?:\s+await)?)\s*\(", masked):
         end = closing(masked, match.end() - 1, "(", ")")
@@ -554,34 +632,43 @@ def yaml_run_commands(source: str) -> str:
 def astro_code(source: str) -> str:
     """Extract Astro frontmatter and script blocks, preserving source offsets."""
     masked = ["\n" if char == "\n" else " " for char in source]
-    patterns = (
-        r"\A---[^\S\n]*\n([\s\S]*?)\n---",
-        r"<script\b[^>]*>([\s\S]*?)</script\s*>",
-    )
-    for pattern in patterns:
-        for match in re.finditer(pattern, source, re.IGNORECASE):
-            masked[match.start(1) : match.end(1)] = match[1]
+    frontmatter = re.match(r"\A---[^\S\n]*\n([\s\S]*?)\n---", source)
+    if frontmatter:
+        masked[frontmatter.start(1) : frontmatter.end(1)] = frontmatter[1]
+    pattern = r"<!--[\s\S]*?-->|<script\b[^>]*>([\s\S]*?)</script\s*>"
+    for match in re.finditer(
+        pattern, source[frontmatter.end() if frontmatter else 0 :], re.IGNORECASE
+    ):
+        if match[1] is not None:
+            offset = frontmatter.end() if frontmatter else 0
+            masked[offset + match.start(1) : offset + match.end(1)] = match[1]
     return "".join(masked)
 
 
-def mask_python_docstrings(source: str, docstrings: set[ast.Constant]) -> str:
-    """Mask declaration docstrings using the AST's UTF-8 byte offsets."""
-    lines = source.encode().splitlines(keepends=True)
-    for node in docstrings:
-        assert node.end_lineno is not None and node.end_col_offset is not None
-        for index in range(node.lineno - 1, node.end_lineno):
-            start = node.col_offset if index == node.lineno - 1 else 0
-            end = (
-                node.end_col_offset
-                if index == node.end_lineno - 1
-                else len(lines[index])
-            )
-            lines[index] = (
-                lines[index][:start]
-                + re.sub(rb"[^\n]", b" ", lines[index][start:end])
-                + lines[index][end:]
-            )
-    return b"".join(lines).decode()
+def terraform_sites(path: str, source: str) -> Counter[Site]:
+    """Count Cloud Scheduler resources by name and declared cadence."""
+    sites: Counter[Site] = Counter()
+    code = re.sub(r"#[^\n]*", lambda m: " " * len(m[0]), mask_javascript(source))
+    for resource in re.finditer(
+        r'\bresource\s+"google_cloud_scheduler_job"\s+"([\w-]+)"\s*\{', source
+    ):
+        if code[resource.start() : resource.start() + len("resource")] != "resource":
+            continue
+        end = closing(code, resource.end() - 1, "{", "}")
+        body = source[resource.end() : end]
+        for cadence in re.finditer(r'\bschedule\s*=\s*("[^"\n]*"|[^\n#}]+)', body):
+            offset = resource.end() + cadence.start()
+            if code[offset : offset + len("schedule")] != "schedule":
+                continue
+            value = cadence[1].strip().strip('"')
+            sites[
+                Site(
+                    path,
+                    f"google_cloud_scheduler_job.{resource[1]}[{value}]",
+                    "schedule",
+                )
+            ] += 1
+    return sites
 
 
 def scan_source(path: str, source: str) -> Counter[Site]:
@@ -592,7 +679,7 @@ def scan_source(path: str, source: str) -> Counter[Site]:
         visitor = PythonSites(path)
         visitor.visit(ast.parse(source, filename=path))
         sites.update(visitor.sites)
-        source = mask_python_docstrings(source, visitor.docstrings)
+        return sites
     elif suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro":
         if suffix == ".astro":
             source = astro_code(source)
@@ -606,11 +693,17 @@ def scan_source(path: str, source: str) -> Counter[Site]:
             sites.update(shell_sites(path, command))
     elif suffix in {".yaml", ".yml"}:
         sites.update(shell_sites(path, yaml_run_commands(source)))
+    elif suffix == ".tf":
+        sites.update(terraform_sites(path, source))
+        sites.update(shell_sites(path, source))
     else:
         sites.update(shell_sites(path, source))
     javascript = suffix in JAVASCRIPT_SUFFIXES or suffix == ".astro"
     config = configuration_source(source, javascript=javascript)
     code = mask_javascript(source) if javascript else config
+    if javascript:
+        config = mask_types(config, code)
+        code = mask_types(code, code)
     for name in CONFIG_NAMES:
         for match in re.finditer(
             rf"\b{re.escape(name)}['\"]?\s*(?::|=(?!=))\s*['\"]?([^\s,'\";}}]+)", config
@@ -638,7 +731,7 @@ def configuration_source(source: str, *, javascript: bool) -> str:
     if javascript:
         return mask_javascript(source, strings=False)
     return re.sub(
-        r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|#[^\n]*",
+        r"'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|#[^\n]*",
         lambda match: (
             re.sub(r"[^\n]", " ", match[0]) if match[0].startswith("#") else match[0]
         ),

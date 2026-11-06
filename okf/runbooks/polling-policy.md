@@ -34,6 +34,8 @@ The scanner covers tracked production Python, JavaScript and TypeScript, operati
 shell scripts and configuration under services, packages, CLI source, scripts,
 infrastructure, images, web, landing, ramp-up and Git hooks/workflows, plus the root
 Makefile, mise configuration and the executable catalog under `catalog/mcp`.
+Tracked deployment dotenv templates and Terraform configuration under these roots
+are included; untracked local secrets are not read.
 Tests, task/eval fixtures and dependency trees are
 outside this runtime inventory. Existing worker architecture tests and web ESLint
 remain in force.
@@ -55,6 +57,8 @@ Function and lambda defaults use the enclosing loop context; their bodies start
 without it and can introduce their own loops.
 Class bodies, bases and decorators execute in the enclosing loop context; method
 bodies start their own scope.
+Python configuration candidates come from named assignments and dictionary keys;
+display strings and docstrings are not settings.
 An indefinite event wait and a deadline outside a loop do not count as polling.
 A per-item deadline inside a loop is a candidate whose `blocking` row explains it.
 Shell scanning finds literal `while`, `until` and `for` loops with sleeps, including
@@ -67,9 +71,9 @@ The scanner also counts forced watchfiles polling, Zero authorization interval
 settings and literal deployment `pollInterval` values. Comparisons of these
 settings do not assign a polling interval.
 This includes quoted `refetchInterval` keys, assigned function expressions and
-`sleep` calls in JavaScript loops. A separately declared nested callback or block
-arrow callback does not inherit an outer loop's timer classification. Python
-docstrings, commented settings, JavaScript example strings and literal `None`
+`sleep` calls in JavaScript loops. A separately declared nested callback, block
+arrow or anonymous function callback does not inherit an outer loop's timer
+classification. Python docstrings, commented settings, JavaScript example strings and literal `None`
 timeouts are excluded.
 Deployment settings also recognize adjacent `name`/`value` environment entries
 and Docker's space-separated `ENV` form. Production `*.Dockerfile` files have the
@@ -80,12 +84,16 @@ context so executed waits remain visible. YAML literal blocks keep quote context
 within their indented body; surrounding scalar lines are masked separately.
 Single-line YAML `run` values and TOML task/component `run` strings are decoded
 before shell argument masking, including string-valued mise tasks. Astro frontmatter
-and script blocks are scanned as TypeScript; template prose is excluded. TypeScript
-`.mts` and `.cts` modules share the same scanner. Shell command boundaries
+and script blocks are scanned as TypeScript; template prose and HTML comments are
+excluded. TypeScript `.mts` and `.cts` modules share the same scanner. Shell command boundaries
 distinguish `done` from an argument such as `echo done`; parameter operators such as `${value#prefix}`
 do not start comments. An assigned function's literal internal name remains
 available for direct recursion; flat destructured parameters are recognized for
 functions and arrows.
+Shell function bodies have their own loop scope; literal `command`, `env` and
+`time` wrappers preserve command position. Terraform Cloud Scheduler resources
+are inventoried by resource name and declared cadence, so a cadence change
+requires a reviewed row change.
 Zero 1.11.1 treats a defined zero interval as due now, so zero remains a security
 candidate. Its environment options are numeric and default to 300 seconds when
 absent; the word `undefined` is invalid environment input. Passing actual
@@ -99,7 +107,10 @@ review. Shell here-documents, backtick substitutions, escaped command names and
 `case` patterns are not parsed as shell grammar. Nested destructuring and computed
 JavaScript names and deeply nested parameter expressions remain outside this
 lexical scanner. JSX text on the same line as quoted code can confuse string
-masking, and immediately invoked block arrows need review. YAML folded and
+masking, and immediately invoked block arrows need review. Only simple interface
+and object type declarations and regex literals directly after `=` are masked.
+Python dynamic setting construction and Terraform schedule expressions whose
+values change elsewhere need review. YAML folded and
 multiline quoted scalar commands need review, as do double-quoted YAML escapes
 outside the JSON string subset. A replacement wait at the same owner and kind can preserve its count;
 review must assess behavior as well as the inventory diff.

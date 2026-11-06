@@ -33,3 +33,10 @@
   status: pass
   method: "Read the full runbook against the revised scanner, shared classifier and regression tests, including class evaluation, indexed inputs, Astro blocks, callback scope and TypeScript module suffixes. Other runtime waits and deployed behavior were not re-verified."
   details: "The existing inventory remains 137 exact candidates with no ledger changes; the actual Astro copy timeout is a deferred one-shot click handler."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review"
+  at: "2026-11-06T00:57:41Z"
+  kind: reread
+  status: pass
+  method: "Read the polling-policy runbook against the revised scanner, shared gate classifier, catalog routing, Terraform resources, dotenv inputs, ledger and focused tests. Deployed runtime behavior and unrelated guard families were not re-verified."
+  details: "The exact inventory is 139 candidates: two existing Cloud Scheduler jobs were added as outstanding; the CLI probe loop owner was corrected after reading its shell template."

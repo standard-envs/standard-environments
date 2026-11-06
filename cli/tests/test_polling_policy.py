@@ -944,3 +944,180 @@ def test_inventory_uses_index_and_ignores_untracked_scratch(tmp_path):
     assert policy.inventory(tmp_path) == Counter(
         {policy.Site("scripts/tracked.py", "<module>", "loop-sleep"): 1}
     )
+
+
+def test_astro_html_comments_do_not_create_script_candidates():
+    """Ignore commented tags while scanning actual scripts and frontmatter."""
+    source = (
+        '---\nconst x = "<!--"; setInterval(read, 1)\n---\n'
+        "<!-- <script>setInterval(read, 1)</script> -->\n"
+        "<script>setInterval(read, 1)</script>"
+    )
+    assert sum(policy.scan_source("landing/src/example.astro", source).values()) == 2
+
+
+def test_yaml_apostrophes_do_not_keep_commented_configuration():
+    """A plain scalar apostrophe cannot quote a later YAML comment."""
+    source = (
+        "- name: Wait for worker's readiness\n"
+        "  # ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS: 5 is forbidden\n"
+        "- name: Report worker's readiness\n"
+        "  WATCHFILES_FORCE_POLLING: true\n"
+    )
+    assert policy.scan_source("infra/example.yaml", source) == Counter(
+        {
+            policy.Site(
+                "infra/example.yaml", "WATCHFILES_FORCE_POLLING", "polling-config"
+            ): 1
+        }
+    )
+
+
+def test_typescript_type_members_are_not_runtime_settings():
+    """Simple type declarations do not schedule runtime intervals."""
+    source = (
+        "type Options = { refetchInterval: number };\n"
+        "interface Config { pollInterval: number }\n"
+        "const query = { refetchInterval: 1000 };\n"
+        "const config = { pollInterval: 5 };\n"
+    )
+    assert policy.scan_source("web/src/example.ts", source) == Counter(
+        {
+            policy.Site("web/src/example.ts", "<module>", "refetch-interval"): 1,
+            policy.Site("web/src/example.ts", "pollInterval", "polling-config"): 1,
+        }
+    )
+
+
+@pytest.mark.parametrize("function", ["function ()", "function()"])
+def test_anonymous_function_callbacks_are_deferred(function):
+    """Callbacks registered in a loop execute later; inner loops still repeat."""
+    source = (
+        'for (const b of buttons) { b.addEventListener("click", '
+        f"{function} {{ setTimeout(reset, 1); }}); }}"
+    )
+    assert not policy.scan_source("web/src/example.ts", source)
+    nested = source.replace(
+        "setTimeout(reset, 1);", "while (pending()) { setTimeout(reset, 1); }"
+    )
+    assert sum(policy.scan_source("web/src/example.ts", nested).values()) == 1
+    immediate = (
+        f"for (const b of buttons) {{ ({function} {{ setTimeout(reset, 1); }})(); }}"
+    )
+    assert sum(policy.scan_source("web/src/example.ts", immediate).values()) == 1
+
+
+def test_assigned_javascript_regex_is_not_a_timer():
+    """Mask simple assigned regex literals without hiding division or real timers."""
+    source = (
+        "const pattern = /setInterval(read, 1000)/; "
+        "const ratio = total / count; setInterval(read, 1);"
+    )
+    assert sum(policy.scan_source("web/src/example.ts", source).values()) == 1
+
+
+def test_python_display_strings_do_not_enable_settings():
+    """Display text is inert while assignments and environment mappings count."""
+    source = (
+        'HELP = "Set WATCHFILES_FORCE_POLLING=true only for debugging"\n'
+        'example = "WATCHFILES_FORCE_POLLING=true"\n'
+        "WATCHFILES_FORCE_POLLING = True\n"
+        'os.environ["ZERO_AUTH_REVALIDATE_INTERVAL_SECONDS"] = "5"\n'
+        'settings = {"ZERO_AUTH_RETRANSFORM_INTERVAL_SECONDS": "5"}\n'
+    )
+    sites = policy.scan_source("scripts/example.py", source)
+    assert sum(sites.values()) == 3
+
+
+def test_shell_function_body_has_independent_loop_scope():
+    """A deferred function does not inherit its definition's enclosing loop."""
+    source = "while read x; do later() { sleep 1; }; done"
+    assert not policy.shell_sites("infra/example.sh", source)
+    source = "while read x; do later() { while true; do sleep 1; done; }; done"
+    assert policy.shell_sites("infra/example.sh", source) == Counter(
+        {policy.Site("infra/example.sh", "<shell>.later", "shell-loop-sleep"): 1}
+    )
+
+
+def test_shell_loop_after_one_line_function_has_outer_owner():
+    """A closed one-line function does not own a following loop."""
+    source = "mark() { stat file; }\nwhile changed; do sleep 1; done\n"
+    assert policy.shell_sites("infra/example.sh", source) == Counter(
+        {policy.Site("infra/example.sh", "<shell>", "shell-loop-sleep"): 1}
+    )
+
+
+@pytest.mark.parametrize("wrapper", ["command", "env", "time"])
+def test_shell_execution_wrappers_keep_waits_visible(wrapper):
+    """Shell command wrappers do not conceal a delayed loop command."""
+    assert (
+        sum(
+            policy.shell_sites(
+                "infra/example.sh", f"while true; do {wrapper} sleep 1; done"
+            ).values()
+        )
+        == 1
+    )
+    assert not policy.shell_sites("infra/example.sh", f"echo {wrapper} sleep 1")
+
+
+def test_shell_environment_assignments_keep_wrapped_waits_visible():
+    """Environment options and assignments can precede the real command."""
+    assert (
+        sum(
+            policy.shell_sites(
+                "infra/example.sh", "while true; do env -i RATE=1 sleep 1; done"
+            ).values()
+        )
+        == 1
+    )
+
+
+def test_terraform_cloud_scheduler_resource_and_cadence():
+    """Only actual scheduler resources count, with the declared schedule in the key."""
+    source = (
+        '# resource "google_cloud_scheduler_job" "example" { schedule = "* * * * *" }\n'
+        'resource "google_cloud_run_v2_job" "example" { schedule = "* * * * *" }\n'
+        'resource "google_cloud_scheduler_job" "poll" {\n schedule = "0 */6 * * *"\n}\n'
+    )
+    path = "infra/example.tf"
+    assert policy.scan_source(path, source) == Counter(
+        {
+            policy.Site(
+                path, "google_cloud_scheduler_job.poll[0 */6 * * *]", "schedule"
+            ): 1
+        }
+    )
+    assert policy.violations(
+        policy.scan_source(path, source.replace("0 */6", "5 */6")),
+        dict(policy.scan_source(path, source)),
+    )
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "infra/zero/env.example",
+        "infra/example/.env",
+        "infra/example/.env.example",
+        "infra/example/main.tf",
+    ],
+)
+def test_deployment_templates_select_polling_guard(path, tmp_path):
+    """Deployment templates share scanner and affected-surface selection."""
+    target = tmp_path / path
+    target.parent.mkdir(parents=True)
+    target.write_text("WATCHFILES_FORCE_POLLING=true\n")
+    assert policy.runtime_source(path, root=tmp_path)
+    assert (
+        "cli/tests/test_polling_policy.py"
+        in run_touched_tests.touched_surfaces([path])[0]
+    )
+
+
+def test_catalog_runtime_file_reaches_final_gate_routing():
+    """The catalog owner selects the guard and does not remain unmapped code."""
+    path = "catalog/mcp/clock/server.py"
+    roots, _, unknown = run_touched_tests.touched_surfaces([path])
+    assert "cli/tests/test_polling_policy.py" in roots
+    assert path not in unknown
