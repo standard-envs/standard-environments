@@ -240,3 +240,17 @@
   status: pass
   method: "Read the listing paragraph against custom_benchmarks.py (repoint_members, _mark_member_boards) and public_benchmarks.py (_fingerprints); the rest of the note was not re-read."
   details: "Review round 7: a saved version that moves a benchmark marks it through mark_member_boards, which asks for the listing's pass."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:39:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Event chain and Board sections against campaign_cells.py (_pairs_clause, _attempts); the rest of the note was not re-read."
+  details: "Review round 8: _pairs_clause now builds its (group, task) match through the shared db.base.in_arrays helper; the same two array binds, so no behavior the note describes changed."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/feat-public-benchmarks-page"
+  at: "2026-11-06T12:39:04Z"
+  kind: reread
+  status: pass
+  method: "Read the generated and contributed private admission paragraph against owner_trust.py (author_scoped_tasks) and run_admission.py (run_readiness); the rest of the note was not re-read."
+  details: "Review round 8: author_scoped_tasks matches each (task id, digest) through two array binds instead of one bind per value, so a read of more than 16,383 versions works; the exact-digest admission rule is unchanged."

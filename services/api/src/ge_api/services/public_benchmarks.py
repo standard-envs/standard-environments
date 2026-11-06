@@ -14,6 +14,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from ge_api.db.base import in_arrays, text_array
 from ge_api.db.tables import (
     AnalyzeModelStats,
     CustomBenchmark,
@@ -217,8 +218,10 @@ async def _fingerprints(
         )
         .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
         .where(
-            sa.tuple_(TrialOutcome.task_org, TrialOutcome.task_name).in_(
-                sorted(families)
+            in_arrays(
+                (TrialOutcome.task_org, TrialOutcome.task_name),
+                text_array(org for org, _ in families),
+                text_array(name for _, name in families),
             )
         )
         .group_by(

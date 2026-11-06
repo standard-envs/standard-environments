@@ -4,9 +4,11 @@ hold nothing else, and are rewritten only when their content changed."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -36,6 +38,7 @@ from ge_api.db.tables import (
     PublicBenchmark,
     PublicBenchmarkPart,
     ScoreRefreshQueue,
+    Task,
     Trial,
     User,
 )
@@ -524,6 +527,48 @@ async def test_a_chunk_with_no_members_left_is_deleted(session, users, monkeypat
         "tasks:0",
         "runs:0",
     }
+
+
+def _clone(member, ordinal: int):
+    """A member as `_members` returns it, of a task family of its own: unsaved, since
+    the pass's reads take only its keys."""
+    keys = [column.key for column in sa.inspect(Task).column_attrs]
+    columns = {key: getattr(member.task, key) for key in keys}
+    task = Task(
+        **columns
+        | {
+            "task_id": uuid4(),
+            "name": f"bulk-{ordinal}",
+            "digest": f"sha256:{ordinal:064x}",
+            "forked_from_digest": f"sha256:{ordinal + 1 << 32:064x}",
+        }
+    )
+    membership = CustomBenchmarkTask(
+        benchmark_id=member.membership.benchmark_id,
+        task_id=task.task_id,
+        ordinal=ordinal,
+    )
+    return dataclasses.replace(member, membership=membership, task=task)
+
+
+async def test_a_listing_past_the_bind_limit_reads_and_fingerprints(session, users):
+    """Codex, PR 1529: a pass reads every member at once, and 32,768 members bound one
+    value each pass asyncpg's 32,767; the lookups go as arrays, still matching runs."""
+    listing, benchmark, tasks, _ = await _listed(session)
+    real = await public_benchmarks._members(session, benchmark.benchmark_id)
+    members = real + [_clone(real[0], len(real) + n) for n in range(32_768)]
+    chunks = public_benchmarks._chunks(members)
+    documents = await public_benchmarks._task_documents(session, chunks)
+    assert len(documents) == len(chunks)
+    before = await public_benchmarks._fingerprints(session, chunks)
+    group = await _group(session, benchmark, tasks[:1])
+    await _trial(
+        session, group, tasks[0], reward=0.2, finished_at=FINISHED + timedelta(hours=2)
+    )
+    await drain_score_queue(session)
+    after = await public_benchmarks._fingerprints(session, chunks)
+    assert after[0] != before[0]
+    assert all(after[number] == before[number] for number in chunks if number)
 
 
 def _keys(value: Any) -> set[str]:
