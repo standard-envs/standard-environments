@@ -1,19 +1,19 @@
-import { createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), blockId: undefined as string | undefined }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), request: vi.fn(), search: vi.fn(), select: vi.fn(), currentSlug: "guide", blockId: undefined as string | undefined }));
 vi.mock("next/navigation", /** Provide the live workspace query. */ () => ({ useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
-vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: "guide", blockId: state.blockId, select: state.select }) }));
+vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
+  vi.clearAllMocks(); localStorage.clear(); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
@@ -150,4 +150,19 @@ it("opens a collapsed heading when selecting a nested passage", /** Make outline
   fireEvent.click(link);
   expect(details).toHaveAttribute("open");
   expect(Element.prototype.scrollIntoView).toHaveBeenCalled();
+});
+
+
+it("keeps the inferred guide when the hierarchy is reordered", /** Avoid replacing the guide a person is reading during live refresh. */ async () => {
+  state.currentSlug = "missing-default";
+  const first = { ...summary, id: "first", slug: "first", title: "First" };
+  const newer = { ...summary, id: "new", slug: "new", title: "New", position: -1 };
+  state.pages.mockResolvedValue({ items: [first], total: 1 });
+  state.page.mockImplementation(/** Return the requested guide. */ async (slug: string) => ({ ...(slug === "first" ? first : newer), blocks: [] }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "First" });
+  act(/** Publish a reordered hierarchy. */ () => client.setQueryData(["docs", "pages", "published", "reader"], [newer, first]));
+  await waitFor(/** Wait until the new guide is present in the tree. */ () => expect(screen.getByRole("link", { name: "New" })).toBeVisible());
+  expect(screen.getByRole("heading", { name: "First" })).toBeVisible();
 });

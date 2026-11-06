@@ -47,7 +47,9 @@ Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
 to the title unless a passage is selected; selecting a nested passage opens its
 parent disclosures. Explicit missing guides show an
-error and an unspecified entry selects an available guide. Search accepts 2 to
+error and an unspecified entry selects an available guide, retaining it through
+hierarchy reordering while it remains published. Search accepts 2 to
 200 characters, and Back restores the selection in its URL. Shared guide URLs
-retain passage query parameters and inherited fragments. The reader uses its
+retain passage query parameters and inherited fragments; choosing a different
+guide clears an inherited fragment. The reader uses its
 own paper palette and receives published live updates.

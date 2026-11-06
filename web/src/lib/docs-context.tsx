@@ -31,6 +31,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const select = useCallback(/** Select a guide and write its location to history. */ (slug: string, blockId?: string) => {
     setSelection({ slug, blockId }); setOpen(true);
     const url = new URL(window.location.href);
+    url.hash = "";
     url.searchParams.set("docs", slug);
     if (blockId) url.searchParams.set("docsBlock", blockId); else url.searchParams.delete("docsBlock");
     window.history.pushState(null, "", url);
