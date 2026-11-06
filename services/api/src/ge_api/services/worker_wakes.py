@@ -16,7 +16,7 @@ async def wait_for_change(
     changed: asyncio.Event, stop: asyncio.Event, delay: float | None
 ) -> None:
     """Wait for one change, shutdown, or a known deadline; only a queue with a stated
-    deadline or a failed operation's backoff passes *delay*, so an idle wait has no timer."""
+    deadline or a failed backoff passes *delay*, so an idle wait has no timer."""
     waits = [asyncio.create_task(event.wait()) for event in (changed, stop)]
     try:
         await asyncio.wait(waits, timeout=delay, return_when=asyncio.FIRST_COMPLETED)

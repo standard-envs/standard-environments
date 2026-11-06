@@ -61,8 +61,9 @@ class AnalyzeBoardRebuildWorkflow:
         ask."""
         gapped = workflow.patched(GAPPED_PASSES)
         for _ in range(PASSES_PER_EXECUTION):
-            # Review finding (PR 1525, a starting run-finished ask is lost here) does not
-            # hold: that ask's pass runs next, with no gap before it, and reads the job.
+            # Review finding (PR 1525, a starting run-finished ask is lost here) does
+            # not hold: that ask's pass runs next, with no gap before it, and reads
+            # the job.
             self.asked = False
             self.run_finished = False
             try:

@@ -508,8 +508,8 @@ async def test_a_failing_group_keeps_its_asks_and_the_others_clear(
 
 
 async def test_more_asks_than_one_statement_can_bind_still_clear(session) -> None:
-    """A full launch of a large benchmark writes tens of thousands of asks in one commit,
-    past asyncpg's 32,767 parameters."""
+    """A full launch of a large benchmark writes tens of thousands of asks in one
+    commit, past asyncpg's 32,767 parameters."""
     group_id = uuid4()
     await session.execute(
         sa.text(

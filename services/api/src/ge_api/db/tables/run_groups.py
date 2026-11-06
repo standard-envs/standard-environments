@@ -198,7 +198,7 @@ class RunGroup(Base):
 
 class RunGroupSummary(Base):
     """One group's calculated read: `summary` can be published, `detail` stays on REST.
-    Written off the job's commit; the source columns let a list filter without a join."""
+    Written off the job's commit; its source columns let a list filter, no join."""
 
     __tablename__ = "run_group_summaries"
 
