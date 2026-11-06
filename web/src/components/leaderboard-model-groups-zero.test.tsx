@@ -96,6 +96,16 @@ it("falls back to one REST read past the boundary, and a row arriving later read
   expect(reads("/summary")).toHaveLength(1);
 });
 
+it("reads the setup again when the row arriving later was computed after the setup was read", async () => {
+  const replica = pageReplica(() => undefined);
+  const { reads } = mount({ replica });
+  await screen.findByRole("table", { name: "Ranked configurations" }, { timeout: 2000 });
+  expect(reads("/summary")).toHaveLength(1);
+
+  await act(async () => { replica.publish(() => ({ ...stored(SETUP), computedAt: Date.now() + 60_000 })); });
+  await waitFor(() => expect(reads("/summary")).toHaveLength(2));
+});
+
 it("reads each dataset audience's own stored row", async () => {
   const replica = pageReplica((args) => stored((args as unknown as { settingsId: string }).settingsId));
   const { reads } = mount({ replica, ownerKind: "dataset", opening: { audience: "public", settings_ids: { custom: SETUP, public: PUBLIC_SETUP } }, saved: { ...summary, settings_id: PUBLIC_SETUP } });

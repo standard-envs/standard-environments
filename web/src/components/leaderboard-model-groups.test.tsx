@@ -647,6 +647,53 @@ it("keeps the editor's original token when live settings update beneath an unsav
   expect(JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string).version).toBe("v1");
 });
 
+it("edits the saved group from the read that carries the save token, not the panel's older copy", /** A draft mixing an older group with a newer token would undo another editor's save. */ async () => {
+  modelUrl(); let name = saved.name, version = "v1";
+  const { fetch } = mount(/** Answer the setup as it stands, and accept the write. */ (url, init) => init?.method === "PUT" || url.includes("/settings") ? settings({ version, groups: [{ ...saved, name }] }) : page());
+  const edit = await findManaged(`Edit ${saved.name}`);
+  name = "Renamed elsewhere"; version = "v2";
+  fireEvent.click(edit);
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Renamed elsewhere");
+  fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
+  await waitFor(/** Wait for the settings write. */ () => expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(true));
+  const body = JSON.parse(fetch.mock.calls.find(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")![1]!.body as string);
+  expect(body.version).toBe("v2"); expect(body.groups[0].name).toBe("Renamed elsewhere");
+});
+
+it("copies the saved group from the read that carries the save token, not the panel's older copy", /** Standard's duplicate reads the fresh snapshot too. */ async () => {
+  modelUrl(); let name = saved.name;
+  mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups: [{ ...saved, name }] }) : page());
+  const copy = await findManaged(`Duplicate ${saved.name}`);
+  name = "Renamed elsewhere";
+  fireEvent.click(copy);
+  expect(await screen.findByLabelText("Group name")).toHaveValue("Renamed elsewhere copy");
+});
+
+it.each(["Edit", "Duplicate"])("says the group was removed and refreshes the list when another save took it before %s opened", /** As Standard does: saving the panel's copy would bring the deleted group back. */ async (action) => {
+  modelUrl(); let groups = [saved];
+  mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  const open = await findManaged(`${action} ${saved.name}`);
+  groups = [];
+  fireEvent.click(open);
+  expect(await screen.findByRole("alert")).toHaveTextContent("This group was removed. Choose another group from the refreshed list.");
+  expect(screen.queryByRole("button", { name: "Save model groups" })).not.toBeInTheDocument();
+  await waitFor(/** Wait for the panel to drop the group. */ () => expect(screen.queryByRole("button", { name: `Edit ${saved.name}` })).not.toBeInTheDocument());
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps an open draft when a later save removes its group", /** An open draft stays intact until its save reports the conflict. */ async () => {
+  modelUrl(); let groups = [saved];
+  const { client } = mount(/** Answer the setup as it stands. */ (url) => url.includes("/settings") ? settings({ groups }) : page());
+  await openEditor("Edit Reliable model");
+  fireEvent.change(screen.getByLabelText("Group name"), { target: { value: "Unsaved edit" } });
+  groups = [];
+  await act(/** Deliver the later save's settings. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  await waitFor(/** Wait for the panel to drop the group. */ () => expect(screen.queryByRole("button", { name: `Edit ${saved.name}` })).not.toBeInTheDocument());
+  expect(screen.getByLabelText("Group name")).toHaveValue("Unsaved edit");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
 it("recovers unavailable saved tasks by explicitly replacing them with current visible families", /** Recover saved membership only through an explicit visible-task selection. */ async () => {
   modelUrl();
   const { fetch } = mount(/** Return settings and evidence for this scenario. */ (url) => url.includes("/settings") ? settings({ unavailable: true, task_ids: [] }) : page());

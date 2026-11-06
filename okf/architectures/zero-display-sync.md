@@ -76,12 +76,16 @@ names each audience's saved setup (`settings_ids`), so the page subscribes at on
 save `/default` predates. Analyze reads the same `/summary`. With no setup there is no page read
 and no subscription, and the REST page stays off until the setup is known, because a disabled
 Zero read reports `fallbackReady`. `/settings`, the only one of these that reads the evidence, runs
-once when the editor opens, and the editor mounts on an answer newer than the click. Each later
+once when the editor opens, and the editor mounts on an answer newer than the click. As Standard's
+editor does, an edit or a duplicate takes its group from that answer by `group_id`, because the answer
+carries the save token. A group the answer no longer holds is reported as removed and `/summary` is
+read again, while an open draft keeps its group and token until its save reports the conflict. Each later
 change of the shown page (a new Zero row, a REST
 answer, or a refused REST read, which is how a hidden saved task arrives once Zero drops
 the row) re-reads `/summary` and marks `/settings` stale, as the Standard group bar re-reads its
 groups summary, so another editor's save reaches the management panel. The first is the page
-arriving, and the stored row taking over from REST's answer is the same page, so neither reads anything. A share or role change writes nothing: the next query
+arriving, and the stored row taking over from REST's answer is the same page unless it was computed
+after `/summary` was read, so neither reads anything then. A share or role change writes nothing: the next query
 transformation rechecks access and removes the row from a reader who lost it.
 
 The optional Zero service synchronizes bounded task, trial, job and run-group metadata and prepared task documents. Cloud SQL remains authoritative. All writes and large playback chunk reads use the existing API. Catalog discovery still uses REST; the client submits up to 100 visible IDs for live metadata.

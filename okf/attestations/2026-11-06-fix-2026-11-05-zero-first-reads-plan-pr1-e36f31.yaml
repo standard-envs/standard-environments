@@ -131,3 +131,10 @@
   status: unknown
   method: "Dependency-only: Named only because a source or note they depend on changed. Searched each body for model-group routes and reads (/summary, /settings, /default), the user: subject, run lists, prefetch, launch-options, useMembersRefreshOnSettle, ALEMBIC_HEAD, schema_revision and 09c37f5a812d. Found no statement this PR changes; run-submission.md's line naming 9e1a2b3c4d5f predates this branch and was left. The notes themselves were not read."
   details: "Dependency only (2026-11-06)."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr1"
+  at: "2026-11-06T04:04:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Model groups paragraph (lines 70-90) against leaderboard-model-groups.tsx (savedGroup, missingGroup, draftGroup, takenOver) and leaderboard-model-group-editor.tsx (removed), and against Standard's prepareEditor in leaderboard-group-bar.tsx. Did not re-read the rest of the note."
+  details: "An edit or duplicate takes its group from the /settings answer by group_id, a missing group is reported and /summary re-read, and a stored row computed after /summary was read counts as a change."

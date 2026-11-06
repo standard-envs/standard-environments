@@ -32,13 +32,15 @@ export function newModelGroup(settings: ModelGroupSettings): ModelGroup {
 }
 
 /** Save shared task membership and the complete dedicated group list using one version token. */
-export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evidenceGeneration, canEdit, initialGroup, benchmarkId, ownerKind, audience, onSaved, onClose, onReload }: {
-  settings: ModelGroupSettings; accessGeneration: number; evidenceGeneration: string; canEdit: boolean; initialGroup?: ModelGroup; benchmarkId: string; ownerKind: GroupOwnerKind; audience: ModelGroupAudience;
+export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evidenceGeneration, canEdit, initialGroup, missingGroup = false, benchmarkId, ownerKind, audience, onSaved, onClose, onReload }: {
+  settings: ModelGroupSettings; accessGeneration: number; evidenceGeneration: string; canEdit: boolean; initialGroup?: ModelGroup; missingGroup?: boolean; benchmarkId: string; ownerKind: GroupOwnerKind; audience: ModelGroupAudience;
   onSaved: () => Promise<void>; onClose: () => void; onReload: () => Promise<void>;
 }) {
   const [settings] = useState(liveSettings);
   const [taskIds, setTaskIds] = useState(isNewModelGroupSettings(settings) ? settings.tasks.map(/** Capture current task families on the first save. */ (task) => task.task_id) : settings.task_ids);
   const [group, setGroup] = useState(initialGroup);
+  // Judged once at opening, as the draft and its token are, so a later save cannot take an open draft away.
+  const [removed] = useState(missingGroup);
   const [harnessName, setHarnessName] = useState("");
   const [harnessVersion, setHarnessVersion] = useState("");
   const [busy, setBusy] = useState(false);
@@ -105,6 +107,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
 
   const harnessEntries = Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group?.harness_versions ?? {}).map(/** Keep previously allowed versions editable after a catalog change. */ ([name, versions]) => [name, [...new Set([...(settings.harness_versions[name] ?? []), ...versions])]])) });
 
+  if (removed) return <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">This group was removed. Choose another group from the refreshed list. <button type="button" className={SECONDARY} onClick={onClose}>Close editor</button></p>;
   return <section aria-label={group ? "Model group editor" : "Model group tasks"} className="space-y-5 rounded-lg border border-accent/40 bg-elev p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="max-w-prose space-y-1">
