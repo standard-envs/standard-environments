@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-shell"
+  at: "2026-11-06T10:11:51Z"
+  kind: reread
+  status: pass
+  method: "Read the full runbook against the merged Python, JavaScript and Shell interfaces and ledger; checked both newly visible f-string command loops in gcp_batch/client.py and harbor/source_network.py for their retry and repeated-state behavior. Configuration decoding remains deferred; no runtime conversion is claimed."

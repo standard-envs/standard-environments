@@ -31,11 +31,13 @@ Automatic whole-runtime pre-push enforcement remains pending. The shell scanner
 checks Python string literals under their owner; docstrings are excluded.
 A matching row does not approve an outstanding polling implementation. Reasons identify removal debt,
 retry, expiry, resource sampling, event batching, security or blocking work.
+F-string interpolations use placeholders; their runtime values are not reconstructed.
 
 Python AST traversal recognizes named schedules, loop sleeps and timed waits.
-Function-local and lambda bindings shadow timing imports; defaults execute in
-the enclosing scope. One-shot callback deadlines are excluded; callback timers
-inside loops and direct self-rescheduling remain candidates. Dynamic aliases and
+Function, lambda and comprehension bindings shadow timing imports; defaults and
+outer iterables execute in the enclosing scope. One-shot callback deadlines are
+excluded; callback timers inside loops and direct self-rescheduling remain
+candidates, as do waits in directly recursive functions. Dynamic aliases and
 indirect callback cycles require manual review. The scanner is a syntax guard,
 not proof that an implementation avoids polling.
 
@@ -43,9 +45,11 @@ JavaScript candidates include intervals, direct recursive timeouts, loop waits a
 enabled refetch intervals. Template expressions retain executable code while
 literal text, comments and simple TypeScript type bodies are masked without
 moving offsets. Astro scans frontmatter and script blocks, excluding HTML
-comments. Deferred callbacks do not inherit the loop that registers them; Promise
-executors run immediately. The configuration selection owns non-Python settings,
-including retained production Zero authorization configuration.
+comments. Simple unbraced loop bodies and generic arrow owners are recognized.
+Deferred callbacks do not inherit the loop that registers them; Promise executors
+and directly invoked arrows run immediately. This lexical scan does not parse
+complex unbraced control statements or indirect recursion. The configuration
+selection owns non-Python settings, including retained Zero authorization settings.
 
 `--language shell` selects shell loops in shell scripts, extensionless shell hooks,
 Makefiles and shell-form Docker RUN/CMD/ENTRYPOINT instructions. It also selects

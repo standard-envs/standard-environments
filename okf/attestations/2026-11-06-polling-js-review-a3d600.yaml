@@ -1,0 +1,7 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/feat-polling-guard-javascript"
+  at: "2026-11-06T10:01:57Z"
+  kind: reread
+  status: pass
+  method: "Read the JavaScript scanner paragraph against javascript_sites, javascript_owners and javascript_expression_end; no other runbook sections were re-read."
+  details: "Simple unbraced loops, deferred expression callbacks, immediately invoked arrows and generic arrow owners are covered by old-source red and restored focused tests. This is lexical recognition, not a full parser or indirect recursion analysis."

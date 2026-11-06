@@ -90,6 +90,42 @@ def function_bindings(
     return local - declared, global_names
 
 
+def directly_recursive(
+    node: ast.FunctionDef | ast.AsyncFunctionDef, *, method: bool
+) -> bool:
+    """Find direct self-calls without entering nested declarations."""
+
+    class Calls(ast.NodeVisitor):
+        """Collect direct calls made while this function executes."""
+
+        found = False
+
+        def visit_Call(self, call: ast.Call) -> None:
+            """Recognize bare self-calls and self or cls method calls."""
+            name = dotted(call.func)
+            names = {f"self.{node.name}", f"cls.{node.name}"} if method else {node.name}
+            if name in names:
+                self.found = True
+            self.generic_visit(call)
+
+        def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+            """Skip independently invoked nested functions."""
+
+        def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+            """Skip independently invoked nested async functions."""
+
+        def visit_ClassDef(self, value: ast.ClassDef) -> None:
+            """Skip nested classes."""
+
+        def visit_Lambda(self, value: ast.Lambda) -> None:
+            """Skip independently invoked lambdas."""
+
+    visitor = Calls()
+    for statement in node.body:
+        visitor.visit(statement)
+    return visitor.found
+
+
 class PythonSites(ast.NodeVisitor):
     """Find Python wait candidates and retain embedded string literals."""
 
@@ -102,22 +138,53 @@ class PythonSites(ast.NodeVisitor):
         self.aliases: dict[str, str] = {}
         self.module_aliases: dict[str, str] = {}
         self.shadowed: set[str] = set()
+        self.comprehension_targets: set[str] = set()
+        self.owner_classes: list[bool] = []
+        self.class_outer_aliases: list[dict[str, str]] = []
         self.docstrings: set[ast.Constant] = set()
         self.shell_literals: list[tuple[str, str]] = []
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
+        aliases = self.module_aliases
+
+        class ModuleBindings(ast.NodeVisitor):
+            """Collect module bindings through blocks, never declaration bodies."""
+
+            def visit_Import(self, value: ast.Import) -> None:
+                """Record imported module names."""
+                for alias in value.names:
+                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name
+
+            def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+                """Record imported values."""
+                for alias in value.names:
+                    aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
+
+            def visit_Assign(self, value: ast.Assign) -> None:
+                """Discard imports replaced by module assignments."""
+                for target in value.targets:
+                    for name in ast.walk(target):
+                        if isinstance(name, ast.Name):
+                            aliases.pop(name.id, None)
+
+            def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
+                """Discard an import replaced by an annotated assignment."""
+                if value.value is not None and isinstance(value.target, ast.Name):
+                    aliases.pop(value.target.id, None)
+
+            def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+                """Do not collect declarations nested in a function."""
+
+            def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+                """Do not collect async function bindings."""
+
+            def visit_ClassDef(self, value: ast.ClassDef) -> None:
+                """Do not collect class-local bindings."""
+
+        bindings = ModuleBindings()
         for statement in node.body:
-            if isinstance(statement, ast.Import):
-                for alias in statement.names:
-                    self.module_aliases[alias.asname or alias.name.split(".")[0]] = (
-                        alias.name
-                    )
-            elif isinstance(statement, ast.ImportFrom):
-                for alias in statement.names:
-                    self.module_aliases[alias.asname or alias.name] = (
-                        f"{statement.module}.{alias.name}"
-                    )
+            bindings.visit(statement)
         for declaration in ast.walk(node):
             if (
                 isinstance(
@@ -162,14 +229,26 @@ class PythonSites(ast.NodeVisitor):
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
-        if not isinstance(node, ast.ClassDef):
-            self.loops = 0
+        is_class = isinstance(node, ast.ClassDef)
+        if is_class:
+            self.class_outer_aliases.append(self.aliases)
+            self.aliases = self.aliases.copy()
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            method = bool(self.owner_classes and self.owner_classes[-1])
+            self.loops = int(directly_recursive(node, method=method))
             local, global_names = function_bindings(node)
+            inherited = (
+                self.class_outer_aliases[-1]
+                if self.owner_classes and self.owner_classes[-1]
+                else self.aliases
+            )
+            if not self.owners or (len(self.owners) == 1 and self.owner_classes[-1]):
+                inherited = {}
             self.aliases = {
                 name: target
                 for name, target in self.module_aliases.items()
                 if name not in self.shadowed or name in global_names
-            } | self.aliases
+            } | inherited
             for name in local:
                 self.aliases.pop(name, None)
             for name in global_names:
@@ -177,12 +256,16 @@ class PythonSites(ast.NodeVisitor):
                     self.aliases[name] = self.module_aliases[name]
             self.shadowed = (self.shadowed | local) - global_names
         self.owners.append(node.name)
-        if isinstance(node, ast.ClassDef):
+        self.owner_classes.append(is_class)
+        if is_class:
             self.generic_visit(node)
         else:
             for statement in node.body:
                 self.visit(statement)
         self.owners.pop()
+        self.owner_classes.pop()
+        if is_class:
+            self.class_outer_aliases.pop()
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
@@ -235,10 +318,22 @@ class PythonSites(ast.NodeVisitor):
     ) -> None:
         """Count bodies and filters after evaluating the outer iterable once."""
         self.visit(node.generators[0].iter)
+        old_aliases, old_shadowed = self.aliases, self.shadowed
+        old_targets = self.comprehension_targets
+        self.aliases = self.aliases.copy()
         self.loops += 1
         for index, generator in enumerate(node.generators):
             if index:
                 self.visit(generator.iter)
+            targets = {
+                item.id
+                for item in ast.walk(generator.target)
+                if isinstance(item, ast.Name) and isinstance(item.ctx, ast.Store)
+            }
+            for target in targets:
+                self.aliases.pop(target, None)
+            self.shadowed = self.shadowed | targets
+            self.comprehension_targets = self.comprehension_targets | targets
             for condition in generator.ifs:
                 self.visit(condition)
         if isinstance(node, ast.DictComp):
@@ -247,6 +342,8 @@ class PythonSites(ast.NodeVisitor):
         else:
             self.visit(node.elt)
         self.loops -= 1
+        self.aliases, self.shadowed = old_aliases, old_shadowed
+        self.comprehension_targets = old_targets
 
     visit_ListComp = comprehension
     visit_SetComp = comprehension
@@ -258,7 +355,13 @@ class PythonSites(ast.NodeVisitor):
         name = dotted(node.func)
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
+        if isinstance(node.func, ast.Name) and first in self.comprehension_targets:
+            name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
+        if name in {"dict", "os.environ.update"}:
+            for keyword in node.keywords:
+                if keyword.arg:
+                    self.config(ast.Constant(keyword.arg), keyword.value)
         if self.loops and tail == "sleep":
             self.add("loop-sleep")
         elif self.loops and (
@@ -290,10 +393,10 @@ class PythonSites(ast.NodeVisitor):
                 )
             )
             owner = self.owners[-1] if self.owners else ""
+            method = len(self.owner_classes) > 1 and self.owner_classes[-2]
+            callbacks = {f"self.{owner}", f"cls.{owner}"} if method else {owner}
             recursive = bool(
-                owner
-                and callback is not None
-                and dotted(callback).rsplit(".", 1)[-1] == owner
+                owner and callback is not None and dotted(callback) in callbacks
             )
             if self.loops or recursive:
                 self.add("scheduled-callback")
@@ -320,6 +423,27 @@ class PythonSites(ast.NodeVisitor):
             symbol = ".".join(self.owners) or "<module>"
             self.shell_literals.append((symbol, node.value))
 
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        """Collect one static command shape and visit its evaluated expressions."""
+        symbol = ".".join(self.owners) or "<module>"
+        literal = "".join(
+            part.value
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            else "__GE_DYNAMIC__"
+            for part in node.values
+        )
+        self.shell_literals.append((symbol, literal))
+
+        def expressions(value: ast.JoinedStr) -> None:
+            """Visit interpolations, including nested format specifications."""
+            for part in value.values:
+                if isinstance(part, ast.FormattedValue):
+                    self.visit(part.value)
+                    if isinstance(part.format_spec, ast.JoinedStr):
+                        expressions(part.format_spec)
+
+        expressions(node)
+
     def config(self, key: ast.AST, value: ast.AST) -> None:
         """Count named settings in assignments and dictionary construction."""
         if isinstance(key, ast.Subscript):
@@ -342,12 +466,17 @@ class PythonSites(ast.NodeVisitor):
         """Inspect assignment targets without treating text literals as settings."""
         for target in node.targets:
             self.config(target, node.value)
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name):
+                    self.aliases.pop(name.id, None)
         self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
             self.config(node.target, node.value)
+            if isinstance(node.target, ast.Name):
+                self.aliases.pop(node.target.id, None)
         self.generic_visit(node)
 
     def visit_Dict(self, node: ast.Dict) -> None:

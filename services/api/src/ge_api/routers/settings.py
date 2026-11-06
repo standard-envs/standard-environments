@@ -588,6 +588,7 @@ async def refresh_credential_models(
                 "does not imply access to it"
             ),
         ) from exc
+    _admit_listing(principal.user_id)
     queued = await request_relisting(
         session, user_id=principal.user_id, credential_id=credential.credential_id
     )

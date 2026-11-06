@@ -130,7 +130,7 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
         r"\bfunction\s+([\w$]+)\s*(?:<[^{};]*>)?\s*"
         + parameters
         + r"\s*(?::[^{};=]+)?\s*\{",
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:"
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:<[^{};]*>\s*)?(?:"
         + parameters
         + r"|[\w$]+)\s*(?::[^{};=]+)?\s*=>\s*\{",
         r"\b([\w$]+)\s*" + parameters + r"\s*(?::[^{};=]+)?\s*\{",
@@ -155,7 +155,7 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
                 start, (start, closing(source, start, "{", "}"), match[1], names)
             )
     for match in re.finditer(
-        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:"
+        r"\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:<[^{};]*>\s*)?(?:"
         + parameters
         + r"|[\w$]+)\s*=>\s*(?!\s*\{)([^;\n]+)",
         source,
@@ -166,6 +166,21 @@ def javascript_owners(source: str) -> list[JavaScriptOwner]:
     return list(spans.values())
 
 
+def javascript_expression_end(source: str, start: int) -> int:
+    """Find the end of a simple expression without splitting nested delimiters."""
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack: list[str] = []
+    for offset in range(start, len(source)):
+        char = source[offset]
+        if char in pairs:
+            stack.append(pairs[char])
+        elif char in ")]}" and stack and char == stack[-1]:
+            stack.pop()
+        elif not stack and char in ",;\n)]}":
+            return offset
+    return len(source)
+
+
 def javascript_sites(path: str, source: str) -> Counter[Site]:
     """Find repeated timers and direct recursive timeouts outside the web lint scope."""
     code = mask_javascript(source)
@@ -174,13 +189,23 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
     sites: Counter[Site] = Counter()
     callbacks = []
     for match in re.finditer(
-        r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*\{", masked
+        r"(?:" + JAVASCRIPT_PARAMETERS + r"|[\w$]+)\s*=>\s*", masked
     ):
-        start = match.end() - 1
-        if not re.search(
-            r"\bnew\s+Promise\s*\(\s*(?:async\s+)?$", masked[: match.start()]
+        start = match.end()
+        block = start < len(masked) and masked[start] == "{"
+        end = (
+            closing(masked, start, "{", "}") + 1
+            if block
+            else javascript_expression_end(masked, start)
+        )
+        prefix = masked[: match.start()]
+        immediate = re.search(r"(?:^|[=({\[,:;!])\s*\(\s*$", prefix) and re.match(
+            r"\s*\)\s*\(", masked[end:]
+        )
+        if not immediate and not re.search(
+            r"\bnew\s+Promise\s*\(\s*(?:async\s+)?$", prefix
         ):
-            callbacks.append((start, closing(masked, start, "{", "}")))
+            callbacks.append((match.start(), end))
     for match in re.finditer(
         r"\bfunction\s*" + JAVASCRIPT_PARAMETERS + r"\s*\{", masked
     ):
@@ -198,6 +223,8 @@ def javascript_sites(path: str, source: str) -> Counter[Site]:
             start += 1
         if start < len(masked) and masked[start] == "{":
             loops.append((start, closing(masked, start, "{", "}")))
+        elif start < len(masked):
+            loops.append((start - 1, javascript_expression_end(masked, start)))
     for match in re.finditer(r"\bdo\s*\{", masked):
         start = match.end() - 1
         loops.append((start, closing(masked, start, "{", "}")))

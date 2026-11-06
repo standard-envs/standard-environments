@@ -32,7 +32,9 @@ async def lifecycle(monkeypatch, tmp_path):
         secrets=object(),
         identity=SimpleNamespace(principal_for=AsyncMock()),
         settings=SimpleNamespace(
-            identity=SimpleNamespace(api_key_prefix="test"), deployment="test"
+            identity=SimpleNamespace(api_key_prefix="test"),
+            deployment="test",
+            cli_model_listing_enabled=False,
         ),
     )
     service = SimpleNamespace(
@@ -42,6 +44,7 @@ async def lifecycle(monkeypatch, tmp_path):
         close=AsyncMock(side_effect=lambda: events.append("service closed")),
         _lane_output_storage=object(),
         model_catalogs=object(),
+        list_cli_models=AsyncMock(return_value=0),
     )
     lease = SimpleNamespace(
         release=AsyncMock(side_effect=lambda: events.append("lease released"))
@@ -116,9 +119,8 @@ async def lifecycle(monkeypatch, tmp_path):
         main.worker_wakes.disconnect()
 
     state.listener.close.side_effect = close_listener
-    monkeypatch.setattr(
-        main, "TaskShareAuthorizationListener", lambda *_args, **_kwargs: state.listener
-    )
+    state.listener_factory = Mock(return_value=state.listener)
+    monkeypatch.setattr(main, "TaskShareAuthorizationListener", state.listener_factory)
     state.consumer = AsyncMock(side_effect=prepare)
 
     state.trace_refresh = AsyncMock(return_value={})
@@ -432,3 +434,53 @@ async def test_shutdown_interrupts_worker_change_waits(lifecycle, monkeypatch):
         await asyncio.gather(
             running, *([waiting] if waiting is not None else []), return_exceptions=True
         )
+
+
+@pytest.mark.parametrize(
+    ("scope", "enabled", "starts"),
+    [("control", True, True), ("control", False, False), ("shared", True, False)],
+)
+async def test_cli_listing_consumer_requires_enabled_control_worker(
+    lifecycle, monkeypatch, scope, enabled, starts
+):
+    """Only the enabled control worker owns the private queue and writer."""
+    lifecycle.settings.serves = [scope]
+    lifecycle.services.settings.cli_model_listing_enabled = enabled
+    started = asyncio.Event()
+    startup_complete = asyncio.Event()
+    lifecycle.service.watch_supervisors.side_effect = lambda *_args: (
+        startup_complete.set()
+    )
+
+    async def consume(factory, list_pending, stop):
+        """Check the consumer dependencies and remain alive until worker shutdown."""
+        assert factory is lifecycle.sessionmaker
+        assert list_pending is lifecycle.service.list_cli_models
+        started.set()
+        await stop.wait()
+
+    consumer = AsyncMock(side_effect=consume)
+    monkeypatch.setattr(main, "run_listing_consumer", consumer)
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        await asyncio.wait_for(startup_complete.wait(), 2)
+        if starts:
+            await asyncio.wait_for(started.wait(), 2)
+            channels = lifecycle.listener_factory.call_args.kwargs["channels"]
+            assert channels[main.QUEUE_CHANNEL] == main.worker_wakes.receive
+        else:
+            consumer.assert_not_called()
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+
+
+async def test_cli_consumer_exit_stops_worker(lifecycle, monkeypatch):
+    """A dead listing consumer cannot leave a healthy-looking control worker."""
+    lifecycle.services.settings.cli_model_listing_enabled = True
+    monkeypatch.setattr(main, "run_listing_consumer", AsyncMock())
+    with pytest.raises(WorkerFailFast, match="cli listing consumer stopped"):
+        await asyncio.wait_for(main.run(), 2)
