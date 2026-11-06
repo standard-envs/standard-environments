@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round9"
+  at: "2026-11-06T12:33:21Z"
+  kind: reread
+  status: pass
+  method: "Reviewed bounded exception, loop-break, declaration and match binding controls; dynamic aliases still require manual review."

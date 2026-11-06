@@ -143,6 +143,52 @@ def directly_recursive(
     return visitor.found
 
 
+def exhaustive_match(node: ast.Match) -> bool:
+    """Recognize a terminal unguarded capture or wildcard."""
+    case = node.cases[-1]
+    return (
+        case.guard is None
+        and isinstance(case.pattern, ast.MatchAs)
+        and case.pattern.pattern is None
+    )
+
+
+def direct_break(statements: list[ast.stmt]) -> bool:
+    """Find breaks belonging to this loop, excluding nested scopes and loops."""
+
+    class Breaks(ast.NodeVisitor):
+        """Inspect statements that execute in the surrounding loop."""
+
+        found = False
+
+        def visit_Break(self, value: ast.Break) -> None:
+            """Record a break from the surrounding loop."""
+            self.found = True
+
+        def visit_For(self, value: ast.For | ast.AsyncFor | ast.While) -> None:
+            """Do not inspect nested loop bodies."""
+
+        def visit_AsyncFor(self, value: ast.AsyncFor) -> None:
+            """Do not inspect nested async loop bodies."""
+
+        def visit_While(self, value: ast.While) -> None:
+            """Do not inspect nested while loop bodies."""
+
+        def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+            """Do not inspect nested functions."""
+
+        def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+            """Do not inspect nested async functions."""
+
+        def visit_ClassDef(self, value: ast.ClassDef) -> None:
+            """Do not inspect nested classes."""
+
+    visitor = Breaks()
+    for statement in statements:
+        visitor.visit(statement)
+    return visitor.found
+
+
 class ScopeImports(ast.NodeVisitor):
     """Collect scope bindings through blocks, excluding nested declarations."""
 
@@ -174,7 +220,8 @@ class ScopeImports(ast.NodeVisitor):
             self.aliases.pop(value.target.id, None)
 
     def branches(self, alternatives: Iterable[Iterable[ast.AST]]) -> None:
-        """Keep possible timing aliases from mutually exclusive branches."""
+        """Prefer possible sleep aliases across mutually exclusive branches.
+        Review other mixed timer targets manually."""
         before = self.aliases.copy()
         merged: dict[str, str] = {}
         timing = {
@@ -201,7 +248,11 @@ class ScopeImports(ast.NodeVisitor):
                 self.visit(statement)
             for name, target in self.aliases.items():
                 old = merged.get(name, "")
-                if name not in merged or (is_timing(target) and not is_timing(old)):
+                if (
+                    name not in merged
+                    or (is_timing(target) and not is_timing(old))
+                    or (target.endswith(".sleep") and not old.endswith(".sleep"))
+                ):
                     merged[name] = target
         self.aliases.clear()
         self.aliases.update(merged)
@@ -212,17 +263,25 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_Try(self, value: ast.Try) -> None:
         """Keep try and handler alternatives before the unconditional finally."""
-        self.branches(
-            [value.body + value.orelse, *(handler.body for handler in value.handlers)]
+        alternatives = [value.body + value.orelse]
+        alternatives.extend(
+            value.body[:index] + handler.body
+            for handler in value.handlers
+            for index in range(len(value.body) + 1)
         )
+        self.branches(alternatives)
         for statement in value.finalbody:
             self.visit(statement)
 
     def visit_For(self, value: ast.For | ast.AsyncFor) -> None:
         """Retain bindings from both an entered and a skipped loop."""
-        self.branches([[], value.body])
-        for statement in value.orelse:
-            self.visit(statement)
+        self.branches(
+            [
+                value.orelse,
+                value.body + value.orelse,
+                *([value.body] if direct_break(value.body) else []),
+            ]
+        )
 
     def visit_AsyncFor(self, value: ast.AsyncFor) -> None:
         """Retain both outcomes of an asynchronous loop."""
@@ -230,9 +289,13 @@ class ScopeImports(ast.NodeVisitor):
 
     def visit_While(self, value: ast.While) -> None:
         """Retain bindings from both an entered and a skipped loop."""
-        self.branches([[], value.body])
-        for statement in value.orelse:
-            self.visit(statement)
+        self.branches(
+            [
+                value.orelse,
+                value.body + value.orelse,
+                *([value.body] if direct_break(value.body) else []),
+            ]
+        )
 
     def visit_MatchAs(self, value: ast.MatchAs) -> None:
         """Discard an alias rebound by a capture pattern."""
@@ -261,16 +324,19 @@ class ScopeImports(ast.NodeVisitor):
             ]
             for case in value.cases
         ]
-        self.branches([[], *alternatives])
+        self.branches([*([[]] if not exhaustive_match(value) else []), *alternatives])
 
     def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-        """Do not collect nested function bindings."""
+        """A declaration replaces the alias but its body has another scope."""
+        self.aliases.pop(value.name, None)
 
     def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-        """Do not collect nested async function bindings."""
+        """An async declaration also rebinds its name."""
+        self.aliases.pop(value.name, None)
 
     def visit_ClassDef(self, value: ast.ClassDef) -> None:
-        """Do not collect class-local bindings."""
+        """A class declaration binds its name without exposing its body."""
+        self.aliases.pop(value.name, None)
 
 
 class PythonSites(ast.NodeVisitor):
@@ -350,6 +416,8 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Try(self, node: ast.Try) -> None:
         """Scan try alternatives before the unconditional finally body."""
+        merged = self.aliases.copy()
+        ScopeImports(merged).visit_Try(node)
         for handler in node.handlers:
             if handler.type is not None:
                 self.visit(handler.type)
@@ -358,6 +426,7 @@ class PythonSites(ast.NodeVisitor):
         )
         for statement in node.finalbody:
             self.visit(statement)
+        self.aliases = merged
 
     def visit_MatchAs(self, node: ast.MatchAs) -> None:
         """Hide an alias captured by this pattern."""
@@ -392,7 +461,9 @@ class PythonSites(ast.NodeVisitor):
             ]
             for case in node.cases
         ]
-        ScopeImports(merged).branches([[], *alternatives])
+        ScopeImports(merged).branches(
+            [*([[]] if not exhaustive_match(node) else []), *alternatives]
+        )
         for case in node.cases:
             self.aliases = before.copy()
             self.match_targets = old_targets.copy()
@@ -471,6 +542,7 @@ class PythonSites(ast.NodeVisitor):
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
+        self.aliases.pop(node.name, None)
 
     visit_ClassDef = named
     visit_FunctionDef = named
@@ -519,7 +591,7 @@ class PythonSites(ast.NodeVisitor):
             self.loop_targets,
         )
         possible = old_aliases.copy()
-        ScopeImports(possible).branches([[], node.body])
+        ScopeImports(possible).visit(node)
         self.aliases = old_aliases.copy()
         if isinstance(node, (ast.For, ast.AsyncFor)):
             targets = {
@@ -540,12 +612,13 @@ class PythonSites(ast.NodeVisitor):
             self.visit(statement)
         self.loops -= 1
         self.aliases, self.shadowed, self.loop_targets = (
-            possible,
+            possible.copy(),
             old_shadowed,
             old_targets,
         )
         for statement in node.orelse:
             self.visit(statement)
+        self.aliases = possible
 
     visit_For = loop
     visit_AsyncFor = loop
