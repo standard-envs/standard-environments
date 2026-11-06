@@ -2972,9 +2972,10 @@ what they answer (`store_answer`), so the actor's next read shows their own chan
 leaves an ask, which settles a pass that finished while the route calculated. Everything else
 arrives through `run_group_summary_asks`: each table in `ASK_TABLES` appends in the
 writer's commit, with no foreign or unique key, so concurrent job ends never wait on each
-other. An insert or delete asks once per group per statement (a transition table), so a
-verifier's reward map, which `_store_rewards` inserts in one call, asks once rather than
-once per dimension; an update asks per row whose read columns moved. A regrade runs in a job outside the group, so a job's groups also follow
+other. An insert or delete asks once per group per statement (a transition table), and an
+update per row whose read columns moved. `results._ingest_rewards` replaces a trial's map as
+one delete and one multi-row insert per 4,000 rows (asyncpg's executemany would send one
+statement per row), so a verifier's map costs two asks, not one per dimension. A regrade runs in a job outside the group, so a job's groups also follow
 `retry_of_trial_id`. A stockout mark asks only for groups with queued or running children:
 production's worst zone reaches 154 groups, and 3 have open work.
 

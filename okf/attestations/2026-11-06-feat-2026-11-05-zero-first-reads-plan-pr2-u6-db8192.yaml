@@ -69,3 +69,24 @@
   status: pass
   method: "Re-read the asks paragraph of the stored run group section against migration e7a2c4b8d15f's _function, _update_function and its insert, delete and update triggers, and results._store_rewards' single executemany; test_a_reward_map_in_one_insert_asks_once failed with 200 asks before and passes after. Other sections not re-read."
   details: "Inserts and deletes ask once per group per statement through a transition table; updates still ask per row whose read columns moved."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:35:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the asks paragraph against migration e7a2c4b8d15f's statement and row ask functions and results._ingest_rewards' chunked multi-row insert (REWARD_ROWS_PER_INSERT); test_a_reward_map_asks_once_per_statement failed with 201 asks before the writer change and passes with 2 after. Other sections not re-read."
+  details: "Corrects the writer's name to _ingest_rewards and states the chunked insert: a reward map costs one ask for its delete and one per insert chunk."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:36:30Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for _ingest_rewards, trial_rewards, executemany and reward-row inserts, and re-read the ingest bullet (dataset-loading-pipeline) and the reward-row status table and errored-kind passage (run-outcome-classification) against results._ingest_rewards: the rows and their values are unchanged, only how many statements carry them. Other sections not re-read."
+  details: "Attestation only: _ingest_rewards now sends a reward map as multi-row inserts of up to 4,000 rows instead of one statement per row; no row, status or value these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/zero-first-reads-pr2-u6"
+  at: "2026-11-06T11:36:30Z"
+  kind: reread
+  status: pass
+  method: "Searched both notes for _ingest_rewards, trial_rewards, executemany and reward-row inserts, and re-read the ingest bullet (dataset-loading-pipeline) and the reward-row status table and errored-kind passage (run-outcome-classification) against results._ingest_rewards: the rows and their values are unchanged, only how many statements carry them. Other sections not re-read."
+  details: "Attestation only: _ingest_rewards now sends a reward map as multi-row inserts of up to 4,000 rows instead of one statement per row; no row, status or value these notes describe changed."
