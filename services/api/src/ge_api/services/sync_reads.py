@@ -158,9 +158,9 @@ class SyncAuthorizationRequest(BaseModel):
     pages: list[PageSelection | DatasetPageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
-    # Uncapped: every source is answered in one read, so a long list costs one query
-    # (review finding, PR 1567); the bridge's 256 KiB body bound limits its size.
-    group_lists: list[GroupListSelection] = Field(default_factory=list)
+    # At most 100: a Zero request names no more queries (`wireRequest`, handler.ts),
+    # so a longer list came straight here (review finding, PR 1567; principal's yes).
+    group_lists: list[GroupListSelection] = Field(default_factory=list, max_length=100)
 
 
 def signing_key(settings: ApiSettings) -> str:

@@ -400,6 +400,20 @@ async def test_many_group_list_sources_cost_one_read(client, session, users) -> 
     ]
 
 
+async def test_a_direct_call_naming_more_sources_than_zero_can_is_refused(
+    client, users, sync_enabled
+) -> None:
+    """Zero names at most 100 queries a request, so a call asking for 101 source lists
+    came from no Zero client and is refused before any read."""
+    token = await _token(client)
+    answer = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"group_lists": [{"datasetId": str(uuid4())} for _ in range(101)]},
+    )
+    assert answer.status_code == 422, answer.text
+
+
 async def test_a_group_list_names_exactly_one_source(
     client, users, sync_enabled
 ) -> None:

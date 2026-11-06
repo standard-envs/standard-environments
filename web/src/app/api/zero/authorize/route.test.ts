@@ -108,6 +108,7 @@ it("rejects every malformed stored-page request without forwarding a partial aut
     { resources, pages: [selection], user_id: "admin" },
     { resources, comparisons: [selection] },
     { resources, group_lists: [{ datasetId: resources[0].id, customBenchmarkId: resources[0].id }] },
+    { resources, group_lists: Array(101).fill({ datasetId: resources[0].id }) },
   ]) {
     expect((await POST(new Request("https://app.example/api/zero/authorize", { method: "POST", headers: { Authorization: token }, body: JSON.stringify(body) }))).status).toBe(400);
   }

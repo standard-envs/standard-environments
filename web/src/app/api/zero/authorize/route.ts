@@ -9,8 +9,8 @@ const requestSchema = z.object({
   // The kinds a query names, from the registry the Zero handler fills its lists by.
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),
   pages: z.array(pageSelection).max(8).optional(),
-  // A source's run group list, answered by the REST list's rule.
-  group_lists: z.array(groupListArgs).optional(),
+  // A source's run group list, answered by the REST list's rule; Zero names at most 100 queries.
+  group_lists: z.array(groupListArgs).max(100).optional(),
 }).strict();
 const NO_STORE = { "Cache-Control": "no-store" };
 
