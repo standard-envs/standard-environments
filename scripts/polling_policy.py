@@ -7,6 +7,7 @@ import argparse
 import json
 import subprocess
 import sys
+import tokenize
 from collections import Counter
 from pathlib import Path
 
@@ -68,7 +69,11 @@ def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
     """Count candidates in the explicitly selected language."""
     sites: Counter[Site] = Counter()
     for path in tracked_sources(root, language=language):
-        source = (root / path).read_text()
+        if Path(path).suffix == ".py":
+            with tokenize.open(root / path) as stream:
+                source = stream.read()
+        else:
+            source = (root / path).read_text(encoding="utf-8")
         sites.update(
             scan_shell(path, source)
             if language == "shell"
@@ -79,7 +84,8 @@ def inventory(root: Path, *, language: str = "python") -> Counter[Site]:
 
 def read_policy(path: Path, *, language: str = "python") -> dict[Site, int]:
     """Validate supported ledger rows and select the requested language."""
-    payload = json.loads(path.read_text())
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
     if type(payload.get("version")) is not int or payload["version"] != 1:
         raise ValueError("unsupported polling policy version")
     rows: dict[Site, int] = {}

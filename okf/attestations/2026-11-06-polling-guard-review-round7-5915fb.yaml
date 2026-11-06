@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-review-round7"
+  at: "2026-11-06T10:57:44Z"
+  kind: reread
+  status: pass
+  method: "Reviewed conditional import alternatives in executing Python functions against timing and non-timing branch controls."

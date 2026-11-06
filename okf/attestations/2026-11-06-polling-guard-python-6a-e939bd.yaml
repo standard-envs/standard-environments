@@ -1,0 +1,6 @@
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-python-6a"
+  at: "2026-11-06T10:41:22Z"
+  kind: reread
+  status: pass
+  method: "Compared sixteen changed main runtime Python files against the scanner and verified exact inventory equality; no ledger rows changed."

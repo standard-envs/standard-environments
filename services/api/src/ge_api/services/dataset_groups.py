@@ -47,6 +47,7 @@ from ge_api.services.leaderboard_groups import (
 )
 from ge_api.services.leaderboard_sort import SortKey
 from ge_api.services.run_groups import canonical_run_group_digest
+from ge_api.services.stored_leaderboard import stored_dataset_page
 from ge_api.services.visibility import visible_to
 from ge_core.ports.identity import Principal, Role
 
@@ -465,7 +466,6 @@ async def _score(
     limit: int,
     offset: int,
     sort: Sequence[SortKey],
-    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """Score *group* over *scope*'s single pool, as a custom group's page is scored."""
 
@@ -489,7 +489,6 @@ async def _score(
         partition_id,
         limit,
         offset,
-        include_usage=include_usage,
         sort=sort,
     )
 
@@ -535,7 +534,6 @@ async def score_saved_group(
     limit: int,
     offset: int,
     sort: Sequence[SortKey] = (),
-    include_usage: bool = True,
 ) -> BenchmarkLeaderboardPage:
     """A saved group's page over its kind's pool as *viewer* sees the members; a board
     scores a public group as no one (public tasks only), a custom one as its creator."""
@@ -550,7 +548,6 @@ async def score_saved_group(
         limit,
         offset,
         sort,
-        include_usage,
     )
 
 
@@ -565,10 +562,22 @@ async def dataset_group_page(
     offset: int,
     sort: Sequence[SortKey] = (),
 ) -> BenchmarkLeaderboardPage:
-    """One saved group's ranked page; another user's custom group is not found."""
+    """One saved group's ranked page, from the store when its rebuild left one this
+    viewer may read; another user's custom group is not found."""
     row = await readable_group(session, dataset_id, principal, group_id)
     if row is None:
         raise CustomBenchmarkNotFound("no such leaderboard group")
+    if stored := await stored_dataset_page(
+        session,
+        dataset_id,
+        group_id,
+        principal,
+        partition_id=partition_id,
+        sort=sort,
+        offset=offset,
+        limit=limit,
+    ):
+        return stored
     return await score_saved_group(
         session,
         dataset_id,

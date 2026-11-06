@@ -84,9 +84,9 @@ class AnalyzeJudgeStats(StoredBoard, Base):
     )
 
 
-class AnalyzeDatasetStats(StoredBoard, Base):
-    """A public dataset's board over its community pool, keyed like a custom group's
-    so a later saved public group is one more row; the whole pool is `group_id`."""
+class AnalyzeDatasetStats(StoredPage, Base):
+    """A public dataset group's board and Standard page over its pool, keyed like a
+    custom group's; the page columns are deferred, as a board read never loads them."""
 
     __tablename__ = "analyze_dataset_stats"
     dataset_id: Mapped[UUID] = mapped_column(

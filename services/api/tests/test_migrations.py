@@ -3221,6 +3221,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # orders and the groups-summary entry are read whole, beside relational ids.
         ("analyze_dataset_model_stats", "page"),
         ("analyze_dataset_model_stats", "page_orders"),
+        ("analyze_dataset_stats", "page"),
+        ("analyze_dataset_stats", "page_orders"),
         ("analyze_group_stats", "group_summary"),
         ("analyze_group_stats", "page"),
         ("analyze_group_stats", "page_orders"),

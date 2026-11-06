@@ -91,7 +91,7 @@ def function_bindings(
 
 
 def directly_recursive(
-    node: ast.FunctionDef | ast.AsyncFunctionDef, *, method: bool
+    node: ast.FunctionDef | ast.AsyncFunctionDef, names: set[str]
 ) -> bool:
     """Find direct self-calls without entering nested declarations."""
 
@@ -103,7 +103,6 @@ def directly_recursive(
         def visit_Call(self, call: ast.Call) -> None:
             """Recognize bare self-calls and self or cls method calls."""
             name = dotted(call.func)
-            names = {f"self.{node.name}", f"cls.{node.name}"} if method else {node.name}
             if name in names:
                 self.found = True
             self.generic_visit(call)
@@ -126,6 +125,91 @@ def directly_recursive(
     return visitor.found
 
 
+class ScopeImports(ast.NodeVisitor):
+    """Collect scope bindings through blocks, excluding nested declarations."""
+
+    def __init__(self, aliases: dict[str, str]) -> None:
+        """Update the supplied alias map in source order."""
+        self.aliases = aliases
+
+    def visit_Import(self, value: ast.Import) -> None:
+        """Record imported module names."""
+        for alias in value.names:
+            top = alias.name.split(".")[0]
+            self.aliases[alias.asname or top] = alias.name if alias.asname else top
+
+    def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
+        """Record imported values."""
+        for alias in value.names:
+            self.aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
+
+    def visit_Assign(self, value: ast.Assign) -> None:
+        """Discard imports replaced by assignments."""
+        for target in value.targets:
+            for name in ast.walk(target):
+                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                    self.aliases.pop(name.id, None)
+
+    def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
+        """Discard an import replaced by an annotated assignment."""
+        if value.value is not None and isinstance(value.target, ast.Name):
+            self.aliases.pop(value.target.id, None)
+
+    def branches(self, alternatives: list[list[ast.stmt]]) -> None:
+        """Keep possible timing aliases from mutually exclusive branches."""
+        before = self.aliases.copy()
+        merged: dict[str, str] = {}
+        timing = {
+            "time",
+            "asyncio",
+            "signal",
+            "threading",
+            "concurrent.futures",
+            "sleep",
+            "wait",
+            "wait_for",
+            "timeout",
+            "timeout_at",
+        }
+
+        def is_timing(target: str) -> bool:
+            """Prefer timing aliases when alternatives bind the same name."""
+            return target in timing or target.rsplit(".", 1)[-1] in timing
+
+        for statements in alternatives:
+            self.aliases.clear()
+            self.aliases.update(before)
+            for statement in statements:
+                self.visit(statement)
+            for name, target in self.aliases.items():
+                old = merged.get(name, "")
+                if name not in merged or (is_timing(target) and not is_timing(old)):
+                    merged[name] = target
+        self.aliases.clear()
+        self.aliases.update(merged)
+
+    def visit_If(self, value: ast.If) -> None:
+        """Retain either branch as a possible deferred binding."""
+        self.branches([value.body, value.orelse])
+
+    def visit_Try(self, value: ast.Try) -> None:
+        """Keep try and handler alternatives before the unconditional finally."""
+        self.branches(
+            [value.body + value.orelse, *(handler.body for handler in value.handlers)]
+        )
+        for statement in value.finalbody:
+            self.visit(statement)
+
+    def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
+        """Do not collect nested function bindings."""
+
+    def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
+        """Do not collect nested async function bindings."""
+
+    def visit_ClassDef(self, value: ast.ClassDef) -> None:
+        """Do not collect class-local bindings."""
+
+
 class PythonSites(ast.NodeVisitor):
     """Find Python wait candidates and retain embedded string literals."""
 
@@ -139,50 +223,16 @@ class PythonSites(ast.NodeVisitor):
         self.module_aliases: dict[str, str] = {}
         self.shadowed: set[str] = set()
         self.comprehension_targets: set[str] = set()
+        self.loop_targets: set[str] = set()
         self.owner_classes: list[bool] = []
-        self.class_outer_aliases: list[dict[str, str]] = []
+        self.lexical_aliases: list[dict[str, str]] = []
+        self.recursive_names: list[set[str]] = []
         self.docstrings: set[ast.Constant] = set()
         self.shell_literals: list[tuple[str, str]] = []
 
     def visit_Module(self, node: ast.Module) -> None:
         """Keep usage examples in declaration docstrings out of embedded shell scans."""
-        aliases = self.module_aliases
-
-        class ModuleBindings(ast.NodeVisitor):
-            """Collect module bindings through blocks, never declaration bodies."""
-
-            def visit_Import(self, value: ast.Import) -> None:
-                """Record imported module names."""
-                for alias in value.names:
-                    aliases[alias.asname or alias.name.split(".")[0]] = alias.name
-
-            def visit_ImportFrom(self, value: ast.ImportFrom) -> None:
-                """Record imported values."""
-                for alias in value.names:
-                    aliases[alias.asname or alias.name] = f"{value.module}.{alias.name}"
-
-            def visit_Assign(self, value: ast.Assign) -> None:
-                """Discard imports replaced by module assignments."""
-                for target in value.targets:
-                    for name in ast.walk(target):
-                        if isinstance(name, ast.Name):
-                            aliases.pop(name.id, None)
-
-            def visit_AnnAssign(self, value: ast.AnnAssign) -> None:
-                """Discard an import replaced by an annotated assignment."""
-                if value.value is not None and isinstance(value.target, ast.Name):
-                    aliases.pop(value.target.id, None)
-
-            def visit_FunctionDef(self, value: ast.FunctionDef) -> None:
-                """Do not collect declarations nested in a function."""
-
-            def visit_AsyncFunctionDef(self, value: ast.AsyncFunctionDef) -> None:
-                """Do not collect async function bindings."""
-
-            def visit_ClassDef(self, value: ast.ClassDef) -> None:
-                """Do not collect class-local bindings."""
-
-        bindings = ModuleBindings()
+        bindings = ScopeImports(self.module_aliases)
         for statement in node.body:
             bindings.visit(statement)
         for declaration in ast.walk(node):
@@ -215,7 +265,35 @@ class PythonSites(ast.NodeVisitor):
     def visit_Import(self, node: ast.Import) -> None:
         """Keep module aliases such as asyncio as aio visible."""
         for alias in node.names:
-            self.aliases[alias.asname or alias.name] = alias.name
+            top = alias.name.split(".")[0]
+            self.aliases[alias.asname or top] = alias.name if alias.asname else top
+
+    def alternatives(self, branches: list[list[ast.stmt]]) -> None:
+        """Scan each branch with its own aliases and retain possible bindings."""
+        before = self.aliases.copy()
+        merged = before.copy()
+        ScopeImports(merged).branches(branches)
+        for branch in branches:
+            self.aliases = before.copy()
+            for statement in branch:
+                self.visit(statement)
+        self.aliases = merged
+
+    def visit_If(self, node: ast.If) -> None:
+        """Scan conditional branches without treating them as sequential."""
+        self.visit(node.test)
+        self.alternatives([node.body, node.orelse])
+
+    def visit_Try(self, node: ast.Try) -> None:
+        """Scan try alternatives before the unconditional finally body."""
+        for handler in node.handlers:
+            if handler.type is not None:
+                self.visit(handler.type)
+        self.alternatives(
+            [node.body + node.orelse, *(handler.body for handler in node.handlers)]
+        )
+        for statement in node.finalbody:
+            self.visit(statement)
 
     def named(
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -226,24 +304,35 @@ class PythonSites(ast.NodeVisitor):
             for expression in (*node.decorator_list, node.returns):
                 if expression is not None:
                     self.visit(expression)
+        else:
+            for expression in (*node.decorator_list, *node.bases):
+                self.visit(expression)
+            for keyword in node.keywords:
+                self.visit(keyword.value)
         old_loops = self.loops
         old_aliases = self.aliases
         old_shadowed = self.shadowed
         is_class = isinstance(node, ast.ClassDef)
+        inherited = self.lexical_aliases[-1] if self.lexical_aliases else {}
+        recursive_names: set[str] = set()
         if is_class:
-            self.class_outer_aliases.append(self.aliases)
             self.aliases = self.aliases.copy()
+            future = inherited.copy()
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             method = bool(self.owner_classes and self.owner_classes[-1])
-            self.loops = int(directly_recursive(node, method=method))
             local, global_names = function_bindings(node)
-            inherited = (
-                self.class_outer_aliases[-1]
-                if self.owner_classes and self.owner_classes[-1]
-                else self.aliases
-            )
-            if not self.owners or (len(self.owners) == 1 and self.owner_classes[-1]):
-                inherited = {}
+            if method:
+                recursive_names.add(f"{self.owners[-1]}.{node.name}")
+                positional = (*node.args.posonlyargs, *node.args.args)
+                is_static = any(
+                    dotted(item).rsplit(".", 1)[-1] == "staticmethod"
+                    for item in node.decorator_list
+                )
+                if positional and not is_static:
+                    recursive_names.add(f"{positional[0].arg}.{node.name}")
+            elif node.name not in local:
+                recursive_names.add(node.name)
+            self.loops = int(directly_recursive(node, recursive_names))
             self.aliases = {
                 name: target
                 for name, target in self.module_aliases.items()
@@ -255,17 +344,22 @@ class PythonSites(ast.NodeVisitor):
                 if name in self.module_aliases:
                     self.aliases[name] = self.module_aliases[name]
             self.shadowed = (self.shadowed | local) - global_names
+            future = self.aliases.copy()
+            bindings = ScopeImports(future)
+            for statement in node.body:
+                bindings.visit(statement)
+        else:
+            future = inherited.copy()
         self.owners.append(node.name)
         self.owner_classes.append(is_class)
-        if is_class:
-            self.generic_visit(node)
-        else:
-            for statement in node.body:
-                self.visit(statement)
+        self.lexical_aliases.append(future)
+        self.recursive_names.append(recursive_names)
+        for statement in node.body:
+            self.visit(statement)
         self.owners.pop()
         self.owner_classes.pop()
-        if is_class:
-            self.class_outer_aliases.pop()
+        self.lexical_aliases.pop()
+        self.recursive_names.pop()
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
@@ -298,14 +392,38 @@ class PythonSites(ast.NodeVisitor):
         self.shadowed = old_shadowed
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
-        """Visit one-shot iterable and completion waits in their enclosing scope."""
+        """Visit one-shot iterable and completion waits in their enclosing scope.
+        Review recurrence through helper calls separately."""
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.visit(node.iter)
+        old_aliases, old_shadowed, old_targets = (
+            self.aliases,
+            self.shadowed,
+            self.loop_targets,
+        )
+        if isinstance(node, (ast.For, ast.AsyncFor)):
+            targets = {
+                value.id
+                for value in ast.walk(node.target)
+                if isinstance(value, ast.Name) and isinstance(value.ctx, ast.Store)
+            }
+            self.aliases = {
+                name: value
+                for name, value in self.aliases.items()
+                if name not in targets
+            }
+            self.shadowed = self.shadowed | targets
+            self.loop_targets = self.loop_targets | targets
         self.loops += 1
         self.visit(node.test if isinstance(node, ast.While) else node.target)
         for statement in node.body:
             self.visit(statement)
         self.loops -= 1
+        self.aliases, self.shadowed, self.loop_targets = (
+            old_aliases,
+            old_shadowed,
+            old_targets,
+        )
         for statement in node.orelse:
             self.visit(statement)
 
@@ -355,13 +473,17 @@ class PythonSites(ast.NodeVisitor):
         name = dotted(node.func)
         first, dot, rest = name.partition(".")
         name = self.aliases.get(first, first) + (dot + rest if dot else "")
-        if isinstance(node.func, ast.Name) and first in self.comprehension_targets:
+        if isinstance(node.func, ast.Name) and first in (
+            self.comprehension_targets | self.loop_targets
+        ):
             name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
         if name in {"dict", "os.environ.update"}:
             for keyword in node.keywords:
                 if keyword.arg:
                     self.config(ast.Constant(keyword.arg), keyword.value)
+        if name == "os.environ.setdefault" and len(node.args) >= 2:
+            self.config(node.args[0], node.args[1])
         if self.loops and tail == "sleep":
             self.add("loop-sleep")
         elif self.loops and (
@@ -375,10 +497,39 @@ class PythonSites(ast.NodeVisitor):
             )
             or (
                 tail == "wait"
-                and timed_argument(node, 0 if name != "asyncio.wait" else None)
+                and timed_argument(
+                    node,
+                    None
+                    if name == "asyncio.wait"
+                    else 1
+                    if name == "concurrent.futures.wait"
+                    else 0,
+                )
             )
         ):
             self.add("loop-timeout")
+        if name == "signal.setitimer":
+            interval = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "interval"
+                ),
+                node.args[2] if len(node.args) > 2 else None,
+            )
+            seconds = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "seconds"
+                ),
+                node.args[1] if len(node.args) > 1 else None,
+            )
+            if interval is not None and not any(
+                isinstance(value, ast.Constant) and value.value == 0
+                for value in (interval, seconds)
+            ):
+                self.add("scheduled-callback")
         if tail in {"call_later", "call_at", "Timer", "TimerHandle"}:
             callback = (
                 node.args[1]
@@ -392,11 +543,10 @@ class PythonSites(ast.NodeVisitor):
                     None,
                 )
             )
-            owner = self.owners[-1] if self.owners else ""
-            method = len(self.owner_classes) > 1 and self.owner_classes[-2]
-            callbacks = {f"self.{owner}", f"cls.{owner}"} if method else {owner}
             recursive = bool(
-                owner and callback is not None and dotted(callback) in callbacks
+                self.recursive_names
+                and callback is not None
+                and dotted(callback) in self.recursive_names[-1]
             )
             if self.loops or recursive:
                 self.add("scheduled-callback")
@@ -464,20 +614,23 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Assign(self, node: ast.Assign) -> None:
         """Inspect assignment targets without treating text literals as settings."""
+        self.visit(node.value)
         for target in node.targets:
             self.config(target, node.value)
+            self.visit(target)
             for name in ast.walk(target):
-                if isinstance(name, ast.Name):
+                if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
                     self.aliases.pop(name.id, None)
-        self.generic_visit(node)
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
         """Inspect annotated assignments with values."""
         if node.value is not None:
+            self.visit(node.value)
             self.config(node.target, node.value)
+            self.visit(node.target)
             if isinstance(node.target, ast.Name):
                 self.aliases.pop(node.target.id, None)
-        self.generic_visit(node)
+        self.visit(node.annotation)
 
     def visit_Dict(self, node: ast.Dict) -> None:
         """Inspect configuration dictionary keys and values."""

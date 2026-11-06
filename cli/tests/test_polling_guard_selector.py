@@ -49,6 +49,7 @@ def test_direct_script_keeps_its_bare_name_reader(monkeypatch):
         ("scripts/polling_guard/python.py", ["scripts.polling_guard.python"]),
         ("scripts/polling_guard/common.py", ["scripts.polling_guard.common"]),
         ("scripts/polling_guard/__init__.py", ["scripts.polling_guard"]),
+        ("packages/x/src/pkg/scripts/run.py", ["pkg.scripts.run"]),
     ],
 )
 def test_nested_scripts_have_canonical_import_names(path, expected):
@@ -150,9 +151,15 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     files = {
         "scripts/lanes/rss_budget.py": "VALUE = 1\n",
         "scripts/lanes/coverage_calls.py": "VALUE = 1\n",
+        "scripts/lanes/dotted_plugin.py": "VALUE = 1\n",
         "scripts/lanes/runner.py": 'args = ["-p", "rss_budget"]\n',
+        "packages/x/src/pkg/scripts/run.py": "VALUE = 1\n",
         "cli/tests/test_runner.py": "from scripts.lanes.runner import args\n",
         "cli/tests/test_plugin.py": 'args = ["-p", "coverage_calls"]\n',
+        "cli/tests/test_package.py": "from pkg.scripts.run import VALUE\n",
+        "services/worker/tests/test_dotted.py": (
+            'args = ["-p", "scripts.lanes.dotted_plugin"]\n'
+        ),
         "cli/tests/test_unrelated.py": 'value = "rss_budget"\n',
     }
     for name, content in files.items():
@@ -167,6 +174,12 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     assert gate.import_readers("scripts/lanes/coverage_calls.py") == [
         "cli/tests/test_plugin.py"
     ]
+    assert gate.import_readers("packages/x/src/pkg/scripts/run.py") == [
+        "cli/tests/test_package.py"
+    ]
+    assert gate.import_readers("scripts/lanes/dotted_plugin.py") == [
+        "services/worker/tests/test_dotted.py"
+    ]
     monkeypatch.setattr(gate, "coverage_map", lambda: None)
     assert (
         "cli/tests/test_runner.py"
@@ -175,4 +188,20 @@ def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkey
     assert (
         "cli/tests/test_plugin.py"
         in gate.touched_surfaces(["scripts/lanes/coverage_calls.py"])[0]
+    )
+    subprocess.run(
+        ["git", "rm", "-q", "-f", "scripts/lanes/rss_budget.py"],
+        cwd=tmp_path,
+        check=True,
+    )
+    gate._tracked_python_files.cache_clear()
+    gate._module_files.cache_clear()
+    gate._package_map.cache_clear()
+    gate._import_names.cache_clear()
+    gate._importers.cache_clear()
+    gate._pytest_plugin_importers.cache_clear()
+    gate._launcher_reads.cache_clear()
+    assert (
+        "cli/tests/test_runner.py"
+        in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
     )
