@@ -165,6 +165,17 @@ def test_context_manager_target_shadows_import(keyword):
     assert not policy.scan_source("scripts/example.py", source)
 
 
+@pytest.mark.parametrize("keyword", ["with", "async with"])
+def test_context_target_rebinds_alias_before_deferred_function(keyword):
+    """A context target remains rebound when a later closure runs."""
+    source = (
+        "async def outer():\n from time import sleep as pause\n"
+        f" {keyword} manager() as pause:\n  pass\n"
+        " def poll():\n  while True:\n   pause(1)\n"
+    )
+    assert not policy.scan_source("scripts/example.py", source)
+
+
 @pytest.mark.parametrize(
     "binding",
     ["import time\npause = time.sleep\n", "from asyncio import sleep\npause = sleep\n"],

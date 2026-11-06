@@ -243,6 +243,20 @@ class ScopeImports(ast.NodeVisitor):
         if value.value is not None and isinstance(value.target, ast.Name):
             self.aliases.pop(value.target.id, None)
 
+    def visit_With(self, value: ast.With | ast.AsyncWith) -> None:
+        """Context targets replace aliases before visiting the body."""
+        for item in value.items:
+            if item.optional_vars is not None:
+                for name in ast.walk(item.optional_vars):
+                    if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store):
+                        self.aliases.pop(name.id, None)
+        for statement in value.body:
+            self.visit(statement)
+
+    def visit_AsyncWith(self, value: ast.AsyncWith) -> None:
+        """Apply the same binding rules to async context managers."""
+        self.visit_With(value)
+
     def branches(self, alternatives: Iterable[Iterable[ast.AST]]) -> None:
         """Prefer possible sleep aliases across mutually exclusive branches.
         Review other mixed timer targets manually."""
