@@ -132,20 +132,21 @@ async def serve(settings: WorkerSettings) -> None:
         get_settings().runner_work_dir, locked_queues(queues)
     )
 
-    database = database_settings(settings, get_api_settings())
-    sessionmaker = get_sessionmaker(database)
     lease: ControlLease | None = None
-    listener = TaskShareAuthorizationListener(
-        database.required_database_url(),
-        TrialStreamAuthorizationCache(),
-        cloud_sql_instance=database.cloud_sql_instance,
-        cloud_sql_impersonate=database.cloud_sql_impersonate,
-        channels={LIVE_CHANNEL: worker_wakes.receive},
-        on_reconnect=(worker_wakes.resync,),
-        on_disconnect=(worker_wakes.disconnect,),
-    )
+    listener: TaskShareAuthorizationListener | None = None
     try:
+        database = database_settings(settings, get_api_settings())
+        sessionmaker = get_sessionmaker(database)
         await assert_database_schema_current(sessionmaker)
+        listener = TaskShareAuthorizationListener(
+            database.required_database_url(),
+            TrialStreamAuthorizationCache(),
+            cloud_sql_instance=database.cloud_sql_instance,
+            cloud_sql_impersonate=database.cloud_sql_impersonate,
+            channels={LIVE_CHANNEL: worker_wakes.receive},
+            on_reconnect=(worker_wakes.resync,),
+            on_disconnect=(worker_wakes.disconnect,),
+        )
         await listener.start()
         if listener.connected:
             worker_wakes.resync()
@@ -261,7 +262,8 @@ async def serve(settings: WorkerSettings) -> None:
     except BaseException:
         # A failed start holds neither the lease nor the flocks it took.
         set_score_drain_starter(None)
-        await listener.close()
+        if listener is not None:
+            await listener.close()
         if lease is not None:
             await lease.release()
         locks.release()
