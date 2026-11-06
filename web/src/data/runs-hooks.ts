@@ -116,12 +116,15 @@ function useReplicatedStatus(page: RunPage | null | undefined): { data: RunPage 
   if (!page || !delivered) return { data: page, staged };
   const live = new Map(delivered.flatMap((row) => {
     const status = runStatusSchema.safeParse(row.status);
-    return status.success ? [[row.jobId, status.data] as const] : [];
+    return status.success ? [[row.jobId, { status: status.data, startedAt: row.startedAt }] as const] : [];
   }));
   // A settled REST row stays settled: a replica behind the read cannot move it back.
   const items = page.items.map((run) => {
-    const status = live.get(run.jobId);
-    return status && status !== run.status && isActiveRunStatus(run.status) ? { ...run, status, stage: null } : run;
+    const replica = live.get(run.jobId);
+    if (!replica || replica.status === run.status || !isActiveRunStatus(run.status)) return run;
+    // A start moves the start time with the status, and Zero carries both, so it costs no read.
+    const started = run.startedAt == null && replica.startedAt != null ? { startedAt: new Date(replica.startedAt).toISOString() } : {};
+    return { ...run, status: replica.status, ...started, stage: null };
   });
   return { data: { ...page, items }, staged };
 }
@@ -154,8 +157,9 @@ export function useRuns(
     enabled: options.enabled,
   });
   const live = useReplicatedStatus(runs.data);
-  // The viewer's runs appearing, finishing or going, plus each listed run still moving.
-  useLiveSubjects([options.enabled !== false && runListSubject(devUserId, query), ...activeJobSubjects(live.data, live.staged)], queryKey);
+  // The viewer's runs appearing, finishing or going, plus each run REST still shows moving:
+  // a replica showing it finished must not drop the subject whose notice brings the final read.
+  useLiveSubjects([options.enabled !== false && runListSubject(devUserId, query), ...activeJobSubjects(runs.data, live.staged)], queryKey);
   // Same result object with the replica's statuses laid over its rows; the data's type is unchanged.
   return { ...runs, data: live.data } as typeof runs;
 }
@@ -194,7 +198,7 @@ export function useActiveRuns(devUserId: string, query: RunQuery = {}) {
     placeholderData: (previous) => previous,
   });
   const live = useReplicatedStatus(active.data);
-  useLiveSubjects([runListSubject(devUserId, query), ...activeJobSubjects(live.data, live.staged)], queryKey);
+  useLiveSubjects([runListSubject(devUserId, query), ...activeJobSubjects(active.data, live.staged)], queryKey);
   // Same result object with the replica's statuses laid over its rows; the data's type is unchanged.
   return { ...active, data: live.data } as typeof active;
 }

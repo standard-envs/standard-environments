@@ -296,11 +296,11 @@ export function useZeroCampaignTasks(campaignId: string | undefined, enabled: bo
 }
 
 /** One replicated run's status, the field a run list shows that moves most. */
-export type ZeroJob = { jobId: string; status: string };
+export type ZeroJob = { jobId: string; status: string; startedAt?: number | null };
 /** The replica view of the runs on screen, keyed by their joined ids. */
 const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: 60 }) as FileView;
-/** A run's status copied off the live row. */
-const pickJob = ({ jobId, status }: ZeroJob): ZeroJob => ({ jobId, status });
+/** A run's status and start time (epoch ms) copied off the live row. */
+const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, status, startedAt: startedAt ?? null });
 
 /** The live status of the runs on screen, up to the query's 100; REST answers while the replica has none. */
 export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJob[] | { zeroReadRevokedAt: number } | undefined {

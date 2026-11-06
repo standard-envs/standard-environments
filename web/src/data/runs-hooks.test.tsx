@@ -6,7 +6,7 @@ import * as api from "./runs-client";
 import { useActiveRuns, useRuns, useTaskRunBatch } from "./runs-hooks";
 
 // The replica delivers nothing unless a test sets its rows, so REST answers as it did.
-const replica = vi.hoisted(() => ({ connected: false, rows: undefined as { jobId: string; status: string }[] | undefined }));
+const replica = vi.hoisted(() => ({ connected: false, rows: undefined as { jobId: string; status: string; startedAt?: number | null }[] | undefined }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroConnected: () => replica.connected, useZeroJobs: () => replica.rows }));
 
 const VIEWER = "dev-contributor";
@@ -119,5 +119,27 @@ describe("a listed run's status comes from the replica once it delivers", () => 
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(view.result.current.data?.items[0]).toEqual(settled);
     expect(streamSubjects()).toEqual([RUNS]);
+  });
+
+  it("shows a started run's start time from the replica, which REST's pending row lacked", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([{ ...queued, startedAt: null }]));
+    replica.connected = true;
+    const started = Date.parse("2026-11-06T17:10:00Z");
+    replica.rows = [{ jobId: "job-queued", status: "running", startedAt: started }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items[0]).toMatchObject({ status: "running", startedAt: "2026-11-06T17:10:00.000Z" });
+  });
+
+  it("keeps a run the replica shows finished on its stage subject until the REST read settles it", async () => {
+    vi.spyOn(api, "fetchRuns").mockResolvedValue(page([moving]));
+    replica.connected = true;
+    replica.rows = [{ jobId: "job-moving", status: "succeeded" }];
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRuns(VIEWER), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data?.items[0]?.status).toBe("succeeded");
+    expect(streamSubjects()).toEqual(["job_stage:job-moving", RUNS]);
   });
 });

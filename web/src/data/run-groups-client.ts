@@ -810,6 +810,9 @@ const storedSummarySchema = z.object({
 
 /** The marks still alive at *now* (ms), reported as observed: `stockout_read` in the API. */
 function agedStockout(stockout: NonNullable<z.infer<typeof storedSummarySchema>["stockout"]>, now: number) {
+  // Review finding (PR 1567, clock skew): this ages marks on the browser's clock, so one minutes
+  // off shows a stockout early or late. The warning only advises and may lag as a derived display;
+  // a synced clock sits well inside a mark's 30-minute life, so no server time is carried.
   const ttl = stockout.ttl_seconds * 1000;
   const live = stockout.marks
     .filter((mark) => Date.parse(mark.observed_at) + ttl > now)

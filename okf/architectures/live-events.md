@@ -213,7 +213,7 @@ nothing sends nothing.
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
-| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request or error moving |
+| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
@@ -239,14 +239,18 @@ only, so it needs no per-job subject. The forked draft's gate run keeps `user`: 
 it listens only while its gate is active.
 
 Migration `20261107_live_job_stage` adds `live_job_stage()`, which sends `job_stage:<job_id>` when a
-harbor run moves a column its row reads from REST: `external_ref` or `wait_reason` (its stage chip,
-`sandbox_stage`), `cancel_requested_at` or `last_error`; a status move sends nothing. `useRuns` and
-`useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through `useZeroJobs`),
-laying it over a REST row that is still active and dropping that row's stage until the next read; a
-settled REST row is never moved back by a replica behind the read. While the replica is connected an
-active row subscribes to `job_stage:` instead of `job:`, from before its rows arrive, so the stream
-does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a disconnected
-or absent replica puts every row back on `job:`. `external_ref` and `last_error` stay unpublished,
+harbor run moves a column its row re-reads REST for: `external_ref` or `wait_reason` (its stage
+chip, `sandbox_stage`), `cancel_requested_at`, `last_error`, or `finished_at`, the finish signal
+`user_runs` also uses, whose read brings the row's final fields; any other status move sends nothing.
+`user_runs` reaches only the run's owner, so this is how a finish reaches another viewer of a public
+run. `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
+`useZeroJobs`), laying it over a REST row that is still active and dropping that row's stage until
+the next read; the replica's `started_at` comes with it when REST had none, so a start costs no read,
+and a settled REST row is never moved back by a replica behind the read. While the replica
+is connected an active row subscribes to `job_stage:` instead of `job:`, from before its rows arrive,
+so the stream does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a
+disconnected or absent replica puts every row back on `job:`. The subjects follow the REST row, not
+the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
 since `run_read` withholds them from non-owners, so those fields stay REST's.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the

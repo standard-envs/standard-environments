@@ -1866,16 +1866,22 @@ def group_list_filters(
     custom_benchmark_id: UUID | None,
 ) -> list[sa.ColumnElement[bool]]:
     """The groups of one source *principal* may list, the rule every group list uses."""
-    filters = [
+    source = (
         RunGroup.dataset_id == dataset_id
         if dataset_id is not None
         else RunGroup.custom_benchmark_id == custom_benchmark_id
-    ]
-    filters.append(
+    )
+    return [source, *group_list_visibility(principal)]
+
+
+def group_list_visibility(principal: Principal) -> list[sa.ColumnElement[bool]]:
+    """Which groups of any source *principal* may list; `group_list_filters` adds the
+    source, and a read over many sources applies this once."""
+    filters = [
         sa.or_(
             RunGroup.owner_only.is_(False), RunGroup.submitted_by == principal.user_id
         )
-    )
+    ]
     if not principal.is_admin:
         filters.append(
             sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))

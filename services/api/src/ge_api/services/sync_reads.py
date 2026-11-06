@@ -40,7 +40,10 @@ from ge_api.services.dataset_groups import readable_group
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.improvement_issues import readable_issue_ids
 from ge_api.services.leaderboard_model_groups import allowed_setup_page_ids
-from ge_api.services.run_groups import evidence_readable_group_ids, group_list_filters
+from ge_api.services.run_groups import (
+    evidence_readable_group_ids,
+    group_list_visibility,
+)
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.stored_leaderboard import (
     PageRequest,
@@ -155,7 +158,8 @@ class SyncAuthorizationRequest(BaseModel):
     pages: list[PageSelection | DatasetPageSelection | ModelPageSelection] = Field(
         default_factory=list, max_length=8
     )
-    # Uncapped: no measured load asks for one; a Zero request names at most 100 queries.
+    # Uncapped: every source is answered in one read, so a long list costs one query
+    # (review finding, PR 1567); the bridge's 256 KiB body bound limits its size.
     group_lists: list[GroupListSelection] = Field(default_factory=list)
 
 
@@ -331,19 +335,24 @@ async def readable_group_lists(
     principal: Principal,
     lists: list[GroupListSelection],
 ) -> list[SyncResource]:
-    """Each asked source's run groups the viewer may list, by the REST list's rule;
-    granted as `run_group_list`, so no single-group read widens."""
-    allowed: list[SyncResource] = []
-    for selection in lists:
-        ids = await session.scalars(
-            sa.select(RunGroup.group_id).where(
-                *group_list_filters(
-                    principal, selection.dataset_id, selection.custom_benchmark_id
-                )
-            )
+    """Each asked source's run groups the viewer may list, by the REST list's rule, in
+    one read; granted as `run_group_list`, so no single-group read widens."""
+    datasets = {s.dataset_id for s in lists if s.dataset_id is not None}
+    benchmarks = {
+        s.custom_benchmark_id for s in lists if s.custom_benchmark_id is not None
+    }
+    if not datasets and not benchmarks:
+        return []
+    ids = await session.scalars(
+        sa.select(RunGroup.group_id).where(
+            sa.or_(
+                RunGroup.dataset_id.in_(datasets),
+                RunGroup.custom_benchmark_id.in_(benchmarks),
+            ),
+            *group_list_visibility(principal),
         )
-        allowed.extend(SyncResource(kind="run_group_list", id=i) for i in ids)
-    return allowed
+    )
+    return [SyncResource(kind="run_group_list", id=i) for i in ids]
 
 
 async def readable_pages(

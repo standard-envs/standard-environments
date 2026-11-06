@@ -22,13 +22,20 @@ from ge_api.services.sync_reads import (
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
     DatasetPageSelection,
+    GroupListSelection,
     ReadKind,
     SyncResource,
+    readable_group_lists,
     readable_pages,
     readable_resources,
 )
 from ge_api.settings import ApiSettings
-from ge_api.testing import as_user, drain_score_queue, worker_sessions
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -366,6 +373,31 @@ async def test_a_group_list_answers_the_ids_the_rest_list_returns(
         assert {a["id"] for a in allowed} == expected, viewer
     # The admin, the last viewer, does not list another user's owner-only group.
     assert str(launched[1]) not in {a["id"] for a in allowed}
+
+
+async def test_many_group_list_sources_cost_one_read(client, session, users) -> None:
+    """A direct call naming many sources, repeats included, reads them in one statement
+    and grants exactly the groups the REST list rule gives each source."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="many"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    sources = (
+        [GroupListSelection(dataset_id=dataset_id)] * 3
+        + [GroupListSelection(dataset_id=uuid4()) for _ in range(20)]
+        + [GroupListSelection(custom_benchmark_id=uuid4()) for _ in range(20)]
+    )
+    viewer = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    with statement_log(session) as statements:
+        allowed = await readable_group_lists(session, viewer, sources)
+    reads = [s for s in statements if not s.lstrip().upper().startswith("SAVEPOINT")]
+    assert len(reads) == 1, reads
+    assert allowed == [
+        SyncResource(kind="run_group_list", id=created.json()["group_id"])
+    ]
 
 
 async def test_a_group_list_names_exactly_one_source(
