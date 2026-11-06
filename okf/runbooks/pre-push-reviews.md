@@ -10,6 +10,10 @@ sources:
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
   - "scripts/import_cache.py"
+  - "scripts/coverage_map.py"
+  - "scripts/lanes/bounded_suite.py"
+  - "cli/tests/test_bounded_suite.py"
+  - "cli/tests/test_coverage_map.py"
   - "cli/tests/test_prepush_scope.py"
   - ".githooks/pre-push"
   - "CLAUDE.md"
@@ -135,7 +139,7 @@ of plain pytest processes on four lanes within 4 GB and four cores, each lane un
 an xdist worker identity and so on its own fresh worker database.
 An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;
 `GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
-1 GB memory and one-core allowance rather than enlarging its limits.
+1 GB memory and one-core allowance.
 Invalid caps fail before execution, and a cap above the budget cannot add lanes.
 The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as

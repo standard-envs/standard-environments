@@ -39,8 +39,6 @@ BUDGETS = {
     "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
     "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
 }
-
-
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
 #: Thread pools that size themselves by core count, held to a lane's cores where
