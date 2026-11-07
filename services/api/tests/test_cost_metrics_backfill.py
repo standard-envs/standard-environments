@@ -351,10 +351,10 @@ async def test_backfill_cache_write_tokens_fills_only_null_rows(
     assert (await session.get(CostAttribution, OVER_ID)).n_cache_write_tokens is None
 
 
-async def test_backfill_cache_write_tokens_leaves_a_priced_gateway_row_null(
+async def test_backfill_fills_an_unrouted_gateway_snapshot(
     session, users, tmp_path
 ) -> None:
-    """A gateway snapshot priced with writes absent stays null, cost included."""
+    """A LiteLLM or self-hosted snapshot with no model route gets its write count."""
     from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
 
     trial = _cost_trial(
@@ -373,9 +373,8 @@ async def test_backfill_cache_write_tokens_leaves_a_priced_gateway_row_null(
     report = await backfill_cache_write_tokens(session, sleep_seconds=0)
     await session.refresh(priced)
 
-    assert report.scanned == 0
-    assert report.updated == 0
-    assert priced.n_cache_write_tokens is None
+    assert report.updated == 1
+    assert priced.n_cache_write_tokens == 800
     assert priced.cost_usd == 1.25
 
 
@@ -383,12 +382,19 @@ async def test_replay_backfill_copies_a_write_total_onto_a_null_ingest_row(
     session, users, tmp_path
 ) -> None:
     """A later identical replay that first supplies metrics fills a null ingest row."""
-    from ge_api.db.tables import Job, JobSubmission
+    from datetime import UTC, datetime, timedelta
+    from decimal import Decimal
+    from uuid import uuid4
+
+    from ge_api.db.tables import Job, JobModelRoute, JobSubmission, UserCredential
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
     from ge_api.services.results import (
         _backfill_replayed_usage,
         _TrialCandidate,
         _TrialEvidence,
     )
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import GatewayKind
 
     job_id = UUID("00000000-0000-4000-8000-000000000009")
     submission = JobSubmission(
@@ -396,6 +402,34 @@ async def test_replay_backfill_copies_a_write_total_onto_a_null_ingest_row(
     )
     session.add(submission)
     await session.flush()
+    observed = datetime.now(UTC)
+    credential = UserCredential(
+        user_id="dev-admin",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="route",
+        secret_ref="file:" + "ab" * 16,
+        fingerprint="fp-cache-write-route",
+        hint="sk-or",
+    )
+    session.add(credential)
+    await session.flush()
+    session.add(
+        JobModelRoute(
+            route_id=uuid4(),
+            job_id=job_id,
+            gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+            provider=CredentialProvider.OPENROUTER,
+            credential_id=credential.credential_id,
+            credential_source=CredentialSource.BYO_API_KEY,
+            endpoint="https://openrouter.example/api/v1",
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            catalog_observed_at=observed,
+            fresh_until=observed + timedelta(minutes=5),
+            total_estimated_usd=Decimal("0.3"),
+        )
+    )
     job = Job(job_id=job_id, n_total_trials=1, harbor_payload={})
     summary = _write_summary("total_cache_write_input_tokens", 800)
     summary["cost_usd_covered_trajectories"] = 1
@@ -438,6 +472,11 @@ async def test_replay_backfill_copies_a_write_total_onto_a_null_ingest_row(
     kept = await session.get(CostAttribution, NULL_CLAUDE_ID)
     assert filled is not None and kept is not None
     assert filled.n_cache_write_tokens == 800
+    assert kept.n_cache_write_tokens is None
+    assert kept.cost_usd == 1.25
+    report = await backfill_cache_write_tokens(session, sleep_seconds=0)
+    await session.refresh(kept)
+    assert report.updated == 0
     assert kept.n_cache_write_tokens is None
     assert kept.cost_usd == 1.25
 

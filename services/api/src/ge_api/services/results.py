@@ -70,6 +70,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobEnv,
     JobGatewayRoute,
+    JobModelRoute,
     JobSubmission,
     Model,
     Task,
@@ -1013,8 +1014,14 @@ async def _backfill_replayed_usage(
     catalog_cache: dict[str, Any] | None,
 ) -> None:
     """Backfill derived usage after receipt validation; preserve grades and costs.
-    Copy a known write total onto a null ingest row, never a gateway snapshot."""
+    Copy a known write total onto a null row, except a routed gateway snapshot."""
     changed = False
+    has_model_route = (
+        await session.scalar(
+            sa.select(JobModelRoute.job_id).where(JobModelRoute.job_id == job.job_id)
+        )
+        is not None
+    )
     submission = await session.get(JobSubmission, job.job_id)
     pricing_job_id = (
         submission.source_agent_job_id if submission else None
@@ -1043,11 +1050,16 @@ async def _backfill_replayed_usage(
             )
         trial.harbor_payload = payload
         attribution = await session.get(CostAttribution, trial.trial_id)
+        preserve_routed_null = (
+            attribution is not None
+            and has_model_route
+            and attribution.cost_measurement_source
+            is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        )
         if (
             attribution is not None
             and attribution.n_cache_write_tokens is None
-            and attribution.cost_measurement_source
-            is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+            and not preserve_routed_null
         ):
             written = checked_cache_writes(
                 summary,

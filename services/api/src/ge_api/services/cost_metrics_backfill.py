@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CostAttribution, Trial
+from ge_api.db.tables import CostAttribution, JobModelRoute, Trial
 from ge_api.services.results import (
     atif_count,
     atif_number,
@@ -101,8 +101,15 @@ async def backfill_cache_write_tokens(
             .join(Trial, Trial.trial_id == CostAttribution.trial_id)
             .where(
                 CostAttribution.n_cache_write_tokens.is_(None),
-                CostAttribution.cost_measurement_source.is_distinct_from(
-                    CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                sa.or_(
+                    CostAttribution.cost_measurement_source.is_distinct_from(
+                        CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                    ),
+                    ~sa.exists(
+                        sa.select(JobModelRoute.job_id).where(
+                            JobModelRoute.job_id == Trial.job_id
+                        )
+                    ),
                 ),
                 sa.func.jsonb_typeof(summary) == "object",
             )
