@@ -4,6 +4,7 @@ A waiter blocks until a slot is released or its holder exits, and shares the
 legacy suite lock so an older exclusive run cannot use the same database.
 """
 
+import ctypes
 import errno
 import fcntl
 import os
@@ -155,11 +156,34 @@ def _arm_kqueue(wake: int, pids: list[int]) -> _ReleaseWatch | None:
     return watch
 
 
+#: Linux inotify bit for a write to the watched file. libc's IN_MODIFY.
+_IN_MODIFY = 2
+
+
+def _linux_inotify(path: str) -> int:
+    """An inotify fd for writes to *path*, through public libc."""
+    library = ctypes.CDLL(None, use_errno=True)
+    init = library.inotify_init1
+    init.argtypes = (ctypes.c_int,)
+    init.restype = ctypes.c_int
+    descriptor = init(os.O_CLOEXEC)
+    if descriptor < 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error))
+    add = library.inotify_add_watch
+    add.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32)
+    add.restype = ctypes.c_int
+    if add(descriptor, os.fsencode(path), _IN_MODIFY) < 0:
+        error = ctypes.get_errno()
+        os.close(descriptor)
+        raise OSError(error, os.strerror(error))
+    return descriptor
+
+
 def _arm_linux(path: str, pids: list[int]) -> _ReleaseWatch | None:
     """Watch the stamp with inotify and each holder with a pidfd."""
     watch = _ReleaseWatch()
-    watch.inotify = os.inotify_init()
-    os.inotify_add_watch(watch.inotify, path, os.IN_MODIFY)
+    watch.inotify = _linux_inotify(path)
     try:
         for pid in pids:
             watch.pidfds.append(os.pidfd_open(pid))

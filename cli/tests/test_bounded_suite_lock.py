@@ -245,3 +245,55 @@ def test_an_older_exclusive_suite_lock_blocks_a_new_lane(
     finally:
         slots.close()
         os.close(shared)
+
+
+def test_linux_wait_arms_inotify_through_libc(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Python has no os.inotify_init; a Linux wait watches the stamp through libc."""
+    stamp = tmp_path / "stamp"
+    stamp.write_bytes(b"x")
+    notify = os.open(stamp, os.O_RDONLY)
+    holder = os.open(stamp, os.O_RDONLY)
+
+    class Call:
+        """A ctypes stand-in that records one libc call."""
+
+        def __init__(self, result: int) -> None:
+            """Return `result` from every call."""
+            self.result = result
+            self.argtypes = None
+            self.restype = None
+            self.seen: tuple[object, ...] = ()
+
+        def __call__(self, *args: object) -> int:
+            """Record the arguments and return the canned descriptor."""
+            self.seen = args
+            return self.result
+
+    init, add = Call(notify), Call(1)
+
+    class Library:
+        """The libc symbols the Linux wait uses."""
+
+        def __init__(self) -> None:
+            """Expose inotify_init1 and inotify_add_watch."""
+            self.inotify_init1 = init
+            self.inotify_add_watch = add
+
+    monkeypatch.setattr(suite_lock.ctypes, "CDLL", lambda *_a, **_k: Library())
+    monkeypatch.setattr(suite_lock.os, "pidfd_open", lambda _pid: holder, raising=False)
+    watch = None
+    try:
+        watch = suite_lock._arm_linux(str(stamp), [os.getpid()])
+        assert watch is not None and watch.inotify == notify
+        assert init.seen == (os.O_CLOEXEC,)
+        assert add.seen[2] == 2
+        assert os.fsdecode(add.seen[1]) == str(stamp)
+        assert watch.pidfds == [holder]
+    finally:
+        if watch is not None:
+            watch.close()
+        else:
+            os.close(notify)
+            os.close(holder)
