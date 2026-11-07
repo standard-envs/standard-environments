@@ -152,6 +152,8 @@ class ModelRegistration(BaseModel):
 
 
 class ByokModelRegistration(BaseModel):
+    """One own-key gateway entry and the cache points its requests send."""
+
     alias: str = Field(min_length=1, max_length=120)
     upstream_model: str = Field(min_length=1, max_length=500)
     api_base: str = Field(min_length=1, max_length=2048)
@@ -170,6 +172,7 @@ class ByokModelRegistration(BaseModel):
     cache_control_injection_points: list[dict[str, Any]] | None = None
 
     def payload(self) -> dict[str, Any]:
+        """The LiteLLM body. Explicit points win over the default pair."""
         params: dict[str, Any] = {
             "model": self.upstream_model,
             "api_base": self.api_base,

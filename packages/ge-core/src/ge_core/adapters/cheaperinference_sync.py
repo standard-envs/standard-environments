@@ -27,6 +27,7 @@ class SyncResult:
 
 
 def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
+    """One CheaperInference row, marked from the model id and its vendor."""
     alias = _PROVIDER.model_name(model.provider_model_id)
     assert model.price is not None
     model_info: dict[str, object] = {

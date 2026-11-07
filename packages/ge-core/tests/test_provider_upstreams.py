@@ -353,6 +353,15 @@ def test_openrouter_marks_a_model_that_lists_a_cache_write_price() -> None:
     assert _marked("qwen/qwen3.7-flash", row) == _default_points()
 
 
+def test_openrouter_marks_a_zero_cache_write_price() -> None:
+    """A present zero write price is still a price, so the model is marked."""
+    points = PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER].cache_control_points(
+        "other/zero-price", cache_write_price=Decimal("0")
+    )
+
+    assert points == _default_points()
+
+
 def test_openrouter_does_not_mark_a_model_without_a_write_price() -> None:
     """No write price and no name glob means no markers."""
     for model_id in (

@@ -144,6 +144,8 @@ class ModelPrice:
 
 @dataclass(frozen=True)
 class CatalogModel:
+    """One catalog model. provider is the platform id and vendor is the catalog's."""
+
     #: Price and context length are absent for subscription-CLI catalogs: the
     #: subscription pays, not the token, and inventing a price would fake it.
     provider_model_id: str
