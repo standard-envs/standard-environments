@@ -85,7 +85,7 @@ class AwaiterInput:
 
 @dataclass(frozen=True)
 class DispatcherInput:
-    #: Fallback pass interval when no `wake` arrives.
+    #: Fallback pass interval of a run from before `reconcile-wake-v1`.
     pass_seconds: float = 30.0
     heartbeat_seconds: float = 120.0
 
