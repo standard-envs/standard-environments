@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
 from typing import Any
@@ -13,6 +14,8 @@ from harbor.agents.model_connection import (
     resolve_model_connection,
 )
 from harbor.models.agent.context import AgentContext
+
+from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 
 DIRECT_MODEL_CONNECTION = ModelConnectionSpec()
 _COMPLETION_FIELDS = {"max_tokens", "temperature", "top_p", "seed", "stop"}
@@ -143,8 +146,12 @@ class Usage:
             context.cost_usd = cost
 
 
-def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str, str]:
+def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str, Any]:
+    """LiteLLM kwargs for one direct port.
+    Cache points are set when the route's flag names this model."""
+
     def scoped_env(*names: str) -> tuple[str, str] | None:
+        """The first named value in this call's env, not the process env."""
         for name in names:
             if name in extra_env:
                 return name, extra_env[name]
@@ -157,12 +164,18 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
         raise ValueError(f"Unsupported model route: {connection.provider!r}")
     if not connection.api_key:
         raise ValueError("Direct Harbor port requires a scoped model credential")
-    return resolve_litellm_kwargs(
-        model_name,
-        DIRECT_MODEL_CONNECTION,
-        scoped_env,
-        scoped_env=extra_env,
+    kwargs: dict[str, Any] = dict(
+        resolve_litellm_kwargs(
+            model_name,
+            DIRECT_MODEL_CONNECTION,
+            scoped_env,
+            scoped_env=extra_env,
+        )
     )
+    flagged = json.loads(extra_env.get(PROMPT_CACHE_MODELS_ENV, "{}"))
+    if isinstance(flagged, dict) and model_name in flagged:
+        kwargs["cache_control_injection_points"] = flagged[model_name]
+    return kwargs
 
 
 def with_run_sampling(

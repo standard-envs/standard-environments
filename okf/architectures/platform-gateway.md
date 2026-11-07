@@ -28,6 +28,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/litellm_route_lifecycle.py"
   - resource: "packages/ge-core/src/ge_core/ports/gateway_route.py"
   - resource: "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - resource: "packages/ge-core/src/ge_core/models/provider_upstreams.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - resource: "packages/ge-core/src/ge_core/benchmark_agents/model.py"
   - resource: "services/api/src/ge_api/services/gateway_login_models.py"
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/db/gateway_routes_sql.py"
@@ -682,8 +685,10 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **Native path wins.** A harness that takes provider P's key itself (claude-code for
   Anthropic, codex and qwen-coder for OpenAI, the archipelago family for OpenRouter) gets no
   own-key gateway route for P: the roster skips it and launch (`_own_key_row_for`) keeps the
-  native route. Every other gateway-proven harness offers a route per saved upstream key;
-  its choices are gateway selection ids, so an OpenRouter key's route offers bare ids.
+  native route. A direct port on that route still gets prompt-cache markers from the same
+  rule, through `GE_PROMPT_CACHE_MODELS` (Prompt caching, below). Every other gateway-proven
+  harness offers a route per saved upstream key; its choices are gateway selection ids, so an
+  OpenRouter key's route offers bare ids.
 - **Listings.** An OpenRouter key's route lists that key's own account
   (`account_catalog`), since OpenRouter's public catalog ignores a key. The Anthropic,
   OpenAI, CheaperInference and OpenAI-compatible adapters take their endpoint from the
@@ -756,6 +761,19 @@ agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
 only scheduled reconcile stays the CheaperInference job, because the pinned
 image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
 is one 1800-second pass; that bound is not a measured catalog time.
+
+A direct-lane job never reaches that proxy route. `LocalHarborRunner._credential_channels`
+asks `provider_upstream` for each admitted target's `cache_control_points`, passing that
+target's `input_cache_write_usd_per_token`. When any target needs markers, the agent
+channel alone gets `GE_PROMPT_CACHE_MODELS` (`PROMPT_CACHE_MODELS_ENV`): a JSON object of
+harbor model name to that model's points. Google stays on the system message, because that
+is what the rule returns. Nothing is written when no target needs markers or the provider
+has no upstream row, so an unmarked run's environment is unchanged. `scoped_model_kwargs`
+is the one reader: a model that is a key gets `cache_control_injection_points` on the SDK
+call. Every direct port uses that function, including `archipelago_responses`. Atlas LHAW
+still adds its own Claude breakpoints. LiteLLM 1.100.4 stands down when the request
+already carries any `cache_control`, including one on a tool, so those marks are not
+doubled. The name is not a user job-env selector.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is
