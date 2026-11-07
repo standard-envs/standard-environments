@@ -6,11 +6,11 @@ const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 export const DOCS_TARGETS = [
   { key: "benchmarks", label: "Benchmark library", href: "/benchmarks", slug: "benchmarks" },
   { key: "tasks", label: "Tasks", href: "/tasks", slug: "tasks" },
-  { key: "tasks-new-draft", label: "Tasks: + New task and Drafts", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-skill2env", label: "Tasks: Skill2Env", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-custom-benchmarks", label: "Tasks: My benchmarks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-forks", label: "Tasks: Forks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-table", label: "Tasks: My tasks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-new-draft", label: "Tasks: + New task and Drafts", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks", audience: "write" },
+  { key: "tasks-skill2env", label: "Tasks: Skill2Env", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-custom-benchmarks", label: "Tasks: My benchmarks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-forks", label: "Tasks: Forks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-table", label: "Tasks: My tasks", href: "/tasks", hostExactPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-instruction", label: "Tasks: Instruction", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-criteria", label: "Tasks: Criteria", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-environment", label: "Tasks: Environment", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
@@ -18,10 +18,10 @@ export const DOCS_TARGETS = [
   { key: "tasks-gate", label: "Tasks: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
   { key: "tasks-runs", label: "Tasks: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
   { key: "harnesses", label: "Harnesses", href: "/harnesses", slug: "harnesses" },
-  { key: "harnesses-library", label: "Harnesses: Library", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
+  { key: "harnesses-library", label: "Harnesses: Library", href: "/harnesses", hostExactPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open Library to see the public harness catalog." },
   { key: "harnesses-source", label: "Harnesses: Original source and Harbor adapter", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Choose a community harness to see its source and Harbor adapter." },
   { key: "harnesses-integration", label: "Harnesses: Integration details", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open a harness source import to see its integration details." },
-  { key: "harnesses-mine", label: "Harnesses: My harnesses", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
+  { key: "harnesses-mine", label: "Harnesses: My harnesses", href: "/harnesses", hostExactPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open My harnesses to see your private harness versions." },
   { key: "runs", label: "Runs and results", href: "/runs", slug: "results" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "benchmarks" },
   { key: "settings", label: "Settings", href: "/settings", slug: "credentials" },
@@ -34,25 +34,34 @@ export const DOCS_TARGETS = [
   { key: "settings-credentials-endpoints", label: "Settings: Self-hosted servers", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-api-keys", label: "Settings: API keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
+  { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials", audience: "write" },
   { key: "settings-api-keys-revoke", label: "Settings: Your keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-repositories", label: "Settings: Repositories", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-repositories-connect", label: "Settings: Connect GitHub", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-repositories-import", label: "Settings: Import evals", href: "/settings?section=repositories", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-organizations", label: "Settings: Organizations", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-organizations-create", label: "Settings: Create an org", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-organizations-members", label: "Settings: Organization members", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials" },
+  { key: "settings-organizations", label: "Settings: Organizations", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials", audience: "write" },
+  { key: "settings-organizations-create", label: "Settings: Create an org", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials", audience: "write" },
+  { key: "settings-organizations-members", label: "Settings: Organization members", href: "/settings?section=organizations", hostPaths: ["/settings"], slug: "credentials", audience: "write" },
   { key: "settings-skill-revisions", label: "Settings: Private skill revisions", href: "/settings?section=skill-revisions", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-skill-revisions-reset", label: "Settings: Your private skill revisions", href: "/settings?section=skill-revisions", hostPaths: ["/settings"], slug: "credentials" },
   { key: "review", label: "Human review", href: "/review", slug: "results" },
   { key: "registry", label: "Registry", href: "/registry", slug: "getting-started" },
-  { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "task-qa", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
+  { key: "task-qa", label: "Task QA conversation", href: "/benchmarks", hostExactPaths: ["/benchmarks"], hostPaths: ["/benchmarks/custom"], slug: "task-qa", audience: "admin", contextNotice: "Choose a custom benchmark and open its Task QA conversation to see this control." },
   { key: "run-agent", label: "Run setup: Agent", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-grading", label: "Run setup: Grading", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
   { key: "run-execution", label: "Run setup: Execution", href: "/tasks", hostPaths: ["/tasks"], excludedPaths: ["/tasks/build"], excludedPathPatterns: RUN_SETUP_EXCLUDED, slug: "starting-runs", contextNotice: RUN_SETUP_NOTICE },
 ] as const;
 
 export type DocsTargetKey = (typeof DOCS_TARGETS)[number]["key"];
+
+/** Check whether a registered documentation target is available to the caller. */
+export function docsTargetAccessible(key: string, capabilities: { isAdmin?: boolean; canWrite?: boolean }): boolean {
+  const target = DOCS_TARGETS.find(/** Match the registered target key. */ (item) => item.key === key);
+  if (!target) return false;
+  if ("audience" in target && target.audience === "admin") return Boolean(capabilities.isAdmin);
+  if ("audience" in target && target.audience === "write") return capabilities.canWrite ?? true;
+  return true;
+}
 
 /** The nearest registered route family, including its detail pages. */
 export function docsRouteTarget(pathname: string) {
@@ -68,6 +77,6 @@ export function docsTargetHostsPath(key: string, pathname: string): boolean {
   const patterns: readonly RegExp[] = "excludedPathPatterns" in target ? target.excludedPathPatterns : [];
   if (patterns.some(/** Reject route families excluded from this target. */ (pattern) => pattern.test(pathname))) return false;
   const exact: readonly string[] = "hostExactPaths" in target ? target.hostExactPaths : [];
-  const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : [target.href];
+  const paths: readonly string[] = "hostPaths" in target ? target.hostPaths : ("hostExactPaths" in target ? [] : [target.href]);
   return exact.includes(pathname) || paths.some(/** Match a host route and its detail pages. */ (path) => pathname === path || pathname.startsWith(`${path}/`));
 }

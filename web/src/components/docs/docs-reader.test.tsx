@@ -384,6 +384,7 @@ it("expands a collapsed parent guide when its child guide becomes selected and i
 
 it("resolves the nearest lower-level parent heading target and falls back from write-only targets for read-only users", /** Walk ancestor headings from nearest parent outward and skip inaccessible write-only targets. */ async () => {
   state.currentSlug = "credentials";
+  state.admin = false;
   state.canWrite = false;
   const credSummary = {
     ...summary,
@@ -394,6 +395,9 @@ it("resolves the nearest lower-level parent heading target and falls back from w
       { key: "settings", block_id: "h1-root" },
       { key: "settings-api-keys", block_id: "h2-keys" },
       { key: "settings-api-keys-create", block_id: "h3-create" },
+      { key: "settings-organizations", block_id: "h2-orgs" },
+      { key: "settings-organizations-members", block_id: "h3-members" },
+      { key: "settings-skill-revisions", block_id: "h2-revisions" },
     ],
   };
   state.pages.mockResolvedValue({ items: [credSummary], total: 1 });
@@ -403,12 +407,19 @@ it("resolves the nearest lower-level parent heading target and falls back from w
       { id: "h1-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Settings overview" }] },
       { id: "h2-keys", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "API keys" }] },
       { id: "h3-create", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Create a key" }] },
+      { id: "h2-orgs", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Organizations" }] },
+      { id: "h3-members", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Organization members" }] },
+      { id: "h2-revisions", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Private skill revisions" }] },
     ],
   });
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("link", { name: "Create a key" }));
   expect(state.showInApp).toHaveBeenCalledWith("settings-api-keys", "automatic");
+  fireEvent.click(await screen.findByRole("link", { name: "Organization members" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings", "automatic");
+  fireEvent.click(await screen.findByRole("link", { name: "Private skill revisions" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions", "automatic");
 });
 
 it("cancels a deferred cross-guide reveal when history leaves the destination before its blocks load", /** Do not repeat an abandoned cross-guide reveal when Forward returns to that guide. */ async () => {

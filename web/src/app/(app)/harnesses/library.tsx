@@ -85,7 +85,7 @@ export function HarnessLibrary() {
       <div className="mx-auto max-w-6xl space-y-6 p-5">
         <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
           <button
-            data-docs-target="harnesses-library"
+            data-docs-follow-target="harnesses-library"
             aria-pressed={!mine}
             onClick={/** Show the public harness catalog. */ () => setMine(false)}
             className={!mine ? "text-accent" : "text-muted"}
@@ -93,7 +93,7 @@ export function HarnessLibrary() {
             Library
           </button>
           <button
-            data-docs-target="harnesses-mine"
+            data-docs-follow-target="harnesses-mine"
             aria-pressed={mine}
             onClick={/** Show the user’s private harness versions. */ () => setMine(true)}
             className={mine ? "text-accent" : "text-muted"}
@@ -128,7 +128,7 @@ export function HarnessLibrary() {
           </p>
         )}
         {mine ? (
-          <>
+          <div data-docs-target="harnesses-mine" tabIndex={-1} className="space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-4 text-sm">
               <p className="text-muted">
                 Edit locally, then <code>se harness push ./my-harness</code>.
@@ -234,9 +234,9 @@ export function HarnessLibrary() {
                 className="text-accent disabled:opacity-50"
               >Next page</button>
             </nav>
-          </>
+          </div>
         ) : (
-          <>
+          <div data-docs-target="harnesses-library" tabIndex={-1} className="space-y-6">
             <p className="text-xs text-muted">
               {items.length} harnesses · Original source and Harbor integrations
             </p>
@@ -268,7 +268,7 @@ export function HarnessLibrary() {
             {!catalog.isPending && !catalog.error && items.length === 0 && (
               <p>No harnesses match your search.</p>
             )}
-          </>
+          </div>
         )}
       </div>
     </div>

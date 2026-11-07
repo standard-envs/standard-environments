@@ -4005,7 +4005,7 @@
           },
           {
             "type": "text",
-            "text": "se harness pull <name>",
+            "text": "se harness pull <name> ./my-harness",
             "styles": {
               "code": true
             }
@@ -5965,7 +5965,7 @@
           },
           {
             "type": "text",
-            "text": ", ",
+            "text": " matches the platform pin and that ",
             "styles": {}
           },
           {
@@ -5977,7 +5977,7 @@
           },
           {
             "type": "text",
-            "text": ", and ",
+            "text": " and ",
             "styles": {}
           },
           {
@@ -5989,7 +5989,7 @@
           },
           {
             "type": "text",
-            "text": " match the platform pin. Authenticate once by running ",
+            "text": " are installed and available. Authenticate once by running ",
             "styles": {}
           },
           {

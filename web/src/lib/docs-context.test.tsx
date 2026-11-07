@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
+import { DOCS_TARGETS } from "./docs-targets";
+import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
 
 const push = vi.fn();
@@ -512,4 +517,84 @@ it("resolves a visible section target with hostPaths as opening context when Doc
   } finally {
     rects.mockRestore();
   }
+});
+
+it("prefers the task section matching ?view= or intersecting the scroll viewport when opening Docs", /** Choose the focused or visible task subsection instead of the first DOM section. */ () => {
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example?view=runs");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  try {
+    const view = render(
+      <DocsProvider>
+        <div data-testid="task-definition-scroll">
+          <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
+          <section data-task-section="runs" data-docs-target="tasks-runs">Runs</section>
+          <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
+        </div>
+        <Workspace />
+      </DocsProvider>,
+    );
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("tasks-runs");
+    view.unmount();
+    localStorage.clear();
+
+    window.history.replaceState(null, "", "/tasks/example");
+    render(
+      <DocsProvider>
+        <div data-testid="task-definition-scroll">
+          <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
+          <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
+        </div>
+        <Workspace />
+      </DocsProvider>,
+    );
+    const scroller = screen.getByTestId("task-definition-scroll");
+    const instruction = screen.getByText("Instruction");
+    const gate = screen.getByText("Gate");
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 500, height: 500 } as DOMRect);
+    vi.spyOn(instruction, "getBoundingClientRect").mockReturnValue({ top: -400, bottom: -50, height: 350 } as DOMRect);
+    vi.spyOn(gate, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 350, height: 250 } as DOMRect);
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("tasks-gate");
+  } finally {
+    rects.mockRestore();
+  }
+});
+
+it("connects seeded guide targets to registered DOCS_TARGETS and reveals real TaskPageSection anchors", /** Verify seed bindings match DOCS_TARGETS and focus rendered TaskPageSection targets. */ async () => {
+  const seed = JSON.parse(readFileSync(resolve(process.cwd(), "../services/api/src/ge_api/docs_seed.json"), "utf8")) as Array<{
+    slug: string;
+    blocks: Array<{ id: string; type: string }>;
+    targets?: Array<{ key: string; block_id: string | null }>;
+  }>;
+  const registeredKeys = new Set<string>(DOCS_TARGETS.map(/** Extract each registered target key. */ (target) => target.key));
+  for (const guide of seed) {
+    const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
+    for (const target of guide.targets ?? []) {
+      expect(registeredKeys.has(target.key)).toBe(true);
+      if (target.block_id) expect(blockIds.has(target.block_id)).toBe(true);
+    }
+  }
+
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example");
+  const root = createRef<HTMLDivElement>();
+  /** Render real TaskPageSection components and a reveal trigger. */
+  function RealTaskSections() {
+    const docs = useDocs();
+    return (
+      <div ref={root}>
+        <button onClick={/** Reveal the Runs section. */ () => docs.showInApp("tasks-runs")}>Reveal runs</button>
+        <button onClick={/** Reveal the list-only My tasks table from a detail page. */ () => docs.showInApp("tasks-table")}>Reveal task table</button>
+        <TaskPageSection id="instruction" label="Instruction" root={root}>Instruction content</TaskPageSection>
+        <TaskPageSection id="runs" label="Runs" root={root}>Runs content</TaskPageSection>
+      </div>
+    );
+  }
+  render(<DocsProvider><RealTaskSections /></DocsProvider>);
+  fireEvent.click(screen.getByText("Reveal runs"));
+  await waitFor(/** Wait for the real TaskPageSection to receive focus. */ () => expect(screen.getByRole("region", { name: "Runs" })).toHaveFocus());
+  fireEvent.click(screen.getByText("Reveal task table"));
+  expect(push).toHaveBeenCalledWith("/tasks");
 });

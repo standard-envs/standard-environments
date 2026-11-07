@@ -11,7 +11,7 @@ import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
-import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
+import { DOCS_TARGETS, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
@@ -95,9 +95,6 @@ function ancestorHeadingIds(headings: DocsBlock[], blockId: string): string[] {
   }
   return ancestors;
 }
-
-const ADMIN_ONLY_TARGETS = new Set(["task-qa", "settings-skill-revisions", "settings-skill-revisions-reset"]);
-const WRITE_ONLY_TARGETS = new Set(["tasks-new-draft", "settings-api-keys-create", "settings-organizations-create"]);
 
 /** Render hierarchical documentation links within the reader. */
 function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; headings: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
@@ -246,7 +243,7 @@ export function DocsReader({ slug }: { slug?: string }) {
 
   const showInApp = docs.showInApp;
   const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
-    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (!ADMIN_ONLY_TARGETS.has(binding.key) || isAdmin) && (!WRITE_ONLY_TARGETS.has(binding.key) || canWrite) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
     const chain = blockId ? [blockId, ...(pageData?.slug === selectedPage.slug ? ancestorHeadingIds(docsOutline(pageData.blocks).filter(/** Keep headings for section lookup. */ (block) => block.type === "heading"), blockId) : [])] : [];
     let candidates = blockId ? [] as typeof bindings : bindings;
     for (const id of chain) {
@@ -256,8 +253,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (blockId && candidates.length === 0 && pageData?.slug === selectedPage.slug) candidates = bindings.filter(/** Fall back to a page-level binding when no ancestor heading is bound. */ (binding) => !binding.block_id);
     const target = candidates.find(/** Prefer a binding whose target is currently mounted. */ (binding) => Boolean(document.querySelector(`[data-docs-target="${binding.key}"]`))) ?? candidates[0];
     const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-    // Keep "automatic" so reading a heading on narrow viewports never closes the modal reader;
-    // the redundant bottom per-target button strip was intentionally removed per design.
+    // Keep "automatic" so reading a heading on narrow viewports never closes the modal reader.
     if (registered) showInApp(registered.key, "automatic");
   }, [showInApp, isAdmin, canWrite, pageData]);
   /** Navigate within the reader while preserving the app beneath it. */
@@ -270,7 +266,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     const selectedPage = (pageData?.slug === nextSlug ? pageData : undefined) ?? tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug);
-    const accessible = selectedPage?.targets.filter(/** Keep targets accessible to this reader. */ (binding) => (!ADMIN_ONLY_TARGETS.has(binding.key) || isAdmin) && (!WRITE_ONLY_TARGETS.has(binding.key) || canWrite));
+    const accessible = selectedPage?.targets.filter(/** Keep targets accessible to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
     const needsPageBlocks = Boolean(blockId && selectedPage && pageData?.slug !== selectedPage.slug && !accessible?.some(/** Check whether the summary already binds this block. */ (binding) => binding.block_id === blockId));
     if (selectedPage && !needsPageBlocks) revealPageTarget(selectedPage, blockId);
     else pendingReveal.current = { slug: nextSlug, blockId, armed: selectedSlug === nextSlug };
