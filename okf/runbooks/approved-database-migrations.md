@@ -44,7 +44,7 @@ supersedes: []
 
 Every merge runs `Migrate database` once its `Build images` run succeeds (a merge's
 run is skipped while `DEPLOY_PAUSED` is `true`). Its `pending` job starts the migrate
-job when `services/api/migrations/versions/`, the schema revision or
+job when `services/api/migrations/versions/` (whose scripts name the schema head) or
 `services/zero/publication.json` changed since the last successful deployment to the migration environment, or when the newest such
 deployment did not succeed (or none ever has), since the head is then unknown and only a successful run
 clears it. It reads those deployment records, which only real migrate runs create, and
@@ -62,7 +62,7 @@ dispatches Migrate as the owner, and it does nothing while `DEPLOY_PAUSED` is `t
 trust policy bind the run to immutable actor ID `130847618` (for a merge, the actor
 who pushed it) and to the `workflow_dispatch` or `workflow_run` event. The job refuses
 any other actor, ref, or rerun. `infra/main-vm/require-migration-head.sh` rechecks that the commit is `main`, or one
-`main` has moved past whose migrations versions tree, schema revision and Zero publication
+`main` has moved past whose migrations versions tree and Zero publication
 list (`services/zero/publication.json`) still match `main`'s (GitHub queued runs 15-30 minutes on 2026-10-19 while later merges landed), and
 selects the newest completed push-triggered CI run for the exact SHA and `main` branch
 from returned metadata, requiring success without the optional API status filter,

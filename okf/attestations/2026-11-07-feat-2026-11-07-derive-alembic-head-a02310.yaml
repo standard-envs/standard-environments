@@ -1,0 +1,103 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/runbooks/isolated-worktree-dev-stack.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:08Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against schema_revision.py, schema_gate.py, build_hosted_image.py, last-release.sh, require-migration-head.sh, deploy.yml and migrate-database.yml."
+  details: "The head is now read from the migration scripts (alembic_head() in schema_revision.py); the hand-kept ALEMBIC_HEAD is gone."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:09Z"
+  kind: reread
+  status: pass
+  method: "Read the schema-currency passages (startup check, mismatch drain and restart) against schema_gate.py; they name no constant and still hold."
+  details: "schema_gate.py now compares the database with alembic_head(); behavior unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:04:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."

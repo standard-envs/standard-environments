@@ -1,0 +1,92 @@
+"""The schema head comes from the Alembic scripts the code ships with."""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from alembic.script import ScriptDirectory
+from alembic.util import CommandError
+
+from ge_api.db import schema_revision
+from ge_api.db.schema_revision import alembic_head
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def _revision(versions: Path, revision: str, parent: str | None) -> None:
+    """One migration file shaped like the ones `alembic revision` writes."""
+    versions.mkdir(parents=True, exist_ok=True)
+    (versions / f"{revision}.py").write_text(
+        f'"""{revision}."""\n\nrevision = "{revision}"\ndown_revision = {parent!r}\n'
+        "branch_labels = None\ndepends_on = None\n\n\n"
+        "def upgrade() -> None:\n    pass\n\n\ndef downgrade() -> None:\n    pass\n"
+    )
+
+
+def test_a_new_migration_moves_the_head_with_no_other_edit(tmp_path: Path) -> None:
+    """Adding a migration file is the whole change: nothing else names the head."""
+    for name, chain in (("one", ["a1"]), ("two", ["a1", "b2"])):
+        parent = None
+        for revision in chain:
+            _revision(tmp_path / name / "versions", revision, parent)
+            parent = revision
+
+    assert alembic_head(tmp_path / "one") == "a1"
+    assert alembic_head(tmp_path / "two") == "b2"
+
+
+def test_two_heads_are_refused(tmp_path: Path) -> None:
+    """A branched tree names no single head, so `alembic_head` raises, not picks."""
+    _revision(tmp_path / "versions", "a1", None)
+    _revision(tmp_path / "versions", "b2", "a1")
+    _revision(tmp_path / "versions", "c3", "a1")
+
+    with pytest.raises(CommandError):
+        alembic_head(tmp_path)
+
+
+def test_the_workflows_read_the_head_from_the_module(tmp_path: Path) -> None:
+    """deploy.yml and migrate-database.yml run `python -m` over a scripts folder."""
+    _revision(tmp_path / "versions", "a1", None)
+    _revision(tmp_path / "versions", "b2", "a1")
+
+    printed = subprocess.run(
+        [sys.executable, "-m", "ge_api.db.schema_revision", str(tmp_path)],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+    assert printed.strip() == "b2"
+
+
+def test_the_image_ships_the_migrations_where_the_schema_gate_finds_them(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker runs from the image's `/app`, with ge_api installed elsewhere."""
+    # It imports sibling scripts: load it as test_build_hosted_image_script.py does.
+    monkeypatch.syspath_prepend(str(REPO / "scripts"))
+    spec = importlib.util.spec_from_file_location(
+        "build_hosted_image", REPO / "scripts" / "build_hosted_image.py"
+    )
+    assert spec and spec.loader
+    script = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "build_hosted_image", script)
+    spec.loader.exec_module(script)
+
+    script._stage_app(tmp_path)
+
+    monkeypatch.chdir(tmp_path / "app")
+    monkeypatch.setattr(
+        schema_revision, "__file__", str(tmp_path / "site" / "ge_api" / "db" / "m.py")
+    )
+    alembic_head.cache_clear()
+    try:
+        expected = ScriptDirectory(str(REPO / "services/api/migrations"))
+        assert alembic_head() == expected.get_current_head()
+    finally:
+        alembic_head.cache_clear()

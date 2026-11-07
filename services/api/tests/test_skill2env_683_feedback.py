@@ -14,7 +14,7 @@ from test_runs_surface import _run, _stats, _trial
 from test_skill2env_benchmark_feedback import FIELDS
 from test_skill2env_fork_feedback import _accepted_parent
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import (
     CustomBenchmarkTask,
     JobSubmission,
@@ -275,7 +275,7 @@ def test_downgrade_retains_every_conversion_record(database_url, record):
                     connection.scalar(
                         sa.text("SELECT version_num FROM alembic_version")
                     )
-                    == ALEMBIC_HEAD
+                    == alembic_head()
                 )
                 assert (
                     connection.scalar(

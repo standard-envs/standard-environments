@@ -433,8 +433,10 @@ covers:
 # Run Submission and Durable Run Groups
 
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
-contains exactly the `ALEMBIC_HEAD` in `services/api/src/ge_api/db/schema_revision.py`.
-The migration test checks that this constant names the single Alembic head.
+contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
+`services/api/src/ge_api/db/schema_revision.py` reads it from `services/api/migrations`,
+which the control-plane image stages under `/app`. No constant names the head, so a
+migration needs no second edit, and more than one head refuses to start.
 
 ## Inline launch presentation
 

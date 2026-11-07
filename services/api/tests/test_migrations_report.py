@@ -72,13 +72,13 @@ def test_a_database_revision_outside_the_chain_is_an_error(tree: Path) -> None:
         m.applied_revisions(m.script_directory(tree), "zz9")
 
 
-def test_the_real_tree_has_one_head_matching_the_schema_constant() -> None:
-    from ge_api.db.schema_revision import ALEMBIC_HEAD
+def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
+    from ge_api.db.schema_revision import alembic_head
 
     m = _load()
     scripts = m.script_directory(REAL_VERSIONS)
     ordered = m.chain(scripts)
-    assert ordered[-1].revision == ALEMBIC_HEAD
+    assert ordered[-1].revision == alembic_head()
     files = [p for p in REAL_VERSIONS.glob("*.py") if p.name != "__init__.py"]
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]

@@ -8,18 +8,16 @@ repo="repos/${GITHUB_REPOSITORY:?}"
 sha="${MIGRATION_SHA:?}"
 current_main="$(gh api "${repo}/git/ref/heads/main" --jq .object.sha)"
 
-# What decides the schema at a commit: the versions tree, the head the code expects, and
+# What decides the schema at a commit: the versions tree, whose scripts name the head, and
 # Zero's publication list (converged after Alembic; absent before 2026-10-25).
 schema() {
-  local versions revision publication
+  local versions publication
   versions="$(gh api "${repo}/contents/services/api/migrations?ref=$1" \
     --jq '.[] | select(.name == "versions") | .sha')" || return 1
-  revision="$(gh api "${repo}/contents/services/api/src/ge_api/db?ref=$1" \
-    --jq '.[] | select(.name == "schema_revision.py") | .sha')" || return 1
   publication="$(gh api "${repo}/contents/services/zero?ref=$1" \
     --jq '.[] | select(.name == "publication.json") | .sha')" || return 1
-  [ -n "$versions" ] && [ -n "$revision" ] || return 1
-  printf '%s %s %s\n' "$versions" "$revision" "$publication"
+  [ -n "$versions" ] || return 1
+  printf '%s %s\n' "$versions" "$publication"
 }
 
 if [ "$sha" != "$current_main" ]; then

@@ -430,8 +430,11 @@ def test_apply_checks_merge_order_before_releasing() -> None:
 
 
 def test_a_rollback_is_judged_against_the_database_head() -> None:
+    """The head is read from the scripts of the commit the database last migrated to."""
     script = _apply_script()
-    assert "last-release.sh schema" in script
+    assert "last-release.sh schema-sha" in script
+    assert 'git archive "$applied" services/api/migrations' in script
+    assert "python -m ge_api.db.schema_revision" in script
     assert "last-release.sh payload > " not in script
 
 

@@ -70,7 +70,7 @@ jobs:
             echo "migrate=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # last-release.sh schema holds every release while the newest run is not a
+          # last-release.sh schema-sha holds every release while the newest run is not a
           # success, and only a successful run clears it, even with nothing pending.
           if [ "$newest" != success ]; then
             echo "The newest migration run ended ${newest}, so the database head is unknown; migrating."
@@ -79,8 +79,7 @@ jobs:
           fi
           # git, not the compare API: its file list stops at 300 paths.
           changed="$(git diff --name-only "${applied}...${TESTED_SHA}" -- \
-            services/api/migrations/versions services/api/src/ge_api/db/schema_revision.py \
-            services/zero/publication.json | wc -l)"
+            services/api/migrations/versions services/zero/publication.json | wc -l)"
           if [ "$changed" -gt 0 ]; then
             echo "Migration files changed since ${applied} was applied; migrating."
             echo "migrate=true" >> "$GITHUB_OUTPUT"
@@ -235,7 +234,7 @@ jobs:
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"
-          expected="$(uv run --no-sync python -c 'from ge_api.db.schema_revision import ALEMBIC_HEAD; print(ALEMBIC_HEAD)')"
+          expected="$(uv run --no-sync python -m ge_api.db.schema_revision)"
           grep -F "head ${expected}, 0 pending" <<< "$report"
           {
             echo '### Database migration'
