@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the frontier rules bullet after the review round against board-charts.frontierScatter (key, note, hover by coverage) and board-model's frontier help. The rest of the note was not re-read."
   details: "Hollow groups are described by coverage; a chart with no complete group says why it has no step."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-frontier-complete-groups"
+  at: "2026-11-07T02:12:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier rules bullet after the Codex round against board-charts.frontierScatter (dashed key only for two or more frontier points) and the c-frontier/t-frontier captions in board-cards. The rest of the note was not re-read."
+  details: "The dashed key needs a step of two or more points; captions name complete groups only."

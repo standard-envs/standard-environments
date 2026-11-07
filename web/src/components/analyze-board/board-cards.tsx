@@ -238,7 +238,7 @@ export const CARDS: Card[] = [
     why: ["Table.", "The net difference in cost and tokens between two run groups, on the same work."],
     table: (v, c) => <SharedTotals v={v} metric={c.metric} /> },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_frontier", title: "Reward against cost",
-    sub: () => `Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher. Whiskers: 95% intervals.`,
+    sub: () => `Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper complete run group scores higher. Whiskers: 95% intervals.`,
     why: ["Scatter with a frontier.", "Names the run groups worth considering at each budget."],
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
   { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), flat: (v) => flatOf(v, COST), title: "Ranked",
@@ -261,7 +261,7 @@ export const CARDS: Card[] = [
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "token_split", share: true }) },
 
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "time_frontier", title: "Reward against waiting time",
-    sub: () => `Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher.`,
+    sub: () => `Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where no faster complete run group scores higher.`,
     why: ["Scatter with a frontier.", "The cost trade-off, for teams where waiting is the constraint."],
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",

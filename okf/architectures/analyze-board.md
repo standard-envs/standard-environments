@@ -1194,7 +1194,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   to rank."; 2 of 15 stored boards on 2026-11-06). Before this, a model
   board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
   at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
-  chart names the dashed step and, when one is drawn, the hollow dot. This holds in every lane.
+  chart names the dashed step when it joins two or more groups (one point draws no line) and,
+  when one is drawn, the hollow dot. The captions say no cheaper (or faster) complete group scores
+  higher, since a hollow dot may sit above the step. This holds in every lane.
 - **A configuration whose cost or time is missing on any task with a reward is on no
   frontier for that measure**, and does not knock a fully measured one off it: an average
   over fewer tasks is not comparable. Its cost and time still show.

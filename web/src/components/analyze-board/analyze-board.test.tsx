@@ -62,8 +62,9 @@ it("reads the group's stored board and draws every sector for the lineup it is g
 });
 
 it("keys the frontier's dashed line under the chart itself", async () => {
-  serve();
-  mount([row(A)]);
+  // c1 cheaper than c0, so the two complete groups form a step the key can name.
+  serve({ board: { ...stored, frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost: 0.1, cost_frontier: true } : r)) } });
+  mount([row(A), row(B)]);
   const chart = await screen.findByRole("img", { name: "Reward against cost" });
   const key = within(chart.closest("article")!).getByRole("list", { name: "Chart key" });
   expect(key.textContent).toContain("nothing beats on both cost and reward; each step right costs more and scores higher");
