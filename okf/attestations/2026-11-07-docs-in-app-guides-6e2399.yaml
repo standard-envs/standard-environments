@@ -75,3 +75,17 @@
   status: pass
   method: "Read and verified against updated docs-targets, docs-context, docs-reader, and docs_seed.json"
   details: "Updated docs-rendering and docs-authoring for PR #1584 review fixes"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T05:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs_seed.py, docs-reader.tsx, and library.tsx"
+  details: "Addressed PR #1584 round-2 review findings and merged origin/main"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T05:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs_seed.py, docs-reader.tsx, and library.tsx"
+  details: "Addressed PR #1584 round-2 review findings and merged origin/main"

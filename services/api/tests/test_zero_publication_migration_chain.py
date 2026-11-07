@@ -54,7 +54,9 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
             created = True
         config = _alembic_config(url)
         scripts = ScriptDirectory.from_config(config)
-        assert ALEMBIC_HEAD == "b32e4c81a709"
+        # The marker sits in the one chain; later revisions (PR 1529's) follow it.
+        chain = {step.revision for step in scripts.walk_revisions("base", ALEMBIC_HEAD)}
+        assert "b32e4c81a709" in chain
         assert scripts.get_heads() == [ALEMBIC_HEAD]
         revision = scripts.get_revision("b32e4c81a709")
         assert (
@@ -158,59 +160,73 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                     key["name"]
                     for key in sa.inspect(connection).get_foreign_keys("campaigns")
                 }
-                return (
-                    columns,
-                    triggers,
-                    dataset_columns,
-                    indexes,
-                    functions,
-                    summary_columns,
-                    ask_columns,
-                    ask_indexes,
-                    score_columns,
-                    campaign_columns,
-                    campaign_indexes,
-                    campaign_checks,
-                    campaign_foreign_keys,
-                )
+                return {
+                    "columns": columns,
+                    "triggers": triggers,
+                    "dataset_columns": dataset_columns,
+                    "indexes": indexes,
+                    "functions": functions,
+                    "summary_columns": summary_columns,
+                    "ask_columns": ask_columns,
+                    "ask_indexes": ask_indexes,
+                    "score_columns": score_columns,
+                    "campaign_columns": campaign_columns,
+                    "campaign_indexes": campaign_indexes,
+                    "campaign_checks": campaign_checks,
+                    "campaign_foreign_keys": campaign_foreign_keys,
+                }
 
         before = snapshot()
-        assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[2]
-        assert "ix_analyze_dataset_stats_page_id" in before[3]
+        assert {"page", "page_id", "scores_updating", "scores_stale"} <= before[
+            "dataset_columns"
+        ]
+        assert "ix_analyze_dataset_stats_page_id" in before["indexes"]
         assert {
             "refresh_stored_page_flags",
             "refresh_stored_page_mark_flag",
             "queue_score_refresh",
             "wake_run_group_summaries",
-        } <= set(before[4])
+        } <= set(before["functions"])
         assert all(
-            "analyze_dataset_stats" in before[4][name]
+            "analyze_dataset_stats" in before["functions"][name]
             for name in ("refresh_stored_page_flags", "refresh_stored_page_mark_flag")
         )
-        assert "queued_by_insert" in before[4]["queue_score_refresh"]
-        assert {"group_id", "summary", "detail", "digest", "shape"} <= before[5]
-        assert {"ask_id", "group_id"} <= before[6]
-        assert "ix_run_group_summary_asks_group_id" in before[7]
-        assert "queued_by_insert" in before[8]
-        assert before[9]["dataset_id"] and before[9]["custom_benchmark_id"]
+        assert "queued_by_insert" in before["functions"]["queue_score_refresh"]
+        assert {"group_id", "summary", "detail", "digest", "shape"} <= before[
+            "summary_columns"
+        ]
+        assert {"ask_id", "group_id"} <= before["ask_columns"]
+        assert "ix_run_group_summary_asks_group_id" in before["ask_indexes"]
+        assert "queued_by_insert" in before["score_columns"]
+        assert (
+            before["campaign_columns"]["dataset_id"]
+            and before["campaign_columns"]["custom_benchmark_id"]
+        )
         assert {
             "ix_campaigns_custom_benchmark_id",
             "uq_campaigns_open_custom_setup",
-        } <= before[10]
-        assert "ck_campaigns_one_task_source" in before[11]
-        assert "fk_campaigns_custom_benchmark_id" in before[12]
-        assert ("run_group_summary_asks", "run_group_summary_asks_wake") in before[1]
-        assert ("run_group_summaries", "live_change_write") in before[1]
-        assert ("trials", "run_group_ask_insert") in before[1]
-        assert ("trials", "run_group_ask_update") in before[1]
-        assert {"decided_by", "decided_by_name", "decided_at"} <= before[0]
-        assert ("users", "live_change_update") in before[1]
-        assert sum(name.startswith("live_user_runs_") for _, name in before[1]) == 4
-        assert ("task_qa_sessions", "task_qa_command") in before[1]
-        assert ("task_qa_turns", "task_qa_command_write") in before[1]
-        assert ("task_qa_turns", "task_qa_command_update") in before[1]
-        assert ("user_cli_models", "cli_model_listing_insert_delete") in before[1]
-        assert ("user_cli_models", "cli_model_listing_update") in before[1]
+        } <= before["campaign_indexes"]
+        assert "ck_campaigns_one_task_source" in before["campaign_checks"]
+        assert "fk_campaigns_custom_benchmark_id" in before["campaign_foreign_keys"]
+        assert ("run_group_summary_asks", "run_group_summary_asks_wake") in before[
+            "triggers"
+        ]
+        assert ("run_group_summaries", "live_change_write") in before["triggers"]
+        assert ("trials", "run_group_ask_insert") in before["triggers"]
+        assert ("trials", "run_group_ask_update") in before["triggers"]
+        assert {"decided_by", "decided_by_name", "decided_at"} <= before["columns"]
+        assert ("users", "live_change_update") in before["triggers"]
+        assert (
+            sum(name.startswith("live_user_runs_") for _, name in before["triggers"])
+            == 4
+        )
+        assert ("task_qa_sessions", "task_qa_command") in before["triggers"]
+        assert ("task_qa_turns", "task_qa_command_write") in before["triggers"]
+        assert ("task_qa_turns", "task_qa_command_update") in before["triggers"]
+        assert ("user_cli_models", "cli_model_listing_insert_delete") in before[
+            "triggers"
+        ]
+        assert ("user_cli_models", "cli_model_listing_update") in before["triggers"]
         with engine.connect() as connection:
             assert (
                 connection.scalar(
@@ -223,7 +239,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 connection.exec_driver_sql("CREATE PUBLICATION ge_zero_display")
         if publication == "missing-role":
             with pytest.raises(sa.exc.ProgrammingError, match="does not exist"):
-                command.upgrade(config, "head")
+                command.upgrade(config, "b32e4c81a709")
             with engine.connect() as connection:
                 assert (
                     connection.scalar(
@@ -240,7 +256,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                     == "4143d196bb03"
                 )
             return
-        command.upgrade(config, "head")
+        command.upgrade(config, "b32e4c81a709")
         assert snapshot() == before
         assert "zero_publication_revisions" in Base.metadata.tables
         with engine.connect() as connection:
@@ -281,7 +297,7 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
                 )
                 is None
             )
-        command.upgrade(config, "head")
+        command.upgrade(config, "b32e4c81a709")
         assert snapshot() == before
         with engine.connect() as connection:
             assert connection.scalar(

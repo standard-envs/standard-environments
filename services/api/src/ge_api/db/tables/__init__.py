@@ -305,6 +305,7 @@ __all__ = [
     "HarnessVersion",
     "BenchmarkMembershipSnapshot",
     "TaskQaSession",
+    "TaskMetadataDocument",
     "TaskQaTurn",
     "TaskQaEvent",
     "TaskQaProposal",
@@ -479,6 +480,8 @@ __all__ = [
     "PromptWorkspaceDraft",
     "PromptWorkspaceFile",
     "PromptWorkspaceView",
+    "PublicBenchmark",
+    "PublicBenchmarkPart",
     "RepoBenchmark",
     "RepoBlobObject",
     "RepoImport",
@@ -533,6 +536,7 @@ from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspaceFile,
     PromptWorkspaceView,
 )
+from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,
@@ -558,6 +562,7 @@ from ge_api.db.tables.skill2env import (
 )
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
+from ge_api.db.tables.task_metadata import TaskMetadataDocument
 from ge_api.db.tables.task_qa import (
     TaskQaEvent,
     TaskQaProposal,

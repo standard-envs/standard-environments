@@ -238,7 +238,6 @@ async def enqueue_trial_analysis(
         _readmit_self_hosted_route,
         _retry_gateway_route,
         estimate_task_job_usd,
-        user_spend_cap_usd,
     )
 
     trial_id = trial.trial_id
@@ -392,10 +391,7 @@ async def enqueue_trial_analysis(
                     raise TrialAnalysisRefused(
                         "The source credential cannot serve this model."
                     )
-                route = intent.route_row(
-                    job_id=job_id,
-                    max_budget_usd=await user_spend_cap_usd(session, submitted_by),
-                )
+                route = intent.route_row(job_id=job_id)
                 channel = intent.plan.channel
                 launch_model = intent.plan.harbor_model
             else:

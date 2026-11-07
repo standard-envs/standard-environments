@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/fix-zero-publication-review-controls"
+  at: "2026-11-06T15:19:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names this note because the Zero architecture proof-scope paragraph changed. Searched Zero, publication, schema, timer and fingerprint references; campaign behavior, API code and browser flows were not re-read or re-verified. The diff changes proof representation and scope wording only."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/fix-zero-publication-review-controls"
+  at: "2026-11-06T15:19:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact names this historical experiment only through the edited Zero architecture note. Searched Zero, publication, schema, timer and fingerprint references; the experiment, its measurements and acceptance claims were not re-run or re-verified. Current test-proof wording does not change the historical experiment."

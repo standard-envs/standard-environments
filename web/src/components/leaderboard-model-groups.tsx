@@ -41,7 +41,8 @@ function modelGroupAccessFailure(error: unknown): boolean {
 /** Segmented-control button; the pressed state reads from aria-pressed. */
 const SEGMENT = "rounded-[calc(var(--radius)-3px)] px-3 py-1 text-xs font-semibold text-muted transition-colors hover:text-text focus-visible:outline-2 focus-visible:outline-accent aria-pressed:bg-accent aria-pressed:text-accent-fg";
 
-type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; isAdmin?: boolean };
+/** `canConvert` is true on a published benchmark, whose model-group rounds may become campaigns. */
+type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKind; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean; isAdmin?: boolean };
 
 /** The read naming a leaderboard's opening audience and each audience's saved setup. */
 function openingQuery(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string) {
@@ -96,7 +97,7 @@ export function LeaderboardGrouping({ standard, ...props }: Props & { standard: 
 }
 
 /** Read and edit all dedicated model groups against one shared task selection. */
-export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
+export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "custom", canEdit = true, canLaunch = canEdit, canConvert = false, isAdmin = false, openingAudience = "custom" }: Props & { openingAudience?: ModelGroupAudience }) {
   const queryClient = useQueryClient();
   const audience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience) ?? openingAudience;
   const { sort, setSort } = useLeaderboardSort("leaderboard_models_sort");
@@ -244,6 +245,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         rounds={incompleteRowRounds(query.data.items, /** Name the group's next round for completion. */ (row, roundNumber) => ({ kind: "modelGroup", ownerKind, ownerId: benchmarkId, audience, modelGroupId: row.model_group_id, roundNumber }), /** Head the panel with the group's name. */ (row) => row.model_group_name)}
         runsHref={/** Link a launched completion to its run group. */ (groupId) => ownerKind === "dataset" ? `/benchmarks/${benchmarkId}?view=runs&group=${groupId}` : `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
         canLaunch={ownerKind === "dataset" || canLaunch}
+        convertible={canConvert}
       />
       {(query.data.total > query.data.limit || offset > 0) && <nav aria-label="Model group leaderboard pages"><button disabled={!offset} onClick={/** Load the preceding dedicated page. */ () => setPosition({ key: selection, offset: Math.max(0, offset - query.data!.limit) })}>Previous</button>{" "}{offset + 1}–{Math.min(offset + query.data.limit, query.data.total)} of {query.data.total}{" "}<button disabled={offset + query.data.limit >= query.data.total} onClick={/** Load the following dedicated page. */ () => setPosition({ key: selection, offset: offset + query.data!.limit })}>Next</button></nav>}
     </>}

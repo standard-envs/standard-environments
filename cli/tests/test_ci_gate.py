@@ -165,6 +165,42 @@ def test_dispatch_vitest_links_zeros_packages_after_installing_webs():
     assert install < link < vitest
 
 
+def test_dispatch_tools_provisions_parser_runtime_before_cli_tests():
+    """The tools matrix has the pinned runtime for the parser's own setup."""
+    jobs = workflow()["jobs"]
+    tools = next(
+        row
+        for row in plan([], full=True)["matrix"]["include"]
+        if row["surface"] == "tools"
+    )
+    assert "cli" in tools["paths"].split()
+    python_steps = jobs["python-tests"]["steps"]
+    web_steps = jobs["web-tests"]["steps"]
+    for action in ("pnpm/action-setup@", "actions/setup-node@"):
+        reference = next(
+            step for step in web_steps if step.get("uses", "").startswith(action)
+        )
+        actual = next(
+            step for step in python_steps if step.get("uses", "").startswith(action)
+        )
+        assert actual["uses"] == reference["uses"]
+        assert actual["if"] == "matrix.surface == 'tools'"
+        assert python_steps.index(actual) < next(
+            index
+            for index, step in enumerate(python_steps)
+            if step.get("name") == "Python tests"
+        )
+        if action.startswith("pnpm/"):
+            assert actual["with"] == reference["with"]
+        else:
+            assert actual["with"]["node-version-file"] == ".nvmrc"
+            assert actual["with"]["cache"] == "pnpm"
+            assert (
+                actual["with"]["cache-dependency-path"]
+                == "scripts/polling_guard/parser/pnpm-lock.yaml"
+            )
+
+
 @pytest.mark.parametrize(
     ("python_selected", "web_selected", "python_result", "web_result", "passed"),
     [
@@ -401,7 +437,8 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     )
     # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
     scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
-    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line
+    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run python " in line
+    assert f'scripts/lanes/bounded_suite.py" gate --suite-lock {guard}' in line
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:

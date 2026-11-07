@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import sys
 
 import pytest
 
@@ -25,6 +26,17 @@ def test_pricing_catalog_failure_is_fail_closed(monkeypatch) -> None:
         )
         is None
     )
+
+
+def test_an_image_without_litellm_leaves_estimates_unpriced(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The batch runner ships no litellm: a price lookup returns None, not an error."""
+    monkeypatch.setitem(sys.modules, "litellm", None)
+    usage = {"input_tokens": 1_900, "cached_input_tokens": 1_500, "output_tokens": 180}
+
+    assert live_cost.litellm_module() is None
+    assert live_cost.estimate_live_cost("openai/gpt-5-mini", usage) is None
 
 
 def test_known_model_uses_pinned_prompt_cache_and_output_prices() -> None:

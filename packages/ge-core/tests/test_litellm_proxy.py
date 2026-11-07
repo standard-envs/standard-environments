@@ -9,7 +9,7 @@ from uuid import UUID
 import httpx
 import pytest
 import yaml
-from pydantic import SecretStr, ValidationError
+from pydantic import SecretStr
 
 from ge_core.adapters.litellm_proxy import (
     ByokModelRegistration,
@@ -32,7 +32,6 @@ def _request(**overrides: object) -> VirtualKeyRequest:
         "trial_id": TRIAL_ID,
         "user_id": "contributor-7",
         "model": "openrouter/inclusionai/ling-3.0-flash-fin:free",
-        "max_budget_usd": 2.5,
     }
     values.update(overrides)
     return VirtualKeyRequest.model_validate(values)
@@ -218,7 +217,7 @@ async def test_proxy_does_not_relabel_programming_failures_as_unreachable() -> N
             await client.is_ready()
 
 
-async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
+async def test_mint_creates_a_run_scoped_key() -> None:
     def respond(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/key/generate"
         assert request.headers["authorization"] == "Bearer sk-master"
@@ -229,7 +228,6 @@ async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
             ),
             "duration": "16d",
             "models": ["openrouter/inclusionai/ling-3.0-flash-fin:free"],
-            "max_budget": 2.5,
             "metadata": {
                 "job_id": "11111111-1111-1111-1111-111111111111",
                 "trial_id": "22222222-2222-2222-2222-222222222222",
@@ -246,7 +244,6 @@ async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
                     "ge-job-11111111-1111-1111-1111-111111111111-"
                     "trial-22222222-2222-2222-2222-222222222222"
                 ),
-                "max_budget": 2.5,
                 "spend": 0,
             },
         )
@@ -262,14 +259,9 @@ async def test_mint_creates_a_budgeted_run_scoped_key() -> None:
     assert "sk-run-secret" not in repr(grant)
 
 
-def test_virtual_key_requires_a_positive_finite_budget() -> None:
-    for invalid in (0, -1, float("inf"), float("nan")):
-        with pytest.raises(ValidationError):
-            _request(max_budget_usd=invalid)
-
-
-async def test_mint_without_a_cap_sends_no_max_budget() -> None:
-    """461: a user with no spend limit gets a key LiteLLM never stops."""
+async def test_a_job_key_is_minted_with_no_max_budget() -> None:
+    """A job key request has no budget field, and its mint sends no `max_budget`."""
+    assert "max_budget_usd" not in VirtualKeyRequest.model_fields
     bodies: list[dict[str, object]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -282,7 +274,7 @@ async def test_mint_without_a_cap_sends_no_max_budget() -> None:
         client = LiteLlmProxyClient(
             base_url="https://gateway.test:4000", master_key="sk-master", http=http
         )
-        grant = await client.mint_virtual_key(_request(max_budget_usd=None))
+        grant = await client.mint_virtual_key(_request())
 
     assert "max_budget" not in bodies[0]
     assert grant.max_budget_usd is None
@@ -473,7 +465,7 @@ async def test_revoke_by_alias_uses_litellms_exact_management_contract() -> None
     )
 
 
-async def test_job_scoped_mint_pins_identity_model_user_and_budget() -> None:
+async def test_job_scoped_mint_pins_identity_model_and_user() -> None:
     captured: tuple[str, object] | None = None
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -495,7 +487,6 @@ async def test_job_scoped_mint_pins_identity_model_user_and_budget() -> None:
             "duration": "16d",
             "key_alias": "ge-job-11111111-1111-1111-1111-111111111111",
             "key_type": "llm_api",
-            "max_budget": 2.5,
             "metadata": {
                 "job_id": "11111111-1111-1111-1111-111111111111",
                 "user_id": "contributor-7",

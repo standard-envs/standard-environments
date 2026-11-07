@@ -19,15 +19,18 @@ export const ROW_HOLD_MS = (AUTH_RECHECK_SECONDS + 1) * 1000;
 const storedColumns = { pageId: z.string(), pageOrders: z.record(z.string(), z.array(z.number().int())),
   scoresUpdating: z.boolean(), scoresStale: z.boolean(), computedAt: z.number() };
 const rowSchema = z.object({ benchmarkId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
+const datasetRowSchema = z.object({ datasetId: z.string(), groupId: z.string(), partitionId: z.string(), page: pageSchema, ...storedColumns });
 const modelRowSchema = z.object({ settingsId: z.string(), page: modelGroupPageSchema, ...storedColumns });
-type PageRow = z.infer<typeof rowSchema> | z.infer<typeof modelRowSchema>;
+type PageRow = z.infer<typeof rowSchema> | z.infer<typeof datasetRowSchema> | z.infer<typeof modelRowSchema>;
 type Cut = { revision?: string | null; offset?: number; sort?: readonly string[] };
 /** A Standard group's page; a null group or partition is the first group and its default partition. */
 type StandardInput = { benchmarkId: string; groupId?: string | null; partitionId?: string | null } & Cut;
+/** A dataset group's page; a dataset page always names its group, and a null partition its only one. */
+type DatasetInput = { datasetId: string; groupId: string; partitionId?: string | null } & Cut;
 /** A model setup's page, read from the table its owner kind stores it in. */
 type ModelInput = { settingsId: string; owner: "benchmark" | "dataset" } & Cut;
 /** The stored page a read names, and the viewer's revision, offset and sort. */
-export type ZeroPageInput = StandardInput | ModelInput;
+export type ZeroPageInput = StandardInput | DatasetInput | ModelInput;
 type Selection = NonNullable<ReturnType<typeof selectionOf>>;
 
 type PageRead = ReturnType<typeof useOwnedZeroLeaderboardPage>;
@@ -36,7 +39,8 @@ const SharedPageContext = createContext<{ zero: ReturnType<typeof useZeroReadCli
 /** The page a read names, ids lower-cased as the permission endpoint compares them; undefined when invalid. */
 function selectionOf(input: ZeroPageInput) {
   const parsed = pageSelection.safeParse("settingsId" in input ? { settingsId: input.settingsId, owner: input.owner }
-    : { benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
+    : "datasetId" in input ? { datasetId: input.datasetId, groupId: input.groupId, partitionId: input.partitionId ?? null }
+      : { benchmarkId: input.benchmarkId, groupId: input.groupId ?? null, partitionId: input.partitionId ?? null });
   return parsed.success ? normalizedPage(parsed.data) : undefined;
 }
 
@@ -48,6 +52,7 @@ function pageScope(input: ZeroPageInput, userId: string) {
 
 /** Open the query naming this page: Standard's, or the model page query of its owner kind's table. */
 function materializePage(zero: NonNullable<ReturnType<typeof useZeroReadClient>>, args: Selection) {
+  if ("datasetId" in args) return zero.materialize(zeroReadQueries.leaderboards.datasetPage(args), { ttl: 60 });
   if (!("settingsId" in args)) return zero.materialize(zeroReadQueries.leaderboards.page(args), { ttl: 60 });
   const query = args.owner === "benchmark" ? zeroReadQueries.leaderboards.modelPage : zeroReadQueries.leaderboards.datasetModelPage;
   return zero.materialize(query({ settingsId: args.settingsId }), { ttl: 60 });
@@ -58,6 +63,11 @@ function rowFor(args: Selection, value: unknown): PageRow | undefined {
   if ("settingsId" in args) {
     const parsed = modelRowSchema.safeParse(value);
     return parsed.success && parsed.data.settingsId === args.settingsId ? parsed.data : undefined;
+  }
+  if ("datasetId" in args) {
+    const parsed = datasetRowSchema.safeParse(value);
+    return parsed.success && parsed.data.datasetId === args.datasetId && parsed.data.groupId === args.groupId
+      && (args.partitionId === null || parsed.data.partitionId === args.partitionId) ? parsed.data : undefined;
   }
   const parsed = rowSchema.safeParse(value);
   return parsed.success && parsed.data.benchmarkId === args.benchmarkId && (args.groupId === null || parsed.data.groupId === args.groupId)
@@ -91,7 +101,7 @@ export function ZeroLeaderboardPageProvider({ input, value, enabled = true, chil
 }
 
 /** Reuse the page owner's subscription for the same stored page; a sort or offset never opens another. */
-export function useZeroLeaderboardPage(input: StandardInput, enabled?: boolean): ReturnType<typeof usePage> & { page: BenchmarkLeaderboardPage | undefined };
+export function useZeroLeaderboardPage(input: StandardInput | DatasetInput, enabled?: boolean): ReturnType<typeof usePage> & { page: BenchmarkLeaderboardPage | undefined };
 export function useZeroLeaderboardPage(input: ModelInput, enabled?: boolean): ReturnType<typeof usePage> & { page: ModelGroupPage | undefined };
 export function useZeroLeaderboardPage(input: ZeroPageInput, enabled?: boolean): ReturnType<typeof usePage>;
 export function useZeroLeaderboardPage(input: ZeroPageInput, enabled = true) { return usePage(input, enabled); }

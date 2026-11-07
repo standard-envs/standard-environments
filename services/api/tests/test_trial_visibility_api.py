@@ -684,7 +684,6 @@ async def test_readiness_accepts_a_gateway_routed_source(
         model="openrouter/anthropic/claude-3-haiku",
         judge_model=None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=f"test-secret-{trial.trial_id}",
     )
@@ -1912,9 +1911,7 @@ async def test_analysis_rebuilds_gateway_route(
             judge_selector=None,
             judge_credential_id=None,
         )
-        source.gateway_route = intent.route_row(
-            job_id=source.job_id, max_budget_usd=1.0
-        )
+        source.gateway_route = intent.route_row(job_id=source.job_id)
     else:
         api_app.state.services = replace(
             api_app.state.services,
@@ -2147,9 +2144,7 @@ async def _gateway_analysis_source(session, corpus, tmp_path, api_app, *, byok=F
             judge_selector=None,
             judge_credential_id=None,
         )
-        source.gateway_route = intent.route_row(
-            job_id=source.job_id, max_budget_usd=10.0
-        )
+        source.gateway_route = intent.route_row(job_id=source.job_id)
     await session.flush()
     return trial, source, credential
 
@@ -2478,7 +2473,6 @@ async def test_analysis_changed_gateway_harness_uses_its_proven_protocol(
         key_alias=f"ge-job-{source.job_id}",
         model=trial.model_name,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=lifecycle.secret_ref(source.job_id),
     )

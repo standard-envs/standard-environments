@@ -345,6 +345,53 @@ any published benchmark changes or is unpublished: migration `cbcb6d8445ff` adds
 write stamps `updated_at`, so card counts follow too. Community benchmarks count nowhere in the Library or the
 landing site's benchmark number.
 
+### The public site's listing
+
+An admin puts a published, live benchmark on the public site with `POST /custom-benchmarks/{id}/list` (the
+detail page's "List on public site") and takes it off with `POST .../unlist`. Any number can be listed. `set_listed`
+answers 409 for a benchmark that is not published, not live, or has no saved model setup. The route refuses a non-admin with 403, and `set_listed` itself answers a
+non-admin 404 as `set_published` does. Pressing List on the benchmark already listed changes nothing but asks for
+another refresh; on a listed benchmark the detail page's menu offers that as "Refresh public page", beside
+"Remove from public site". Renaming a listed benchmark, or its owner saving a new profile name, asks for one too
+(`refresh_listings`), since the card copies both names and no score change rewrites them; a classifier run that
+changes a member's domain or capability asks for the same, for the task list, and a dataset publication asks every
+listing for one, since it can become a listed fork's nearest source. Publishing or unpublishing a benchmark, and archiving or deleting a
+published one, asks every listing too (`publication_changed`): a published benchmark's groups lend their runs to every account
+(`shared_group`), so they reach any listing holding the same tasks and leave it when the benchmark closes. Member edits already ask through
+`mark_member_boards`, and so does a saved version that moves a benchmark onto it (`repoint_members`). A `ge-ingest` command starts no workflow, so it runs the passes its commits asked for itself, before
+it exits (`_refresh_asked_listings`), as the worker's pass does: it rebuilds the benchmark's marked boards,
+which the listing's leaderboard reads, then refreshes the listing. The controlled-taxonomy backfill needs this. Unpublish, archive and the start of a delete close the listing, and its stored documents go with
+it. The detail read fills `listed_at` and `listing_refreshed_at` for an admin, and every other read leaves them null.
+
+`/benchmarks/` shows one card per listing, with the benchmark's name, its owner's display name and its task count,
+and no domain or capability. A card opens `/benchmarks/?listing=<id>`, the benchmark's results. The site is a static
+build, so one page serves both, and a listing's id in the query string is what names it.
+
+`public_benchmarks` holds each listing and its saved setup. `public_benchmark_parts` holds the documents the pages
+read: `card`, `leaderboard`, `status`, `tasks:<n>` and `runs:<n>`, split on `ordinal // 50`, so removing a member
+shifts no other part. `services/public_benchmarks.py` builds them as `STRANGER`, a contributor with no grant, through
+the reads any other signed-in account gets, and writes them through closed models in
+`public_benchmark_schemas.py`, so a new field on an app read cannot reach the page by accident.
+
+The page hides the same results on every lane. Owner-only runs and draft-revision runs are neither counted nor
+listed, as for any other account. The page never shows a saved model group's name or a Group column, and a row names
+its model, harness and reasoning instead. Another account's run that a stranger can see does count, and it moves the public
+numbers. Details, trial links, votes, selection, task contents, files, the Queued line and the token breakdown stay
+in the app. Tokens and cost on a run are finished text, because their wording carries how much was recorded. A run
+row of several rounds shows "N rounds" under Run elapsed, as the app does.
+
+The worker refreshes a listing at the end of a benchmark's rebuild pass (`refresh_listed`), in its own transaction,
+after the watched-group check and even when that check raised, so a launch that keeps breaking cannot hold the page
+back. A refresh failure raises for the pass's retry and keeps `refreshed_at`, so an admin sees the stale time and presses "Refresh public page"; a `ge-ingest` command that fails its refresh logs that step. A pass locks its listing row (`FOR NO KEY UPDATE`) before it reads, so the worker's pass and a command's run in turn and the later one builds on what the first committed; the weaker lock leaves the row's key check free, so the status trigger can insert a listing's first `status` part while a pass holds it. A pass rewrites only the parts whose content changed. A leaderboard rebuild is gated on a digest
+of the stored page and orders, and a `runs` part on a fingerprint of its members' places and runs and of which benchmarks running those tasks are
+published; both hashes live in `public_benchmarks.source_digests`,
+which Zero does not replicate. The `public_benchmark_status` triggers copy the setup's `scores_updating` and `scores_stale` flags into the
+`status` part in the transaction that changes either, and when the setup's stored page row is inserted or deleted (no row
+reads as neither), so "Updating", or the app's "Scores may be stale: their last update failed." after a failed score
+update, reaches the page with nobody viewing the app. Once the part exists the trigger is
+its only writer: a pass only creates it, so a pass's older read never lands over a flip committed while it ran, and the
+trigger's upsert waits for a first pass creating the part at the same moment.
+
 ## Forking
 
 `POST /forks` takes up to `FORK_BATCH_LIMIT` (50) execution-authorized task ids and, optionally, a target: an
@@ -403,7 +450,8 @@ rather than dropped, and so is a tag past 128 characters. The name stops at the
 API's 200 characters and the description at its 4,000. Every length is counted in
 code points, as the API's `max_length` counts them, not UTF-16 units. The taxonomy registry goes stale after ten minutes, so a
 form reopened after a deploy reads the new one. A failed registry refetch keeps
-the cached taxonomy controls, with the error and a Retry above them.
+the cached taxonomy controls, with the error and a Retry above them. The client keeps each
+term's `definition` (2026-11-06), which the Analyze board's Sector card shows beside sector names.
 
 ## Membership
 
@@ -1077,8 +1125,7 @@ benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is of
 some but not all of its tasks cover it: round 1 for a row with no complete round, else the
 round after its last complete one. Rounds are ordered by coverage, most first. The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
-read from `GET .../round-gap` only when the list opens, and the confirm reads the Settings
-spend limit only when it launches through the gateway, so a panel at rest makes no read.
+read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
 `Complete this round` calls
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
@@ -1117,7 +1164,7 @@ whose model list (`harness_models`) leaves out the round's model is not offered,
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
-keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+keeps the pick. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
 re-plan's answer shows. These are refused with 409
 and the reason, never planned:
@@ -1130,7 +1177,7 @@ and the reason, never planned:
   named with its version;
 - a task no longer in the benchmark;
 - a round that moved, or a CLI version the group does not admit.
-The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`).
+The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`). On a published benchmark a Standard row's round and, since #1585 (2026-11-06), a model group's round also offer Convert to Campaign (`canConvert`: published and launchable, passed to both leaderboards), which carries over only trials of the benchmark's run groups every reader sees (not private, and holding no generated task awaiting review) ([campaigns](../architectures/campaigns.md)).
 The idempotency key adds the owner and row, so equal task sets on two benchmarks never
 share a group. A historical revision's rows and Standard ranked rows past the first page are
 not offered.

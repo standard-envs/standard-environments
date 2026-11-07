@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-06T13:13:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because analyze-board.md changed; not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/babysit-1566"
+  at: "2026-11-07T01:54:25Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against skip_unscored, _unlocked_unscored, unscored_families and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Skip takes each family's score advisory lock without waiting and rechecks under it; the sweep runs 500 families per transaction; a Harbor job counts as scoreable."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/babysit-1566"
+  at: "2026-11-07T01:54:25Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against skip_unscored, _unlocked_unscored, unscored_families and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Skip takes each family's score advisory lock without waiting and rechecks under it; the sweep runs 500 families per transaction; a Harbor job counts as scoreable."

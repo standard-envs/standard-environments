@@ -320,10 +320,12 @@ rows are never rewritten.
    `server_build`); it is null for every other server kind. `load_options.requested`
    carries the owner's saved load request from `endpoint_models.requested_load_options`.
    These preferences are stored before loading and never overwrite observed facts.
-   Manual loads wait for running trials on the endpoint. After refresh commits,
-   the load verifies model identity, context length, lanes and requested GGUF variant
-   against live Studio status; a mismatch fails the load with requested and actual
-   values and clears loaded flags. The same check applies after process-local load
+   Manual loads wait for running trials on the endpoint. A shared job/route event or
+   endpoint-specific model event triggers a new use check; listener loss prevents
+   waiting while still busy, and the existing 900 s deadline ends with a final use
+   check. After refresh commits, the load verifies model identity, context length,
+   lanes and requested GGUF variant against live Studio status; a mismatch fails the
+   load with requested and actual values and clears loaded flags. The same check applies after process-local load
    tracking is lost. This applies to all Unsloth models. The background
    job's state flips to `loaded` only once that post-load refresh commits
    (or, on a partial gateway refusal, once the partial rows commit) --

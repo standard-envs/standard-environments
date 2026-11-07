@@ -1,0 +1,54 @@
+---
+type: architecture
+title: "Shell polling inventory helpers"
+description: "Bounded source helpers identify literal repeated shell waits for manual review."
+resource: "scripts/polling_guard/shell.py"
+tags:
+  - architecture
+  - tooling
+timestamp: "2026-11-07T00:20:00Z"
+status: draft
+sources:
+  - resource: "scripts/polling_guard/shell.py"
+  - resource: "scripts/polling_guard/common.py"
+covers:
+  - "scripts/polling_guard/shell.py"
+  - "cli/tests/test_polling_guard_shell_core.py"
+---
+
+`shell_sites` reports literal sleep commands inside shell loops, retaining the source
+path and caller-supplied owner in each shared `Site` identity. Directly invoked literal
+helpers contribute their waits to the calling loop; dynamic names and indirect helper
+chains require manual review.
+
+Escaped command characters are normalized before command lookup; leading literal
+redirections retain command position, including quoted operands and descriptor copies.
+Physical line continuations and quoted newlines retain command context; arithmetic
+`for` headers accept compact spelling and a directly following `do`.
+
+Quoted arguments, parameter-expansion data and heredoc data are masked while executable
+command substitutions and supported shell-stdin heredocs remain visible. Literal YAML
+command blocks start separate quoting contexts so metadata cannot quote later commands.
+Literal path-qualified sh and bash commands can consume stdin heredocs; single-quote,
+double-quote and simple backslash-quoted delimiters suppress heredoc expansion.
+Literal `env` prefixes recognize `-i`, `--ignore-environment`, `-u NAME`,
+`--unset NAME`, their attached unset forms, and `--`; other option grammars and dynamic
+operands require manual review.
+
+`docker_shell_sites` inspects shell-form RUN, CMD and ENTRYPOINT instructions and
+executable RUN heredocs, with backslash continuation handling. Header continuations
+and comments are folded outside heredoc bodies; body lines and delimiters stay raw.
+JSON exec instructions and custom Docker escape directives require separate
+execution-aware review.
+
+These helpers supply candidates to later inventory composers and policy checks.
+Cross-language extraction, repository enumeration, ledger validation and enforcement
+remain integration responsibilities. A missing candidate does not prove the absence
+of polling; dynamic syntax and unsupported shell grammar require manual review.
+Backtick substitutions, concatenated quoted command words and process substitutions
+remain manual review boundaries.
+Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
+operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.
+Raw indented YAML block scalars require decoding before shell scanning. Multiple stdin
+heredoc redirections require manual review of which file descriptor actually supplies
+the shell; the helper does not select the effective redirection.

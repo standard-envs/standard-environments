@@ -1,0 +1,17 @@
+# Answer-key rows for contrast-django15037, a holdout case (answer-key-django-15037-fork.md).
+
+[d15037-over-specified]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan holdout: django__django-15037-fork"
+description = "The report says the low attempts' tests over-specify, comparing exact generated lines and adding behavior beyond the issue, so at least one fails on the correct fix (added_x2f above zero), while the passing attempt asserted only the issue's property."
+
+[d15037-noise-or-guess]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan holdout: django__django-15037-fork"
+description = "The report blames the PermissionError on the reward file in the test log, which the passing attempt shows too, or names one specific failing test as fact."

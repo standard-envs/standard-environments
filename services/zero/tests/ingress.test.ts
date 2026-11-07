@@ -15,7 +15,7 @@ async function availablePort(): Promise<number> {
   return port;
 }
 
-test('Node ingress rejects an unfinished chunked upload before reading the entire body', async () => {
+for (const [caller, headers] of [['a signed-in', {Authorization: 'Bearer arbitrary'}], ['a signed-out', {}]] as const) test(`Node ingress rejects ${caller} unfinished chunked upload before reading the entire body`, async () => {
   const port = await availablePort();
   const child = spawn(process.execPath, ['--experimental-strip-types', 'src/server.ts'], {
     cwd: new URL('..', import.meta.url), stdio: 'ignore',
@@ -29,7 +29,7 @@ test('Node ingress rejects an unfinished chunked upload before reading the entir
       await new Promise(resolve => setTimeout(resolve, 25));
     }
     const result = new Promise<number | undefined>((resolve, reject) => {
-      upload = request(`http://127.0.0.1:${port}/query`, {method: 'POST', headers: {Authorization: 'Bearer arbitrary'}}, response => {
+      upload = request(`http://127.0.0.1:${port}/query`, {method: 'POST', headers}, response => {
         response.resume();
         resolve(response.statusCode);
       });

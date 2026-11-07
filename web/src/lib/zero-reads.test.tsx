@@ -3,13 +3,15 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
-const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn() }));
+const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
 vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
-    connection = { connect: sync.connect };
+    connection = { connect: sync.connect, state: { get current() { return { name: sync.connection }; },
+      /** Report each connection-state change until unsubscribed. */
+      subscribe: (listener: (state: { name: string }) => void) => { sync.connectionListeners.add(listener); return () => { sync.connectionListeners.delete(listener); }; } } };
     /** Record credentials and storage selected by the actual provider. */
     constructor(options: Record<string, unknown>) { sync.options.push(options); }
     /** Register real hook listeners without a network cache. */
@@ -19,7 +21,9 @@ vi.mock("@rocicorp/zero", () => ({
   },
 }));
 
-afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.queries.length = 0; sync.close.mockClear(); sync.unsubscribe.mockClear(); sync.destroy.mockClear(); sync.userId = "alice"; });
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.queries.length = 0; sync.close.mockClear(); sync.unsubscribe.mockClear(); sync.destroy.mockClear(); sync.userId = "alice"; sync.connection = "connected"; sync.connectionListeners.clear(); });
+/** Move the fake replica to a connection state and tell every subscriber. */
+const connectTo = (name: string) => { sync.connection = name; for (const listener of [...sync.connectionListeners]) listener({ name }); };
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
@@ -37,7 +41,8 @@ it("uses only a dedicated sync credential and closes the old identity's replica"
   const view = render(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
   expect(fetch).toHaveBeenCalledWith("/api/ge/sync/token", expect.objectContaining({ method: "POST", cache: "no-store" }));
-  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice" }, auth: "narrow-sync-jwt", kvStore: "mem" });
+  // A hidden tab keeps its replica: the largest delay setTimeout accepts, since a larger one fires at once.
+  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice" }, auth: "narrow-sync-jwt", kvStore: "mem", hiddenTabDisconnectDelay: 2 ** 31 - 1 });
   sync.userId = "bob";
   view.rerender(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(2));
@@ -207,6 +212,27 @@ it("asks for the campaign cards on screen by id", async () => {
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   expect(sync.queries[0]).toEqual({ campaignIds: ["c1", "c2"] });
   act(() => sync.listeners[0]([{ campaignId: "c1" }], "complete"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("c1");
+});
+
+it("hands a list back to REST while the replica is disconnected, and shows rows again only once re-delivered", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show which cards the hook returned. */
+  function Probe() {
+    const cards = useZeroCampaignCards(["c1"], true);
+    return <span data-testid="cards">{Array.isArray(cards) ? cards.map((card) => card.campaignId).join(",") : "pending"}</span>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([{ campaignId: "c1" }], "complete"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("c1");
+  act(() => connectTo("disconnected"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("pending");
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(screen.getByTestId("cards")).toHaveTextContent("pending");
+  act(() => sync.listeners[1]([{ campaignId: "c1" }], "complete"));
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
 });
 

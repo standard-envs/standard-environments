@@ -1582,6 +1582,7 @@
       "reward": 0.6,
       "cost_frontier": true,
       "time_frontier": true,
+      "complete": true,
       "cost_per_tenth": 0.04166666666666667
     },
     {
@@ -1591,6 +1592,7 @@
       "reward": 0.26666666666666666,
       "cost_frontier": false,
       "time_frontier": false,
+      "complete": true,
       "cost_per_tenth": 0.09375
     }
   ],

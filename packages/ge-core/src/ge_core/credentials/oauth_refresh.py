@@ -6,14 +6,15 @@ refreshed here; the operator's laptop CLI must not share the login (ADR-0008).""
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import json
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any
+from typing import Any, cast
 
 import httpx
 
@@ -32,6 +33,10 @@ CODEX_SCOPE = "openid profile email"
 #: xAI's OIDC token endpoint, from `https://auth.x.ai/.well-known/openid-configuration`.
 GROK_TOKEN_URL = f"{GROK_ISSUER}/oauth2/token"
 REQUEST_TIMEOUT_SECONDS = 20.0
+#: A token reply is a small JSON object. A larger or compressed body is not decoded.
+_MAX_REFRESH_BODY_BYTES = 65_536
+#: An OAuth token is a short secret. A longer field is not stored.
+_MAX_TOKEN_CHARS = 16_384
 
 
 class OAuthRefreshRefused(Exception):
@@ -140,8 +145,12 @@ async def refresh_codex_auth_json(
     tokens["access_token"] = access
     for field in ("refresh_token", "id_token"):
         value = body.get(field)
-        if isinstance(value, str) and value:
-            tokens[field] = value
+        if value is None or value == "":
+            continue
+        stored = _stored_token(value)
+        if stored is None:
+            raise OAuthRefreshUnavailable("token endpoint returned an unusable token")
+        tokens[field] = stored
     moment = now or datetime.now(UTC)
     parsed["tokens"] = tokens
     parsed["last_refresh"] = moment.isoformat().replace("+00:00", "Z")
@@ -150,6 +159,43 @@ async def refresh_codex_auth_json(
         expires_at=jwt_expiry(access),
         refreshed_at=moment,
     )
+
+
+def _stored_token(value: object) -> str | None:
+    """A token field short enough to store, or None when it is not."""
+    if isinstance(value, str) and value and len(value) <= _MAX_TOKEN_CHARS:
+        return value
+    return None
+
+
+def _refresh_stream(response: httpx.Response) -> AsyncIterator[bytes]:
+    """Raw refresh bytes. A loaded body is already decoded."""
+    if hasattr(response, "_content"):
+        return response.aiter_bytes()
+    raw = getattr(response, "aiter_raw", None)
+    if callable(raw):
+        return cast(AsyncIterator[bytes], raw())
+    return response.aiter_bytes()
+
+
+async def _refresh_body(response: httpx.Response) -> bytes | None:
+    """The token reply, or None when it is compressed or past the cap."""
+    encoding = response.headers.get("content-encoding", "").strip().lower()
+    if encoding and encoding != "identity":
+        return None
+    declared = response.headers.get("content-length")
+    if (
+        declared is not None
+        and declared.isdecimal()
+        and int(declared) > _MAX_REFRESH_BODY_BYTES
+    ):
+        return None
+    body = bytearray()
+    async for chunk in _refresh_stream(response):
+        if len(body) + len(chunk) > _MAX_REFRESH_BODY_BYTES:
+            return None
+        body.extend(chunk)
+    return bytes(body)
 
 
 async def _exchange(
@@ -164,36 +210,48 @@ async def _exchange(
     request: dict[str, Any] = (
         {"json": dict(json_body)} if json_body is not None else {"data": form_body}
     )
+    request["headers"] = {"Accept-Encoding": "identity"}
+
+    async def send(client: httpx.AsyncClient) -> tuple[int, bytes | None]:
+        """One capped token POST. The reply is not decoded past the cap."""
+        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+            async with client.stream(
+                "POST", token_url, timeout=REQUEST_TIMEOUT_SECONDS, **request
+            ) as response:
+                return response.status_code, await _refresh_body(response)
+
     try:
         if http is not None:
-            response = await http.post(
-                token_url, timeout=REQUEST_TIMEOUT_SECONDS, **request
-            )
+            status, raw = await send(http)
         else:
             async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT_SECONDS) as client:
-                response = await client.post(token_url, **request)
+                status, raw = await send(client)
+    except TimeoutError:
+        raise OAuthRefreshUnavailable(
+            "token endpoint unreachable: TimeoutError"
+        ) from None
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         # InvalidURL is not an HTTPError; both are unreachable, not a dead token.
         raise OAuthRefreshUnavailable(
             f"token endpoint unreachable: {type(exc).__name__}"
         ) from None
-    if response.status_code == 429:
+    if status == 429:
         # A rate limit is temporary, not a spent token: retry, never re-login.
         raise OAuthRefreshUnavailable("token endpoint rate limited the refresh")
-    if 400 <= response.status_code < 500:
+    if 400 <= status < 500:
         raise OAuthRefreshRefused(
-            f"token endpoint refused the refresh token (HTTP {response.status_code})"
+            f"token endpoint refused the refresh token (HTTP {status})"
         )
-    if response.status_code >= 500:
-        raise OAuthRefreshUnavailable(
-            f"token endpoint answered HTTP {response.status_code}"
-        )
+    if status >= 500:
+        raise OAuthRefreshUnavailable(f"token endpoint answered HTTP {status}")
+    if raw is None:
+        raise OAuthRefreshUnavailable("token endpoint returned an unusable body")
     try:
-        body: Any = response.json()
+        body: Any = json.loads(raw)
     except ValueError:
         raise OAuthRefreshUnavailable("token endpoint returned no JSON") from None
     access = body.get("access_token") if isinstance(body, dict) else None
-    if not isinstance(access, str) or not access:
+    if _stored_token(access) is None:
         raise OAuthRefreshUnavailable("token endpoint returned no access token")
     return body
 
@@ -242,10 +300,13 @@ async def refresh_grok_session(
         )
     except OverflowError:  # a lifetime no clock can hold: the token's own `exp` decides
         expires_at = jwt_expiry(body["access_token"])
-    rotated = body.get("refresh_token")
-    if not isinstance(rotated, str) or not rotated:
+    raw_refresh = body.get("refresh_token")
+    if not isinstance(raw_refresh, str) or not raw_refresh:
         # The exchange spent the old single-use token; keeping it only fails later.
         raise OAuthRefreshRefused("xAI returned no replacement refresh token")
+    rotated = _stored_token(raw_refresh)
+    if rotated is None:
+        raise OAuthRefreshUnavailable("token endpoint returned an unusable token")
     entry = dict(entry, key=body["access_token"], refresh_token=rotated)
     if expires_at is not None:
         entry["expires_at"] = expires_at.strftime("%Y-%m-%dT%H:%M:%S.%fZ")

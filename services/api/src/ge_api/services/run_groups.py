@@ -361,8 +361,6 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
     if body.run.max_concurrency is None:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
-    if body.run.max_spend_per_run_usd is None:
-        run.pop("max_spend_per_run_usd", None)  # an unset limit keeps older digests
     if not body.run.harness_versions:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
     if body.run.skill_overlay_id is None:
@@ -1217,7 +1215,6 @@ async def finalize_run_group(
         comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
         max_concurrency=body.run.max_concurrency,
-        max_spend_per_run_usd=body.run.max_spend_per_run_usd,
         comparison_id=comparison_id,
         campaign_id=campaign_id,
         selected_task_count=len(prepared.tasks),
@@ -1866,16 +1863,22 @@ def group_list_filters(
     custom_benchmark_id: UUID | None,
 ) -> list[sa.ColumnElement[bool]]:
     """The groups of one source *principal* may list, the rule every group list uses."""
-    filters = [
+    source = (
         RunGroup.dataset_id == dataset_id
         if dataset_id is not None
         else RunGroup.custom_benchmark_id == custom_benchmark_id
-    ]
-    filters.append(
+    )
+    return [source, *group_list_visibility(principal)]
+
+
+def group_list_visibility(principal: Principal) -> list[sa.ColumnElement[bool]]:
+    """Which groups of any source *principal* may list; `group_list_filters` adds the
+    source, and a read over many sources applies this once."""
+    filters = [
         sa.or_(
             RunGroup.owner_only.is_(False), RunGroup.submitted_by == principal.user_id
         )
-    )
+    ]
     if not principal.is_admin:
         filters.append(
             sa.or_(RunGroup.submitted_by == principal.user_id, shared_group(principal))

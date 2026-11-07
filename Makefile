@@ -41,11 +41,14 @@ contracts-locks:
 contracts-openapi:
 	uv run python services/api/scripts/export_openapi.py --check
 
+# $(lastword $(MAKEFILE_LIST)) splits on spaces, so a checkout path containing one breaks the
+# runner lookup below. No checkout, worktree or CI runner path here has a space, and Make
+# mishandles such paths in many other places, so the lookup stays as is.
 contracts-temp:
 	! grep -q test_temp_folder_guard.py Makefile || { \
 		if test -z "$(GE_PRE_PUSH_TEMP_GUARD_DONE)" || test ! -f "$(GE_PRE_PUSH_TEMP_GUARD_DONE)"; then \
 			mkdir -p "$$HOME/.cache/ge-gate-tmp/contracts" && \
-			TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run pytest cli/tests/test_temp_folder_guard.py -q -p no:cacheprovider && { \
+			TMPDIR="$$HOME/.cache/ge-gate-tmp/contracts" uv run python "$(dir $(abspath $(lastword $(MAKEFILE_LIST))))scripts/lanes/bounded_suite.py" gate --suite-lock cli/tests/test_temp_folder_guard.py -- -p no:cacheprovider && { \
 				test -z "$(GE_PRE_PUSH_TEMP_GUARD_DONE)" || touch "$(GE_PRE_PUSH_TEMP_GUARD_DONE)"; \
 			}; \
 		fi; \
@@ -80,19 +83,19 @@ lint: lint-py type-py lint-web
 # Suites run through scripts/lanes/bounded_suite.py: four lanes of five-file pytest
 # processes within 4 GB and four cores, each on its own database, never `-n auto`.
 #
-# suite_lock serializes whole suites across worktrees (destructive migration tests);
-# lanes inside one suite are isolated by database instead.
+# The suite lock serializes active chunks across worktrees, yielding to queued runs
+# after every active lane drains; lanes inside one suite have isolated databases.
 test-py:
-	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate packages services cli -- -m "not docker and not apex and not gcs and not live"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live"
 
 test-api:
-	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/api/tests -- -m "not docker and not apex and not gcs"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/api/tests -- -m "not docker and not apex and not gcs"
 
 test-worker:
-	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/worker/tests -- -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/worker/tests -- -m "not docker"
 
 test-orchestrator:
-	uv run python scripts/suite_lock.py -- uv run python scripts/lanes/bounded_suite.py gate services/orchestrator/tests -- -m "not docker"
+	uv run python scripts/lanes/bounded_suite.py gate --suite-lock services/orchestrator/tests -- -m "not docker"
 
 test-cli:
 	uv run python scripts/lanes/bounded_suite.py gate cli -- -m "not docker"

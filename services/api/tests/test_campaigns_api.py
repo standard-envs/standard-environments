@@ -101,7 +101,6 @@ OWN_LAUNCH_FIELDS = {
     "gateway",
     "judge_credential_id",
     "max_concurrency",
-    "max_spend_per_run_usd",
 }
 
 
@@ -1716,4 +1715,26 @@ async def test_the_list_puts_the_newest_added_campaign_first(
     assert [row["campaign_id"] for row in listed.json()["items"]] == [
         str(newer.campaign_id),
         str(older.campaign_id),
+    ]
+
+
+async def test_a_start_claims_at_most_the_tasks_it_asks_for(
+    client, session, users, fake_catalogs
+) -> None:
+    """A start's `max_tasks` caps its claims, so a converter can leave tasks open."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    started = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 5, "start", dataset_id=dataset_id, max_tasks=2),
+        headers=as_user(USER),
+    )
+
+    assert started.status_code == 202, started.text
+    assert started.json()["claimed"] == 2
+    assert [
+        cell.state for cell in await _cells(session, started.json()["campaign_id"])
+    ] == [
+        "claimed",
+        "claimed",
     ]

@@ -8,6 +8,7 @@ timestamp: "2026-11-05T16:59:17+00:00"
 status: stable
 sources:
   - "Makefile"
+  - "cli/tests/test_ci_gate.py"
   - "cli/tests/test_gate_check_reuse.py"
   - "scripts/review_receipt.py"
   - "scripts/run_touched_tests.py"
@@ -17,8 +18,11 @@ sources:
   - "scripts/coverage_map.py"
   - "scripts/lanes/bounded_suite.py"
   - "cli/tests/test_bounded_suite.py"
+  - "cli/tests/test_bounded_suite_cleanup.py"
+  - "cli/tests/test_bounded_suite_lock.py"
   - "cli/tests/test_coverage_map.py"
   - "cli/tests/test_prepush_scope.py"
+  - "cli/tests/test_script_package_selector.py"
   - ".githooks/pre-push"
   - "scripts/suite_lock.py"
   - "cli/tests/test_prepush_queue.py"
@@ -107,7 +111,9 @@ a test importing or naming it, a selected test reached through its conftest,
 or a test whose child Python imports it. Support-file launches count only when
 a runnable test reaches that helper. Generic
 guards and tests added only because they changed since the map do not supply that
-link. These static import, named-path and launcher links are conservative candidates,
+link. A file under a `GENERATED_TREES` row (the run-analysis eval
+tasks `generate.py` writes) is owned by the test that rebuilds that tree and compares
+it, so a new eval case's copied scripts are not refused; the next generator is a row. These static import, named-path and launcher links are conservative candidates,
 not proof that the source executed; dead or type-only imports can still select a
 test. The map records historical execution; this dependency-link gate does not
 prove current runtime coverage of every changed file. A missing link stops the
@@ -119,7 +125,21 @@ Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
 Both names keep their normal readers, and every reader supporting rename admission
 is included in the selected execution. Python tooling includes named, child-Python
-and recorded/import readers; the CLI suite is its fallback when none are found. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
+and recorded/import readers; the CLI suite is its fallback when none are found.
+Nested script packages use their full import names rather than generic basenames;
+non-src `scripts` initializers keep the canonical package name.
+Literal child Python filenames select same-named scripts without resolving a dynamic
+working directory. Without a map, nested script imports also select their readers.
+Literal pytest plugin declarations and `-p` arguments select script and package
+module readers, including tests launching a declaring helper, even when the plugin
+was deleted; those readers also admit a source
+without a recorded map entry. A tracked root conftest or literal root pyproject
+pytest `addopts` selects every affected test root. Other pytest configuration
+sources, dynamic options and pytest entry-point aliases require manual review.
+A bare plugin declaration string may contain comma-separated names; literal
+list and tuple extensions are included, while sequence elements and `-p` arguments
+remain individual names. A runnable test declared as a plugin selects its literal
+consumers in the same test root. Zero changes run its npm lockfile install with lifecycle scripts disabled, type check
 and serial tests. The tests use a disposable migrated local `ge_test` database under
 the shared suite lock; the helper must come from the pushed checkout.
 An unknown renamed-away Python source can
@@ -148,25 +168,60 @@ an xdist worker identity and so on its own fresh worker database.
 
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Host suite serialization and lane budgets are unchanged.
 
+Direct test commands acquire `scripts.suite_lock.clone_gate` on the clone git directory's
+`ge-prepush.lock` before taking `SuiteLock`, and hold both through command completion.
+The clone gate covers the hook's initial contract tests, which precede its suite lock.
+
 An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;
 `GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
 1 GB memory and one-core allowance.
 Invalid caps fail before execution, and a cap above the budget cannot add lanes.
+The bounded runner's `--suite-lock` mode acquires the host lock after resource
+setup and target expansion. Gates and `make test-py`, `test-api`, `test-worker`,
+`test-orchestrator`, and the current Makefile's `contracts-temp` guard use this
+mode and hand the lock to a queued run after every active chunk has ended. No
+test processes from the two runs overlap.
+Each admitted turn starts a batch before yielding again, so requeued holders
+cannot exchange the lock without running tests. The recording uses the same handoff.
+The hook's chunked pytest stage also hands over the clone. `clone_gate` leaves its queue
+and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier
+passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which
+checks that they still name the files at PATH. A push queued behind the gate holds
+`ge-prepush.lock.turn` while it waits. When the active chunks end, the runner releases the
+suite lock and the clone, lets that push take its turn, then retakes the clone and the suite
+lock in that order, holding each turn while it waits so the push that took the clone
+yields back after a chunk. It stops with "push again" if the lock file was replaced or a legacy gate
+now owns it. Contract, static and web stages, a runner started without those descriptors, and
+legacy hooks keep the clone for their whole command.
 The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
 share runs again a file at a time, and one the memory cap kills, or a single file
-over its share, stops it at once. Each lane leads its own session: whatever a
-finished lane's tests left running is ended with it, and a stop (a killed chunk,
-or Ctrl-C, `SIGTERM` or `SIGHUP` to the runner) sends `SIGTERM` to every lane's
-process group, so no test or child it started outlives the run; a signal the
-caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
+over its share, stops it at once. Each lane leads its own session. After a lane
+leader exits, the runner discovers live members of that lane's process group and
+registers native exit watches without consuming the leader's wait status. The
+watcher preflight fails before any lane starts if the platform lacks a supported
+backend: macOS uses one-shot kqueue process-exit events, and Linux opens pidfds
+through `os.pidfd_open` or libc's `pidfd_open`. Cleanup sends
+`SIGTERM` to the pinned process groups and waits on those exit events for one
+shared one-second grace period, sends `SIGKILL` to the groups, takes one
+more member snapshot to include children forked during the grace period, and
+waits for their exit events. The completed-chunk path calls `waitpid` for the
+leader only after group cleanup finishes. This boundary covers descendants that
+remain in the lane's normal process group; a child that calls `setsid` or otherwise
+leaves that group is outside the cleanup set. A watched member found outside its group
+after the final `SIGKILL` is dropped from the wait, so cleanup never holds the suite
+lock for a process the group signals cannot reach. A stop (a killed chunk, or Ctrl-C,
+`SIGTERM` or `SIGHUP` to the runner) applies the same process-group cleanup; a
+signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
 scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and
 `cpu.max`), the lane count is the CPU
 bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
 cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
-The `make test-*` suites run the same way. A test not marked
+`lint-py`/Ruff and `type-py`/mypy remain ordinary Make recipes and do not acquire
+the suite lock globally. Other Make test targets that omit `--suite-lock`, such
+as `test-cli`, are not serialized by this mode. A test not marked
 `docker` (or another live marker) runs with a `DOCKER_HOST` that reaches no daemon, so a
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
@@ -192,12 +247,19 @@ web checks run only for web inputs or Makefile changes. Makefile changes still
 retain every contract and both languages.
 
 Each gate invocation that runs contracts gives local and shared Make stages a fresh
-private completion path. `contracts-temp` writes it only after its pytest command succeeds. Later
-Make stages that support the signal reuse that completion, and selected Python targets omit
-that same guard after directory expansion. The path is removed before behavioral
-execution; no later push or pushed SHA reuses it. Missing completion keeps the
-guard selected, and a failed static stage stops the gate. Older Makefiles without that signal may conservatively repeat the guard. Ordinary Make and direct test
-execution retain their behavior.
+private completion path. The updated current/shared `contracts-temp` recipe runs
+the guard through `bounded_suite.py --suite-lock` and writes the path only after
+its pytest command succeeds. Later Make stages that support the signal reuse that
+completion, and selected Python targets omit that same guard after directory
+expansion. The path is removed before behavioral execution; no later push or
+pushed SHA reuses it.
+Missing completion keeps the guard selected, and a failed static stage stops the
+gate. An older local Makefile may still run its historical direct `pytest`
+`contracts-temp` recipe before the updated shared Makefile supplement; that local
+recipe has no `SuiteLock`, while the shared recipe uses the bounded locked runner.
+Older Makefiles without the completion signal may conservatively repeat the
+guard. Standalone current Make invocations still execute the guard; only that
+gate invocation reuses its completion path.
 
 ## Recording the coverage map
 
@@ -218,6 +280,13 @@ holds the full-suite lock and hands it to any queued gate between chunks
 through `sys.monitoring`, which source files' functions each test file started,
 its collection included, so a function run while a test file is collected counts
 that file as a reader.
+
+An interrupted recording resumes. Each chunk that passes saves what its test files called
+in a file of its own under `ge-coverage-map-resume/` beside the map. A saved file is used only
+for the same commit, platform, Python, `pyproject.toml`, `uv.lock` and recorder code, and the
+next `record` deletes any other. It skips the test files already saved. The map (format
+version 2, with the recording's provenance; a version-1 reader refuses it) is written once,
+after the whole plan, so an interrupted run leaves the last map unchanged.
 
 A machine that should refresh its map on a schedule installs a timer itself. On
 Linux, a user service running `sh -c 'git -C <clone> fetch origin main && make -C <clone>

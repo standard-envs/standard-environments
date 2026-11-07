@@ -3437,7 +3437,6 @@ def _deleted(seen, alias: str) -> list[int]:
 
 async def _running_job_on(session, alias: str, users) -> UUID:
     """An admitted job's route as `PlatformGatewayIntent.route_row` writes it."""
-    from decimal import Decimal
     from uuid import uuid4
 
     from ge_api.db.tables import JobGatewayRoute, JobSubmission
@@ -3463,7 +3462,6 @@ async def _running_job_on(session, alias: str, users) -> UUID:
                 model=alias,
                 model_quantization="UD-IQ1_M",
                 protocol="openai_compatible",
-                max_budget_usd=Decimal("1.0"),
                 secret_ref=f"secret://gateway/{job_id}",
             ),
         )

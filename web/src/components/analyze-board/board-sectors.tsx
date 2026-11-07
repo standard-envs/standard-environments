@@ -1,9 +1,25 @@
-import { useState, type ReactNode } from "react";
-import type { View } from "./board-charts";
+import { Fragment, useMemo, useState, type ReactNode } from "react";
+import { FieldHelp } from "@/components/ui/field-help";
+import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
+import { sectorPie, sectorSlices, type SectorAxis, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
+import { type ChartHub, EChart } from "./echart";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
+type Definitions = ReadonlyMap<string, string>;
+
+/** Each registry term's one-line definition keyed `axis|key`, from the taxonomy endpoint; empty while it loads or if it fails. */
+function useDefinitions(): Definitions {
+  const registry = useTaxonomyRegistry();
+  return useMemo(() => new Map((registry.data?.axes ?? []).flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.definition] as const))),
+    [registry.data]);
+}
+
+/** A sector's name, with its registry definition on hover; every card that names a sector uses it. */
+function SectorName({ defs, axis, term, label }: { defs: Definitions; axis: string; term: string; label: string }) {
+  return <span title={defs.get(`${axis}|${term}`)}>{label}</span>;
+}
 
 
 /** The board's sector axes, and the one picked, with a switch between them when there are two or more. */
@@ -24,11 +40,38 @@ export function SectorGate({ v }: { v: View }) {
   return <p className="text-sm">{say(v.m, `Sector figures need ${g.min_tasks} tasks with a domain and ${g.min_sectors} domains of ${g.thin} or more tasks; this board has ${g.labelled} of ${g.tasks} tasks labelled, in ${g.sectors} such domains.`)}</p>;
 }
 
-/** What the benchmark is made of on one axis: tasks per sector, how sure the labels are, and the drill into
-    capability inside each domain. */
+/** The pie's legend: every slice's swatch, name and share, wrapping under the chart at any card width. */
+function PieLegend({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
+  const slices = sectorSlices(v, axis, definitions);
+  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
+  return <ul aria-label="Sectors in the pie" className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">{slices.map((s) =>
+    <li key={s.key || s.name} title={s.definition} className="inline-flex items-center gap-1.5">
+      <i aria-hidden className="inline-block size-2.5 rounded-sm" style={{ backgroundColor: s.color,
+        backgroundImage: s.stripe ? `repeating-linear-gradient(45deg, transparent 0 3px, ${s.stripe} 3px 5px)` : undefined }} />
+      {s.name}<span className="font-mono text-muted">{fmt("percent", s.tasks / total)}</span></li>)}</ul>;
+}
+
+/** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
+function SectorPie({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: Definitions }) {
+  // Keyed on what the pie reads: a lineup or pass-line change makes a new view but leaves the pie as it was.
+  const built = useMemo(() => sectorPie(v, axis, definitions), [v.m, v.T, axis, definitions]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
+  const hub = useMemo<ChartHub>(() => new Set(), []);
+  return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
+    <PieLegend v={v} axis={axis} definitions={definitions} /></>;
+}
+
+/** A composition column's header with its "?" card saying what the column counts; the card opens leftward,
+    since these columns sit at the table's right edge, whose scroll box would cut it off. */
+const helped = (label: string, what: string) => <span key={label} className="inline-flex items-center gap-1">{label}<FieldHelp label={label} what={what} align="right" /></span>;
+
+/** What the benchmark is made of on one axis: tasks per sector as a table or a pie, how sure the labels are,
+    and the drill into capability inside each domain. */
 export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const [drill, setDrill] = useState(false);
+  const [pie, setPie] = useState(false);
+  const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
@@ -37,17 +80,26 @@ export function SectorMix({ v }: { v: View }) {
   const widest = Math.max(1, ...axis.terms.map((t) => t.tasks));
   const labels = new Map(v.m.d.sectors!.axes.flatMap((a) => a.terms.map((t) => [`${a.axis}|${t.key}`, t.label] as const)));
   const cross = v.m.d.sectors!.cross;
+  // Only on an axis with primaries do the slices sum to the board's tasks; elsewhere a task counts in several sectors.
+  const showPie = pie && axis.primaries;
   return <div className="space-y-2">
     <div className="flex flex-wrap items-center gap-2">{control}
-      {cross.length && axis.axis === "domain" ? <button type="button" aria-pressed={drill} className={chip(drill)} onClick={() => setDrill(!drill)}>Capability inside each domain</button> : null}</div>
+      {axis.primaries ? <button type="button" aria-pressed={pie} className={chip(pie)} onClick={() => { setPie(!pie); setDrill(false); }}>Pie chart</button> : null}
+      {cross.length && axis.axis === "domain" ? <button type="button" aria-pressed={drill} className={chip(drill)} onClick={() => { setDrill(!drill); setPie(false); }}>Capability inside each domain</button> : null}</div>
     <p className="text-sm text-muted">{axis.primaries ? "Each task counts once, in its primary sector, so the shares sum to the board's tasks." : "No task has a primary on this axis, so a task counts in each sector it carries."}
-      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and are left out of every sector figure.` : ""}</p>
+      {axis.unlabelled ? ` ${axis.unlabelled} tasks carry no label and ${showPie ? "form the grey \"No label\" slice" : "are left out of every sector figure"}.` : ""}</p>
     {drill && axis.axis === "domain"
       ? <Table head={["Domain · capability", "Tasks", ...v.m.order.map((id) => v.m.label[id])]} rows={cross.map((c) => ({ key: `${c.domain}|${c.capability}`,
-          cells: [`${labels.get(`domain|${c.domain}`) ?? c.domain} · ${labels.get(`capability|${c.capability}`) ?? c.capability}`, c.tasks,
+          cells: [<span key="n"><SectorName defs={defs} axis="domain" term={c.domain} label={labels.get(`domain|${c.domain}`) ?? c.domain} /> · <SectorName
+            defs={defs} axis="capability" term={c.capability} label={labels.get(`capability|${c.capability}`) ?? c.capability} /></span>, c.tasks,
             ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
-      : <Table head={["Sector", "Tasks", "Share", "Low-confidence labels", "Also touches"]} rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
-          cells: [<span key="n">{t.label}{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
+      : showPie
+      ? <SectorPie v={v} axis={axis} definitions={defs} />
+      : <Table head={["Sector", "Tasks", "Share",
+          helped("Unsure labels", "Tasks counted in this sector on the classifier's best guess: their main label scored under 75% confidence."),
+          helped("Also tagged here", "Tasks counted in another sector that also carry this one as an extra label, at 90% confidence or more.")]}
+        rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
+          cells: [<span key="n"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} />{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
             <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>,
             t.low_confidence || "–", t.also || "–"] }))} />}
     {drill ? <p className="text-xs text-muted">{say(v.m, `Mean reward per run group; only pairs of five or more tasks are drawn.`)}</p> : null}
@@ -57,6 +109,7 @@ export function SectorMix({ v }: { v: View }) {
 /** Each run group in each sector of one axis on one measure, with its task count, interval and strong or weak mark. */
 export function SectorGrid({ v, metric }: { v: View; metric: string }) {
   const [axis, control] = useAxis(v);
+  const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
   const { unit, direction } = meta(v.m, metric);
   const at = (id: string, term: string) => axis.cells.find((c) => c.config === id && c.term === term && c.key === metric);
@@ -68,7 +121,7 @@ export function SectorGrid({ v, metric }: { v: View; metric: string }) {
       rows={axis.terms.map((t) => {
         const values = ids.map((id) => at(id, t.key)?.mean).filter((x): x is number => !bad(x));
         const best = direction === "higher" ? Math.max(...values) : direction === "lower" ? Math.min(...values) : null;
-        return { key: t.key, muted: t.thin, cells: [<span key="t">{t.label}<span className="ml-1 text-xs text-muted">{t.tasks}{t.thin ? " · thin" : ""}</span></span>,
+        return { key: t.key, muted: t.thin, cells: [<span key="t"><SectorName defs={defs} axis={axis.axis} term={t.key} label={t.label} /><span className="ml-1 text-xs text-muted">{t.tasks}{t.thin ? " · thin" : ""}</span></span>,
           ...ids.map((id) => { const c = at(id, t.key), m = mark(id, t.key);
             if (!c) return <span key={id}>–</span>;
             const title = `${c.n_tasks} task${c.n_tasks === 1 ? "" : "s"}${!bad(c.lo) ? `, 95% interval ${fmt(unit, c.lo)} to ${fmt(unit, c.hi)}` : ""}${m ? `; ${m.mark} against its other tasks, ${signed(m.diff)}, q = ${m.q.toFixed(3)}` : ""}`;
@@ -82,15 +135,18 @@ export function SectorGrid({ v, metric }: { v: View; metric: string }) {
 /** Per run group, the sectors where its reward is above or below its own other tasks, past the correction. */
 export function SectorMarks({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
+  const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
   const label = new Map(axis.terms.map((t) => [t.key, t.label]));
+  /** The listed sectors as names with their difference, comma-joined, or a dash when there are none. */
+  const named = (marks: Axis["marks"]) => marks.length ? marks.map((m, i) => <Fragment key={m.term}>{i ? ", " : ""}<SectorName defs={defs}
+    axis={axis.axis} term={m.term} label={label.get(m.term) ?? m.term} /> {signed(m.diff)}</Fragment>) : "–";
   const rows = v.m.order.flatMap((id) => {
     const mine = axis.marks.filter((m) => m.config === id);
     if (!mine.length) return [];
     const marked = mine.filter((m) => m.mark).sort((a, b) => b.diff - a.diff);
     return [{ key: id, cells: [v.m.label[id],
-      marked.filter((m) => m.mark === "strong").map((m) => `${label.get(m.term)} ${signed(m.diff)}`).join(", ") || "–",
-      marked.filter((m) => m.mark === "weak").map((m) => `${label.get(m.term)} ${signed(m.diff)}`).join(", ") || "–", mine[0].contrasts] }];
+      named(marked.filter((m) => m.mark === "strong")), named(marked.filter((m) => m.mark === "weak")), mine[0].contrasts] }];
   });
   return <div className="space-y-2">{control}
     {rows.length ? <Table head={[say(v.m, "Run group"), "Strong", "Weak", "Sectors tested"]} rows={rows} />
@@ -102,13 +158,14 @@ export function SectorMarks({ v }: { v: View }) {
 /** Where the order of the compared run groups in a sector differs from their order overall. */
 export function SectorRanks({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
+  const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
   const label = new Map(axis.terms.map((t) => [t.key, t.label]));
   const name = (id: string) => v.m.label[id] ?? id;
   return <div className="space-y-2">{control}
     <p className="text-sm">{say(v.m, `Overall: ${axis.overall_order.map(name).join(" > ")}.`)}</p>
     {axis.ranks.length ? <Table head={["Sector", "Shared tasks", "Order", "Kendall τ with overall", "Leader differs"]} rows={[...axis.ranks].sort((a, b) => (a.tau ?? 1) - (b.tau ?? 1)).map((r) => ({ key: r.term,
-      cells: [label.get(r.term) ?? r.term, r.shared, r.order.map(name).join(" > "), bad(r.tau) ? "–" : r.tau.toFixed(2), r.reversal ? "yes" : ""] }))} />
+      cells: [<SectorName key="n" defs={defs} axis={axis.axis} term={r.term} label={label.get(r.term) ?? r.term} />, r.shared, r.order.map(name).join(" > "), bad(r.tau) ? "–" : r.tau.toFixed(2), r.reversal ? "yes" : ""] }))} />
       : <p className="text-sm text-muted">{say(v.m, "No sector has five or more tasks every compared run group ran.")}</p>}
     <p className="text-xs text-muted">{say(v.m, "Ordered on the tasks of the sector every compared run group ran, lowest agreement with the overall order first. The overall order is on the tasks every compared run group ran.")}</p>
   </div>;

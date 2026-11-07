@@ -131,9 +131,10 @@ def private_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
     )
 
 
-def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
-    """Share committed evaluations without exposing private draft revisions."""
-    unapproved = (
+def unapproved_group(group: Any = RunGroup) -> sa.ColumnElement[bool]:
+    """A group holding a generated task whose security review has not passed, which no
+    one but the benchmark's owner may read."""
+    return (
         sa.select(1)
         .select_from(RunGroupTask)
         .join(Skill2EnvTaskOrigin, Skill2EnvTaskOrigin.task_id == RunGroupTask.task_id)
@@ -144,6 +145,10 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
         .correlate_except(RunGroupTask, Skill2EnvTaskOrigin)
         .exists()
     )
+
+
+def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElement[bool]:
+    """Share committed evaluations without exposing private draft revisions."""
     return sa.and_(
         ~private_group(group),
         sa.select(1)
@@ -156,7 +161,7 @@ def shared_group(principal: Principal, group: Any = RunGroup) -> sa.ColumnElemen
                         benchmark_grant(principal, CustomBenchmark.benchmark_id),
                         public_benchmark(),
                     ),
-                    ~unapproved,
+                    ~unapproved_group(group),
                 ),
             ),
         )

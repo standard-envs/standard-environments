@@ -11,20 +11,31 @@ import jwt
 import pytest
 import sqlalchemy as sa
 from pydantic import SecretStr
+from run_groups_api_support import USER, _benchmark, _request
 from test_campaign_cells import _campaign
 
-from ge_api.db.tables import Campaign, Task, User
+from ge_api.db.tables import AnalyzeDatasetStats, Campaign, RunGroup, Task, User
+from ge_api.services import analyze_stats
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.sync_reads import (
     READ_KINDS,
     TOKEN_AUDIENCE,
     TOKEN_ISSUER,
+    DatasetPageSelection,
+    GroupListSelection,
     ReadKind,
     SyncResource,
+    readable_group_lists,
+    readable_pages,
     readable_resources,
 )
 from ge_api.settings import ApiSettings
-from ge_api.testing import as_user
+from ge_api.testing import (
+    as_user,
+    drain_score_queue,
+    statement_log,
+    worker_sessions,
+)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
 from ge_core.ports.identity import Principal, Role
@@ -321,3 +332,139 @@ async def test_a_campaign_that_is_not_public_is_refused(
     )
 
     assert allowed == []
+
+
+async def test_a_group_list_answers_the_ids_the_rest_list_returns(
+    client, session, users, sync_enabled
+) -> None:
+    """A source's list grant is `group_list_filters` itself: each viewer gets exactly
+    the groups `GET /run-groups` lists them, an owner-only one for its submitter."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    launched = []
+    for key in ("list-a", "list-b", "list-c"):
+        created = await client.post(
+            "/run-groups",
+            json=_request(dataset_id, tasks, key=key),
+            headers=as_user(USER),
+        )
+        assert created.status_code == 202, created.text
+        launched.append(UUID(created.json()["group_id"]))
+    (await session.get(RunGroup, launched[1])).owner_only = True
+    (await session.get(RunGroup, launched[2])).submitted_by = "dev-dev"
+    await session.commit()
+
+    for viewer in (USER, "dev-dev", "dev-admin"):
+        listed = await client.get(
+            "/run-groups",
+            params={"dataset_id": str(dataset_id)},
+            headers=as_user(viewer),
+        )
+        assert listed.status_code == 200, listed.text
+        token = await _token(client, viewer)
+        answer = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json={"group_lists": [{"datasetId": str(dataset_id)}]},
+        )
+        assert answer.status_code == 200, answer.text
+        allowed = answer.json()["allowed"]
+        assert {a["kind"] for a in allowed} <= {"run_group_list"}
+        expected = {g["group_id"] for g in listed.json()["items"]}
+        assert {a["id"] for a in allowed} == expected, viewer
+    # The admin, the last viewer, does not list another user's owner-only group.
+    assert str(launched[1]) not in {a["id"] for a in allowed}
+
+
+async def test_many_group_list_sources_cost_one_read(client, session, users) -> None:
+    """A direct call naming many sources, repeats included, reads them in one statement
+    and grants exactly the groups the REST list rule gives each source."""
+    dataset_id, tasks = await _benchmark(session, count=1)
+    created = await client.post(
+        "/run-groups",
+        json=_request(dataset_id, tasks, key="many"),
+        headers=as_user(USER),
+    )
+    assert created.status_code == 202, created.text
+    sources = (
+        [GroupListSelection(dataset_id=dataset_id)] * 3
+        + [GroupListSelection(dataset_id=uuid4()) for _ in range(20)]
+        + [GroupListSelection(custom_benchmark_id=uuid4()) for _ in range(20)]
+    )
+    viewer = Principal(user_id=USER, role=Role.CONTRIBUTOR)
+    with statement_log(session) as statements:
+        allowed = await readable_group_lists(session, viewer, sources)
+    reads = [s for s in statements if not s.lstrip().upper().startswith("SAVEPOINT")]
+    assert len(reads) == 1, reads
+    assert allowed == [
+        SyncResource(kind="run_group_list", id=created.json()["group_id"])
+    ]
+
+
+async def test_a_direct_call_naming_more_sources_than_zero_can_is_refused(
+    client, users, sync_enabled
+) -> None:
+    """Zero names at most 100 queries a request, so a call asking for 101 source lists
+    came from no Zero client and is refused before any read."""
+    token = await _token(client)
+    answer = await client.post(
+        "/sync/authorize",
+        headers={"authorization": f"Bearer {token}"},
+        json={"group_lists": [{"datasetId": str(uuid4())} for _ in range(101)]},
+    )
+    assert answer.status_code == 422, answer.text
+
+
+async def test_a_group_list_names_exactly_one_source(
+    client, users, sync_enabled
+) -> None:
+    """A selection with both sources, or neither, is refused like the REST list."""
+    token = await _token(client)
+    for selection in (
+        {},
+        {"datasetId": str(uuid4()), "customBenchmarkId": str(uuid4())},
+    ):
+        answer = await client.post(
+            "/sync/authorize",
+            headers={"authorization": f"Bearer {token}"},
+            json={"group_lists": [selection]},
+        )
+        assert answer.status_code == 422, answer.text
+
+
+async def test_a_custom_dataset_groups_page_goes_to_its_creator_alone(
+    client, session, users
+) -> None:
+    """A dataset page is granted as its REST read answers: the creator's custom group
+    gets its stored page, and another viewer, to whom it is not found, gets none."""
+    # These modules import this one's token helper, so they load here, not at the top.
+    from test_analyze_board_public import _dataset, _round
+    from test_dataset_groups import _create, _definition, _own_round
+    from test_dataset_reads_api import CURATOR, READER
+
+    dataset, members, _ = await _dataset(session)
+    await _round(session, members)
+    await _own_round(session, dataset, members, CURATOR)
+    await drain_score_queue(session)
+    definition = _definition(members)
+    created = await _create(client, dataset, CURATOR, definition)
+    assert created.status_code == 201, created.text
+    # A save stores the board; the rebuild that follows a scored trial stores its page.
+    await analyze_stats.rebuild_dataset(worker_sessions(session), dataset)
+    group_id = UUID(definition["group_id"])
+    page_id = await session.scalar(
+        sa.select(AnalyzeDatasetStats.page_id).where(
+            AnalyzeDatasetStats.dataset_id == dataset,
+            AnalyzeDatasetStats.group_id == group_id,
+        )
+    )
+    assert page_id is not None
+    selection = DatasetPageSelection(dataset_id=dataset, group_id=group_id)
+
+    for viewer, role, expected in (
+        (CURATOR, Role.ADMIN, [str(page_id)]),
+        (READER, Role.CONTRIBUTOR, []),
+    ):
+        pages = await readable_pages(
+            session, Principal(user_id=viewer, role=role), [selection]
+        )
+        assert [page["page_id"] for page in pages] == expected, viewer

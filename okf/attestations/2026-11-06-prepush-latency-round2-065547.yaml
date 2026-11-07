@@ -1,0 +1,48 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate budget, SuiteLock lifecycle, all switched Makefile callers and source transaction callbacks against the pre-push and API sections changed here; unchanged watcher, browser and other service sections were not reverified."
+  details: "Document bounded CLI host-lock handoff and lazy per-session authorization callbacks; runtime verification pending the shared test lane."
+- note: "okf/architectures/live-events.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:17Z"
+  kind: reread
+  status: pass
+  method: "Read the changed gate budget, SuiteLock lifecycle, all switched Makefile callers and source transaction callbacks against the pre-push and API sections changed here; unchanged watcher, browser and other service sections were not reverified."
+  details: "Document bounded CLI host-lock handoff and lazy per-session authorization callbacks; runtime verification pending the shared test lane."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T16:03:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note through live-events.md; searched its live-event references and did not reread or verify the in-app docs implementation."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T17:32:46Z"
+  kind: reread
+  status: pass
+  method: "Compared the four locked Makefile recipes and existing unlocked-target regression assertions with the runbook wording in review finding 4494862570; unchanged sections not reverified."
+  details: "Name only test-py, test-api, test-worker and test-orchestrator as runner-managed host-lock commands."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T17:45:18Z"
+  kind: reread
+  status: pass
+  method: "Read the turn_started admission/reset rule and unchanged child-drain loop against the deterministic requeue regression, native handoff traces and corrected four-target Makefile wording; unchanged watcher sections not reverified."
+  details: "Document progress in every admitted turn, preventing lock handoff without test work; Mac focused and real PostgreSQL invalidation checks passed."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T19:13:36Z"
+  kind: reread
+  status: pass
+  method: "Read the changed bounded runner cleanup and native watcher, current/shared contracts-temp recipe, extracted lock tests, real child-exit regressions and runbook source list against each other; unchanged watcher and recording implementation were not reverified."
+  details: "Document unreaped lane ownership, kqueue and Python/libc pidfds, one TERM grace then KILL and native exit waits, the process-group boundary, current/shared locked guard and historical/local static-check limits. Final Mac affected checks passed; Linux native preflight passed but behavioral smoke was blocked by the host lock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/perf/prepush-latency-round2"
+  at: "2026-11-06T19:25:36Z"
+  kind: reread
+  status: pass
+  method: "Read the isolated red-then-green CI temp-guard assertion and new runbook source-list row against the unchanged bounded contracts-temp recipe; no other CI behavior or unchanged runbook section was reverified."
+  details: "Retain scratch-directory and mandatory-guard assertions while expecting the bounded locked invocation; normal hook partial results were interrupted and are not a full pass."

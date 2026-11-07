@@ -1,0 +1,42 @@
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:24:35Z"
+  kind: reread
+  status: pass
+  method: "Read the complete shell helper, its direct-shell tests and this note against the executable paths; repository enumeration and cross-language composers are outside this helper."
+  details: "Describe bounded direct shell and Docker shell-form candidate extraction and its manual-review limits."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:24:55Z"
+  kind: reread
+  status: pass
+  method: "Read the complete extracted shell helper, all retained direct-shell tests and this note against the executable paths; repository enumeration and cross-language composers are outside this helper."
+  details: "Describe bounded direct shell and Docker shell-form candidate extraction and its manual-review limits."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:35:48Z"
+  kind: reread
+  status: pass
+  method: "Read all five extracted functions, retained direct-shell tests, the review fixes and their exact-count/runtime-spy cases against this complete note; no repository enumeration or cross-language coverage is asserted."
+  details: "Literal escaped words and leading redirections preserve command identity; unsupported dynamic and compound source forms remain manual."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:44:46Z"
+  kind: reread
+  status: pass
+  method: "Read the complete bounded helper and direct tests including compact arithmetic loops, physical continuations, quoted newlines and all named manual forms against this note."
+  details: "Keep Bash loop/command context accurate and state wrapper/deferred-Docker composition boundaries."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the complete shell helper, direct tests and this note, including the new parameter, env and raw Docker heredoc cases; repository enumeration and cross-language composition were not reread."
+  details: "Record bounded env options, masked parameter data with executable substitutions, and raw Docker heredoc handling."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T01:17:25Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Shell helper and its direct tests against this note, including arithmetic, quote, redirection, heredoc and case controls; other integration implementations were not reverified."
+  details: "Describe raw heredoc handling, decoded YAML boundary and unsupported multiple stdin-redirection semantics."

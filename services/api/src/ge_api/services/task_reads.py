@@ -7,6 +7,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
+from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -48,7 +49,7 @@ async def attach_task_taxonomy[TaskReadT: TaskRead](
             ),
         )
         .where(
-            TaskTaxonomyAssignment.task_id.in_(by_task),
+            TaskTaxonomyAssignment.task_id == sa.any_(uuid_array(by_task)),
             TaskTaxonomyAssignment.taxonomy_version == TAXONOMY_REGISTRY.version,
         )
         .order_by(
@@ -114,7 +115,7 @@ async def attach_source_benchmark(
     # takes a fork of a fork and a delete; keeping the name would mean storing it.
     lineage = (
         sa.select(Task.digest, Task.task_id, Task.forked_from_digest)
-        .where(Task.digest.in_(parents))
+        .where(Task.digest == sa.any_(text_array(parents)))
         .cte("fork_lineage", recursive=True)
     )
     # `union` reads each ancestor once: forks on one chain share the walk, and a chain

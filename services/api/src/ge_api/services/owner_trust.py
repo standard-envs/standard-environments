@@ -16,6 +16,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.tables import (
     Skill2EnvTaskOrigin,
     Task,
@@ -141,7 +142,11 @@ async def author_scoped_tasks(
             sa.select(Task.task_id)
             .join(ValidityGateResult, ValidityGateResult.task_id == Task.task_id)
             .where(
-                sa.tuple_(Task.task_id, Task.digest).in_(versions),
+                in_arrays(
+                    (Task.task_id, Task.digest),
+                    uuid_array(task_id for task_id, _ in versions),
+                    text_array(digest for _, digest in versions),
+                ),
                 Task.visibility.in_(TRUSTABLE_VISIBILITY),
                 ValidityGateResult.schema_valid.is_(True),
             )

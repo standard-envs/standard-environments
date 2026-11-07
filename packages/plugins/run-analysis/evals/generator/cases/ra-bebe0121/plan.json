@@ -38,6 +38,6 @@
  "master_agents": 1,
  "mode": "groups",
  "plan_inputs": "sha256:6c026165621d04e78b932a73fa1b529a3ba7fc5906d3fd3ea0f15d2d14fdc6ba",
- "plan_producer": "run-analysis@0.17.0",
+ "plan_producer": "run-analysis@0.19.0",
  "total_agents": 5
 }

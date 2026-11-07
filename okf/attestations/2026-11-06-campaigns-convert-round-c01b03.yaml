@@ -1,0 +1,126 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note against campaigns.py (_carry, start_campaign, _alone_in), campaign_cells.carried_tile, campaign_comparison, campaign_reconcile._free_abandoned, round_completion.convertible_round/RoundGap.fills and round-completion.tsx ConvertRound"
+  details: "Convert to Campaign (2026-11-06): the Converting a round rule, the carried-tile paragraph in Model, the Ending and Names additions, and the Joining paragraph for the panel button and the {reason, campaign_id} refusal."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion sections (the campaign hold paragraphs) against round_completion._tasks_in_campaigns, CampaignHoldsRound, round_completion_http.admitted_round_read and round-completion.tsx; did not re-read the rest of either note"
+  details: "Convert to Campaign (2026-11-06): the hold refusal now answers {reason, campaign_id} with an Open campaign link, and a Library round or a published benchmark's Standard row offers Convert to Campaign."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion sections (the campaign hold paragraphs) against round_completion._tasks_in_campaigns, CampaignHoldsRound, round_completion_http.admitted_round_read and round-completion.tsx; did not re-read the rest of either note"
+  details: "Convert to Campaign (2026-11-06): the hold refusal now answers {reason, campaign_id} with an Open campaign link, and a Library round or a published benchmark's Standard row offers Convert to Campaign."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both notes for campaign, round completion and Standard row text and found no claim the one added sentence moves; not re-read in full"
+  details: "Dependency only: custom-benchmarks.md added one sentence on Convert to Campaign for published benchmarks."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:28:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed; searched both notes for campaign, round completion and Standard row text and found no claim the one added sentence moves; not re-read in full"
+  details: "Dependency only: custom-benchmarks.md added one sentence on Convert to Campaign for published benchmarks."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T14:30:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion campaign-hold paragraph against round_completion.round_completion (claimed, campaign_id on RoundCompletion), completion_read and round-completion.tsx's confirm; did not re-read the rest of the note"
+  details: "Convert to Campaign (2026-11-06): a plan that skips some held tasks names the campaign as campaign_id and the confirm links to it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T15:27:22Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Converting a round rule against campaigns.start_campaign (fills and launches checks), campaigns._carry (release filter), round_completion._unheld/_round_holds/complete_gap and RoundGap.launches"
+  details: "Review round (2026-11-06): the convert also matches options, continuation and overlay, is refused while a live campaign or the converter's running completion holds a missing task, and carries only trials of the campaign's CLI release."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T15:56:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read Converting a round and the carried-tile paragraph against campaigns._claim (_Join.only), start_campaign and campaign_cells.follow_jobs/_follow_carried"
+  details: "PR 1547 review round: a converted start claims the round's missing tasks by id (a saved comparison can be narrower than its benchmark) in one launch, and a carried tile follows a regrade of its trial, reopening when the new grade no longer counts."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T16:12:25Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because evaluation_config.py changed. Searched the note for evaluation_config, launch_options, same_options and SKILL_OVERLAY: it lists the module as a resource and never describes the launch-options comparison. The rest of the note was not re-read."
+  details: "PR 1547: launch_options and same_options moved into evaluation_config.py unchanged from round_completion's matcher; no outcome classification code changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T16:12:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read Converting a round and the carried-tile paragraph against campaigns._carry (options filter), _claim (_Join.only from RoundGap.tasks), round_completion.convertible_round (unapproved_group, withheld tasks moved to missing) and campaign_cells.follow_jobs (one read, carried regrades)"
+  details: "PR 1547 review round 1: carried trials must match the run's options as well as its release, groups awaiting review carry nothing, the start may claim any round task it did not carry, and a carried tile follows a regrade inside follow_jobs' single read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T16:12:27Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Convert sentence against round_completion.convertible_round's group filter"
+  details: "PR 1547: the Convert sentence now says only groups every reader sees carry, excluding groups awaiting security review."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T16:25:20Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Converting a round claim sentence against campaigns._claim's gap_first ordering and start_campaign's _Join.first"
+  details: "PR 1547 review round 2: a converted start claims the round's missing tasks before tasks it covered on another setup."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T17:14:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carried-tile regrade sentence against campaign_cells.follow_jobs and _regraded_carry, and the convert claim paragraph against launchCampaignRange's stop condition in web/src/data/campaigns-client.ts"
+  details: "PR 1547 review round 5: names the real carried-regrade code (follow_jobs via _regraded_carry, not _follow_carried) and states that the client sends no join after a convert's start."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T17:36:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carried-tile regrade and purge sentences against campaign_cells.follow_jobs and follow_carried, campaign_reconcile._refollow_carried and _free_abandoned, and run_purge (keeps the Trial row) with score_projection's purged_at handling"
+  details: "PR 1547 review round 6: a carried tile follows a regrade only within its round and reopens otherwise, and the reconcile re-follows carried tiles a purge, failed hook or reprojection left behind."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:04:18Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carry and carried-regrade sentences against campaigns._carry's public_task_trial_clause filter, campaign_cells.follow_carried's graded_public check, and visibility.campaign_job"
+  details: "PR 1547 review round 7: a convert carries, and a carried tile follows, only a trial every signed-in reader may see, since campaign_job opens tile jobs to all."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:17:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the carry and carried-regrade privacy sentences against visibility.signed_in_trial_clause and _trial_on, task_access.public_member, campaigns._carry and campaign_cells.follow_carried"
+  details: "PR 1547 review round 8: carried trials and followed regrades must be readable by every signed-in user, which includes a published benchmark's private member (public_member) and excludes a newer version only its reader may see."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:18:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because visibility.py changed. Searched the note for public_task_trial_clause, public task, security review, unapproved and security_approved; read the publication-guard passage (an unapproved generated lineage never becomes public) against visibility._trial_on and task_access.public_member, both of which still exclude an unapproved origin. The rest of the note was not re-read."
+  details: "PR 1547: public_task_trial_clause's body moved into _trial_on unchanged, and signed_in_trial_clause adds a published benchmark's member (public_member) for campaign carries; generated-task review exclusions are unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/campaigns-convert-round"
+  at: "2026-11-06T18:48:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Running jobs paragraph and the carried-tile reconcile sentence against visibility.campaign_job, visibility.carried_tile, signed_in_trial_clause and campaign_reconcile._refollow_carried"
+  details: "PR 1547 review round 9: campaign_job re-checks a carried tile's trial with signed_in_trial_clause on every read, and _refollow_carried reopens a carried tile whose trial stops passing it (an older version made private)."

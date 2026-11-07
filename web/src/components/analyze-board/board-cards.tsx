@@ -39,9 +39,6 @@ const byTask = (v: View, k: string, single: string, many: string) => {
 };
 /** Whether a task of *k* drawn for run groups *ids* has no field median: outside the compared set, or not measured there. */
 const partial = (v: View, k: string, ids: readonly string[]) => v.m.tasks.some((t) => !v.m.taskField(k, t) && ids.some((id) => !bad(v.m.cell(k, id, t)?.mean)));
-/** Where a frontier is judged, when the compared set is not every task: the drawn points are each run group's own means. */
-const frontierBasis = (v: View) => (v.m.compared.length >= 3 && !v.m.compared.every((id) => v.m.cfg[id].complete)
-  ? `, judged on the ${v.m.shared ?? "shared"} tasks the compared run groups share; each point is its run group's mean over every task it ran` : "");
 /** The set the field statistics compare, as a caption opens it; nothing below three run groups. A model
     board compares every group with attempts, so it never adds Standard's "those covering the most tasks". */
 const overSet = (v: View) => (v.m.compared.length < 3 ? "" : `Over ${v.m.compared.length} ${setName(v.m, "run groups")} on ${v.m.shared ?? "their"} shared tasks${
@@ -241,7 +238,7 @@ export const CARDS: Card[] = [
     why: ["Table.", "The net difference in cost and tokens between two run groups, on the same work."],
     table: (v, c) => <SharedTotals v={v} metric={c.metric} /> },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_frontier", title: "Reward against cost",
-    sub: (v) => `Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper run group scores higher${frontierBasis(v)}. Whiskers: 95% intervals.`,
+    sub: () => `Mean reward against mean cost per trial, log scale. Dashed step: the frontier, where no cheaper complete run group scores higher. Whiskers: 95% intervals.`,
     why: ["Scatter with a frontier.", "Names the run groups worth considering at each budget."],
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
   { sector: "cost", id: "c-rank", scope: true, list: (v) => avail(v, COST), flat: (v) => flatOf(v, COST), title: "Ranked",
@@ -264,7 +261,7 @@ export const CARDS: Card[] = [
       { key: "output_tokens", label: "Output", color: "#ef9a5f" }], { scope: c.scope, sortKey: "input_tokens", unit: "tokens", infoKey: "token_split", share: true }) },
 
   { sector: "time", id: "t-frontier", wide: true, scope: true, info: "time_frontier", title: "Reward against waiting time",
-    sub: (v) => `Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where nothing faster scores higher${frontierBasis(v)}.`,
+    sub: () => `Mean reward against wall time, the median across tasks of each task's mean, log scale. Dashed step: the frontier, where no faster complete run group scores higher.`,
     why: ["Scatter with a frontier.", "The cost trade-off, for teams where waiting is the constraint."],
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",
@@ -301,7 +298,7 @@ export const CARDS: Card[] = [
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label; the switch opens the capability inside each domain.",
-    why: ["Table with shares.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
+    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

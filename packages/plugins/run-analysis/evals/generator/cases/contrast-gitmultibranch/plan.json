@@ -1,0 +1,25 @@
+{
+ "check_agents": 0,
+ "groups": [
+  "workflow_execution"
+ ],
+ "helper_agents": 1,
+ "helpers": [
+  {
+   "attempts": 6,
+   "brief": "helper-1.md",
+   "capabilities": [
+    "workflow_execution"
+   ],
+   "reports": [
+    "workflow_execution"
+   ],
+   "tasks": 5
+  }
+ ],
+ "master_agents": 1,
+ "mode": "job",
+ "plan_inputs": "sha256:d074782b865775246934473ddf4acd468f1f25627a9f91744bd51fc745fe971b",
+ "plan_producer": "run-analysis@0.19.0",
+ "total_agents": 2
+}

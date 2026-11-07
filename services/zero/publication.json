@@ -34,6 +34,20 @@
       ]
     },
     {
+      "table": "analyze_dataset_stats",
+      "columns": [
+        "computed_at",
+        "dataset_id",
+        "group_id",
+        "page",
+        "page_id",
+        "page_orders",
+        "partition_id",
+        "scores_stale",
+        "scores_updating"
+      ]
+    },
+    {
       "table": "analyze_group_stats",
       "columns": [
         "benchmark_id",
@@ -130,6 +144,15 @@
       ]
     },
     {
+      "table": "public_benchmark_parts",
+      "columns": [
+        "digest",
+        "listing_id",
+        "part",
+        "value"
+      ]
+    },
+    {
       "table": "run_group_review_events",
       "columns": [
         "group_id",
@@ -137,14 +160,13 @@
       ]
     },
     {
-      "table": "run_groups",
+      "table": "run_group_summaries",
       "columns": [
-        "cancel_requested_at",
         "created_at",
+        "custom_benchmark_id",
+        "dataset_id",
         "group_id",
-        "planned_trial_count",
-        "selected_task_count",
-        "total_task_count"
+        "summary"
       ]
     },
     {
@@ -159,18 +181,6 @@
         "state",
         "task_id",
         "updated_at"
-      ]
-    },
-    {
-      "table": "tasks",
-      "columns": [
-        "digest",
-        "name",
-        "org",
-        "state",
-        "task_id",
-        "version",
-        "visibility"
       ]
     },
     {
@@ -191,21 +201,6 @@
         "total_bytes",
         "trial_id",
         "updated_at"
-      ]
-    },
-    {
-      "table": "trials",
-      "columns": [
-        "agent_name",
-        "exception_type",
-        "finished_at",
-        "job_id",
-        "model_name",
-        "started_at",
-        "task_id",
-        "task_name",
-        "trial_id",
-        "trial_name"
       ]
     },
     {

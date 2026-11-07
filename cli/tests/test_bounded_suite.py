@@ -652,6 +652,33 @@ def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
     assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1"}
 
 
+def test_each_admitted_turn_runs_a_chunk_before_honoring_another_waiter(
+    tmp_path: Path,
+) -> None:
+    """A previous holder immediately requeues, so every new turn must make progress."""
+    handed: list[set[str]] = []
+
+    class Requeued:
+        """Keep the previous holder queued during every admitted turn."""
+
+        def queued(self) -> bool:
+            """The previous holder wants the lock back immediately."""
+            return True
+
+        def step_aside(self) -> None:
+            """Reject a handoff that did not complete new chunk work this turn."""
+            finished = {path.name for path in tmp_path.glob("ran_*")}
+            assert len(finished) == len(handed) + 1
+            handed.append(finished)
+
+    ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
+    ran += '\n\ndef test_ran():\n    """Complete a generated no-op test."""\n    pass\n'
+    files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(3)}
+    assert _run(tmp_path, files, lock=Requeued()) == 0
+    assert handed == [{"ran_0"}, {"ran_0", "ran_1"}]
+    assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1", "ran_2"}
+
+
 def test_the_suite_lock_holder_sees_a_queued_run_and_lets_it_go_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -743,3 +770,28 @@ def test_a_caller_s_environment_is_the_whole_environment(
         bounded_suite.run(planned, budget, [], cwd=tmp_path, environment=environment)
         == 0
     )
+
+
+def test_each_ended_chunk_reports_its_files_and_code_to_the_callback(
+    tmp_path: Path,
+) -> None:
+    """The recorder saves a passed chunk from this call, so it must see every end."""
+    ok, bad = (str(tmp_path / name) for name in ("test_ok.py", "test_bad.py"))
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "test_ok.py": "def test_ok():\n    assert True\n",
+            "test_bad.py": "def test_bad():\n    assert False\n",
+        },
+    )
+    ended: dict[tuple[str, ...], int] = {}
+
+    def record(chunk: list[str], code: int) -> None:
+        """Note the code a chunk of files ended with."""
+        ended[tuple(chunk)] = code
+
+    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    planned = bounded_suite.chunks([ok, bad], 1)
+    result = bounded_suite.run(planned, budget, [], cwd=tmp_path, on_chunk_exit=record)
+    assert (result, ended) == (1, {(ok,): 0, (bad,): 1})

@@ -554,8 +554,7 @@ def test_focused_database_suites_use_the_cross_worktree_lock(target: str, suite:
         ["make", "--no-print-directory", "-n", target], cwd=repo, text=True
     )
     assert command.strip() == (
-        "uv run python scripts/suite_lock.py -- "
-        f"uv run python scripts/lanes/bounded_suite.py gate {suite}"
+        f"uv run python scripts/lanes/bounded_suite.py gate --suite-lock {suite}"
     )
 
 
@@ -584,14 +583,14 @@ def test_unlocked_suites_and_the_full_suite_run_on_the_bounded_runner(
 
 
 def test_the_full_suite_runs_on_the_bounded_runner_under_the_lock() -> None:
-    """`make test-py` holds the suite lock around the runner on every package."""
+    """`make test-py` shares the suite lock between chunks across every package."""
     repo = Path(__file__).parents[2]
     command = subprocess.check_output(
         ["make", "--no-print-directory", "-n", "test-py"], cwd=repo, text=True
     )
     assert command.startswith(
-        "uv run python scripts/suite_lock.py -- "
-        "uv run python scripts/lanes/bounded_suite.py gate packages services cli -- "
+        "uv run python scripts/lanes/bounded_suite.py gate --suite-lock "
+        "packages services cli -- "
     )
 
 
@@ -685,13 +684,13 @@ def _review_receipt(
 
 
 def _gate_run(tmp_path: Path, *targets: str) -> str:
-    """The call the hook makes to run *targets*: its own lock and bounded runner on
-    the gate budget."""
+    """The call the hook makes to run *targets*: its own lock, the clone lock it holds
+    and the bounded runner on the gate budget."""
     scripts = (tmp_path / "repo" / "scripts").resolve()
+    clone = (tmp_path / "repo" / ".git").resolve() / "ge-prepush.lock"
     return (
-        f"uv <run> <python> <{scripts}/suite_lock.py> <--> <uv> <run> <python> "
-        f"<{scripts}/lanes/bounded_suite.py> <gate> "
-        + " ".join(f"<{t}>" for t in targets)
+        f"uv <run> <python> <{scripts}/lanes/bounded_suite.py> <gate> <--suite-lock> "
+        f"<--clone-lock> <{clone}> " + " ".join(f"<{t}>" for t in targets)
     )
 
 

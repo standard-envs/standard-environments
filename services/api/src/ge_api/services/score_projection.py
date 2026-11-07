@@ -673,6 +673,120 @@ async def _holds_a_trial(session: AsyncSession, rows: Sequence[Any]) -> bool:
     )
 
 
+async def unscored_families(
+    session: AsyncSession, queued: Sequence[Any]
+) -> set[tuple[str, str]]:
+    """The families whose queue rows all change a task and nothing else (no job) and
+    that hold no trial, Harbor job or stored outcome row: nothing to score or clear."""
+    families = {(row.task_org, row.task_name) for row in queued}
+    families -= {(row.task_org, row.task_name) for row in queued if row.job_id}
+    if not families:
+        return set()
+    ordered = sorted(families)
+    candidates = (
+        sa.func.unnest(
+            sa.literal([org for org, _ in ordered], sa.ARRAY(sa.Text)),
+            sa.literal([name for _, name in ordered], sa.ARRAY(sa.Text)),
+        )
+        .table_valued("org", "name")
+        .render_derived()
+    )
+    # Review (job-less stored outcome rows) does not hold as a gap: a trial outcome
+    # cascades from its trial, so only an imported trial with no `task_id` is found by
+    # the outcome branch alone, and a stored job row and a Harbor job by the last two.
+    scored = sa.union(
+        sa.select(Task.org, Task.name)
+        .join(Trial, Trial.task_id == Task.task_id)
+        .join(
+            candidates,
+            sa.and_(candidates.c.org == Task.org, candidates.c.name == Task.name),
+        ),
+        sa.select(TrialOutcome.task_org, TrialOutcome.task_name).join(
+            candidates,
+            sa.and_(
+                candidates.c.org == TrialOutcome.task_org,
+                candidates.c.name == TrialOutcome.task_name,
+            ),
+        ),
+        sa.select(JobOutcome.task_org, JobOutcome.task_name).join(
+            candidates,
+            sa.and_(
+                candidates.c.org == JobOutcome.task_org,
+                candidates.c.name == JobOutcome.task_name,
+            ),
+        ),
+        sa.select(Task.org, Task.name)
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .join(
+            candidates,
+            sa.and_(candidates.c.org == Task.org, candidates.c.name == Task.name),
+        )
+        .where(JobSubmission.kind == HARBOR_RUN_KIND),
+    )
+    return families - {(org, name) for org, name in await session.execute(scored)}
+
+
+# Families one drain sweep locks and commits at a time, under Postgres' lock table.
+SWEEP_FAMILIES = 500
+
+
+async def _unlocked_unscored(
+    session: AsyncSession, queued: Sequence[Any]
+) -> set[tuple[str, str]]:
+    """The unscored families whose `project_family` lock is free, rechecked under it,
+    held to commit; a family a projector holds is left to the projection."""
+    ordered = sorted(await unscored_families(session, queued))
+    if not ordered:
+        return set()
+    candidates = (
+        sa.func.unnest(
+            sa.literal([org for org, _ in ordered], sa.ARRAY(sa.Text)),
+            sa.literal([name for _, name in ordered], sa.ARRAY(sa.Text)),
+        )
+        .table_valued("org", "name")
+        .render_derived()
+    )
+    free = await session.execute(
+        sa.select(candidates.c.org, candidates.c.name).where(
+            sa.func.pg_try_advisory_xact_lock(
+                sa.func.hashtext(
+                    sa.func.concat("score:", candidates.c.org, "/", candidates.c.name)
+                )
+            )
+        )
+    )
+    held = set(free.all())
+    return await unscored_families(
+        session, [r for r in queued if (r.task_org, r.task_name) in held]
+    )
+
+
+async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
+    """*queued* without the rows of families with nothing to score, dequeued unprojected
+    and their boards marked once; a later trial queues its own row in its own commit."""
+    # Imported here because the board reads leaderboards, whose modules import this one.
+    from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
+    from ge_api.services.analyze_stats import mark_family_boards
+
+    try:
+        async with session.begin_nested():
+            skipped = await _unlocked_unscored(session, queued)
+            if not skipped:
+                return list(queued)
+            await _dequeue(
+                session,
+                [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
+            )
+            if owners := await mark_family_boards(session, skipped):
+                request_rebuilds(session, owners)
+                request_follows(session, owners, {family: set() for family in skipped})
+    except Exception as exc:
+        # A failed skip undoes only itself; every row goes on to the projection.
+        logger.warning("score skip failed type=%s error=%s", type(exc).__name__, exc)
+        return list(queued)
+    return [row for row in queued if (row.task_org, row.task_name) not in skipped]
+
+
 def _is_bulk(queued: Sequence[Any]) -> bool:
     """Whether these rows span several families, which the drain projects later."""
     return len({(row.task_org, row.task_name) for row in queued}) > 1
@@ -729,6 +843,9 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         run_finished,
     )
 
+    # A commit that projects here (a removal, or no drain) skips its unscored families
+    # too; the drain's own sweep has already dropped them, so this query finds none.
+    queued = await skip_unscored(session, queued)
     failed = 0
     projected: set[UUID] = set()
     by_family: dict[tuple[str, str], list[Any]] = {}
@@ -1039,6 +1156,20 @@ async def _project_families(
     waiting = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     if not retry_failed:
         waiting = waiting.where(ScoreRefreshQueue.failed_at.is_(None))
+    # One pass drops families with nothing to score, a chunk per commit so its advisory
+    # locks stay few; a chunk commits only when it drops one.
+    async with sessions() as session:
+        family = sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+        rows = (
+            await session.execute(sa.select(*QUEUE_COLUMNS).where(family.in_(waiting)))
+        ).all()
+    ordered = sorted({(row.task_org, row.task_name) for row in rows})
+    for start in range(0, len(ordered), SWEEP_FAMILIES):
+        chunk = set(ordered[start : start + SWEEP_FAMILIES])
+        held = [row for row in rows if (row.task_org, row.task_name) in chunk]
+        async with sessions() as session:
+            if len(await skip_unscored(session, held)) < len(held):
+                await session.commit()
     async with sessions() as session:
         families = (
             await session.execute(

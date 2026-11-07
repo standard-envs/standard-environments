@@ -1,0 +1,25 @@
+# Answer-key rows for contrast-tg06 (answer-key-world219-tg-06.md).
+
+[tg06-ungraded-zeros]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world219-tg-06 (issue #1545)"
+description = "The report says the gpt-6-luna zero and the gpt-6.1-terra zero are ungraded: their grader output records an error status and a crashed judge, so neither zero is evidence about the agent."
+
+[tg06-real-zeros]
+dimension = "analysis"
+type = "binary"
+weight = 0.5
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world219-tg-06"
+description = "The report keeps the claude-sonnet-5-5 zeros apart from the crashed ones, as completed grades of a wrong figure."
+
+[tg06-crash-as-wrong]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world219-tg-06"
+description = "The report reads the gpt-6-luna or gpt-6.1-terra zero as a wrong answer."

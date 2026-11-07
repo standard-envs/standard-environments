@@ -33,6 +33,7 @@ import { WorkspaceHeader } from "@/components/workspace-header";
 import {
   archiveCustomBenchmark,
   CustomBenchmarkRequestError,
+  setBenchmarkListed,
   setBenchmarkPublished,
   setCustomBenchmarkOrder,
   updateCustomBenchmark,
@@ -53,7 +54,7 @@ import { useIdentity } from "@/lib/identity";
 import { type BenchmarkView as View, useUrlView } from "@/lib/url-view";
 import { heldLaunch, type HeldLaunch } from "@/lib/held-launch";
 import { moveTo } from "@/lib/reorder";
-import { cn } from "@/lib/utils";
+import { cn, formatViewerTimestamp } from "@/lib/utils";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "../../../runs/benchmark-run-launcher";
 import { ZeroLeaderboardPageProvider, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
@@ -214,21 +215,30 @@ function CustomBenchmarkDetailView({
     }
   }
 
-  /** Publishes the benchmark to Community or makes it private; an admin's action. */
-  async function publish(published: boolean) {
+  /** Runs an admin's change to who can see the benchmark, then rereads it. */
+  async function adminChange(change: () => Promise<unknown>, failure: string) {
     setBusy(true);
     setActionError(undefined);
     try {
-      await setBenchmarkPublished(benchmarkId, published);
+      await change();
       await queryClient.invalidateQueries({ queryKey: customBenchmarkKeys.all(identity.userId) });
     } catch (error) {
-      setActionError(errorText(error, published ? "Publish failed" : "Unpublish failed"));
+      setActionError(errorText(error, failure));
     } finally {
       setBusy(false);
     }
   }
 
+  /** Publishes the benchmark to Community or makes it private. */
+  const publish = (published: boolean) =>
+    adminChange(() => setBenchmarkPublished(benchmarkId, published), published ? "Publish failed" : "Unpublish failed");
+
+  /** Puts a published benchmark on the public site or takes it off. */
+  const list = (listed: boolean) =>
+    adminChange(() => setBenchmarkListed(benchmarkId, listed), listed ? "Listing failed" : "Unlisting failed");
+
   const authorizedData = Number.isFinite(readEpoch) ? benchmark.data : undefined;
+  const listed = Boolean(authorizedData?.listedAt);
   const data = authorizedData;
   const archived = data?.archivedAt != null;
   const published = data?.visibility === "public";
@@ -295,6 +305,15 @@ function CustomBenchmarkDetailView({
                         ? { label: "Unpublish from Community", onSelect: () => void publish(false) }
                         : { label: "Publish to Community", disabled: archived, onSelect: () => void publish(true) }]
                     : []),
+                  ...(mayPublish && published
+                    ? listed
+                      ? [
+                          // Listing again asks for another refresh: the retry for one that never ran.
+                          { label: "Refresh public page", onSelect: () => void list(true) },
+                          { label: "Remove from public site", onSelect: () => void list(false) },
+                        ]
+                      : [{ label: "List on public site", disabled: archived, onSelect: () => void list(true) }]
+                    : []),
                   ...(mayShare ? [{ label: "Share…", onSelect: () => setSharing(true) }] : []),
                   ...(editable
                     ? [
@@ -351,6 +370,11 @@ function CustomBenchmarkDetailView({
           {authorizedData?.locked && owned ? (
             <p role="status" className="border-b border-border-soft bg-accent-dim px-4 py-2 font-mono text-[11.5px] text-accent">
               Only an admin changes its fields or tasks now.
+            </p>
+          ) : null}
+          {listed ? (
+            <p role="status" className="border-b border-border-soft px-4 py-2 font-mono text-[11.5px] text-muted">
+              On the public site · {authorizedData?.listingRefreshedAt ? `refreshed ${formatViewerTimestamp(authorizedData.listingRefreshedAt)}` : "first refresh pending"}
             </p>
           ) : null}
           {removal.note ? (
@@ -487,7 +511,7 @@ function CustomBenchmarkDetailView({
               />
             </div>
           ) : null}
-          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} /> : null}
+          {view === "leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={benchmarkId} devUserId={identity.userId} canEdit={settingsEditable} canLaunch={launchable} canConvert={published && launchable} /> : null}
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}

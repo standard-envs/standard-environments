@@ -77,7 +77,7 @@ export function HarnessLibrary() {
     }), "Upload failed");
   }
   return (
-    <div data-docs-target="harnesses" tabIndex={-1} className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         title="Harnesses"
         description="Explore the code. Make it your own."

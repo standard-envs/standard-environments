@@ -13,6 +13,51 @@ from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
 from ge_api.services import docs_content, docs_pages
 from ge_core.ports.identity import Principal
 
+_SPLIT_KEYS = {"tasks", "harnesses"}
+
+
+def _stripped_snapshot(revision: DocRevision) -> docs_content.PageIn | None:
+    """Return a snapshot without split tasks/harnesses keys when present."""
+    targets = json.loads(revision.targets)
+    remaining = [t for t in targets if t["key"] not in _SPLIT_KEYS]
+    if len(remaining) == len(targets):
+        return None
+    return docs_content.PageIn(
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=json.loads(revision.blocks),
+        targets=remaining,
+        source_refs=json.loads(revision.source_refs),
+    )
+
+
+async def _retire_combined_guide_targets(
+    session: AsyncSession, principal: Principal, known: dict[str, UUID]
+) -> None:
+    """Retire split tasks/harnesses targets from a legacy combined guide."""
+    legacy_id = known.get("tasks-and-harnesses")
+    if legacy_id is None or legacy_id in {known.get("tasks"), known.get("harnesses")}:
+        return
+    page, draft_rev = await docs_pages.page_revision(session, legacy_id, "draft")
+    if page.published_revision_id is not None:
+        _, pub_rev = await docs_pages.page_revision(session, legacy_id, "published")
+        pub_snapshot = _stripped_snapshot(pub_rev)
+        if pub_snapshot is not None:
+            new_pub = await docs_pages.append_revision(
+                session, page, pub_snapshot, principal
+            )
+            page.published_revision_id = new_pub.id
+            session.add(
+                DocPublication(revision_id=new_pub.id, created_by=principal.user_id)
+            )
+            if pub_rev.id == draft_rev.id:
+                return
+    draft_snapshot = _stripped_snapshot(draft_rev)
+    if draft_snapshot is not None:
+        await docs_pages.append_revision(session, page, draft_snapshot, principal)
+
 
 async def import_guides(session: AsyncSession, principal: Principal) -> dict[str, Any]:
     """Create missing guides privately and return stable IDs for existing guides."""
@@ -32,6 +77,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
     owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
     if len(owners) != len(set(owners)):
         raise HTTPException(409, "one page matches multiple starter guide slugs")
+    await _retire_combined_guide_targets(session, principal, known)
     target_rows = await session.scalars(
         sa.select(DocRevision.targets).join(
             DocPage, DocPage.revision_id == DocRevision.id

@@ -151,6 +151,7 @@ def test_the_image_requirements_never_name_a_workspace_member() -> None:
     ]
     assert not [line for line in requirements if line.startswith("-e ")]
     assert not [line for line in requirements if line.startswith("ge-")]
+    assert not [line for line in requirements if line.startswith("claude-agent-sdk")]
     members = workspace_members(uv_export(mod.REPO_ROOT, "--no-emit-project"))
     assert "packages/ge-cloud-run-identity" in members
 

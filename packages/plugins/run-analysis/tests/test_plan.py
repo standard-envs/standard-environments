@@ -371,6 +371,33 @@ def test_brief_names_every_section_the_registry_and_the_evidence_rule_and_no_ana
     assert not [name for name in ("sonnet", "opus", "haiku", "fable") if name in text.lower()]
 
 
+def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, out, capsys):
+    """The brief sets low attempts beside high ones, sends the analyst to the grader's own output
+    for any attempt below full reward, and allows only counts whose items it lists."""
+    fetch(out, EARLY, RERUN)
+    text = " ".join(Path(plan(out, capsys)["briefs"][0]).read_text().split())
+    assert "set the lower attempts beside the higher ones" in text
+    assert "confirm in the grader's own output that it graded" in text
+    assert "Say who owns each difference" in text
+    assert "a lead to check, never the cause" in text
+    assert "a count whose every item you list with its file" in text
+    # Review (pre-push, 2026-11-06): one attempt per configuration has no spread inside its entry.
+    assert "never enough for an attempt that scored below full reward" in text
+    assert "each `verifier/` folder" in text
+    # Review (Greptile, PR 1571): a grader can score zero with no rationale ("empty findings list").
+    assert "an empty rationale" not in text
+    assert "A missing rationale is not that evidence on its own" in text
+    # Contrast QA (2026-11-06): owners and limits on certainty the 0.18.0 reports missed.
+    # Review (Codex, PR 1594): a non-agent owner needs evidence; with none the brief says unknown.
+    assert "owns the miss when you can quote the wording that admits that value" in text
+    assert "otherwise say the output does not name it" in text and "most likely failed" not in text
+    # Review (Codex, PR 1594): a form the task asked for is the agent's to meet.
+    assert "a form of the output the task's text never asked for" in text
+    assert "kept an attempt from acting" in text and "the harness owns it" in text
+    assert "made that part easy to miss" in text
+    assert "Name a failing test or check only when the grader's output names it" in text
+
+
 def test_digest_of_an_execution_whose_download_failed_says_so(api, out, capsys):
     """Digest of an execution whose download failed says so."""
     api.world[f"/trials/{TRIAL_PASSED_ONCE}/files"] = {"__status__": 500}

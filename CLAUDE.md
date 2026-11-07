@@ -24,6 +24,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 4. Never weaken an assertion to go green.
 5. Use your own test database: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
+7. Run test suites and gates serially across the clone, including direct test commands, using the shared lane in [pre-push reviews](okf/runbooks/pre-push-reviews.md).
 
 ## Evidence
 
@@ -117,7 +118,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 3. Delegate work with uncertain causes, interacting components, new interfaces, concurrency, migrations, authorization or data-integrity consequences to `gpt-6.1-sol` at `high`, even when the diff is small.
 4. Escalate a Luna task to Sol when it finds ambiguity that affects behavior or cannot make progress after one attempted fix, passing its evidence instead of restarting the investigation.
 5. Give each worker the worktree path, owned files, expected behavior, relevant constraints and verification command, and tell it not to delegate further.
-6. Use a fresh worker context with explicit model and reasoning settings, keep parallel workers on disjoint files, and run test suites and gates serially across the clone.
+6. Use a fresh worker context with explicit model and reasoning settings and keep parallel workers on disjoint files.
 7. Keep trivial operations in the orchestrator when delegation would cost more than the work, and report unavailable requested models instead of silently substituting one.
 8. Run the independent headless review in Git rule 6 on Luna `xhigh`, applying PR Review Toolkit's `code-reviewer` instructions and only the additional review aspects relevant to the diff in that same session.
 9. Resolve PR Review Toolkit from the installed plugin registry, including the Claude plugin registry when Codex has no copy, and read its agent Markdown as review instructions rather than assuming Claude slash commands execute in Codex.

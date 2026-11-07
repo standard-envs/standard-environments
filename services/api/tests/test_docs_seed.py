@@ -233,3 +233,39 @@ async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users
         for page in result.json()["created"]
         for target in page["targets"]
     )
+
+
+async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
+    """Retire split route targets from a legacy combined guide while keeping edits."""
+    legacy = await create(
+        client,
+        slug="tasks-and-harnesses",
+        title="Custom Tasks and Harnesses",
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "harnesses", "block_id": "intro"},
+            {"key": "contribute", "block_id": "intro"},
+        ],
+    )
+    await publish(client, legacy)
+    edited_legacy = await edit(client, legacy, title="Operator draft title")
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    created = {page["slug"]: page for page in result.json()["created"]}
+    assert "tasks" in created and "harnesses" in created
+    assert any(t["key"] == "tasks" for t in created["tasks"]["targets"])
+    assert any(t["key"] == "harnesses" for t in created["harnesses"]["targets"])
+    await publish(client, created["tasks"])
+    await publish(client, created["harnesses"])
+    legacy_draft = (
+        await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)
+    ).json()
+    assert legacy_draft["title"] == edited_legacy["title"]
+    assert legacy_draft["targets"] == [{"key": "contribute", "block_id": "intro"}]
+    legacy_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub["title"] == "Custom Tasks and Harnesses"
+    assert legacy_pub["targets"] == [{"key": "contribute", "block_id": "intro"}]

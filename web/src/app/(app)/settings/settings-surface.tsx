@@ -37,7 +37,6 @@ import { People } from "./people";
 import { Profile } from "./profile";
 import { Organizations } from "./organizations";
 import { Repositories } from "./repositories";
-import { SpendLimit } from "./spend-limit";
 import {
   SETTINGS_SECTIONS,
   sectionVisibleTo,
@@ -51,7 +50,6 @@ export type { SettingsSection };
 const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
-  "spend-limit": () => <SpendLimit />,
   "api-keys": () => <ApiKeys />,
   repositories: () => <Repositories />,
   organizations: () => <Organizations />,

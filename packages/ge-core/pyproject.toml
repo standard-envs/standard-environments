@@ -87,6 +87,11 @@ dependencies = [
     "watchfiles==1.2.0",
 ]
 
+[project.optional-dependencies]
+# The API package requests this extra. A ge-core export, which is what the
+# batch runner installs, does not include the bundled CLI.
+anthropic-usage = ["claude-agent-sdk==0.2.169"]
+
 [build-system]
 requires = ["hatchling==1.32.0"]
 build-backend = "hatchling.build"

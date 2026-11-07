@@ -220,8 +220,8 @@ SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
 """
 )
 
-#: Reward, cost and median time per configuration; frontier marks compare the compared
-#: set's averages on its shared tasks, and a cost or time missing on one marks none.
+#: Reward, cost and median time per configuration over its own tasks; the frontier
+#: marks rank complete ones on those; one missing a cost or time on a task is on none.
 FRONTIER = (
     BASE
     + """
@@ -232,14 +232,6 @@ FRONTIER = (
          percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
            FILTER (WHERE key = 'wall_seconds') AS wall
     FROM cells GROUP BY config),
-s AS (
-  SELECT config,
-         avg(mean) FILTER (WHERE key = 'reward') AS reward,
-         avg(mean) FILTER (WHERE key = 'cost_usd') AS cost,
-         percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
-           FILTER (WHERE key = 'wall_seconds') AS wall
-    FROM cells WHERE config = ANY(CAST(:compared AS text[]))
-     AND task = ANY(CAST(:shared AS text[])) GROUP BY config),
 cov AS (
   SELECT r.config, bool_and(c.task IS NOT NULL) AS cost_full,
          bool_and(w.task IS NOT NULL) AS wall_full
@@ -247,10 +239,13 @@ cov AS (
     LEFT JOIN cells c ON c.config = r.config AND c.task = r.task AND c.key = 'cost_usd'
     LEFT JOIN cells w
       ON w.config = r.config AND w.task = r.task AND w.key = 'wall_seconds'
-   WHERE r.key = 'reward' AND r.task = ANY(CAST(:shared AS text[])) GROUP BY r.config),
+   WHERE r.key = 'reward' GROUP BY r.config),
+-- A partial group's means cover fewer tasks than a complete one's: drawn, never ranked.
 q AS (
-  SELECT s.*, cov.cost_full, cov.wall_full FROM s LEFT JOIN cov USING (config))
-SELECT p.*, p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
+  SELECT p.*, cov.cost_full, cov.wall_full FROM p JOIN cov USING (config)
+   WHERE p.config = ANY(CAST(:finished AS text[])))
+SELECT p.*, p.config = ANY(CAST(:finished AS text[])) AS complete,
+       p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
        coalesce(q.cost_full AND q.cost IS NOT NULL AND q.reward IS NOT NULL
          AND NOT EXISTS (
          SELECT 1 FROM q o WHERE o.config <> q.config AND o.cost_full

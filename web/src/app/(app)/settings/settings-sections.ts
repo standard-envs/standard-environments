@@ -5,7 +5,6 @@ export type SettingsAudience = "all" | "write" | "admin" | "owner";
 export const SETTINGS_SECTIONS = [
   { id: "profile", label: "Profile", audience: "all" },
   { id: "credentials", label: "Credentials", audience: "all" },
-  { id: "spend-limit", label: "Spend limit", audience: "all" },
   { id: "api-keys", label: "API keys", audience: "all" },
   { id: "repositories", label: "Repositories", audience: "all" },
   { id: "organizations", label: "Organizations", audience: "write" },

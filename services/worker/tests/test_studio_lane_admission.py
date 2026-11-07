@@ -7,7 +7,6 @@ import json
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
-from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -165,7 +164,6 @@ def _job(
             model=f"self-hosted/unsloth/{alias}" if _NAMED_ROUTE["on"] else alias,
             deployment_alias=alias if _NAMED_ROUTE["on"] else None,
             judge_model=judge_alias,
-            max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{job_id}",
         ),
         **sandbox_kwargs,

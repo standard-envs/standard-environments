@@ -111,8 +111,9 @@ Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: a
 
 ## 6. Regenerate the lockfiles
 
-Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npx --yes npm@10.9.8 install --ignore-scripts` in `services/zero`.
-Zero's `package.json` names `npm@10.9.8` in `packageManager`, which plain `npm` ignores (this machine's npm is 11.20.0), so name the version for the install and the frozen check alike.
+Regenerate each lockfile with its own package manager, never by hand: `uv lock`, `pnpm install --ignore-scripts` in each pnpm root, `npx --yes npm@11.21.1 install --ignore-scripts` in `services/zero`.
+Zero's lock is written by npm 11 because npm 10 drops each Linux binding's `libc`, and the musl image's `npm ci` then installs the glibc binding as well (PR 1582); `test_npm_locks_keep_the_libc_of_each_linux_binding` fails on such a lock.
+The frozen check runs the image's npm, `npx --yes npm@10.9.9 ci --ignore-scripts`, which `packageManager` names and which honours the field.
 A transitive Python copy moves with `uv lock --upgrade-package '<package>==<version>'` (and `--project infra/litellm` for that lock); a bare `--upgrade-package <package>` takes the newest release the cutoff allows instead, so name the version and read the lock entry back.
 The skill2env lock has no `package.json` beside it, and no fix has touched it yet; `generator.Dockerfile` copies the pair in as `package.json` and `package-lock.json`, so do the same in a scratch folder under `~/.cache/<slug>/`, run `npm install --package-lock-only --ignore-scripts` there inside the `FROM` image of `generator.Dockerfile` (`docker run --rm -v <folder>:/w -w /w <image> npm ...`), so the npm that installs the lock also makes it, and copy the lock back to `packages/ge-core/src/ge_core/plugins/skill2env/_upstream/`.
 Then check a frozen install of each changed root (`uv sync --locked`, `pnpm install --frozen-lockfile --ignore-scripts`, `npm ci --ignore-scripts`) and read the installed versions back.

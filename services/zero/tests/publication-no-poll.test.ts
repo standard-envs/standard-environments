@@ -5,8 +5,10 @@ import type postgres from 'postgres';
 import ts from 'typescript';
 import {PUBLICATION_CHANNEL, watchPublication} from '../src/publication-fingerprint.ts';
 
-/** Identify recurring timer callbacks that directly reread the publication. */
-function recurringPublicationReads(source: string): number {
+// Indirect launcher timer flows require implementation review; this helper checks direct intervals.
+// Runtime tests below observe actual watcher reads; deadlines and keepalives remain permitted.
+/** Identify direct publication-read interval callbacks. */
+function directPublicationIntervals(source: string): number {
   const tree = ts.createSourceFile('launcher.ts', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let matches = 0;
   /** Find direct publication reads inside a timer callback. */
@@ -28,11 +30,11 @@ function recurringPublicationReads(source: string): number {
 /** Exercise the former launcher interval without forbidding unrelated timers. */
 function verifyLauncherIntervalScope() {
   const source = readFileSync(new URL('../src/launcher.ts', import.meta.url), 'utf8');
-  assert.equal(recurringPublicationReads(source), 0, 'launcher must not schedule recurring publication reads');
-  assert.equal(recurringPublicationReads('setTimeout(() => readPublication(name, upstream), 1000);'), 0);
-  assert.equal(recurringPublicationReads('const timer = setInterval; setInterval(() => keepalive(), 60000);'), 0);
-  assert.equal(recurringPublicationReads('setInterval(() => readPublication(name, upstream), 60000);'), 1);
-  assert.equal(recurringPublicationReads('setInterval(readPublication, 60000);'), 1);
+  assert.equal(directPublicationIntervals(source), 0, 'launcher must not schedule recurring publication reads');
+  assert.equal(directPublicationIntervals('setTimeout(() => readPublication(name, upstream), 1000);'), 0);
+  assert.equal(directPublicationIntervals('const timer = setInterval; setInterval(() => keepalive(), 60000);'), 0);
+  assert.equal(directPublicationIntervals('setInterval(() => readPublication(name, upstream), 60000);'), 1);
+  assert.equal(directPublicationIntervals('setInterval(readPublication, 60000);'), 1);
 }
 test('launcher has no recurring direct publication-read interval', verifyLauncherIntervalScope);
 

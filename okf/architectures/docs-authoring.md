@@ -49,7 +49,11 @@ Eight checked-in guides (`getting-started`, `benchmarks`, `starting-runs`, `resu
 maintained manually. `Tasks` and `Harnesses` are separate top-level guides with
 section-level context targets across `Tasks`, `Harnesses`, and `Settings`.
 An operator can import missing guides as private drafts; import never publishes or
-replaces an existing page. Historical published slugs retain their page identity
+replaces an existing page. When importing onto an installation that still holds the
+legacy combined `tasks-and-harnesses` guide, import retires the split `tasks` and
+`harnesses` target bindings from the legacy guide's draft and published revisions
+while preserving operator edits so the new `tasks` and `harnesses` guides receive
+their route bindings. Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a
 matching private editor by stable ID.
 Concurrent imports serialize before checking which guides exist. Campaign and human

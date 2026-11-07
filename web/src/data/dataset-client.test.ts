@@ -589,6 +589,30 @@ describe("fetchRoundCompletion", () => {
     });
   });
 
+  it("names a live campaign holding some of the tasks a plan skips", /** A ready plan carries the campaign whose tasks it leaves out. */ async () => {
+    const campaign = "6c5d4e3f-2a1b-4c9d-8e7f-0a1b2c3d4e5f";
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      progress: { missing_task_total: 2 },
+      requests: [{}],
+      campaign_id: campaign,
+    })));
+
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toMatchObject({ kind: "ready", campaignId: campaign });
+  });
+
+  it("names the live campaign that already holds the round's tasks", /** A refusal carries the campaign that holds every remaining task. */ async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
+      detail: { reason: "a campaign holds these tasks; it fills the round when it ends", campaign_id: "camp-1" },
+    }, 409)));
+
+    await expect(fetchRoundCompletion(DATASET_ROUND(0))).resolves.toEqual({
+      kind: "refused",
+      reason: "a campaign holds these tasks; it fills the round when it ends",
+      judgeReplaceable: false,
+      campaignId: "camp-1",
+    });
+  });
+
   it("marks a refusal only the round's judge route causes", async () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(json({
       detail: { reason: "needs your own judge credential", judge_replaceable: true },

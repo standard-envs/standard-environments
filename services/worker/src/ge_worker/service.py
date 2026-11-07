@@ -843,7 +843,6 @@ class JobService:
                     job_id=job.job_id,
                     user_id=job.submitted_by,
                     model=row.model,
-                    max_budget_usd=row.max_budget_usd,
                     # 445: a regrade's judge-only route names its judge as both.
                     extra_models=(
                         (row.judge_model,)

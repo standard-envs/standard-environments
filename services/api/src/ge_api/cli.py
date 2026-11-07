@@ -56,6 +56,7 @@ import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.background import drain_beside
 from ge_api.db.session import (
     dispose_engine,
     get_engine,
@@ -73,6 +74,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
+from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
@@ -226,6 +228,7 @@ from ge_api.services.ingest import (
 from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
+from ge_api.services.public_benchmarks import refresh_listed
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.skill_overlays import (
@@ -233,6 +236,7 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.storage_sync import sync_storage
+from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -709,6 +713,27 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Concurrent metadata reads (default: 8).",
+    )
+
+    metadata_import = sub.add_parser(
+        "task-metadata-import",
+        help="Import generated task metadata documents from a JSONL file.",
+    )
+    metadata_import.add_argument("--input", type=Path, required=True)
+    metadata_import.add_argument(
+        "--apply", action="store_true", help="Write; without it, check and report only."
+    )
+    metadata_import.add_argument("--report-json", type=Path, default=None)
+    metadata_import.add_argument(
+        "--concurrency",
+        type=int,
+        default=8,
+        help="Concurrent bundle reads (default: 8).",
+    )
+    metadata_import.add_argument(
+        "--generator",
+        default=None,
+        help="Generator JSON for records that carry none.",
     )
 
     restore_layered = sub.add_parser(
@@ -4102,6 +4127,36 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+async def _run_task_metadata_import(args: argparse.Namespace) -> int:
+    """Import the JSONL at --input and print the report."""
+    if args.concurrency <= 0:
+        print("error: --concurrency must be positive", file=sys.stderr)
+        return 2
+    generator = None
+    if args.generator is not None:
+        try:
+            generator = json.loads(args.generator)
+        except json.JSONDecodeError:
+            generator = None
+        if not isinstance(generator, dict) or not generator:
+            print("error: --generator must be a non-empty JSON object", file=sys.stderr)
+            return 2
+    async with session_scope() as session:
+        report = await import_task_metadata(
+            session,
+            build_object_storage(get_settings()),
+            args.input,
+            apply=args.apply,
+            concurrency=args.concurrency,
+            default_generator=generator,
+        )
+    document = report.as_json()
+    if args.report_json is not None:
+        args.report_json.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    print(json.dumps(document, indent=2))
+    return 1 if report.failed else 0
+
+
 async def _run_restore_layered(args: argparse.Namespace) -> int:
     settings = get_settings()
     async with session_scope() as session:
@@ -5239,6 +5294,38 @@ def _print_job_report(report: JobIngestReport) -> None:
             print(f"  {outcome.trial_name}  task_digest={outcome.task_digest}")
 
 
+#: Benchmarks this command's commits asked a pass for; a CLI starts no workflow.
+_asked_passes: set[UUID] = set()
+
+
+async def _ask_after_command(kind: str, owner: UUID, run_finished: bool) -> None:
+    """Keep a benchmark's asked pass for the end of the command; *run_finished* only
+    shortens the worker's wait, which a refresh here does not have."""
+    del run_finished
+    if kind == "benchmark":
+        _asked_passes.add(owner)
+
+
+async def _refresh_asked_listings() -> None:
+    """Run each benchmark pass this command's commits asked for, as the worker's does:
+    rebuild the marked boards the listing reads, then refresh the listing."""
+    await drain_beside()
+    for owner in sorted(_asked_passes):
+        try:
+            await rebuild_owner(get_sessionmaker(), "benchmark", owner)
+            await refresh_listed(get_sessionmaker(), owner)
+        except Exception as exc:  # noqa: BLE001 -- the command's own commits stand
+            # Review (PR 1529, keep failed CLI refreshes for a retry) does not hold:
+            # this recovers as every lost ask does (set_listed); the warning says how.
+            logging.getLogger(__name__).warning(
+                "listing refresh for benchmark %s failed"
+                " (Refresh public page retries): %s",
+                owner,
+                exc,
+            )
+    _asked_passes.clear()
+
+
 async def _main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     logging.basicConfig(
@@ -5246,6 +5333,7 @@ async def _main(argv: list[str] | None = None) -> int:
         format="%(asctime)s %(levelname)-7s %(message)s",
         datefmt="%H:%M:%S",
     )
+    set_rebuild_starter(_ask_after_command)
     try:
         if args.command == "dataset-curate":
             return _run_dataset_curate(args)
@@ -5299,6 +5387,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_analysis_findings_backfill()
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "task-metadata-import":
+            return await _run_task_metadata_import(args)
         if args.command == "restore-layered":
             return await _run_restore_layered(args)
         if args.command == "attempt-outcome-backfill":
@@ -5338,6 +5428,8 @@ async def _main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     finally:
+        await _refresh_asked_listings()
+        set_rebuild_starter(None)
         await dispose_engine()
 
 

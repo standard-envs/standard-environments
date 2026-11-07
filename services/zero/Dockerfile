@@ -1,12 +1,12 @@
 # Node is .nvmrc's release, Alpine's musl build, refused unless its pinned SHA256 matches.
-# Zero's upstream image ships Node 22.23.1, which still trusts emSign ECC Root CA - G3.
+# Zero's upstream image ships Node 22.23.4, older than .nvmrc's release.
 FROM us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/python@sha256:2986c55feb36e6cae00fa1fefb454283e4b33f35e75ff8bdd123b134130be301 AS node
 ARG TARGETARCH
 ARG NODE_LIBC=musl
 COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
 RUN python3 /build/fetch_node.py /build/.nvmrc /build/node-releases.json /opt/node
 
-FROM ghcr.io/rocicorp/zero:1.11.1@sha256:b27fe690d5873e97daf330bb883a2636688cbc65fe6d00a6c567c4cab28a26ba
+FROM ghcr.io/rocicorp/zero:1.11.2@sha256:a76d2247c7030793e849f82a5e762616e91e648212e5e064a326870cabe3c4f1
 USER root
 COPY --from=node /opt/node/bin/node /usr/local/bin/node
 WORKDIR /app

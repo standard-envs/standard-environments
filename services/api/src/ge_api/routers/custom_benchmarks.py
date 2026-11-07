@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Awaitable
 from dataclasses import asdict
 from datetime import datetime
 from typing import Annotated, Literal
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api import leaderboard_admission
+from ge_api.db.tables import CustomBenchmark
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.db.tables.identity import User
 from ge_api.deps import (
@@ -71,7 +73,7 @@ from ge_api.services.benchmark_deletion import (
     delete_benchmark,
     preview_benchmark_deletion,
 )
-from ge_api.services.benchmark_publishing import set_published
+from ge_api.services.benchmark_publishing import set_listed, set_published
 from ge_api.services.benchmark_sharing import (
     grant_benchmark,
     require_grant_change,
@@ -292,12 +294,15 @@ async def read_benchmark(
     return benchmark_read(row, principal)
 
 
-async def _publication(
-    session: AsyncSession, principal: Principal, benchmark_id: UUID, *, published: bool
+async def _admin_change(
+    session: AsyncSession,
+    principal: Principal,
+    benchmark_id: UUID,
+    change: Awaitable[CustomBenchmark],
 ) -> CustomBenchmarkRead:
-    """Publish or unpublish, then read the benchmark back as the admin sees it."""
+    """Apply an admin's change, then read the benchmark back as the admin sees it."""
     try:
-        await set_published(session, principal, benchmark_id, published=published)
+        await change
         row = await owned_detail(session, principal, benchmark_id)
     except (
         CustomBenchmarkNotFound,
@@ -320,7 +325,8 @@ async def publish_benchmark(
 ) -> CustomBenchmarkRead:
     """Opens a live benchmark to every signed-in account: read, run and fork its
     members; refused while a generated member awaits security approval."""
-    return await _publication(session, principal, benchmark_id, published=True)
+    change = set_published(session, principal, benchmark_id, published=True)
+    return await _admin_change(session, principal, benchmark_id, change)
 
 
 @router.post(
@@ -333,7 +339,36 @@ async def unpublish_benchmark(
     benchmark_id: UUID, principal: Admin, session: DbSession
 ) -> CustomBenchmarkRead:
     """Returns the benchmark to its owner, operators and named recipients."""
-    return await _publication(session, principal, benchmark_id, published=False)
+    change = set_published(session, principal, benchmark_id, published=False)
+    return await _admin_change(session, principal, benchmark_id, change)
+
+
+@router.post(
+    "/{benchmark_id}/list",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="List a published benchmark on the public site (admins)",
+)
+async def list_benchmark(
+    benchmark_id: UUID, principal: Admin, session: DbSession
+) -> CustomBenchmarkRead:
+    """Shows its card, leaderboard, tasks and graded runs to any visitor."""
+    change = set_listed(session, principal, benchmark_id, listed=True)
+    return await _admin_change(session, principal, benchmark_id, change)
+
+
+@router.post(
+    "/{benchmark_id}/unlist",
+    response_model=CustomBenchmarkRead,
+    responses=_ERRORS,
+    summary="Take a benchmark off the public site (admins)",
+)
+async def unlist_benchmark(
+    benchmark_id: UUID, principal: Admin, session: DbSession
+) -> CustomBenchmarkRead:
+    """Removes it and its stored documents from every open page."""
+    change = set_listed(session, principal, benchmark_id, listed=False)
+    return await _admin_change(session, principal, benchmark_id, change)
 
 
 @router.patch(

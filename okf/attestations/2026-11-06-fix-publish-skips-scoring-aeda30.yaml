@@ -1,0 +1,91 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-06T13:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against project_pending, drain and skip_unscored in score_projection.py; did not read the rest of either note."
+  details: "Added skip_unscored: family-wide-only queue rows of families with no trial or stored score row are dropped before projection."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-06T13:13:21Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes against project_pending, drain and skip_unscored in score_projection.py; did not read the rest of either note."
+  details: "Added skip_unscored: family-wide-only queue rows of families with no trial or stored score row are dropped before projection."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes, merged with main's #1537 text, against project_pending, drain, skip_unscored and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Merged with #1537 (new task rows wait for the drain); skip_unscored moved out of project_pending into one pass over the whole queue before the drain's per-family loop, still applied in drain for commits that project in place."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes, merged with main's #1537 text, against project_pending, drain, skip_unscored and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Merged with #1537 (new task rows wait for the drain); skip_unscored moved out of project_pending into one pass over the whole queue before the drain's per-family loop, still applied in drain for commits that project in place."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:35:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
+  details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."

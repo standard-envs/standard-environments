@@ -62,8 +62,9 @@ hierarchy, section links and ordinary inline guide links remain in the pane;
 deeper headings nest under the preceding higher-level section heading in the tree
 outline, selecting a hidden child guide or subsection expands its collapsed
 ancestors, selecting a guide or section reveals its bound app target (preferring
-a mounted target when multiple targets bind the same section and falling back to
-the enclosing section's target for unbound subsections), modified link clicks
+a mounted target when multiple targets bind the same section, skipping
+permission-gated targets unavailable to the viewer, and walking enclosing ancestor
+headings from nearest parent outward for unbound subsections), modified link clicks
 retain browser behavior and section links preserve the current workspace query. Fragment-only article links select their passage without overwriting
 an app-owned fragment. A hierarchy error is shown as an error, not an empty catalog.
 Historical guide URLs highlight the

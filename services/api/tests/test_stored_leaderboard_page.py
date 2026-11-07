@@ -35,6 +35,8 @@ from ge_api.services.analyze_rebuild import rebuild_all_marked
 from ge_api.services.analyze_stats import mark_untimed_pages
 from ge_api.services.leaderboard_groups import read_groups
 from ge_api.services.score_state import scores_state
+from ge_api.services.sync_reads import SyncAuthorizationRequest
+from ge_api.services.sync_reads import authorize as sync_authorize
 from ge_api.testing import (
     as_user,
     build_benchmark_boards,
@@ -228,6 +230,46 @@ async def test_start_up_pass_rebuilds_boards_whose_statistics_predate_a_field(
                 sa.cast(["stats", "task_corr_marks"], ARRAY(sa.Text))
             ),
             digest="before-marks",
+        )
+    )
+    backfill = analyze_stats.backfill_board_sections
+    assert stored and await backfill(_sessions(session)) == stored
+    await rebuild_all_marked(worker_sessions(session))
+    assert await backfill(_sessions(session)) == 0
+
+
+async def test_start_up_pass_rebuilds_boards_whose_frontier_predates_complete(
+    client, session, users
+):
+    """A board whose frontier rows lack `complete` is rebuilt once."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import BOARD_PART
+
+    await _saved(client, session)
+    built = AnalyzeBoardPart.part == BOARD_PART
+    fronted = built & (
+        sa.func.jsonb_array_length(AnalyzeBoardPart.content["frontier"]) > 0
+    )
+    stored = await session.scalar(sa.select(sa.func.count()).where(fronted))
+    # Frontier rows written before the field: each row loses it and the digest is stale.
+    rows = sa.func.jsonb_array_elements(
+        AnalyzeBoardPart.content["frontier"]
+    ).table_valued("value")
+    stripped = (
+        sa.select(sa.func.jsonb_agg(rows.c.value.op("-")("complete")))
+        .select_from(rows)
+        .scalar_subquery()
+    )
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(fronted)
+        .values(
+            content=sa.func.jsonb_set(
+                AnalyzeBoardPart.content,
+                sa.cast(["frontier"], ARRAY(sa.Text)),
+                stripped,
+            ),
+            digest="before-complete",
         )
     )
     backfill = analyze_stats.backfill_board_sections
@@ -892,3 +934,24 @@ async def test_a_run_named_only_in_another_partition_is_covered(
     assert page.status_code == 200 and page.json()["computed_at"] is None
     owner = await _authorize_page(client, OWNER, benchmark, group_id)
     assert len(owner) == 1
+
+
+async def test_a_one_page_authorize_stays_within_ten_statements(
+    client,
+    session,
+    users,
+    sync_enabled,  # noqa: F811
+):
+    """A `/sync/authorize` call naming one stored page reads the viewer, the page's
+    grant and its board's mark in at most ten statements."""
+    benchmark, group_id, _runs = await _saved(client, session)
+    body = SyncAuthorizationRequest.model_validate(
+        {"pages": [{"benchmarkId": str(benchmark.benchmark_id), "groupId": group_id}]}
+    )
+    # The endpoint's own work, without the test client's per-request queue drains.
+    with statement_log(session) as statements:
+        answer = await sync_authorize(session, OWNER, body)
+    assert answer is not None and len(answer["pages"]) == 1
+    # The test session's nested transaction adds savepoints production never runs.
+    work = [s for s in statements if "SAVEPOINT" not in s]
+    assert len(work) <= 10, "\n---\n".join(work)

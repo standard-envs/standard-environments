@@ -38,6 +38,8 @@ from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 
 _FINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
+#: Fields the launch form dropped that older stored launches still carry.
+_RETIRED_LAUNCH_FIELDS = frozenset({"max_spend_per_run_usd"})
 
 
 @dataclass(frozen=True)
@@ -55,6 +57,15 @@ class RerunReplay:
     """The group an earlier request under the same key already started."""
 
     group_id: UUID
+
+
+def _current_launch(run: object) -> object:
+    """A stored launch's run without the fields the launch form no longer has."""
+    if not isinstance(run, dict):
+        return run
+    return {
+        key: value for key, value in run.items() if key not in _RETIRED_LAUNCH_FIELDS
+    }
 
 
 async def rerun_request(
@@ -98,7 +109,7 @@ async def rerun_request(
         )
     try:
         runs = [
-            RunGroupLaunchRequest.model_validate(launch["run"])  # type: ignore[index]
+            RunGroupLaunchRequest.model_validate(_current_launch(launch["run"]))  # type: ignore[index]
             for launch in stored
         ]
     except (ValidationError, KeyError, TypeError) as exc:
