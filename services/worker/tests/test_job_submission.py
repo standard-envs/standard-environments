@@ -7938,7 +7938,7 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     session, users, bundle_storage, tmp_path
 ) -> None:
     """A plugin run still holding the login's entry keeps it on the gateway; a route
-    whose revoke failed stops holding it once its key's lifetime has passed."""
+    whose revoke failed stops holding it once its current key's lifetime has passed."""
     from datetime import timedelta
     from uuid import uuid4
 
@@ -7972,6 +7972,7 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
         input_cost_per_token=1e-6,
         output_cost_per_token=5e-6,
         catalog_observed_at=datetime.now(UTC),
+        minted_at=datetime.now(UTC),
     )
     session.add(route)
     await session.flush()
@@ -7985,8 +7986,12 @@ async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_la
     )
 
     assert await sweep_stale_login_models(session, lifecycle) == 0
-
+    # A conversation's row outlives its keys: a fresh key on an old row still holds.
     route.created_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
+    await session.flush()
+    assert await sweep_stale_login_models(session, lifecycle) == 0
+
+    route.minted_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
     await session.flush()
 
     assert await sweep_stale_login_models(session, lifecycle) == 1

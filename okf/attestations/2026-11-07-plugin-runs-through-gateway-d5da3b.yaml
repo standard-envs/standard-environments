@@ -72,3 +72,10 @@
   status: pass
   method: "Re-read the edited passages against create_session and start_session (task_qa.py, task_qa_sessions.py), TaskQaActivities.launch/finish/_release_gateway (worker task_qa.py), activate_gateway, _reprice and release_gateway (worker plugin_runs.py), _sweep_ended_plugin_routes (worker service.py) and routed_env (plugin_exec.py, plugin_session.py). Other sections not re-read."
   details: "Task QA sessions freeze an own-key route and mint a gateway key per generation; activation honours the routing switch and re-prices a stale price; finish marks ended_at and the reconcile retries a failed revoke."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T19:11:26Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-runs bullet against sweep_stale_login_models (gateway_login_models.py) and activate_gateway (worker plugin_runs.py) after minted_at was added. Other sections not re-read."
+  details: "The stale-entry sweep ages a plugin route by its current key's minted_at, not the row's created_at."

@@ -159,13 +159,14 @@ async def sweep_stale_login_models(
             JobGatewayRoute.released_at.is_(None),
         )
         .exists(),
-        # A plugin route whose revoke failed stops counting once its key has lapsed.
+        # A plugin route holds the entry while its current key lives: a revoke that
+        # failed stops counting once that key lapses, and an unminted route holds none.
         sa.select(PluginRunGatewayRoute.secret_ref)
         .where(
             PluginRunGatewayRoute.deployment_alias
             == GatewayLoginModel.deployment_alias,
             PluginRunGatewayRoute.released_at.is_(None),
-            PluginRunGatewayRoute.created_at
+            PluginRunGatewayRoute.minted_at
             > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
         )
         .exists(),

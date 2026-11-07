@@ -45,6 +45,7 @@ def upgrade() -> None:
         ),
         sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("minted_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name=op.f("ck_plugin_run_gateway_routes_protocol_supported"),

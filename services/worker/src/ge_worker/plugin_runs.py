@@ -746,6 +746,7 @@ async def activate_gateway(
         await lifecycle.release(activated)
         raise RuntimeError("gateway activation disagreed with the run's route")
     route.token_id, route.released_at, route.ended_at = activated.token_id, None, None
+    route.minted_at = datetime.now(UTC)
     return await lifecycle.runtime(activated)
 
 

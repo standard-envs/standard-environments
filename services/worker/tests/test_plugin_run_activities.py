@@ -2271,6 +2271,7 @@ async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_
     async with sessions() as session:
         route = await session.get(PluginRunGatewayRoute, analysis_id)
     assert route is not None and route.token_id == f"token-{analysis_id}"
+    assert route.minted_at is not None
 
 
 async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(

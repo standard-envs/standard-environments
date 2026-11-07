@@ -307,3 +307,6 @@ class PluginRunGatewayRoute(Base):
     #: When the run holding the key ended; ended but not released is a revoke the
     #: worker's reconcile retries. A conversation's next generation clears it.
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When the route's current key was minted; a conversation mints one per
+    #: generation, so the stale-entry sweep ages the key by this, not the row.
+    minted_at: Mapped[datetime | None] = mapped_column(Timestamp)
