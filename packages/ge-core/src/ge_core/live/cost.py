@@ -17,11 +17,6 @@ os.environ.setdefault("LITELLM_LOCAL_MODEL_COST_MAP", "true")
 # thing that reads .env, so opt out unless the operator explicitly set a mode.
 os.environ.setdefault("LITELLM_MODE", "PRODUCTION")
 
-try:
-    import litellm  # noqa: E402 -- the offline-map policy must precede this import
-except ImportError:  # the batch runner image ships no litellm: estimates stay None
-    litellm = None  # type: ignore[assignment]
-
 logger = logging.getLogger(__name__)
 
 _TOKEN_FIELDS = (
@@ -30,6 +25,23 @@ _TOKEN_FIELDS = (
     "cache_write_input_tokens",
     "cached_input_tokens",
 )
+
+
+def litellm_module() -> Any | None:
+    """Load LiteLLM on first use, so importing this module costs no memory; `None`
+    where the image ships none (the batch runner), leaving estimates unpriced."""
+    try:
+        import litellm
+    except ImportError:
+        return None
+    return litellm
+
+
+def __getattr__(name: str) -> Any:
+    """Keep `cost.litellm` readable for importers, loading it on first read."""
+    if name == "litellm":
+        return litellm_module()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float | None:
@@ -47,6 +59,7 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         tokens[field] = value
     if tokens["cached_input_tokens"] > tokens["input_tokens"]:
         return None
+    litellm = litellm_module()
     if litellm is None:
         return None
 
