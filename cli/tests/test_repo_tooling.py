@@ -64,12 +64,10 @@ def test_suite_lock_is_private_and_scoped_to_the_current_user(
         "argv",
         ["suite_lock.py", "--", sys.executable, "-c", "raise SystemExit(0)"],
     )
-    lock_file = tmp_path / "ge-full-suite-501.lock"
-    lock_file.touch(mode=0o666)
-    lock_file.chmod(0o666)
-
     assert suite_lock.main() == 0
-    assert stat.S_IMODE(lock_file.stat().st_mode) == 0o600
+    slot = tmp_path / "ge-lane-0.lock"
+    assert slot.is_file()
+    assert stat.S_IMODE(slot.stat().st_mode) == 0o600
 
 
 def test_suite_lock_path_ignores_process_temp_directory_overrides(
@@ -283,9 +281,13 @@ def test_the_suite_lock_makes_its_own_private_folder(
 
     assert suite_lock.main() == 0
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    locks = sorted(folder.iterdir())
-    assert [lock.suffix for lock in locks] == [".lock", ".turn"]
-    assert {stat.S_IMODE(lock.stat().st_mode) for lock in locks} == {0o600}
+    names = sorted(path.name for path in folder.iterdir())
+    assert names == [
+        *[f"ge-lane-{index}.lock" for index in range(10)],
+        "ge-lane-admit.lock",
+        "ge-lane-wake.fifo",
+    ]
+    assert {stat.S_IMODE(path.stat().st_mode) for path in folder.iterdir()} == {0o600}
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(

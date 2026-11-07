@@ -24,7 +24,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 4. Never weaken an assertion to go green.
 5. Use your own test database: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
-7. Run test suites and gates serially across the clone, including direct test commands, using the shared lane in [pre-push reviews](okf/runbooks/pre-push-reviews.md).
+7. Run each test suite and gate on one lane, at most ten at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 
 ## Evidence
 

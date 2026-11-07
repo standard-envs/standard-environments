@@ -1,0 +1,14 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/feat/one-lane-per-pr"
+  at: "2026-11-07T20:34:34Z"
+  kind: reread
+  status: pass
+  method: "Read the gate-budget, clone-lock, lane-slot and recording paragraphs against scripts/suite_lock.py, scripts/lanes/bounded_suite.py, scripts/coverage_map.py and the Makefile. Did not re-read the review-receipt or selector sections."
+  details: "A gate takes one lane slot of ten. Pytest releases the clone lock for that stage. The recording takes two slots."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "grok/feat/one-lane-per-pr"
+  at: "2026-11-07T20:34:35Z"
+  kind: reread
+  status: pass
+  method: "Read the clone-gate sentence and the suite-lock sentence against scripts/suite_lock.py and scripts/lanes/bounded_suite.py. Did not re-read the rest of the note."
+  details: "Pytest holds one of ten lane slots and the gate budget is one lane."

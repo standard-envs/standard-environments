@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run pytest targets in small chunks on a few lanes inside one memory and CPU cap,
+"""Run pytest targets in small chunks on one lane inside a memory and CPU cap,
 each lane under an xdist worker identity, which gives it the per-worker database."""
 
 from __future__ import annotations
@@ -23,11 +23,10 @@ import time
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.suite_lock import CloneLease, HeldLocks, SuiteLock, make_gate_temp_dir
+from scripts.suite_lock import CloneLease, acquire_slots, make_gate_temp_dir
 
 
 @dataclass(frozen=True)
@@ -41,10 +40,10 @@ class Budget:
     background: bool
 
 
-#: A five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB and two fit 2 GB, the
-#: most a recording may take beside its owner's work.
+#: A five-file chunk peaked at 0.9 GB, so a gate takes one lane and 1 GB. A
+#: recording takes two. Ten slots in the pool let that many runs share the machine.
 BUDGETS = {
-    "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
+    "gate": Budget("gate", lanes=1, memory_mb=1024, cpus=1, background=False),
     "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
 }
 #: A process's memory grows with every test it runs, so none runs more than this.
@@ -104,18 +103,6 @@ def limited_budget(budget: Budget) -> Budget:
         memory_mb=(budget.memory_mb // budget.lanes) * lanes,
         cpus=(budget.cpus // budget.lanes) * lanes,
     )
-
-
-class Lock(Protocol):
-    """A held lock a long run can hand over between chunks."""
-
-    def queued(self) -> bool:
-        """Whether another run waits for it."""
-        ...
-
-    def step_aside(self) -> None:
-        """Hand it to the waiting run and take it back afterwards."""
-        ...
 
 
 @functools.cache
@@ -586,7 +573,7 @@ def run(
     python: str = sys.executable,
     cwd: Path | None = None,
     environment: dict[str, str] | None = None,
-    lock: Lock | None = None,
+    workers: list[int] | None = None,
     on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes, printing each as it ends and telling
@@ -598,10 +585,10 @@ def run(
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
-    free = list(range(budget.lanes))
+    # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
+    free = list(range(budget.lanes) if workers is None else workers)
     codes: set[int] = set()
     fatal = started = 0
-    turn_started = False
     completed: list[int] = []
     over: set[int] = set()
     stop = threading.Event()
@@ -618,10 +605,7 @@ def run(
         try:
             stops.take()
             while pending or running:
-                stepping = (
-                    lock is not None and turn_started and not fatal and lock.queued()
-                )
-                while pending and free and not fatal and not stepping:
+                while pending and free and not fatal:
                     lane = free.pop(0)
                     chunk = pending.pop(0)
                     started += 1
@@ -640,15 +624,10 @@ def run(
                             start_new_session=True,
                         )
                         running[process.pid] = (process, lane, chunk, log)
-                        turn_started = True
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
-                    if not (stepping and lock is not None):
-                        break
-                    lock.step_aside()
-                    turn_started = False
-                    continue
+                    break
                 if not completed:
                     completed.extend(exits.wait(None))
                 pid = completed.pop(0)
@@ -690,7 +669,7 @@ def run(
 
 def main() -> int:
     """`BUDGET [--suite-lock [--clone-lock PATH]] TARGET... [-- PYTEST_ARGS...]`:
-    run bounded chunks, yielding the locks held to any run queued behind."""
+    run bounded chunks on lane slots. Pytest lets the clone lock go until it ends."""
     argv = sys.argv[1:]
     if not argv or argv[0] not in BUDGETS:
         print(
@@ -720,18 +699,23 @@ def main() -> int:
         f"{budget.memory_mb} MB and {budget.cpus} cores",
         flush=True,
     )
-    if not locked:
-        return run(planned, budget, pytest_args)
-    os.environ["TMPDIR"] = make_gate_temp_dir()
-    suite = SuiteLock()
+    if locked:
+        os.environ["TMPDIR"] = make_gate_temp_dir()
     clone = CloneLease.inherited(clone_path) if clone_path else None
+    released = False
+    if clone is not None:
+        clone.release()
+        released = True
     try:
-        suite.acquire()
-        lock = HeldLocks(suite, clone) if clone else suite
-        return run(planned, budget, pytest_args, lock=lock)
+        slots = acquire_slots(budget.lanes)
+        try:
+            return run(planned, budget, pytest_args, workers=slots.indexes)
+        finally:
+            slots.close()
     finally:
-        suite.close()
-        if clone:
+        if released and clone is not None:
+            clone.acquire()
+        if clone is not None:
             clone.close()
 
 

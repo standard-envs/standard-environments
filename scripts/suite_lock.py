@@ -1,6 +1,6 @@
-"""Serialize one user's full-suite runs machine-wide, and give each run a temp folder.
+"""Give each suite run a temp folder and one of ten lane slots.
 
-The lock prevents cross-worktree process discovery from poisoning test results.
+The slot flock is the run's `gw<n>` database, and a waiter blocks on a release.
 """
 
 import fcntl
@@ -8,7 +8,6 @@ import os
 import pwd
 import subprocess
 import sys
-import time
 from contextlib import suppress
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
@@ -23,10 +22,149 @@ def lock_path(*, uid: int | None = None) -> str:
     return os.path.join(LOCK_DIRECTORY, f"ge-full-suite-{owner}.lock")
 
 
-def turn_path() -> str:
-    """The lock a run holds while it queues for the suite lock, so a long holder
-    can see it is wanted."""
-    return lock_path().removesuffix(".lock") + ".turn"
+#: How many runs may hold a lane at once. A gate takes one; a recording takes two.
+SLOT_COUNT = 10
+
+
+def _directory() -> str:
+    """The private directory of the lane slots, following `lock_path`."""
+    return os.path.dirname(lock_path())
+
+
+def _waiters(admit: int) -> int:
+    """How many runs are blocked on a lane, stored in the admit lock."""
+    os.lseek(admit, 0, os.SEEK_SET)
+    raw = os.read(admit, 32).strip()
+    return int(raw) if raw.isdigit() else 0
+
+
+def _set_waiters(admit: int, count: int) -> None:
+    """Replace the waiter count; the caller holds the admit lock."""
+    os.lseek(admit, 0, os.SEEK_SET)
+    os.ftruncate(admit, 0)
+    os.write(admit, str(count).encode())
+
+
+def _signal(wake: int, count: int) -> None:
+    """Wake `count` waiters; a full pipe already has a reader blocked on it."""
+    try:
+        os.write(wake, b"x" * count)
+    except BlockingIOError:
+        return
+
+
+def _open_wake(path: str) -> tuple[int, int]:
+    """A blocking read end and a nonblocking write end of the release fifo."""
+    with suppress(FileExistsError):
+        os.mkfifo(path, 0o600)
+    os.chmod(path, 0o600)
+    return os.open(path, os.O_RDWR), os.open(path, os.O_RDWR | os.O_NONBLOCK)
+
+
+def _wait_release(read_fd: int) -> None:
+    """Block until one released slot writes a byte. An empty read is ignored."""
+    while True:
+        try:
+            if os.read(read_fd, 1):
+                return
+        except InterruptedError:
+            continue
+
+
+class HeldSlots:
+    """The lane slots one run holds. `indexes` are its `gw<n>` worker ids."""
+
+    def __init__(
+        self, indexes: list[int], fds: list[int], admit: int, wake: int
+    ) -> None:
+        """Record the locked slots and the files that publish their release."""
+        self.indexes = indexes
+        self._fds = fds
+        self._admit = admit
+        self._wake = wake
+        self._released = False
+
+    def close(self) -> None:
+        """Unlock the slots, wake a waiter for each, and close their files."""
+        if not self._released:
+            self._released = True
+            fcntl.flock(self._admit, fcntl.LOCK_EX)
+            try:
+                for fd in self._fds:
+                    fcntl.flock(fd, fcntl.LOCK_UN)
+                waiting = _waiters(self._admit)
+                if waiting:
+                    _signal(self._wake, min(len(self._fds), waiting))
+            finally:
+                fcntl.flock(self._admit, fcntl.LOCK_UN)
+        for fd in (*self._fds, self._admit, self._wake):
+            os.close(fd)
+
+
+def acquire_slots(count: int) -> HeldSlots:
+    """Take `count` lane slots, blocking on a release until that many are free.
+    The indexes are the `gw<n>` identities, and two runs never share one."""
+    if not 1 <= count <= SLOT_COUNT:
+        raise ValueError(f"lane slots are 1..{SLOT_COUNT}")
+    directory = _directory()
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    os.chmod(directory, 0o700)
+    admit = _open(os.path.join(directory, "ge-lane-admit.lock"))
+    wake_read, wake_write = _open_wake(os.path.join(directory, "ge-lane-wake.fifo"))
+    slot_fds = [
+        _open(os.path.join(directory, f"ge-lane-{index}.lock"))
+        for index in range(SLOT_COUNT)
+    ]
+    announced = counted = False
+    try:
+        while True:
+            fcntl.flock(admit, fcntl.LOCK_EX)
+            if not counted:
+                _set_waiters(admit, _waiters(admit) + 1)
+                counted = True
+            got: list[int] = []
+            try:
+                for index, fd in enumerate(slot_fds):
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        continue
+                    got.append(index)
+                    if len(got) == count:
+                        _set_waiters(admit, _waiters(admit) - 1)
+                        counted = False
+                        fcntl.flock(admit, fcntl.LOCK_UN)
+                        for unused, open_fd in enumerate(slot_fds):
+                            if unused not in got:
+                                os.close(open_fd)
+                        os.close(wake_read)
+                        return HeldSlots(
+                            got, [slot_fds[index] for index in got], admit, wake_write
+                        )
+                for index in got:
+                    fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
+            finally:
+                if counted:
+                    fcntl.flock(admit, fcntl.LOCK_UN)
+            if not announced:
+                print(
+                    f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                announced = True
+            _wait_release(wake_read)
+    except BaseException:
+        if counted:
+            fcntl.flock(admit, fcntl.LOCK_EX)
+            try:
+                _set_waiters(admit, max(0, _waiters(admit) - 1))
+            finally:
+                fcntl.flock(admit, fcntl.LOCK_UN)
+        for fd in (*slot_fds, admit, wake_read, wake_write):
+            with suppress(OSError):
+                os.close(fd)
+        raise
 
 
 def _open(path: str) -> int:
@@ -104,62 +242,8 @@ def clone_handoff() -> tuple[list[str], tuple[int, ...]]:
     return [], ()
 
 
-class SuiteLock:
-    """The suite lock, taken in turn: a run queues on the turn lock, so the holder
-    of a long recording can step aside between its chunks."""
-
-    def __init__(self) -> None:
-        """Open both lock files; nothing is held yet."""
-        self._lock = _open(lock_path())
-        self._turn = _open(turn_path())
-
-    def acquire(self) -> None:
-        """Wait for the suite lock behind any run already queued."""
-        try:
-            fcntl.flock(self._lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            return
-        except BlockingIOError:
-            pass
-        print(
-            f"suite-lock: another full suite holds {lock_path()}; waiting",
-            file=sys.stderr,
-        )
-        started = time.monotonic()
-        fcntl.flock(self._turn, fcntl.LOCK_EX)
-        fcntl.flock(self._lock, fcntl.LOCK_EX)
-        fcntl.flock(self._turn, fcntl.LOCK_UN)
-        print(
-            f"suite-lock: acquired after {time.monotonic() - started:.0f}s",
-            file=sys.stderr,
-        )
-
-    def queued(self) -> bool:
-        """Whether another run waits for the lock this one holds."""
-        return _waiting(self._turn)
-
-    def release(self) -> None:
-        """Let go of the lock without closing it."""
-        fcntl.flock(self._lock, fcntl.LOCK_UN)
-
-    def wait_turn(self) -> None:
-        """Wait for the queued run to take the lock; it releases its turn then."""
-        _wait_turn(self._turn)
-
-    def step_aside(self) -> None:
-        """Let the queued run take the lock, then wait for it to finish."""
-        self.release()
-        self.wait_turn()
-        self.acquire()
-
-    def close(self) -> None:
-        """Release everything this lock holds."""
-        os.close(self._lock)
-        os.close(self._turn)
-
-
 class CloneLease:
-    """The clone lock `clone_gate` passed to the runner as open descriptors, yielded
-    between chunks the way the suite lock is."""
+    """Clone lock passed to the runner. Pytest releases it and takes it back after."""
 
     def __init__(self, path: str, fds: tuple[int, int]) -> None:
         """Open the turn file a waiting push announces itself on."""
@@ -199,28 +283,6 @@ class CloneLease:
     def close(self) -> None:
         """Close the turn file; the inherited lock descriptors stay open."""
         os.close(self._turn)
-
-
-class HeldLocks:
-    """A push's clone lease and the suite lock, yielded and retaken as one, clone first
-    as every gate takes them."""
-
-    def __init__(self, host: SuiteLock, clone: CloneLease) -> None:
-        """Order the held locks as they are acquired."""
-        self._members: tuple[SuiteLock | CloneLease, ...] = (clone, host)
-
-    def queued(self) -> bool:
-        """Whether another run waits on either lock."""
-        return any(member.queued() for member in self._members)
-
-    def step_aside(self) -> None:
-        """Release both locks, let each queued run take its turn, then retake both."""
-        for member in reversed(self._members):
-            member.release()
-        for member in self._members:
-            member.wait_turn()
-        for member in self._members:
-            member.acquire()
 
 
 def gate_temp_dir(worktree: str | None = None) -> str:
@@ -298,7 +360,7 @@ def clone_gate(
 
 
 def main() -> int:
-    """Run the command after `--` under the lock, with `TMPDIR` set for it."""
+    """Run the command after `--` on one lane slot, with `TMPDIR` set for it."""
     argv = sys.argv[1:]
     if argv and argv[0] == "--clone-lock":
         if len(argv) < 6 or argv[4] != "--" or not argv[2].isdigit():
@@ -315,12 +377,15 @@ def main() -> int:
         print("usage: suite_lock.py -- command [args...]", file=sys.stderr)
         return 2
     temp = make_gate_temp_dir()
-    lock = SuiteLock()
+    slots = acquire_slots(1)
     try:
-        lock.acquire()
-        return subprocess.run(argv, env=os.environ | {"TMPDIR": temp}).returncode
+        worker = f"gw{slots.indexes[0]}"
+        return subprocess.run(
+            argv,
+            env=os.environ | {"TMPDIR": temp, "PYTEST_XDIST_WORKER": worker},
+        ).returncode
     finally:
-        lock.close()
+        slots.close()
 
 
 if __name__ == "__main__":

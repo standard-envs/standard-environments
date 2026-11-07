@@ -183,11 +183,10 @@ def test_member_that_leaves_its_group_does_not_hold_cleanup() -> None:
             leader_exit.close()
 
 
-@pytest.mark.parametrize("queued", [False, True])
-def test_run_cleans_child_before_return_or_queued_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, queued: bool
+def test_run_cleans_its_child_before_it_returns(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A queued gate receives its turn only after the previous child exits."""
+    """The run does not return while its pytest child is still alive."""
     with lane_family() as (lane, child_exit, release):
         original_popen = subprocess.Popen
 
@@ -198,40 +197,17 @@ def test_run_cleans_child_before_return_or_queued_turn(
             os.write(release, b"x")
             return lane
 
-        class QueuedGate:
-            """Expose an already queued gate after the first chunk starts."""
-
-            def queued(self) -> bool:
-                """The other run is waiting."""
-                return True
-
-            def step_aside(self) -> None:
-                """Require native proof of child exit at the handoff."""
-                assert child_exit.ready(), "gate admitted while old child still ran"
-                raise RuntimeError("handoff observed")
-
         monkeypatch.setattr(bounded_suite.subprocess, "Popen", start)
         environment = dict(os.environ)
         environment.pop(bounded_suite.SHARE, None)
         budget = bounded_suite.Budget("test", 1, 1024, 1, False)
-        if queued:
-            with pytest.raises(RuntimeError, match="handoff observed"):
-                bounded_suite.run(
-                    [["first"], ["second"]],
-                    budget,
-                    [],
-                    cwd=tmp_path,
-                    environment=environment,
-                    lock=QueuedGate(),
-                )
-        else:
-            assert (
-                bounded_suite.run(
-                    [["first"]], budget, [], cwd=tmp_path, environment=environment
-                )
-                == 0
+        assert (
+            bounded_suite.run(
+                [["first"]], budget, [], cwd=tmp_path, environment=environment
             )
-            assert child_exit.ready(), "run returned while its child still ran"
+            == 0
+        )
+        assert child_exit.ready(), "run returned while its child still ran"
 
 
 def test_sigterm_during_lane_start_awaits_child_without_reaping(

@@ -203,8 +203,8 @@ def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(coverage_map, "make_gate_temp_dir", lambda name: str(tmp_path))
     monkeypatch.setattr(
         coverage_map,
-        "SuiteLock",
-        lambda: SimpleNamespace(acquire=lambda: None, close=lambda: None),
+        "acquire_slots",
+        lambda count: SimpleNamespace(indexes=list(range(count)), close=lambda: None),
     )
 
 
@@ -212,7 +212,7 @@ def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 def test_a_recording_runs_within_the_recording_budget(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, limit: str | None, lanes: int
 ) -> None:
-    """Recording dispatch retains its lock and resource share with fewer lanes."""
+    """Recording dispatch keeps its lane slots and resource share when the cap drops."""
     if limit is None:
         monkeypatch.delenv("GE_TEST_MAX_LANES", raising=False)
     else:
@@ -237,7 +237,7 @@ def test_a_recording_runs_within_the_recording_budget(
     # Listed from the recorded tree, not from this process's working directory.
     ((test,),) = call["planned"]
     assert test == str(call["cwd"] / "cli/tests/test_x.py")
-    assert call["lock"] is not None
+    assert call["workers"] == list(range(lanes))
     assert coverage_map.load(destination) is not None
 
 

@@ -23,10 +23,10 @@ from typing import Any
 # Run as a script the sibling is importable; as `scripts.coverage_map` it is not.
 try:
     from lanes import bounded_suite
-    from suite_lock import SuiteLock, make_gate_temp_dir
+    from suite_lock import acquire_slots, make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.lanes import bounded_suite
-    from scripts.suite_lock import SuiteLock, make_gate_temp_dir
+    from scripts.suite_lock import acquire_slots, make_gate_temp_dir
 
 MAP_NAME = "ge-coverage-map.json"
 #: Beside the map: the tests the last recording saw fail, and which were new then.
@@ -340,9 +340,8 @@ def _record_commit(commit: str, destination: Path) -> int:
             planned = [chunk for chunk in planned if chunk]
             # Exit 1 still maps: a failing test ran its code until it failed, and
             # main carries red tests, so refusing it would never write a map.
-            suite = SuiteLock()
+            slots = acquire_slots(budget.lanes)
             try:
-                suite.acquire()
                 status = bounded_suite.run(
                     planned,
                     budget,
@@ -350,11 +349,11 @@ def _record_commit(commit: str, destination: Path) -> int:
                     python=str(tree / ".venv/bin/python"),
                     cwd=tree,
                     environment=environment,
-                    lock=suite,
+                    workers=slots.indexes,
                     on_chunk_exit=keep_passed(saved, work, tree, data_dir),
                 )
             finally:
-                suite.close()
+                slots.close()
             # Exit 5: this attempt collected nothing; earlier attempts ran the tests.
             if status == 5 and reused:
                 status = 0
