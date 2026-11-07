@@ -389,7 +389,8 @@ def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, 
     assert "A missing rationale is not that evidence on its own" in text
     # Contrast QA (2026-11-06): owners and limits on certainty the 0.18.0 reports missed.
     assert "the task or its key owns the miss unless a passing attempt shows the wording was clear" in text
-    assert "rather than its substance, the grader owns it" in text
+    # Review (Codex, PR 1594): a form the task asked for is the agent's to meet.
+    assert "a form of the output the task's text never asked for" in text
     assert "kept an attempt from acting" in text and "the harness owns it" in text
     assert "made that part easy to miss" in text
     assert "Name a failing test or check only when the grader's output names it" in text
