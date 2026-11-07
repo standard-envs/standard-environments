@@ -367,6 +367,33 @@ async def test_backfill_cache_write_tokens_fills_only_null_rows(
     assert (await session.get(CostAttribution, OVER_ID)).n_cache_write_tokens is None
 
 
+async def test_backfill_cache_write_tokens_accepts_a_count_past_32_bits(
+    session, users, tmp_path
+) -> None:
+    """A retained total above a 32-bit integer still fills the bigint column."""
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    written = 2_147_483_648
+    trial_id = UUID("00000000-0000-4000-8000-000000000008")
+    trial = _cost_trial(
+        trial_id,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", written),
+        n_input=written,
+        n_cache=0,
+    )
+    session.add_all([trial, _attribution(trial)])
+    await session.commit()
+
+    report = await backfill_cache_write_tokens(session, sleep_seconds=0)
+    await session.commit()
+    row = await session.get(CostAttribution, trial_id)
+
+    assert report.updated == 1
+    assert row is not None
+    assert row.n_cache_write_tokens == written
+
+
 async def test_backfill_fills_an_unrouted_gateway_snapshot(
     session, users, tmp_path
 ) -> None:

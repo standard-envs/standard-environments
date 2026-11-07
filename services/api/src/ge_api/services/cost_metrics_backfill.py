@@ -140,7 +140,7 @@ async def backfill_cache_write_tokens(
         if pending:
             writes = sa.values(
                 sa.column("trial_id", sa.Uuid),
-                sa.column("written", sa.Integer),
+                sa.column("written", sa.BigInteger),
                 name="cache_writes",
             ).data(pending)
             result = await session.execute(
