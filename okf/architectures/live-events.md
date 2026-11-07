@@ -449,7 +449,8 @@ star-import resolution, helper-mediated recurrence, recursion through nested cla
 and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else
 break paths, unknown module bindings inside compound statements, class-comprehension name
 lookup, later bindings in deferred lambdas, timer aliases passed to immediately invoked
-lambda parameters, cumulative effects across `except*` handlers, coroutine consumption,
+lambda parameters, cumulative effects across `except*` handlers, exception-match expression effects,
+wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
 enclosing-scope alias effects of comprehension assignment expressions,
 recurrence in immediately consumed generator bodies, and method recursion with aliased
 decorators or fully qualified nested-class calls. Callback scheduling, signal timers,

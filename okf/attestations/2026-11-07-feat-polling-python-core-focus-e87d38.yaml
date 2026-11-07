@@ -12,3 +12,10 @@
   status: pass
   method: "Read the scoped Python contract against direct module expression bindings, shared import resolution, frozen ff484 regression proof and pinned .python-version/pyproject metadata; other runtime conversion groups were not reverified."
   details: "Preserve direct binding changes and relative-import identity; document the pinned annotation target and manual later-runtime modes."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T01:31:27Z"
+  kind: reread
+  status: pass
+  method: "Read direct recursion binding checks and six class/receiver controls against the scoped contract; searched runtime sources for wrapped timer named expressions, exception-match mutations and inline lambda decorators without treating no matches as absence proof."
+  details: "Respect local class-name bindings; state wrapped mutation, exception-match and implicit decorator analysis as manual limits."

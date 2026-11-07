@@ -1401,3 +1401,22 @@ def test_direct_module_named_expression_keeps_binding_identity(value, count):
         "def poll():\n    while ready():\n        sleep(1)\n"
     )
     assert sum(scan_python("example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "method,count",
+    [
+        ("def tick(self, Watch):\n time.sleep(1)\n Watch.tick()", 0),
+        ("def tick(self):\n Watch = other\n time.sleep(1)\n Watch.tick()", 0),
+        ("@staticmethod\ndef tick(Watch):\n time.sleep(1)\n Watch.tick()", 0),
+        ("@classmethod\ndef tick(cls, Watch):\n time.sleep(1)\n Watch.tick()", 0),
+        ("def tick(self):\n time.sleep(1)\n Watch.tick(self)", 1),
+        ("def tick(Watch):\n time.sleep(1)\n Watch.tick()", 1),
+    ],
+)
+def test_class_qualified_recursion_respects_local_binding(method, count):
+    """A class spelling can be a foreign local or the actual receiver binding."""
+    source = "import time\nclass Watch:\n" + "".join(
+        "    " + line + "\n" for line in method.splitlines()
+    )
+    assert sum(scan_python("example.py", source).sites.values()) == count

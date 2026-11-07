@@ -235,7 +235,7 @@ class PythonSites(ast.NodeVisitor):
             self.module_aliases.setdefault(name, "")
 
         # ScopeImports visits declaration expressions, not nested declaration bodies.
-        # Unknown bindings inside compound module statements still need manual review.
+        # Wrapped mutations and compound module effects require manual review.
         for statement in node.body:
             bindings.visit(statement)
             if isinstance(
@@ -313,6 +313,7 @@ class PythonSites(ast.NodeVisitor):
         self.aliases = before.copy()
         for statement in (*node.body, *node.orelse):
             self.visit(statement)
+        # Cross-handler binding effects in exception-match expressions need review.
         for handler in node.handlers:
             self.aliases = prefix.copy()
             if handler.type is not None:
@@ -426,6 +427,7 @@ class PythonSites(ast.NodeVisitor):
         self, node: ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
     ) -> None:
         """Keep class evaluation in scope; reset separately invoked function bodies."""
+        # Implicit calls through inline lambda decorators require manual review.
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             expressions = (
                 (*node.decorator_list, *node.args.defaults, *node.args.kw_defaults)
@@ -461,7 +463,8 @@ class PythonSites(ast.NodeVisitor):
             local, global_names = function_bindings(node)
             if method:
                 # Aliased decorators and fully qualified nested-class calls need review.
-                recursive_names.add(f"{self.owners[-1]}.{node.name}")
+                if self.owners[-1] not in local:
+                    recursive_names.add(f"{self.owners[-1]}.{node.name}")
                 positional = (*node.args.posonlyargs, *node.args.args)
                 is_static = any(
                     dotted(item).rsplit(".", 1)[-1] == "staticmethod"
