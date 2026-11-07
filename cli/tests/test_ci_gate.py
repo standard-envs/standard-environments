@@ -437,7 +437,8 @@ def test_contracts_run_the_temp_folder_guard_on_every_push() -> None:
     )
     # Run by hand, `contracts` has no gate temp folder: pytest's capture files need one.
     scratch = '"$$HOME/.cache/ge-gate-tmp/contracts"'
-    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run pytest {guard}" in line
+    assert f"mkdir -p {scratch} && TMPDIR={scratch} uv run python " in line
+    assert f'scripts/lanes/bounded_suite.py" gate --suite-lock {guard}' in line
 
 
 def test_contracts_run_the_terraform_tests_the_paused_lint_job_ran() -> None:

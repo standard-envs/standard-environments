@@ -54,6 +54,7 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
+  - "services/api/tests/test_share_invalidation_session_events.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
@@ -284,6 +285,12 @@ one notice. `activity` names no row, so the owner check its REST read makes
 (`/admin/activity`) is also made at subscribe and revalidated on changed batches or resync.
 
 ## API: one stream per tab
+
+Task-share invalidation attaches transaction callbacks only to the SQLAlchemy
+session that requests user-wide or deployment-wide invalidation. That session
+invalidates its local authorization cache immediately and again when its outer
+transaction commits or rolls back; savepoint completion retains the pending
+invalidation. Unrelated sessions have no task-share transaction callbacks.
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was

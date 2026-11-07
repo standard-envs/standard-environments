@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/prepush-latency-round2"
+  at: "2026-11-07T01:57:27Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook paragraph on lane cleanup (SIGTERM grace, SIGKILL, member snapshot, setsid boundary) against scripts/lanes/bounded_suite.py end_lanes and _left_group. Read the red output (new test blocked at exits.wait(None), 20 s timeout) and the green output (92 passed, 2 platform skips, four affected files, serial). Other sections of the note were not re-verified."
+  details: "Cleanup now drops a watched member found outside its pinned group after the final SIGKILL, so it never holds the suite lock for a process no group signal reaches. Caps, caller ordering and descendant coverage are unchanged."

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -10,10 +11,134 @@ from pathlib import Path
 import pytest
 
 from scripts import run_touched_tests as gate
+from scripts import suite_lock
 
 ROOT = Path(__file__).resolve().parents[2]
 GUARD = "cli/tests/test_temp_folder_guard.py"
 DONE_VARIABLE = "GE_PRE_PUSH_TEMP_GUARD_DONE"
+
+_LOCKED_CONTRACT_UV = """
+import os, sys
+sys.path.insert(0, os.environ['GUARD_TOOLING'])
+from scripts import suite_lock
+from scripts.lanes import bounded_suite
+suite_lock.LOCK_DIRECTORY = os.environ['GUARD_LOCKS']
+original_open = suite_lock._open
+original_flock = suite_lock.fcntl.flock
+turns = set()
+
+def opened(path):
+    '''Remember the real lock descriptor that announces queue admission.'''
+    fd = original_open(path)
+    if path.endswith('.turn'):
+        turns.add(fd)
+    return fd
+
+def flock(fd, operation):
+    '''Report queue admission after the kernel grants the contender's turn.'''
+    result = original_flock(fd, operation)
+    if fd in turns and operation == suite_lock.fcntl.LOCK_EX:
+        with open(os.environ['GUARD_EVENTS'], 'wb', buffering=0) as event:
+            event.write(b'queued\\n')
+    return result
+
+def enter(budget):
+    '''Check the production budget without launching host resource wrappers.'''
+    assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1024, 1)
+
+original_run = bounded_suite.run
+
+def run(*args, **kwargs):
+    '''Keep the scheduler and substitute only the executable for pytest.'''
+    return original_run(*args, python=os.environ['GUARD_CHILD'], **kwargs)
+
+suite_lock._open = opened
+suite_lock.fcntl.flock = flock
+bounded_suite.enter = enter
+bounded_suite.run = run
+if sys.argv[1:3] == ['run', 'pytest']:
+    os.execv(os.environ['GUARD_CHILD'], [os.environ['GUARD_CHILD']])
+assert sys.argv[1:3] == ['run', 'python']
+sys.argv = sys.argv[3:]
+assert sys.argv[0] == os.environ['GUARD_TOOLING'] + '/scripts/lanes/bounded_suite.py'
+raise SystemExit(bounded_suite.main())
+"""
+
+
+@pytest.mark.parametrize("status", [0, 7])
+@pytest.mark.timeout(30, method="signal")
+def test_temp_contract_waits_for_the_active_suite_before_starting_pytest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """A shared Makefile waits on the host lock and signals only successful work."""
+    events = tmp_path / "events"
+    os.mkfifo(events)
+    channel = os.open(events, os.O_RDWR)
+    binary = tmp_path / "bin"
+    binary.mkdir()
+    launcher = binary / "uv"
+    launcher.write_text(f"#!{sys.executable}\n" + _LOCKED_CONTRACT_UV)
+    launcher.chmod(0o700)
+    child = tmp_path / "pytest-child"
+    child.write_text(
+        f"#!{sys.executable}\nimport os\n"
+        "with open(os.environ['GUARD_EVENTS'], 'wb', buffering=0) as event:\n"
+        "    event.write(b'pytest\\n')\n"
+        "raise SystemExit(int(os.environ['GUARD_STATUS']))\n"
+    )
+    child.chmod(0o700)
+    (tmp_path / "Makefile").write_text(f"# old pushed tree naming {GUARD}\n")
+    target = tmp_path / GUARD
+    target.parent.mkdir(parents=True)
+    target.write_text('def test_guard():\n    """Stand in for the temp guard."""\n')
+    locks = str(tmp_path / "locks")
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", locks)
+    holder: suite_lock.SuiteLock | None = suite_lock.SuiteLock()
+    holder.acquire()
+    completion = tmp_path / "completion"
+    process = subprocess.Popen(
+        [
+            "make",
+            "-s",
+            "-f",
+            str(ROOT / "Makefile"),
+            "contracts-temp",
+            f"{DONE_VARIABLE}={completion}",
+        ],
+        cwd=tmp_path,
+        env=os.environ
+        | {
+            "PATH": f"{binary}:{os.environ['PATH']}",
+            "GUARD_TOOLING": str(ROOT),
+            "GUARD_LOCKS": locks,
+            "GUARD_EVENTS": str(events),
+            "GUARD_CHILD": str(child),
+            "GUARD_STATUS": str(status),
+            "GE_TEST_MAX_LANES": "1",
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        assert select.select([channel], [], [], 30)[0], "contract emitted no event"
+        assert os.read(channel, 7) == b"queued\n"
+        assert not completion.exists()
+        holder.close()
+        holder = None
+        assert select.select([channel], [], [], 30)[0], "pytest never started"
+        assert os.read(channel, 7) == b"pytest\n"
+    finally:
+        if holder is not None:
+            holder.close()
+        try:
+            stdout, stderr = process.communicate()
+        finally:
+            if process.returncode is None:
+                process.kill()
+                process.wait()
+            os.close(channel)
+    assert (process.returncode == 0) == (status == 0), (stdout, stderr)
+    assert completion.exists() == (status == 0)
 
 
 def _temp_recipe() -> str:
@@ -119,7 +244,7 @@ def test_completed_guard_is_removed_after_directory_expansion(
     if remaining:
         assert len(commands) == 1
         command = commands[0]
-        assert command[command.index("gate") + 1 :] == remaining
+        assert command[command.index("gate") + 1 :] == ["--suite-lock", *remaining]
     else:
         assert commands == []
 
@@ -163,11 +288,20 @@ def test_direct_make_keeps_running_the_temp_contract(
 def test_real_temp_contract_fails_when_its_guard_file_is_missing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A named but missing guard fails actual pytest rather than signaling success."""
+    """A named but missing guard fails bounded pytest without signaling success."""
     _fake_uv(tmp_path, monkeypatch)
-    (tmp_path / "bin/uv").write_text('#!/bin/sh\nshift\nexec "$GUARD_PYTHON" -m "$@"\n')
-    monkeypatch.setenv("GUARD_PYTHON", sys.executable)
+    (tmp_path / "bin/uv").write_text(
+        f"#!{sys.executable}\nimport os, runpy, sys\n"
+        f"sys.path.insert(0, {str(ROOT)!r})\n"
+        "from scripts import suite_lock\n"
+        f"suite_lock.LOCK_DIRECTORY = {str(tmp_path / 'locks')!r}\n"
+        "assert sys.argv[1:3] == ['run', 'python']\n"
+        "sys.argv = sys.argv[3:]\n"
+        "os.environ['GE_BOUNDED_SUITE'] = 'gate'\n"
+        "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+    )
     (tmp_path / "Makefile").write_text(f"# {GUARD}\n")
+    (tmp_path / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
     completion = tmp_path / "private completion"
     result = subprocess.run(
         [
@@ -183,8 +317,9 @@ def test_real_temp_contract_fails_when_its_guard_file_is_missing(
         text=True,
     )
     assert result.returncode != 0
-    assert "file or directory not found" in result.stderr
-    assert GUARD in result.stderr
+    output = result.stdout + result.stderr
+    assert "file or directory not found" in output
+    assert GUARD in output
     assert not completion.exists()
 
 
