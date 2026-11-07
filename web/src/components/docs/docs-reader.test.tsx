@@ -242,7 +242,7 @@ it("reveals a renamed guide's target after its alias resolves", /** Preserve fol
   fireEvent.click(await screen.findByRole("link", { name: "Old guide" }));
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="old-guide" /></QueryClientProvider>);
   await screen.findByRole("heading", { name: "Other" });
-  await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings", "automatic"));
+  await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings"));
 });
 
 it("does not offer an admin-only Task QA target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
@@ -306,7 +306,7 @@ it("nests level-3 headings under level-2 headings in the tree and falls back to 
   expect(childLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sub-relay");
   fireEvent.click(childLink);
   expect(state.select).toHaveBeenCalledWith("credentials", "sub-relay");
-  expect(state.showInApp).toHaveBeenCalledWith("settings-credentials", "automatic");
+  expect(state.showInApp).toHaveBeenCalledWith("settings-credentials");
 });
 
 it("waits for destination guide blocks before resolving a cross-guide subsection's parent target", /** Defer parent heading target fallback until the linked guide loads. */ async () => {
@@ -331,7 +331,7 @@ it("waits for destination guide blocks before resolving a cross-guide subsection
   expect(state.showInApp).not.toHaveBeenCalled();
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="credentials" /></QueryClientProvider>);
   await screen.findByRole("heading", { name: "Connect with the se relay" });
-  await waitFor(/** Wait for the destination guide's parent section target to reveal. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings-credentials", "automatic"));
+  await waitFor(/** Wait for the destination guide's parent section target to reveal. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings-credentials"));
 });
 
 it("prefers a mounted target when a section binds multiple targets and reveals even when Follow is off", /** Fall through to a visible mounted target when an earlier binding is absent. */ async () => {
@@ -362,7 +362,7 @@ it("prefers a mounted target when a section binds multiple targets and reveals e
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
     fireEvent.click(await screen.findByRole("link", { name: "Forks and My tasks tables" }));
-    expect(state.showInApp).toHaveBeenCalledWith("tasks-table", "automatic");
+    expect(state.showInApp).toHaveBeenCalledWith("tasks-table");
   } finally {
     mountedTable.remove();
   }
@@ -428,11 +428,11 @@ it("resolves the nearest lower-level parent heading target and falls back from w
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
   fireEvent.click(await screen.findByRole("link", { name: "Create a key" }));
-  expect(state.showInApp).toHaveBeenCalledWith("settings-api-keys", "automatic");
+  expect(state.showInApp).toHaveBeenCalledWith("settings-api-keys");
   fireEvent.click(await screen.findByRole("link", { name: "Organization members" }));
-  expect(state.showInApp).toHaveBeenLastCalledWith("settings", "automatic");
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings");
   fireEvent.click(await screen.findByRole("link", { name: "Private skill revisions" }));
-  expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions", "automatic");
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions");
 });
 
 it("cancels a deferred cross-guide reveal when history leaves the destination before its blocks load", /** Do not repeat an abandoned cross-guide reveal when Forward returns to that guide. */ async () => {

@@ -262,8 +262,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (blockId && candidates.length === 0 && pageData?.slug === selectedPage.slug) candidates = bindings.filter(/** Fall back to a page-level binding when no ancestor heading is bound. */ (binding) => !binding.block_id);
     const target = candidates.find(/** Prefer a binding whose target is currently mounted. */ (binding) => Boolean(document.querySelector(`[data-docs-target="${binding.key}"]`))) ?? candidates[0];
     const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-    // Keep "automatic" so reading a heading on narrow viewports never closes the modal reader.
-    if (registered) showInApp(registered.key, "automatic");
+    if (registered) showInApp(registered.key);
   }, [showInApp, isAdmin, canWrite, pageData]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
