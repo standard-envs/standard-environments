@@ -421,6 +421,22 @@ def test_astro_static_and_dynamic_script_types_are_distinct() -> None:
     assert any("dynamic script type" in span.reason for span in result.manual)
 
 
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "<script type={dynamic}>",
+        '<script type="application/octet-stream">',
+        "<script {...attrs}>",
+    ],
+)
+def test_manual_astro_span_covers_omitted_script_body(opening: str) -> None:
+    """Manual spans include every omitted character that needs review."""
+    source = opening + "setInterval(unknown, 1)</script>"
+    result = analyze(source, "astro")
+    assert any(source[span.start : span.end] == source for span in result.manual)
+    assert "setInterval(unknown, 1)" not in result.executable
+
+
 def test_astro_template_expression_has_server_context() -> None:
     """Server template expressions are exposed independently of script bodies."""
     source = "<div title={compute(value)}>{render(value)}</div>"

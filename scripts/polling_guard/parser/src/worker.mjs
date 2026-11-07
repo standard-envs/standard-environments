@@ -153,21 +153,21 @@ function astroFragments(ast, source) {
       const attrs = opening.attributes || [];
       const types = attrs.filter((attr) => attr.type === "JSXAttribute" && attr.name?.name === "type");
       if (attrs.some((attr) => attr.type !== "JSXAttribute") || types.length > 1) {
-        manual.push({ start: opening.start, end: opening.end, reason: "dynamic script attributes" });
+        manual.push({ start: opening.start, end: node.end, reason: "dynamic script attributes" });
         return;
       }
       let mime = "";
       if (types.length) {
         const value = types[0].value;
         if (value?.type !== "Literal" || typeof value.value !== "string") {
-          manual.push({ start: opening.start, end: opening.end, reason: "dynamic script type" });
+          manual.push({ start: opening.start, end: node.end, reason: "dynamic script type" });
           return;
         }
         mime = value.value.trim().toLowerCase();
       }
       if (DATA_TYPES.has(mime)) return;
       if (!SCRIPT_TYPES.has(mime)) {
-        manual.push({ start: opening.start, end: opening.end, reason: `unknown script type: ${mime}` });
+        manual.push({ start: opening.start, end: node.end, reason: `unknown script type: ${mime}` });
         return;
       }
       if (!node.closingElement || !node.children?.some((child) => child.type === "AstroScript")) {
