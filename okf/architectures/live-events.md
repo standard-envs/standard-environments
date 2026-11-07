@@ -490,8 +490,8 @@ lambda parameters, cumulative effects across `except*` handlers, exception-match
 wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
 enclosing-scope alias effects of comprehension assignment expressions,
 recurrence in immediately consumed generator bodies, and method recursion with aliased
-decorators or fully qualified nested-class calls. This partial scanner is not
-repository inventory or enforcement.
+decorators or fully qualified nested-class calls. The push check and
+`--inventory` that compose every scanner are described in `okf/runbooks/pre-push-reviews.md`.
 
 Unknown module unpacking retains conservative bare-name candidates; this pass does
 not infer timer values through destructuring.

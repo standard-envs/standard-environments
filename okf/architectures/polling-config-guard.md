@@ -47,14 +47,14 @@ include cron text but not timezone; timezone edits change execution and require 
 review. Settings whose identity aggregates values also require manual review for
 value-only changes.
 
-The following source-audited CI readiness site is preserved for later ledger
-integration. It is not an active policy allowance in this helper-only stage.
+The following source-audited CI readiness site is existing sampling under Code rule 11.
+The push check refuses only new sites, so it needs no marker.
 
 | Path | Symbol | Kind | Count | Category | Reason |
 | --- | --- | --- | --- | --- | --- |
 | `.github/workflows/ci.yml` | `service-healthcheck[python-tests.postgres;10s;pg_isready -U ge -d ge_test_ci;timeout=5s;retries=5]` | `healthcheck` | 1 | `sampling` | Samples PostgreSQL service readiness for CI safety; it does not reread application job or row state. |
 
 The source workflow blob was `328612a94458514f8de86c9edc2ff22cd3ec4536` when audited.
-The helper does not enumerate a repository, compare a ledger, or enforce a hook; the
-missing CLI and ledger integration tests are listed in the replacement PR description.
+`scripts/polling_guard/inventory.py` composes this helper for the push check in
+`okf/runbooks/pre-push-reviews.md`; there is no ledger of allowed sites.
 An absent candidate does not prove the absence of polling.

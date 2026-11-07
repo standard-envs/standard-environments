@@ -30,6 +30,9 @@ sources:
   - "scripts/watch_pr_hook.py"
   - "cli/tests/test_watch_pr_hook.py"
   - ".codex/hooks.json"
+  - "scripts/polling_policy.py"
+  - "scripts/polling_guard/inventory.py"
+  - "cli/tests/test_polling_policy.py"
 related:
   - "okf/runbooks/pants-pilot.md"
 depends_on: []
@@ -72,6 +75,24 @@ and ahead of the merge base. A review with findings still counts: validate and f
 the findings in subsequent commits without another review pass. A receipt for an
 older merge base remains valid after main is merged into the branch. Markdown-only
 first pushes and subsequent pushes retain their existing review exemptions.
+
+## Polling check
+
+After the receipt check, the hook runs `scripts/polling_policy.py --check-diff` from
+each pushed branch's merge base to its head, through the root checkout's environment.
+It scans every changed runtime file at both commits, following renames, with the
+Python, JavaScript, Shell, Docker and configuration scanners. The push is refused when
+a file gains sites of one kind and an owner whose count rose is not marked. A wait that
+Code rule 11 allows is marked anywhere in its file as
+`polling-allowed: <category> <owner> <reason>`, where the category is retry,
+lease-expiry, sampling, event-batch, recovery, security or blocking. Moves, owner
+renames and removals pass, and only committed content is read.
+
+A push that changes JavaScript, TypeScript or Astro needs the parser package
+(`scripts/polling_guard/parser/setup.sh`). The launcher takes `.nvmrc`'s Node from PATH
+or from mise and otherwise refuses with the setup command. `--inventory` prints every
+candidate in the checkout. The scanners catch ordinary literal forms; a clean result is
+not proof that a file has no polling.
 
 
 ## Codex review and verification
