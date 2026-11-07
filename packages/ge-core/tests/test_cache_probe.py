@@ -274,6 +274,105 @@ def test_a_public_http_gateway_is_refused_before_the_key_is_sent() -> None:
     assert seen == []
 
 
+def _call(placement: str, rep: int, prompt: int, cached: int) -> dict:
+    """One call-2 record for a synthetic placement."""
+    return {
+        "status": 200,
+        "prompt": prompt,
+        "cached": cached,
+        "write": 0,
+        "provider": "Pinned",
+        "model": "synthetic/placed",
+        "placement": placement,
+        "call": 2,
+        "nonce": f"{placement}-{rep}",
+        "catalog": {"rep": rep, "pin": "pinned", "write": "0.000000038"},
+        "usage_raw": {},
+        "upstream": "openrouter",
+    }
+
+
+def test_one_inflated_repeat_plus_a_later_call_is_not_a_pasteable_row() -> None:
+    """A later unmarked call 2 does not finish a second inflation measurement."""
+    rows = [
+        _call("unmarked", 0, 1000, 0),
+        _call("system-and-last", 0, 2000, 0),
+        _call("system", 0, 1000, 800),
+        _call("unmarked", 1, 1000, 0),
+    ]
+    assert probe.classify(rows).cls == "usage-inflated"
+    text = probe.report(rows, pinned=True, probed_on="2026-11-07")
+    assert "synthetic/placed" not in text.split("override rows:", 1)[1]
+
+
+def test_exact_placement_is_compared_within_one_repeat() -> None:
+    """Drift across repeats does not reject a placement that matches each repeat."""
+    rows = [
+        _call("unmarked", 0, 1000, 0),
+        _call("system-and-last", 0, 2000, 0),
+        _call("system", 0, 1040, 800),
+        _call("unmarked", 1, 1100, 0),
+        _call("system-and-last", 1, 2200, 0),
+        _call("system", 1, 1140, 900),
+    ]
+    assert probe.classify(rows).exact_placement == "system-only"
+
+
+def test_a_close_prompt_that_did_not_read_the_cache_is_not_exact() -> None:
+    """System-only is a recommendation only when those calls read the cache."""
+    rows = [
+        _call("unmarked", 0, 1000, 0),
+        _call("system-and-last", 0, 2000, 0),
+        _call("system", 0, 1010, 0),
+        _call("unmarked", 1, 1000, 0),
+        _call("system-and-last", 1, 2000, 0),
+        _call("system", 1, 1010, 0),
+    ]
+    result = probe.classify(rows)
+    assert result.cls == "usage-inflated"
+    assert result.exact_placement != "system-only"
+
+
+def test_a_key_split_by_the_error_limit_is_redacted() -> None:
+    """The stored error is redacted before it is cut to 400 characters."""
+    key = "sk-live-secret-0123456789abcdef"
+    payload = {"error": ("a" * 380) + key}
+    record = probe._shape_record(
+        500,
+        payload,
+        "openrouter",
+        "synthetic/placed",
+        "unmarked",
+        1,
+        0,
+        "nonce",
+        None,
+        key,
+        None,
+    )
+    assert key[:8] not in (record["error"] or "")
+
+
+def test_an_all_down_endpoint_list_is_not_a_pin() -> None:
+    """A tag whose uptime is zero is not a live pin."""
+
+    def transport(method, url, body, headers):
+        """Return one endpoint that the catalog says is down."""
+        return 200, {"data": {"endpoints": [{"tag": "dead", "uptime_last_30m": 0}]}}
+
+    assert (
+        probe._pin_tag(
+            transport,
+            "https://openrouter.example/api/v1",
+            "qwen/qwen3.7-flash",
+            "key",
+            True,
+            "openrouter",
+        )
+        is None
+    )
+
+
 def test_one_usage_inflated_repeat_is_not_a_pasteable_row() -> None:
     """One finished placement pass is not a marker-table row."""
     one = _records("gemini_placements.jsonl")

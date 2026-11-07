@@ -648,18 +648,25 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
     return Classification(model, cls, None, note, double, write_priced)
 
 
-def _completed_repeat_ids(records: Sequence[Mapping[str, Any]]) -> set[int]:
-    """Repeat ids that reached call 2, so one pass cannot mint a row."""
-    found: set[int] = set()
-    for record in records:
-        catalog = record.get("catalog")
-        if (
-            record.get("call") == 2
-            and isinstance(catalog, dict)
-            and isinstance(catalog.get("rep"), int)
-        ):
-            found.add(catalog["rep"])
-    return found
+def _inflation_exact_repeats(records: Sequence[Mapping[str, Any]]) -> set[int]:
+    """Repeats that inflated system-and-last and cached on a close system placement."""
+    unmarked = _observations(records, "unmarked")
+    inflated = {
+        left.rep
+        for left, right in _pairs(unmarked, _observations(records, "system-and-last"))
+        if left.rep is not None
+        and _same_provider(left, right)
+        and right.prompt > left.prompt * USAGE_INFLATION
+    }
+    exact = {
+        left.rep
+        for left, right in _pairs(unmarked, _observations(records, "system"))
+        if left.rep is not None
+        and _same_provider(left, right)
+        and _matched_prompt(left, right)
+        and right.share >= EXPLICIT_MARKED_MIN
+    }
+    return {rep for rep in inflated & exact if rep is not None}
 
 
 def _observations(records: Sequence[Mapping[str, Any]], placement: str) -> list[_Obs]:
@@ -743,16 +750,28 @@ def _usage_inflated(records: Sequence[Mapping[str, Any]]) -> bool:
     )
 
 
+def _matched_prompt(left: _Obs, right: _Obs) -> bool:
+    """The marked prompt stayed within 5% of this repeat's unmarked prompt."""
+    return abs(right.prompt - left.prompt) <= left.prompt * (USAGE_INFLATION - 1)
+
+
 def _exact_placement(records: Sequence[Mapping[str, Any]]) -> str | None:
-    """The placement whose prompt_tokens stayed within 5% of unmarked."""
-    unmarked = _prompts(records, "unmarked")
-    if not unmarked:
-        return None
-    base = min(unmarked)
-    if _close(_prompts(records, "system"), base):
-        return "system-only"
-    if _close(_prompts(records, "system-and-last"), base):
-        return "system-and-last"
+    """The placement that stayed close on each repeat and read the cache."""
+    unmarked = _observations(records, "unmarked")
+    for placement, name in (
+        ("system", "system-only"),
+        ("system-and-last", "system-and-last"),
+    ):
+        pairs = [
+            (left, right)
+            for left, right in _pairs(unmarked, _observations(records, placement))
+            if _same_provider(left, right)
+        ]
+        if pairs and all(
+            _matched_prompt(left, right) and right.share >= EXPLICIT_MARKED_MIN
+            for left, right in pairs
+        ):
+            return name
     return None
 
 
@@ -787,7 +806,7 @@ def _rows_for(
         f"exact_placement={item.exact_placement or 'none'}"
     )
     rows: list[OverrideRow] = []
-    repeated = len(_completed_repeat_ids(model_records)) >= MIN_HURTS_REPEATS
+    repeated = len(_inflation_exact_repeats(model_records)) >= MIN_HURTS_REPEATS
     needs_marker_row = item.cls == "explicit-only" or (
         item.cls == "usage-inflated"
         and item.exact_placement == "system-only"
@@ -1074,7 +1093,7 @@ def _shape_record(
         else {}
     )
     extra = {"provider": {"order": [tag], "allow_fallbacks": False}} if tag else None
-    error = None if status == 200 else _redact(json.dumps(payload)[:400], key)
+    error = None if status == 200 else _redact(json.dumps(payload), key)[:400]
     return {
         "status": status,
         "secs": 0,
@@ -1160,18 +1179,14 @@ def _pin_tag(
     endpoints = data.get("endpoints") if isinstance(data, dict) else data
     if not isinstance(endpoints, list):
         return None
-    tags = [
-        item.get("tag")
-        for item in endpoints
-        if isinstance(item, dict) and item.get("tag")
-    ]
     live = [
         item.get("tag")
         for item in endpoints
         if isinstance(item, dict) and item.get("tag") and item.get("uptime_last_30m")
     ]
-    chosen = (live or tags or [None])[0]
-    return str(chosen) if chosen else None
+    if not live:
+        return None
+    return str(live[0])
 
 
 def _unpinable(model: str, upstream: str) -> dict[str, Any]:
@@ -1395,13 +1410,6 @@ def _providers(records: Sequence[Mapping[str, Any]], model: str) -> str:
         if isinstance(name, str) and name not in names:
             names.append(name)
     return ",".join(names) if names else "-"
-
-
-def _close(prompts: Sequence[int], base: int) -> bool:
-    """Whether every prompt is within 5% of the unmarked count."""
-    return bool(prompts) and all(
-        abs(prompt - base) <= base * (USAGE_INFLATION - 1) for prompt in prompts
-    )
 
 
 def _lists_cache_price(row: Mapping[str, Any], upstream: str) -> bool:
