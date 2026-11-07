@@ -301,7 +301,7 @@ export const CARDS: Card[] = [
     why: ["Note.", "A sector figure on a few tasks is noise, so the section needs enough labelled tasks."], table: (v) => <SectorGate v={v} /> },
   { sector: "sectors", id: "sec-mix", wide: true, title: "What the benchmark is made of", show: (v) => !!v.m.d.sectors?.gate.ok,
     sub: () => "Tasks per sector on the chosen axis, from each task's primary taxonomy label; the switch opens the capability inside each domain.",
-    why: ["Table with shares.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
+    why: ["Table with shares, or a pie.", "Shows which sectors carry enough tasks to say anything, and how sure their labels are."], table: (v) => <SectorMix v={v} /> },
   { sector: "sectors", id: "sec-grid", wide: true, title: "Each run group in each sector", show: (v) => !!v.m.d.sectors?.gate.ok,
     // The measures the build stored sector cells for (`analyze_sectors.KEYS`), in its order.
     list: (v) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])],

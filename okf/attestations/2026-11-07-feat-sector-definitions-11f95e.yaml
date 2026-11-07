@@ -1,0 +1,20 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-sector-definitions"
+  at: "2026-11-07T00:11:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists analyze-board.md as a source. Searched it for sector, taxonomy and definition text: none beyond the source entry. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-definitions"
+  at: "2026-11-07T00:11:49Z"
+  kind: reread
+  status: pass
+  method: "Read the Sector composition bullet against board-sectors.SectorMix/SectorPie/PieLegend, board-charts.sectorSlices/sectorPie and custom-benchmarks-hooks.useTaxonomyRegistry. The rest of the note was not re-read."
+  details: "Sector names and pie hover cards show each term's registry definition from the taxonomy endpoint."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-sector-definitions"
+  at: "2026-11-07T00:11:50Z"
+  kind: reread
+  status: pass
+  method: "Read the taxonomy-registry paragraph in the form section against custom-benchmarks-client.fetchTaxonomyRegistry and its TaxonomyAxis type. The rest of the note was not re-read."
+  details: "The client keeps each term's definition."

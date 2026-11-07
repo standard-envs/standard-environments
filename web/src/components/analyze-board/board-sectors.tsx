@@ -1,5 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { FieldHelp } from "@/components/ui/field-help";
+import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { sectorPie, sectorSlices, type SectorAxis, type View } from "./board-charts";
 import { bad, fmt, meta, say, signed } from "./board-model";
 import { chip, Swatch, Table } from "./board-ui";
@@ -27,24 +28,24 @@ export function SectorGate({ v }: { v: View }) {
 }
 
 /** The pie's legend: every slice's swatch, name and share, wrapping under the chart at any card width. */
-function PieLegend({ v, axis }: { v: View; axis: SectorAxis }) {
-  const slices = sectorSlices(v, axis);
+function PieLegend({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: ReadonlyMap<string, string> }) {
+  const slices = sectorSlices(v, axis, definitions);
   const total = slices.reduce((sum, s) => sum + s.tasks, 0);
   return <ul aria-label="Sectors in the pie" className="flex flex-wrap justify-center gap-x-4 gap-y-1 text-xs">{slices.map((s) =>
-    <li key={s.key || s.name} className="inline-flex items-center gap-1.5">
+    <li key={s.key || s.name} title={s.definition} className="inline-flex items-center gap-1.5">
       <i aria-hidden className="inline-block size-2.5 rounded-sm" style={{ backgroundColor: s.color,
         backgroundImage: s.stripe ? `repeating-linear-gradient(45deg, transparent 0 3px, ${s.stripe} 3px 5px)` : undefined }} />
       {s.name}<span className="font-mono text-muted">{fmt("percent", s.tasks / total)}</span></li>)}</ul>;
 }
 
 /** The pie and its legend for one axis; the built chart is kept while the board re-renders with the same data. */
-function SectorPie({ v, axis }: { v: View; axis: SectorAxis }) {
+function SectorPie({ v, axis, definitions }: { v: View; axis: SectorAxis; definitions: ReadonlyMap<string, string> }) {
   // Keyed on what the pie reads: a lineup or pass-line change makes a new view but leaves the pie as it was.
-  const built = useMemo(() => sectorPie(v, axis), [v.m, v.T, axis]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => sectorPie(v, axis, definitions), [v.m, v.T, axis, definitions]); // eslint-disable-line react-hooks/exhaustive-deps
   // The pie gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
   return <><EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined} labelOf={(key) => key} configOf={() => null} />
-    <PieLegend v={v} axis={axis} /></>;
+    <PieLegend v={v} axis={axis} definitions={definitions} /></>;
 }
 
 /** A composition column's header with its "?" card saying what the column counts; the card opens leftward,
@@ -57,6 +58,10 @@ export function SectorMix({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const [drill, setDrill] = useState(false);
   const [pie, setPie] = useState(false);
+  const registry = useTaxonomyRegistry();
+  // Each sector's one-line definition from the API's taxonomy registry, rebuilt only when the axis or the registry changes.
+  const definitions = useMemo(() => new Map((registry.data?.axes.find((a) => a.axis === axis?.axis)?.terms ?? [])
+    .map((t) => [t.key, t.definition])), [registry.data, axis?.axis]);
   if (!axis) return <SectorGate v={v} />;
   // Review finding (#1458, an axis mixing tasks with and without a primary) does not hold: of 183,092 catalog
   // tasks every domain and capability label has one primary and no environment label has one (2026-11-04).
@@ -78,12 +83,12 @@ export function SectorMix({ v }: { v: View }) {
           cells: [`${labels.get(`domain|${c.domain}`) ?? c.domain} · ${labels.get(`capability|${c.capability}`) ?? c.capability}`, c.tasks,
             ...v.m.order.map((id) => fmt("fraction", c.cells.find((x) => x.config === id)?.mean))] }))} />
       : showPie
-      ? <SectorPie v={v} axis={axis} />
+      ? <SectorPie v={v} axis={axis} definitions={definitions} />
       : <Table head={["Sector", "Tasks", "Share",
           helped("Unsure labels", "Tasks counted in this sector on the classifier's best guess: their main label scored under 75% confidence."),
           helped("Also tagged here", "Tasks counted in another sector that also carry this one as an extra label, at 90% confidence or more.")]}
         rows={axis.terms.map((t) => ({ key: t.key, muted: t.thin,
-          cells: [<span key="n">{t.label}{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
+          cells: [<span key="n" title={definitions.get(t.key)}>{t.label}{t.thin ? <span className="ml-1 text-xs text-muted">thin</span> : null}</span>, t.tasks,
             <span key="s" className="inline-flex items-center gap-2"><i className="inline-block h-2 rounded-sm bg-accent" style={{ width: `${Math.max(2, Math.round((t.tasks / widest) * 120))}px` }} />{fmt("percent", t.tasks / total)}</span>,
             t.low_confidence || "–", t.also || "–"] }))} />}
     {drill ? <p className="text-xs text-muted">{say(v.m, `Mean reward per run group; only pairs of five or more tasks are drawn.`)}</p> : null}

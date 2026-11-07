@@ -1057,7 +1057,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   neighbours in that order, so a sector's colour follows its place, not the sector, and can
   differ between boards. Slices of 4% or more carry a label, and
   every slice is named in the legend (an HTML list under the canvas, which wraps at any
-  width) and on hover. The table's label columns are named
+  width) and on hover. A slice's hover card and each sector name in the table and legend
+  show the term's one-line registry definition (2026-11-06). The definitions come from the
+  taxonomy endpoint the benchmark form uses (`GET /custom-benchmarks/taxonomy`,
+  `useTaxonomyRegistry`); if that read fails, the names show without them. The table's label columns are named
   "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
   (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
   card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
