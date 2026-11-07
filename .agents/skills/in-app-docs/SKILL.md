@@ -14,30 +14,32 @@ Use this workflow whenever updating starter guides in `services/api/src/ge_api/d
 
 Never write limits, CLI commands, file paths, or UI labels from memory. Verify each claim against its source of truth:
 
-- **Task & Harness contracts / limits**: `packages/ge-core/src/ge_core/domain/contracts.py`, `packages/ge-core/src/ge_core/harnesses/harness_package.py`
-- **API & Settings limits**: `services/api/src/ge_api/routers/api_keys.py`, `services/api/src/ge_api/routers/orgs.py`, `services/api/src/ge_api/routers/repo_tasks.py`, `packages/ge-core/src/ge_core/credentials/usage.py`
+- **Task & Harness contracts / limits**: `packages/ge-core/src/ge_core/plugins/skill2env/contracts.py`, `packages/ge-core/src/ge_core/harness_package.py`, `packages/ge-core/src/ge_core/repo_tasks.py`
+- **API & Settings limits**: `services/api/src/ge_api/services/api_keys.py`, `services/api/src/ge_api/routers/settings.py`, `services/api/src/ge_api/routers/orgs.py`, `packages/ge-core/src/ge_core/credentials/usage.py`
 - **CLI subcommands & scaffold outputs**: `cli/src/ge_cli/`
 - **UI labels, tabs & lazy-loaded sections**: `web/src/app/(app)/`
 
 ## 2. Single Source of Truth in `DOCS_TARGETS`
 
 1. Register every target key in `web/src/lib/docs-targets.ts` (`DOCS_TARGETS`).
-2. Put capability gates (`audience: "admin" | "write" | "all"` or derivation from `SETTINGS_SECTIONS`) and route boundaries (`hostPaths`, `excludedPaths`) directly on the `DOCS_TARGETS` row — never in ad-hoc sets in `docs-reader.tsx`.
+2. Put capability gates (`audience: "admin" | "write"`) and route boundaries (`hostPaths`, `excludedPaths`) directly on the `DOCS_TARGETS` row so `docsTargetAccessible` and `docsTargetHostsPath` enforce them from one registry -- never in ad-hoc sets in `web/src/components/docs/docs-reader.tsx`.
 3. If a `data-docs-target` element is conditionally unmounted on a sub-route (e.g., `/harnesses/versions/[id]`), add that sub-route to `excludedPaths` on the `DOCS_TARGETS` entry so `docsTargetHostsPath` navigates back to a host route on reveal.
-4. Ensure any section container with `data-docs-target` that can be revealed programmatically has `tabIndex={-1}` so `DocsProvider` can focus it.
+4. Ensure any section container with `data-docs-target` that can be revealed programmatically has `tabIndex={-1}` so `DocsProvider` (`web/src/lib/docs-context.tsx`) can focus it.
 
 ## 3. Seed Format & Migration Invariants
 
 1. `services/api/src/ge_api/docs_seed.json` is a list of relative file paths (`docs_seed/<slug>.json`).
-2. Every `targets` entry in `docs_seed/<slug>.json` must reference a registered `DOCS_TARGETS` key and a `block_id` that exists in that file's `blocks` array (or `null` for a page-level fallback).
-3. Use ` -- ` instead of em dashes (`—`) in seeded guide prose, and keep prose concise and action-oriented (load `writing-core` and `writing-documentation`).
-4. When splitting or renaming a seeded guide slug or moving target keys between guides, update `docs_pages.py` / `docs_seed.py` so existing databases with the legacy slug (in draft or published revisions) transfer or retire the moved target keys cleanly.
+2. Every `targets` entry in `services/api/src/ge_api/docs_seed/<slug>.json` must reference a registered `DOCS_TARGETS` key and a `block_id` that exists in that file's `blocks` array (or `null` for a page-level fallback).
+3. Use ` -- ` instead of em dashes (`—`) in seeded guide prose, lead each section with what the surface does and how the reader uses it, order procedural steps in execution order, and name exact UI labels, CLI flags, and limits.
+4. When splitting or renaming a seeded guide slug or moving target keys between guides, update `services/api/src/ge_api/services/docs_pages.py` and `services/api/src/ge_api/services/docs_seed.py` so existing databases with the legacy slug (in draft or published revisions) transfer or retire the moved target keys cleanly.
 
-## 4. Verification Commands
+## 4. Verification & Review Batching
 
-Run these targeted checks before committing:
+Run these targeted checks from the repository root before committing:
 
 ```bash
-cd web && npx vitest run src/lib/docs-context.test.tsx src/components/docs/docs-reader.test.tsx && npx tsc --noEmit
-uv run pytest services/api/tests/test_docs_seed.py
+(cd web && npx vitest run src/lib/docs-context.test.tsx src/components/docs/docs-reader.test.tsx && npx tsc --noEmit)
+GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>" python3 scripts/suite_lock.py -- uv run pytest services/api/tests/test_docs_seed.py
 ```
+
+When addressing automated PR reviews, wait for all active review checks on the current HEAD (`Code review/review`, `chatgpt-codex-connector`, and `Greptile Review`) to complete before pushing a combined fix commit so `cancel-in-progress` workflows do not restart mid-run.

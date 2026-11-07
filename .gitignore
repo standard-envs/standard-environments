@@ -16,9 +16,6 @@ logs/
 .claude/worktrees/
 /Plans/
 .agents/*
-!.agents/rules/
-.agents/rules/*
-!.agents/rules/in-app-docs.md
 !.agents/skills/
 .agents/skills/*
 !.agents/skills/in-app-docs/
