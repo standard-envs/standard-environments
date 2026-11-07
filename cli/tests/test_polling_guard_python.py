@@ -146,6 +146,23 @@ def test_function_declaration_replaces_timing_alias():
     assert not scan_python("scripts/example.py", source).sites
 
 
+@pytest.mark.parametrize("name", ["sleep", "wait"])
+@pytest.mark.parametrize("scope", ["module", "class"])
+def test_local_declaration_masks_bare_timer_spelling(name, scope):
+    """A local callback declaration does not become a timer by its name."""
+    body = f"def {name}(value):\n pass\nwhile ready():\n {name}(1)\n"
+    source = (
+        body if scope == "module" else "class Watch:\n " + body.replace("\n", "\n ")
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_local_timer_import_remains_a_candidate():
+    """A real imported timer still produces a syntactic candidate."""
+    source = "from time import sleep\nwhile ready():\n sleep(1)\n"
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
 def test_try_handler_can_keep_an_import_from_a_body_prefix():
     """A handler may run after an import and before a later rebind."""
     source = (
@@ -283,6 +300,63 @@ def test_guarded_wildcard_can_leave_the_timer_unchanged():
         "def poll():\n while True:\n  pause(1)\n"
     )
     assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_failed_irrefutable_guard_keeps_capture_for_later_case():
+    """A failed guard leaves its irrefutable capture bound in later cases."""
+    source = (
+        "from time import sleep as pause\nmatch callback:\n"
+        " case pause if False:\n  pass\n"
+        " case _:\n  while ready():\n   pause(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_failed_refutable_pattern_can_leave_timer_for_later_case():
+    """A failed refutable pattern may leave the imported timer unchanged."""
+    source = (
+        "from time import sleep as pause\nmatch value:\n"
+        " case 0 if enabled:\n  pass\n"
+        " case _:\n  while ready():\n   pause(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("loop", ["for item in items:", "while ready():"])
+def test_break_only_import_does_not_reach_loop_else(loop):
+    """An alias introduced on a definite break path cannot reach loop else."""
+    source = (
+        "pause = print\n" + loop + "\n if item:\n"
+        "  from time import sleep as pause\n  break\n"
+        "else:\n while ready():\n  pause(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_nonbreaking_import_can_reach_loop_else():
+    """A timer imported on the nonbreaking path can reach loop else."""
+    source = (
+        "pause = print\nfor item in items:\n if item:\n  break\n"
+        " from time import sleep as pause\n"
+        "else:\n while ready():\n  pause(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize(
+    "initial,message,count",
+    [
+        ("time.sleep", "print", 1),
+        ("print", "time.sleep", 0),
+    ],
+)
+def test_assert_message_does_not_rebind_success_path(initial, message, count):
+    """A successful assertion skips its message and keeps the prior binding."""
+    source = (
+        f"pause = {initial}\nwhile ready():\n"
+        f" assert condition, (pause := {message})\n pause(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == count
 
 
 def test_loop_else_rebinding_without_break_replaces_timer():

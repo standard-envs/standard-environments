@@ -15,6 +15,7 @@ from scripts.polling_guard.bindings import (
     dotted,
     exhaustive_match,
     function_bindings,
+    irrefutable_pattern,
     timing_alias,
 )
 from scripts.polling_guard.common import Site
@@ -33,6 +34,44 @@ def visit_assignment_target(
         visit_assignment_target(node.value, visit, bind)
     else:
         visit(node)
+
+
+def simple_break(statements: Sequence[ast.stmt]) -> bool:
+    """Recognize a direct break after straight-line statements."""
+    return (
+        bool(statements)
+        and isinstance(statements[-1], ast.Break)
+        and all(
+            isinstance(
+                statement,
+                (
+                    ast.Import,
+                    ast.ImportFrom,
+                    ast.Assign,
+                    ast.AnnAssign,
+                    ast.Expr,
+                    ast.Pass,
+                ),
+            )
+            for statement in statements[:-1]
+        )
+    )
+
+
+def loop_fallthrough(statements: Sequence[ast.stmt]) -> list[ast.stmt]:
+    """Exclude direct conditional-break branches from loop-else alias hints."""
+    result: list[ast.stmt] = []
+    for statement in statements:
+        if isinstance(statement, ast.If) and (
+            simple_break(statement.body) or simple_break(statement.orelse)
+        ):
+            filtered = copy(statement)
+            filtered.body = [] if simple_break(statement.body) else statement.body
+            filtered.orelse = [] if simple_break(statement.orelse) else statement.orelse
+            result.append(filtered)
+        else:
+            result.append(statement)
+    return result
 
 
 def directly_recursive(
@@ -309,7 +348,7 @@ class PythonSites(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Match(self, node: ast.Match) -> None:
-        """Scan each case independently while retaining possible later aliases."""
+        """Scan cases with bindings left by failed irrefutable guards."""
         self.visit(node.subject)
         before, old_targets = self.aliases.copy(), self.match_targets
         merged = before.copy()
@@ -324,12 +363,18 @@ class PythonSites(ast.NodeVisitor):
         ScopeImports(merged).branches(
             [*([[]] if not exhaustive_match(node) else []), *alternatives]
         )
+        entry, entry_targets = before.copy(), old_targets.copy()
         for case in node.cases:
-            self.aliases = before.copy()
-            self.match_targets = old_targets.copy()
+            self.aliases = entry.copy()
+            self.match_targets = entry_targets.copy()
             self.visit(case.pattern)
             if case.guard is not None:
                 self.visit(case.guard)
+                if irrefutable_pattern(case.pattern):
+                    entry, entry_targets = (
+                        self.aliases.copy(),
+                        self.match_targets.copy(),
+                    )
             for statement in case.body:
                 self.visit(statement)
         self.aliases, self.match_targets = merged, old_targets
@@ -415,7 +460,7 @@ class PythonSites(ast.NodeVisitor):
         self.aliases = old_aliases
         self.shadowed = old_shadowed
         self.loop_targets = old_targets
-        self.aliases.pop(node.name, None)
+        self.aliases[node.name] = ""
 
     visit_ClassDef = named
     visit_FunctionDef = named
@@ -461,7 +506,7 @@ class PythonSites(ast.NodeVisitor):
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
         """Visit one-shot iterable and completion waits in their enclosing scope.
-        Review recurrence through helper calls separately."""
+        Review complex break paths and helper-mediated recurrence manually."""
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.visit(node.iter)
         old_aliases, old_shadowed, old_targets = (
@@ -474,6 +519,7 @@ class PythonSites(ast.NodeVisitor):
         else_entry = old_aliases.copy()
         before_else = copy(node)
         before_else.orelse = []
+        before_else.body = loop_fallthrough(node.body)
         ScopeImports(else_entry).visit(before_else)
         self.aliases = old_aliases.copy()
         self.loops += 1
@@ -484,20 +530,7 @@ class PythonSites(ast.NodeVisitor):
         for statement in node.body:
             self.visit(statement)
         self.loops -= 1
-        straight_break = isinstance(node.body[-1], ast.Break) and all(
-            isinstance(
-                statement,
-                (
-                    ast.Import,
-                    ast.ImportFrom,
-                    ast.Assign,
-                    ast.AnnAssign,
-                    ast.Expr,
-                    ast.Pass,
-                ),
-            )
-            for statement in node.body[:-1]
-        )
+        straight_break = simple_break(node.body)
         if isinstance(node, ast.While) and any(
             isinstance(part, ast.NamedExpr) for part in ast.walk(node.test)
         ):
@@ -583,6 +616,14 @@ class PythonSites(ast.NodeVisitor):
         self.visit(node.comparators[0])
         for value in node.comparators[1:]:
             self.optional_expression(value)
+
+    def visit_Assert(self, node: ast.Assert) -> None:
+        """Scan an assertion message without leaking it to the success path."""
+        self.visit(node.test)
+        if node.msg is not None:
+            before = self.aliases.copy()
+            self.visit(node.msg)
+            self.aliases = before
 
     def visit_Call(self, node: ast.Call) -> None:
         """Count loop waits; standalone deadlines do not recur."""

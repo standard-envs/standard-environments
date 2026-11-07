@@ -75,3 +75,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against assignment and comprehension target traversal; the remaining architecture was not reread."
   details: "Confirm the bounded scanner and documented manual-review limits."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T00:22:39Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against match, assertion and loop-else visitors; the remaining architecture was not reread."
+  details: "Document complex loop-else break paths as a manual-review boundary."

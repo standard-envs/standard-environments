@@ -446,12 +446,13 @@ execute but are outside the helper's hints and require manual review.
 loops, comprehensions and directly recursive functions, using declaration-based site
 identities. It does not prove a repeated read of application state; dynamic calls,
 star-import resolution, helper-mediated recurrence, recursion through nested class bodies
-and mixed aliases need manual review. So do class-comprehension name lookup, later
-bindings in deferred lambdas, coroutine consumption, enclosing-scope alias effects of
-comprehension assignment expressions, recurrence in immediately consumed generator
-bodies, and method recursion with aliased decorators or fully qualified nested-class
-calls. Callback scheduling, signal timers, literal settings and embedded shell strings
-are deferred; this partial scanner is not repository inventory or enforcement.
+and mixed aliases need manual review. So do complex loop-else break paths,
+class-comprehension name lookup, later bindings in deferred lambdas, coroutine
+consumption, enclosing-scope alias effects of comprehension assignment expressions,
+recurrence in immediately consumed generator bodies, and method recursion with aliased
+decorators or fully qualified nested-class calls. Callback scheduling, signal timers,
+literal settings and embedded shell strings are deferred; this partial scanner is not
+repository inventory or enforcement.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
