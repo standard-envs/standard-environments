@@ -76,25 +76,29 @@ def test_a_vendor_namespace_openrouter_shares_keeps_its_openrouter_route() -> No
 
 
 @pytest.mark.parametrize(
-    ("model", "marked"),
+    ("model", "marked", "vendor"),
     (
-        ("openrouter/anthropic/claude-haiku-5.5", True),
-        ("openrouter/google/gemini-2.5-flash", False),
-        ("openrouter/openai/gpt-6-luna", False),
-        ("cheaperinference/claude-haiku-5.5", True),
-        ("cheaperinference/gemini-3-flash", False),
-        ("cheaperinference/deepseek-v4.1-flash", False),
-        ("deepseek/deepseek-chat", False),
+        ("openrouter/anthropic/claude-haiku-5.5", True, None),
+        ("openrouter/google/gemini-2.5-flash", False, None),
+        ("openrouter/openai/gpt-6-luna", False, None),
+        ("cheaperinference/claude-haiku-5.5", True, None),
+        ("cheaperinference/claude-haiku-4.5", True, "anthropic"),
+        ("cheaperinference/qwen3.5-flash", True, None),
+        ("cheaperinference/qwen3.7-flash", True, None),
+        ("cheaperinference/qwen3-coder-30b-a3b", False, "Alibaba"),
+        ("cheaperinference/gemini-3-flash", False, None),
+        ("cheaperinference/deepseek-v4.1-flash", False, None),
+        ("deepseek/deepseek-chat", False, None),
     ),
 )
 def test_only_models_whose_upstream_needs_markers_get_cache_points(
-    model: str, marked: bool
+    model: str, marked: bool, vendor: str | None
 ) -> None:
-    """U1 probe 2026-10-18: Claude reads the cache only when marked; Gemini on
-    OpenRouter cost more marked, and the others cache on their own."""
+    """Claude is marked from its upstream row. OpenRouter Google is not marked
+    here: this call passes no write price, and a last-message marker costs more."""
     provider_id, _, provider_model_id = model.partition("/")
     points = PLATFORM_GATEWAY_PROVIDERS[provider_id].cache_control_points(
-        provider_model_id
+        provider_model_id, vendor=vendor
     )
 
     if marked:

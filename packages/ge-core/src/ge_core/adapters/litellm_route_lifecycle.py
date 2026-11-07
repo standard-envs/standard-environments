@@ -107,6 +107,14 @@ class LiteLlmRouteLifecycle:
                     registration.cache_creation_input_token_cost
                 ),
                 cache_markers=registration.cache_markers,
+                cache_control_injection_points=(
+                    None
+                    if registration.cache_control_injection_points is None
+                    else [
+                        dict(point)
+                        for point in registration.cache_control_injection_points
+                    ]
+                ),
             )
         )
 

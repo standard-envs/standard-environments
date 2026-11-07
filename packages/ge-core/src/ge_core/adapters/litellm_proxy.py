@@ -153,6 +153,8 @@ class ModelRegistration(BaseModel):
 
 
 class ByokModelRegistration(BaseModel):
+    """One own-key gateway entry and the cache points its requests send."""
+
     alias: str = Field(min_length=1, max_length=120)
     upstream_model: str = Field(min_length=1, max_length=500)
     api_base: str = Field(min_length=1, max_length=2048)
@@ -167,8 +169,11 @@ class ByokModelRegistration(BaseModel):
     )
     #: LiteLLM marks the request's cache points when the client marked none.
     cache_markers: bool = False
+    #: The rule's points. Absent keeps the default pair when cache_markers is set.
+    cache_control_injection_points: list[dict[str, Any]] | None = None
 
     def payload(self) -> dict[str, Any]:
+        """The LiteLLM body. Explicit points win over the default pair."""
         params: dict[str, Any] = {
             "model": self.upstream_model,
             "api_base": self.api_base,
@@ -183,10 +188,11 @@ class ByokModelRegistration(BaseModel):
             params["cache_creation_input_token_cost"] = (
                 self.cache_creation_input_token_cost
             )
-        if self.cache_markers:
-            params["cache_control_injection_points"] = [
-                dict(point) for point in CACHE_CONTROL_INJECTION_POINTS
-            ]
+        points = self.cache_control_injection_points
+        if points is None and self.cache_markers:
+            points = [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
+        if points is not None:
+            params["cache_control_injection_points"] = [dict(point) for point in points]
         return {
             "model_name": self.alias,
             "litellm_params": params,

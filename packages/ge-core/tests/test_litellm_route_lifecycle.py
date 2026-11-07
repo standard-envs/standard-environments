@@ -719,6 +719,43 @@ async def test_a_login_entry_that_needs_cache_markers_registers_them(
     assert "cache_control_injection_points" not in bodies[1]["litellm_params"]
 
 
+async def test_a_login_entry_keeps_system_only_points(tmp_path: Path) -> None:
+    """Explicit system-only points are not widened to the default pair."""
+    bodies: list[dict] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Record each write and answer as a gateway with no such entry yet."""
+        if request.url.path == "/model/new":
+            bodies.append(json.loads(request.read()))
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                404,
+                json={"error": {"message": "Authentication Error, model not found"}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://gateway.test", master_key="sk-master", http=http
+            ),
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        await lifecycle.register_login_model(
+            replace(
+                _login_registration(),
+                cache_markers=True,
+                cache_control_injection_points=(
+                    {"location": "message", "role": "system"},
+                ),
+            )
+        )
+
+    assert bodies[0]["litellm_params"]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"}
+    ]
+
+
 async def test_own_key_mint_failure_leaves_the_login_entry_alone(
     tmp_path: Path,
 ) -> None:
