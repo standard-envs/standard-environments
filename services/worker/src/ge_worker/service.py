@@ -221,7 +221,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
-from ge_core.harbor.trajectory_metrics import retained_cache_writes
+from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
@@ -3904,12 +3904,11 @@ class JobService:
                     "terminal Harbor trial does not match the immutable model route"
                 )
             attribution = await session.get(CostAttribution, trial.trial_id)
-            written = retained_cache_writes(trial.retained_metrics)
-            # The harness writes its own trajectory: a count past the input is dropped.
-            if written is not None and (trial.n_cache_tokens or 0) + written > (
-                trial.n_input_tokens or 0
-            ):
-                written = None
+            written = checked_cache_writes(
+                trial.retained_metrics,
+                n_input=trial.n_input_tokens,
+                n_cache=trial.n_cache_tokens,
+            )
             # A trial reconciled before write counts existed replays as it was priced.
             if (
                 trial.trial_id in prior_reconciled_trial_ids
