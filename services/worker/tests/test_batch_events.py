@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import dataclasses
 import json
 import logging
 from datetime import UTC, datetime, timedelta
@@ -12,6 +13,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
+from urllib.parse import quote
 from uuid import UUID, uuid4
 
 import pytest
@@ -31,6 +33,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA
 from ge_worker.batch_events import (
     BATCH_EVENTS,
+    RELAY_EVENTS,
     RUN_EVENTS,
     EventConsumer,
     PubSubSubscription,
@@ -824,8 +827,13 @@ async def test_a_worker_with_no_subscription_builds_no_consumer() -> None:
     from ge_worker.batch_events import build_event_consumer
     from ge_worker.settings import WorkerSettings
 
-    worker = WorkerSettings(batch_events_subscription="", run_events_subscription=None)
+    worker = WorkerSettings(
+        batch_events_subscription="",
+        run_events_subscription=None,
+        relay_events_subscription="",
+    )
     assert worker.batch_events_subscription is None
+    assert worker.relay_events_subscription is None
     assert await build_event_consumer(worker, SimpleNamespace(), None, Waker()) is None  # type: ignore[arg-type]
 
 
@@ -885,3 +893,233 @@ async def test_a_failed_collection_pass_never_stops_the_tick(
     await service.reconcile_remote_lanes()
 
     service.collect_refinements.assert_awaited_once()
+
+
+# -- message to subject: live-relay object writes ------------------------------------
+
+
+def _recorded_notice() -> dict[str, Any]:
+    """The one GCS notice recorded from a scratch bucket (JSON_API_V1 OBJECT_FINALIZE),
+    as `gcloud pubsub subscriptions pull --format json` printed it."""
+    return json.loads((DATA / "relay_events" / "relay-notice.json").read_text())[0][
+        "message"
+    ]
+
+
+def _notice(object_name: str | None = None, *, ack_id: str = "ack-relay") -> Received:
+    """The recorded notice as the client library hands it over (raw `data` bytes); with
+    *object_name* only the fields that carry the object's name are rewritten."""
+    message = _recorded_notice()
+    attributes = dict(message["attributes"])
+    data = base64.urlsafe_b64decode(message["data"])
+    if object_name is None:
+        return Received(ack_id, attributes, data)
+    old, resource = attributes["objectId"], json.loads(data)
+    attributes["objectId"] = object_name
+    resource["name"] = object_name
+    resource["id"] = resource["id"].replace(old, object_name)
+    for link in ("selfLink", "mediaLink"):
+        resource[link] = resource[link].replace(
+            quote(old, safe=""), quote(object_name, safe="")
+        )
+    return Received(ack_id, attributes, json.dumps(resource).encode())
+
+
+async def _writer_names(root: Path, job_id: UUID, trial: str) -> dict[str, str]:
+    """The object names `LiveRelayPush` really writes for one trial, by kind: two
+    batches and a meta from a first VM, then a retried VM's boundary and pointer."""
+    from ge_core.gcp_batch.objects import LocalNamedObjectStore
+    from ge_core.live_relay import LiveRelayPush, live_prefix
+    from ge_core.live_trajectory import (
+        LiveStepBatch,
+        LiveStreamMeta,
+        LiveStreamState,
+        LiveTailCursor,
+        append_step_batch,
+        make_stream_ref,
+        write_meta,
+    )
+
+    store = LocalNamedObjectStore(root / "bucket")
+    for vm, steps in (("vm1", (1, 2)), ("vm2", (1,))):
+        out = root / vm / "jobs" / str(job_id)
+        (out / trial / "agent").mkdir(parents=True)
+        ref = make_stream_ref(job_id, trial)
+        for step in steps:
+            cursor = LiveTailCursor(
+                source="agent/a.txt",
+                device=1,
+                inode=2,
+                offset=step * 100,
+                checkpoint_sha256=f"sha256:{'a' * 64}",
+                event_count=step,
+            )
+            append_step_batch(
+                out / trial,
+                LiveStepBatch(
+                    stream_ref=ref,
+                    cursor=cursor,
+                    steps=[{"step_id": step, "source": "agent", "message": "m"}],
+                    last_step_id=step,
+                ),
+            )
+        write_meta(
+            out / trial,
+            LiveStreamMeta(
+                stream_ref=ref,
+                trial_name=trial,
+                agent_name="claude-code",
+                state=LiveStreamState.RUNNING,
+                last_step_id=steps[-1],
+                live_tier="incremental",
+            ),
+        )
+        await LiveRelayPush(store, job_id=job_id, phase="agent").sync(out)
+    names = [n async for n in store.names(live_prefix(job_id, "agent"))]
+    kinds = {
+        "batch": next(n for n in names if n.endswith("/batches/00000001.jsonl")),
+        "boundary": next(n for n in names if n.endswith(".restart.jsonl")),
+        "meta": next(n for n in names if n.endswith("/meta.json")),
+        "pointer": next(n for n in names if n.endswith("/restart.json")),
+        "index": next(n for n in names if n.endswith("/trials.json")),
+    }
+    return kinds
+
+
+@pytest.fixture
+async def queue_notices(isolated_engine: AsyncEngine):  # noqa: ANN201
+    """Every payload committed on the private queue channel, as a replica hears it."""
+    import asyncpg
+
+    from ge_api.services.worker_wakes import QUEUE_CHANNEL
+
+    received: asyncio.Queue[str] = asyncio.Queue()
+    dsn = isolated_engine.url.set(drivername="postgresql").render_as_string(
+        hide_password=False
+    )
+    connection = await asyncpg.connect(dsn)
+    await connection.add_listener(
+        QUEUE_CHANNEL, lambda _c, _pid, _channel, payload: received.put_nowait(payload)
+    )
+    try:
+        yield received
+    finally:
+        await connection.close()
+
+
+async def _arrived(received: asyncio.Queue[str], count: int) -> list[str]:
+    """The next *count* notices, each awaited on the listener's own callback."""
+    return [await asyncio.wait_for(received.get(), 5) for _ in range(count)]
+
+
+async def test_a_relay_notice_announces_its_trial_and_acks_after_the_commit(
+    sessions, queue_notices, tmp_path
+) -> None:
+    """Writer names -> one `live_relay:<job>:<trial>` notice per distinct trial in a
+    pull of repeats, acked only once the commit holds; a failed announce sends nothing
+    (rolled back) and nacks the whole pull."""
+    from ge_core.live_relay import relay_subject
+
+    job_id = uuid4()
+    mine = await _writer_names(tmp_path / "a", job_id, "task__one")
+    other = await _writer_names(tmp_path / "b", job_id, "task__two")
+    pull = [
+        _notice(mine["batch"], ack_id="1"),
+        _notice(mine["batch"], ack_id="2"),  # a redelivery
+        _notice(mine["meta"], ack_id="3"),
+        _notice(mine["boundary"], ack_id="4"),
+        _notice(mine["pointer"], ack_id="5"),
+        _notice(other["meta"], ack_id="6"),
+        _notice(mine["index"], ack_id="7"),  # job-level: not a trial's object
+    ]
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        sessions, DEPLOYMENT, Waker(), [(RELAY_EVENTS, subscription)]
+    )
+
+    await consumer.handle(RELAY_EVENTS, subscription, pull)
+
+    assert sorted(await _arrived(queue_notices, 2)) == sorted(
+        [relay_subject(job_id, "task__one"), relay_subject(job_id, "task__two")]
+    )
+    assert queue_notices.empty()
+    assert sorted(subscription.acked) == [str(i) for i in range(1, 8)]
+    assert subscription.nacked == []
+
+    # A failure after the first announce rolls the commit back: the whole pull goes back
+    # to the subscription, and the next commit's notice is the first one to arrive.
+    calls: list[tuple[UUID, str]] = []
+
+    def explode_on_second(name: tuple[UUID, str]) -> str:
+        """Announce the first name, then fail."""
+        calls.append(name)
+        if len(calls) == 2:
+            raise RuntimeError("announce failed")
+        return RELAY_EVENTS.announce(name)  # type: ignore[misc]
+
+    failing = dataclasses.replace(RELAY_EVENTS, announce=explode_on_second)
+    again = FakeSubscription()
+    with pytest.raises(RuntimeError, match="announce failed"):
+        await consumer.handle(failing, again, pull)
+    assert again.acked == [] and sorted(again.nacked) == [str(i) for i in range(1, 8)]
+    barrier = f"jobs/{job_id}/agent/live/task__three/meta.json"
+    await consumer.handle(RELAY_EVENTS, subscription, [_notice(barrier)])
+    assert await _arrived(queue_notices, 1) == [relay_subject(job_id, "task__three")]
+    assert queue_notices.empty()
+
+
+async def test_a_batch_of_non_relay_paths_opens_no_session_and_logs_nothing(
+    caplog, monkeypatch
+) -> None:
+    """The recorded notice is a real `jobs/` object that is not a relay name; with the
+    job-level and phase files it is dropped before any database work: no session, no
+    JSON decode of `data`, no log line, and one ack for the whole pull."""
+    job_id = uuid4()
+    prefix = f"jobs/{job_id}/agent"
+    pull = [_notice(ack_id="recorded")] + [
+        _notice(name, ack_id=name)
+        for name in (
+            f"{prefix}/live/trials.json",
+            f"{prefix}/live/harbor.log.tail",
+            f"{prefix}/manifest.json",
+            f"jobs/{job_id}/grader/done.json",
+        )
+    ]
+
+    def no_session() -> None:
+        """A database touch is a failure of this test."""
+        raise AssertionError("a non-relay notice opened a database session")
+
+    def no_decode(*_args: Any, **_kwargs: Any) -> None:
+        """Dropping a notice never decodes its `data`."""
+        raise AssertionError("a non-relay notice decoded its data")
+
+    subscription = FakeSubscription()
+    consumer = EventConsumer(
+        no_session, DEPLOYMENT, Waker(), [(RELAY_EVENTS, subscription)]
+    )  # type: ignore[arg-type]
+    monkeypatch.setattr("ge_worker.batch_events.json.loads", no_decode)
+    with caplog.at_level(logging.DEBUG, logger="ge_worker.batch_events"):
+        await consumer.handle(RELAY_EVENTS, subscription, pull)
+
+    assert sorted(subscription.acked) == sorted(m.ack_id for m in pull)
+    assert subscription.nacked == []
+    assert [r for r in caplog.records if r.name == "ge_worker.batch_events"] == []
+
+
+def test_the_recorded_notice_carries_the_attributes_the_parse_reads() -> None:
+    """If Google's notice format drops `objectId` this fails, not production: the
+    recorded notice has it, the route reads only it, and the recorded name is not a
+    relay name while a name the writer produces is."""
+    from ge_worker.batch_events import relay_object_name
+
+    recorded = _notice()
+    assert {"objectId", "eventType", "bucketId", "objectGeneration"} <= set(
+        recorded.attributes
+    )
+    assert recorded.attributes["eventType"] == "OBJECT_FINALIZE"
+    assert relay_object_name(recorded) is None
+    job_id = uuid4()
+    name = f"jobs/{job_id}/agent/live/task__trial/batches/00000001.jsonl"
+    assert relay_object_name(_notice(name)) == (job_id, "task__trial")
+    assert relay_object_name(Received("x", {}, b"")) is None
