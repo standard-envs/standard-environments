@@ -806,7 +806,7 @@ No control-plane container binds a host data path. `compose.yaml` gives `api`, `
 `score-worker` and `finish-worker` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
 `GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
-`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the five
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
