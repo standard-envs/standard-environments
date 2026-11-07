@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import sqlalchemy as sa
 
 from ge_api.db.tables import Job, JobServingProvider, JobSubmission
@@ -13,6 +15,16 @@ from ge_core.ports.gateway_route import GatewayUsage, ProviderUsage
 from ge_core.ports.runner import RunStatus
 
 MODEL = "openrouter/deepseek/deepseek-v4-flash"
+MIGRATION = "services/api/migrations/versions/20261107_job_serving_providers.py"
+
+
+def test_the_serving_provider_migration_follows_the_head_and_cascades() -> None:
+    """The migration is the next head and deletes its rows with the job."""
+    text = Path(MIGRATION).read_text()
+    assert 'revision = "b7c41e8a2d90"' in text
+    assert 'down_revision = "a8d41f6c0e92"' in text
+    assert "job_serving_providers" in text
+    assert 'ondelete="CASCADE"' in text
 
 
 def _usage(*providers: ProviderUsage) -> GatewayUsage:
