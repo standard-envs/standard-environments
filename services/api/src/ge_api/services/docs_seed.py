@@ -17,11 +17,8 @@ from ge_core.ports.identity import Principal
 def load_seed_guides() -> list[dict[str, Any]]:
     """Read the starter guide manifest and resolve per-guide JSON records."""
     seed_root = Path(__file__).parents[1]
-    entries = json.loads((seed_root / "docs_seed.json").read_text())
-    return [
-        json.loads((seed_root / item).read_text()) if isinstance(item, str) else item
-        for item in entries
-    ]
+    paths: list[str] = json.loads((seed_root / "docs_seed.json").read_text())
+    return [json.loads((seed_root / path).read_text()) for path in paths]
 
 
 async def _retire_combined_guide_targets(

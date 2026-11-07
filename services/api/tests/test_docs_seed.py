@@ -164,14 +164,20 @@ async def test_import_resolves_renamed_parent_for_new_child(client, users, monke
     from ge_api.services import docs_seed
 
     source = [{"slug": "seed-parent", "title": "Parent", "blocks": [block()]}]
-    seed_path = Path(docs_seed.__file__).parents[1] / "docs_seed.json"
+    seed_root = Path(docs_seed.__file__).parents[1]
+    seed_path = seed_root / "docs_seed.json"
     original_read = Path.read_text
 
     def seed_source(path, *args, **kwargs):
-        """Use the evolving test source only at the configured seed path."""
+        """Use the evolving test source only at the configured seed paths."""
+        if path == seed_path:
+            return json.dumps([f"docs_seed/{item['slug']}.json" for item in source])
+        by_path = {
+            seed_root / f"docs_seed/{item['slug']}.json": item for item in source
+        }
         return (
-            json.dumps(source)
-            if path == seed_path
+            json.dumps(by_path[path])
+            if path in by_path
             else original_read(path, *args, **kwargs)
         )
 

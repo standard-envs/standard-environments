@@ -103,62 +103,65 @@ function ancestorHeadingIds(blocks: DocsBlock[], blockId: string): string[] {
   return ancestors;
 }
 
+/** Format a heading block's text for the sidebar outline. */
+function headingLabel(block: DocsBlock): string {
+  return Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section";
+}
+
+/** Render the collapsible section outline for the active guide. */
+function DocsOutline({ pageSlug, activeBlockId, blocks, sectionHref, onSelect }: { pageSlug: string; activeBlockId?: string; blocks: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested section groups expanded. */ () => new Set());
+  const [lastSelectionKey, setLastSelectionKey] = useState("");
+  const headings = blocks.filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  const outlineGroups = groupHeadings(headings);
+  const selectionKey = `${pageSlug}:${activeBlockId ?? ""}:${headings.length}`;
+  if (selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    const expandIds = activeBlockId ? [activeBlockId, ...ancestorHeadingIds(blocks, activeBlockId)] : [];
+    if (expandIds.some(/** Check whether any active section ancestor is collapsed. */ (id) => collapsed.has(id))) {
+      setCollapsed(/** Expand section ancestors along the active selection path. */ (current) => { const next = new Set(current); expandIds.forEach(/** Remove each active section ancestor from the collapsed set. */ (id) => next.delete(id)); return next; });
+    }
+  }
+  /** Toggle whether a section's nested subsections are shown. */
+  function toggle(id: string) {
+    setCollapsed(/** Flip the collapsed state for this section. */ (current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  }
+  /** Render nested section outline items for the selected guide. */
+  function renderNodes(nodes: OutlineNode[], depth = 0): React.ReactNode {
+    return <ul className={depth > 0 ? "ml-3 border-l border-border-soft pl-2 space-y-0.5" : "space-y-0.5"}>
+      {nodes.map(/** Render each section and its nested subsections. */ ({ block, children }) => {
+        const secOpen = !collapsed.has(block.id);
+        const label = headingLabel(block);
+        return <li key={block.id}>
+          <div className="flex items-center gap-0.5">
+            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
+            <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(block.id); onSelect(pageSlug, block.id); } }}>{label}</a>
+          </div>
+          {children.length > 0 && secOpen && renderNodes(children, depth + 1)}
+        </li>;
+      })}
+    </ul>;
+  }
+  return <nav aria-label="On this page" className="ml-3 mt-0.5 border-l border-border-soft pl-2">{renderNodes(outlineGroups)}</nav>;
+}
+
 /** Render hierarchical documentation links within the reader. */
 function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; blocks: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested guide groups expanded. */ () => new Set());
   const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
-  const headings = blocks.filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
-  const outlineGroups = groupHeadings(headings);
-  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}:${headings.length}`;
+  const hasOutlineHeadings = blocks.some(/** Check whether the active guide has headings. */ (block) => block.type === "heading");
+  const selectionKey = `${selected ?? ""}:${pages.length}`;
   if (selectionKey !== lastSelectionKey) {
     setLastSelectionKey(selectionKey);
-    const expandIds = new Set<string>();
-    const seen = new Set<string>();
-    for (let current = pages.find(/** Find the selected page in the tree. */ (page) => page.slug === selected); current && !seen.has(current.id); current = pages.find(/** Walk to the parent page. */ (page) => page.id === current?.parent_id)) {
-      seen.add(current.id);
-      expandIds.add(current.id);
-    }
-    if (activeBlockId) {
-      for (const id of [activeBlockId, ...ancestorHeadingIds(blocks, activeBlockId)]) expandIds.add(`sec-${id}`);
-    }
-    if (Array.from(expandIds).some(/** Check whether any ancestor is currently collapsed. */ (id) => collapsed.has(id))) {
-      setCollapsed(/** Expand ancestors along the active selection path. */ (current) => {
-        const next = new Set(current);
-        expandIds.forEach(/** Remove each active ancestor from the collapsed set. */ (id) => next.delete(id));
-        return next;
-      });
+    const expandIds: string[] = []; const seen = new Set<string>();
+    for (let current = pages.find(/** Find the selected page in the tree. */ (page) => page.slug === selected); current && !seen.has(current.id); current = pages.find(/** Walk to the parent page. */ (page) => page.id === current?.parent_id)) { seen.add(current.id); expandIds.push(current.id); }
+    if (expandIds.some(/** Check whether any ancestor page is collapsed. */ (id) => collapsed.has(id))) {
+      setCollapsed(/** Expand ancestor pages along the active selection path. */ (current) => { const next = new Set(current); expandIds.forEach(/** Remove each active ancestor from the collapsed set. */ (id) => next.delete(id)); return next; });
     }
   }
-  /** Format a heading block's text for the sidebar outline. */
-  function headingLabel(block: DocsBlock): string {
-    return Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section";
-  }
-  /** Toggle whether a parent guide or section's nested children are shown. */
-  function toggle(id: string) {
-    setCollapsed(/** Flip the collapsed state for this parent item. */ (current) => {
-      const next = new Set(current);
-      if (next.has(id)) next.delete(id); else next.add(id);
-      return next;
-    });
-  }
-  /** Render nested section outline items for the selected guide. */
-  function outlineItems(pageSlug: string, nodes: OutlineNode[], depth = 0): React.ReactNode {
-    return <ul className={depth > 0 ? "ml-3 border-l border-border-soft pl-2 space-y-0.5" : "space-y-0.5"}>
-      {nodes.map(/** Render each section and its nested subsections. */ ({ block, children }) => {
-        const sectionKey = `sec-${block.id}`;
-        const secOpen = !collapsed.has(sectionKey);
-        const label = headingLabel(block);
-        return <li key={block.id}>
-          <div className="flex items-center gap-0.5">
-            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(sectionKey)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
-            <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(sectionKey); onSelect(pageSlug, block.id); } }}>{label}</a>
-          </div>
-          {children.length > 0 && secOpen && outlineItems(pageSlug, children, depth + 1)}
-        </li>;
-      })}
-    </ul>;
-  }
+  /** Toggle whether a parent guide's nested children are shown. */
+  function toggle(id: string) { setCollapsed(/** Flip the collapsed state for this parent page. */ (current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
   /** Render one subtree in stored position order. */
   function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
     return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
@@ -166,19 +169,14 @@ function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelec
         .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => {
           const isSelected = selected === page.slug;
           const hasChildPages = pages.some(/** Detect whether this page has children. */ (item) => item.parent_id === page.id && !ancestors.has(item.id));
-          const hasOutline = isSelected && outlineGroups.length > 0;
-          const hasChildren = hasChildPages || hasOutline;
-          const isOpen = !collapsed.has(page.id);
+          const hasOutline = isSelected && hasOutlineHeadings;
+          const hasChildren = hasChildPages || hasOutline; const isOpen = !collapsed.has(page.id);
           return <li key={page.id}>
             <div className="flex items-center gap-0.5">
               {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="shrink-0 rounded p-1 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
-              <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={isSelected ? "page" : undefined}
-                className={`min-w-0 flex-1 block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${isSelected ? "bg-elev text-accent" : "text-muted"}`}
-                onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
+              <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={isSelected ? "page" : undefined} className={`min-w-0 flex-1 block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${isSelected ? "bg-elev text-accent" : "text-muted"}`} onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
             </div>
-            {hasOutline && isOpen && <nav aria-label="On this page" className="ml-3 mt-0.5 border-l border-border-soft pl-2">
-              {outlineItems(page.slug, outlineGroups)}
-            </nav>}
+            {hasOutline && isOpen && <DocsOutline pageSlug={page.slug} activeBlockId={activeBlockId} blocks={blocks} sectionHref={sectionHref} onSelect={onSelect} />}
             {hasChildPages && isOpen && subtree(page.id, new Set([...ancestors, page.id]))}
           </li>;
         })}
