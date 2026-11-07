@@ -15,9 +15,9 @@ import { useIdentity } from "@/lib/identity";
  *  accepts (about 24.8 days), since Zero's timer fires at once on anything larger. */
 export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
 
-/** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 // Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
 const TOKEN_DEADLINE_MS = 10_000;
+/** An overlay read beside REST: a pending replica changes nothing REST already shows. */
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
@@ -229,8 +229,6 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   return wait ? ZERO_PENDING : undefined;
 }
 
-/** Whether the replica is connected or will answer (`zeroWillAnswer`), and how many times it has connected.
- *  A read records that count, so a hook can tell a fresh answer from an earlier connection's; no client is neither. */
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
 export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
