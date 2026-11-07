@@ -452,10 +452,10 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
     ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),
     ...(rows.some((r) => !v.m.cfg[r.config].complete) ? [{ mark: "hollow" as const, text: "Hollow: covered fewer tasks, so not ranked on the frontier." }] : [])];
-  // Only complete run groups are ranked (2026-11-06): with none drawn there is no step, and the chart says why.
-  // Review finding (PR 1583, a complete group dropped off the log axis reads as none) does not apply: no stored
-  // frontier row of a complete group had a zero or missing cost or wall time on any of 16 boards (2026-11-06).
-  const note = front.length || rows.some((r) => v.m.cfg[r.config].complete) ? undefined
+  // Only complete run groups are ranked (2026-11-06): with none in scope there is no step, and the chart says why.
+  // A ranked group a log axis cannot place (a self-hosted $0 cost) is named below the chart, so the note points there.
+  const note = all.some((r) => r[flag] && !rows.includes(r)) ? "A run group on the frontier has no value above zero, which a log axis cannot place; it is named below."
+    : front.length || all.some((r) => v.m.cfg[r.config].complete) ? undefined
     : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.";
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);

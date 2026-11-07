@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-frontier-offaxis-note"
+  at: "2026-11-07T02:36:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontier rules bullet's no-frontier and off-axis sentences against board-charts.frontierScatter (note from all scoped rows) and backfill_board_sections' docstring. The rest of the note was not re-read."
+  details: "A ranked group the log axis cannot place (a self-hosted $0 cost) gets its own note instead of 'no complete run group'."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/fix-frontier-offaxis-note"
+  at: "2026-11-07T02:36:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because it lists analyze-board.md as a source. Searched it for frontier, log axis and self-hosted: no text on the frontier note. The rest of the note was not read."
