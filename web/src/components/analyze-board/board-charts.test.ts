@@ -160,6 +160,27 @@ it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker i
   expect(tip).not.toContain("-0.39");
 });
 
+it("keys the dashed frontier under the chart, and a still-running run group's hollow dot as unranked", () => {
+  const all = frontierScatter(patched({}), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(all.key).toEqual([{ mark: "dashed",
+    text: "Frontier: the complete run groups nothing beats on both cost and reward; each step right costs more and scores higher." }]);
+  // c1 still running, as Opus 5.5 high was at 91 of RandomBench's 275 tasks (2026-11-06).
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const built = frontierScatter(patched({ configurations: running }), "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Time" });
+  expect(built.key?.map((k) => k.text)).toEqual([
+    "Frontier: the complete run groups nothing beats on both waiting time and reward; each step right waits longer and scores higher.",
+    "Hollow: still running, so not ranked on the frontier."]);
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: { cfg: "c1" } });
+  expect(tip).toContain("no, still running");
+});
+
+it("captions the frontier without a shared-task caveat, since it ranks the means it draws", () => {
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const v = patched({ configurations: [...running, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
+    compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).not.toContain("judged on");
+});
+
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
   const card = CARDS.find((c) => c.id === "q-cover")!;
   const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };
@@ -940,15 +961,6 @@ it("says By task orders the tasks with no field median by the lineup, only where
   const v = partlyFielded(), [, , t2] = modelTasks();
   expect(rest(v)).toMatch(/then the tasks with no field median by the lineup's own median/);
   expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
-});
-
-it("says a frontier on a partly complete board is judged on the compared set's shared tasks, not the drawn means", () => {
-  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  for (const id of ["c-frontier", "t-frontier"]) {
-    expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).toMatch(/judged on the 2 tasks the compared run groups share; each point is its run group's mean over every task it ran/);
-    expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "", "0.5")).not.toMatch(/judged on/);
-  }
 });
 
 it("names a model board's compared set as its groups with attempts in the help, and keeps Standard's rule", () => {

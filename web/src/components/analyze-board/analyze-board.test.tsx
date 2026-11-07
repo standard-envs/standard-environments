@@ -61,6 +61,14 @@ it("reads the group's stored board and draws every sector for the lineup it is g
   expect(screen.getByText(/One run group: every chart shows it on its own/)).toBeTruthy();
 });
 
+it("keys the frontier's dashed line under the chart itself", async () => {
+  serve();
+  mount([row(A)]);
+  const chart = await screen.findByRole("img", { name: "Reward against cost" });
+  const key = within(chart.closest("article")!).getByRole("list", { name: "Chart key" });
+  expect(key.textContent).toContain("nothing beats on both cost and reward; each step right costs more and scores higher");
+});
+
 it("gives a card with nothing to explain no (i) button", async () => {
   serve();
   mount([row(A)]);

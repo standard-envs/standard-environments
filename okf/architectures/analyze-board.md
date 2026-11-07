@@ -1106,7 +1106,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   trial-set read, which omits such tasks' identities. Its values still count.
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination and
-  correlation, the field's bands and medians and the frontier marks run over the compared set
+  correlation, and the field's bands and medians run over the compared set
   (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
@@ -1123,9 +1123,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
   the eight boards with three or more complete run groups keep exactly that set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card adds that its
-  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards still draw each
-  run group at its mean over every task it ran, with its interval, and say the step is judged on the
-  shared tasks. The set is the leading run groups by coverage, so two wide run groups on disjoint
+  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards draw each
+  run group at its mean over every task it ran, with its interval, and rank on those same means
+  (below). The set is the leading run groups by coverage, so two wide run groups on disjoint
   tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
@@ -1186,6 +1186,13 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   server names in those scripts and leaves `mcp_calls` unknown. A server named
   only in a branch the script did not take still counts as used. A Codex trace that never ran
   `exec` reports neither measure. This holds in every lane.
+- **Only complete run groups (or model groups) are ranked on the cost and time frontiers**
+  (2026-11-06), on the means the chart draws (`FRONTIER` in `analyze_queries.py` ranks the
+  keys the board passes as `:finished`). A group still running keeps its hollow dot and its hover card reads "no,
+  still running"; it is on no frontier and knocks no complete group off one. Before this, a model
+  board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
+  at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
+  chart names the dashed step and, when one is drawn, the hollow dot. This holds in every lane.
 - **A configuration whose cost or time is missing on any task with a reward is on no
   frontier for that measure**, and does not knock a fully measured one off it: an average
   over fewer tasks is not comparable. Its cost and time still show.

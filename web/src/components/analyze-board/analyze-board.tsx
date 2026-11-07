@@ -9,7 +9,7 @@ import { CARDS, SECTORS, type Card } from "./board-cards";
 import type { View } from "./board-charts";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, graderName, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { chip } from "./board-ui";
+import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
@@ -117,6 +117,7 @@ function BoardCard({ card, v: board, judge, hub, toggle, tau, setTau, alone = fa
     {tabled ? card.table!(v, state, judge) : built ? <>
       <EChart built={built} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
         configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+      {built.key?.length ? <ChartKey items={built.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
       {built.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {built.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
       {built.missing?.length ? <p className="text-xs text-muted">No value here for: {built.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
       {built.note ? <p className="text-xs text-muted">{say(v.m, built.note)}</p> : null}
