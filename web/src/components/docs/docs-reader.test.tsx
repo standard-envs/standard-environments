@@ -319,11 +319,12 @@ it("waits for destination guide blocks before resolving a cross-guide subsection
         blocks: [
           { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
           { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+          { id: "sub-relay-body", type: "paragraph", content: [{ type: "text", text: "Relay details" }] },
         ],
       }
     : {
         ...summary,
-        blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/credentials#sub-relay", content: [{ type: "text", text: "Relay setup" }] }] }],
+        blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/credentials#sub-relay-body", content: [{ type: "text", text: "Relay setup" }] }] }],
       });
   const view = mount();
   fireEvent.click(await screen.findByRole("link", { name: "Relay setup" }));

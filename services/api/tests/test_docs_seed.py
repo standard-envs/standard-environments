@@ -273,6 +273,15 @@ async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client,
         {"key": "contribute", "block_id": "intro"},
     ]
     await publish(client, created["tasks"])
+    legacy_pub_after_tasks = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub_after_tasks["targets"] == [
+        {"key": "harnesses", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]
     await publish(client, created["harnesses"])
     legacy_draft = (
         await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)

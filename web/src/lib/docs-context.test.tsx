@@ -5,6 +5,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
 import { DOCS_TARGETS, docsTargetHostsPath } from "./docs-targets";
+import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
@@ -620,24 +621,21 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
 
   navigation.pathname = "/harnesses/aider";
   window.history.replaceState(null, "", "/harnesses/aider");
-  /** Render a collapsed integration details disclosure and a reveal button. */
+  /** Render the real SourceIntegration disclosure and a reveal button. */
   function HarnessIntegrationWorkspace() {
     const docs = useDocs();
     return (
       <div>
         <button onClick={/** Reveal the integration details disclosure. */ () => docs.showInApp("harnesses-integration")}>Reveal integration</button>
-        <details data-testid="integration-details" data-docs-target="harnesses-integration" tabIndex={-1}>
-          <summary>Integration details</summary>
-          <div>Catalog metadata</div>
-        </details>
+        <SourceIntegration />
       </div>
     );
   }
   render(<DocsProvider><HarnessIntegrationWorkspace /></DocsProvider>);
-  const details = screen.getByTestId("integration-details") as HTMLDetailsElement;
+  const details = document.querySelector<HTMLDetailsElement>('[data-docs-target="harnesses-integration"]')!;
   expect(details.open).toBe(false);
   fireEvent.click(screen.getByText("Reveal integration"));
-  await waitFor(/** Wait for the integration details disclosure to open and receive focus. */ () => {
+  await waitFor(/** Wait for the real SourceIntegration disclosure to open and receive focus. */ () => {
     expect(details.open).toBe(true);
     expect(details).toHaveFocus();
   });

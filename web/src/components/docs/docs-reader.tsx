@@ -87,15 +87,16 @@ function groupHeadings(headings: DocsBlock[]): OutlineNode[] {
 }
 
 /** Return enclosing heading IDs from nearest parent to outermost section. */
-function ancestorHeadingIds(headings: DocsBlock[], blockId: string): string[] {
-  const index = headings.findIndex(/** Locate the selected heading in document order. */ (block) => block.id === blockId);
+function ancestorHeadingIds(blocks: DocsBlock[], blockId: string): string[] {
+  const index = blocks.findIndex(/** Locate the selected block in document order. */ (block) => block.id === blockId);
   if (index <= 0) return [];
   const ancestors: string[] = [];
-  let currentLevel = Number(headings[index]!.props?.level ?? 2);
+  let currentLevel = blocks[index]!.type === "heading" ? Number(blocks[index]!.props?.level ?? 2) : Infinity;
   for (let i = index - 1; i >= 0; i--) {
-    const level = Number(headings[i]!.props?.level ?? 2);
+    if (blocks[i]!.type !== "heading") continue;
+    const level = Number(blocks[i]!.props?.level ?? 2);
     if (level < currentLevel) {
-      ancestors.push(headings[i]!.id);
+      ancestors.push(blocks[i]!.id);
       currentLevel = level;
     }
   }
@@ -103,10 +104,11 @@ function ancestorHeadingIds(headings: DocsBlock[], blockId: string): string[] {
 }
 
 /** Render hierarchical documentation links within the reader. */
-function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; headings: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
+function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; blocks: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested guide groups expanded. */ () => new Set());
   const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
+  const headings = blocks.filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
   const outlineGroups = groupHeadings(headings);
   const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}:${headings.length}`;
   if (selectionKey !== lastSelectionKey) {
@@ -118,7 +120,7 @@ function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSel
       expandIds.add(current.id);
     }
     if (activeBlockId) {
-      for (const id of [activeBlockId, ...ancestorHeadingIds(headings, activeBlockId)]) expandIds.add(`sec-${id}`);
+      for (const id of [activeBlockId, ...ancestorHeadingIds(blocks, activeBlockId)]) expandIds.add(`sec-${id}`);
     }
     if (Array.from(expandIds).some(/** Check whether any ancestor is currently collapsed. */ (id) => collapsed.has(id))) {
       setCollapsed(/** Expand ancestors along the active selection path. */ (current) => {
@@ -251,7 +253,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const showInApp = docs.showInApp;
   const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
     const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
-    const chain = blockId ? [blockId, ...(pageData?.slug === selectedPage.slug ? ancestorHeadingIds(docsOutline(pageData.blocks).filter(/** Keep headings for section lookup. */ (block) => block.type === "heading"), blockId) : [])] : [];
+    const chain = blockId ? [blockId, ...(pageData?.slug === selectedPage.slug ? ancestorHeadingIds(docsOutline(pageData.blocks), blockId) : [])] : [];
     let candidates = blockId ? [] as typeof bindings : bindings;
     for (const id of chain) {
       const matching = bindings.filter(/** Keep targets bound to this heading level. */ (binding) => binding.block_id === id);
@@ -350,7 +352,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     const hash = !appSearch.has("docs") || appSearch.has("docsBlock") ? appHash : "";
     return `?${params}${hash}`;
   }
-  const headings = docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  const outlineBlocks = docsOutline(pageData?.blocks ?? []);
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
     <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
       <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={/** Toggle and remember the navigation state. */ () => { const next = !navigationCollapsed; setNavigationCollapsed(next); try { localStorage.setItem("ge.docs.navigationCollapsed", String(next)); } catch { /* Navigation still works without storage. */ } }}>
@@ -374,7 +376,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
-        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} activeBlockId={anchor?.block_id ?? docs.blockId} headings={!feedback ? headings : []} sectionHref={sectionHref} onSelect={select} />}
+        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} activeBlockId={anchor?.block_id ?? docs.blockId} blocks={!feedback ? outlineBlocks : []} sectionHref={sectionHref} onSelect={select} />}
         <button type="button" className="mt-4 block px-2 text-xs text-muted hover:text-accent" onClick={/** Toggle the feedback queue. */ () => setFeedback(!feedback)}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
         {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
           <Link className="block text-muted hover:text-accent" href={docsEditorHref("/docs/new/edit", editorReturn)}>Create page</Link>

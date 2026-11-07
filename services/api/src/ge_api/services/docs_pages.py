@@ -289,13 +289,10 @@ async def published_image_digests(session: AsyncSession, digests: set[str]) -> s
     return found
 
 
-async def append_revision(
-    session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
-) -> DocRevision:
-    """Append a complete immutable revision and advance only its draft pointer."""
-    await validate_snapshot(session, page.id, body)
-    revision = DocRevision(
-        page_id=page.id,
+def build_revision(page_id: UUID, body: PageIn, principal: Principal) -> DocRevision:
+    """Construct an immutable revision row from a validated page snapshot."""
+    return DocRevision(
+        page_id=page_id,
         slug=body.slug,
         title=body.title.strip(),
         parent_id=body.parent_id,
@@ -306,6 +303,14 @@ async def append_revision(
         search_text=body.title + "\n" + "\n".join(block_map(body.blocks).values()),
         created_by=principal.user_id,
     )
+
+
+async def append_revision(
+    session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
+) -> DocRevision:
+    """Append a complete immutable revision and advance only its draft pointer."""
+    await validate_snapshot(session, page.id, body)
+    revision = build_revision(page.id, body, principal)
     session.add(revision)
     await session.flush()
     page.revision_id = revision.id
@@ -405,20 +410,7 @@ async def _retire_published_legacy_split_targets(
         if pub_snapshot is None:
             continue
         await validate_snapshot(session, legacy_page.id, pub_snapshot, "published")
-        new_pub = DocRevision(
-            page_id=legacy_page.id,
-            slug=pub_snapshot.slug,
-            title=pub_snapshot.title.strip(),
-            parent_id=pub_snapshot.parent_id,
-            position=pub_snapshot.position,
-            blocks=json.dumps(pub_snapshot.blocks),
-            targets=json.dumps([t.model_dump() for t in pub_snapshot.targets]),
-            source_refs=json.dumps(pub_snapshot.source_refs),
-            search_text=pub_snapshot.title
-            + "\n"
-            + "\n".join(block_map(pub_snapshot.blocks).values()),
-            created_by=principal.user_id,
-        )
+        new_pub = build_revision(legacy_page.id, pub_snapshot, principal)
         session.add(new_pub)
         await session.flush()
         if legacy_page.revision_id == pub_rev.id:

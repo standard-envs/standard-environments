@@ -171,14 +171,15 @@ describe("SettingsSurface", () => {
     window.history.replaceState(null, "", "/settings?section=profile");
     routerPush.mockReset();
 
+    /** Render Docs controls for testing SettingsSurface target resolution. */
     function DocsTrigger() {
       const docs = useDocs();
       return (
         <div>
           <span data-testid="followed-target">{docs.followedTarget?.key ?? "none"}</span>
-          <button onClick={() => docs.setOpen(true)}>Open docs</button>
-          <button onClick={() => docs.setFollow(true)}>Enable follow</button>
-          <button onClick={() => docs.showInApp("settings-credentials")}>Reveal credentials</button>
+          <button onClick={/** Open the Docs dock. */ () => docs.setOpen(true)}>Open docs</button>
+          <button onClick={/** Enable Docs follow mode. */ () => docs.setFollow(true)}>Enable follow</button>
+          <button onClick={/** Reveal the credentials section in Settings. */ () => docs.showInApp("settings-credentials")}>Reveal credentials</button>
         </div>
       );
     }
