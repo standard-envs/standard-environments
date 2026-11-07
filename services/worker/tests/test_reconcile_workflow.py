@@ -1,18 +1,21 @@
-"""The one reconcile tick: which rows it starts, and that no row delays another."""
+"""The one reconcile loop: which rows it starts, and that no row delays another."""
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import shutil
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
 from temporalio import workflow
+from temporalio.client import WorkflowExecutionStatus, WorkflowHistory
 from temporalio.testing import WorkflowEnvironment
-from temporalio.worker import UnsandboxedWorkflowRunner, Worker
+from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 
 from ge_core.config import TemporalSettings
 from ge_worker.activities import _ACTIVITY_SWEEPS, JobActivities, start_dispatcher
@@ -32,7 +35,7 @@ STARTED: list[str] = []
 
 @workflow.defn(name="HousekeepingWorkflow", sandboxed=False)
 class _FakeHousekeeping:
-    """The child a tick starts: records its method, and `slow` never ends."""
+    """The child the loop starts: records its method, and `slow` never ends."""
 
     @workflow.run
     async def run(self, request: HousekeepingInput) -> None:
@@ -79,37 +82,70 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
         await env.shutdown()
 
 
-def _input(*rows: tuple[str, int], dispatcher_id: str = "") -> ReconcileInput:
-    """A tick input over `(method, every_ticks)` rows."""
+QUEUE = "reconcile-test"
+WORKFLOWS = [ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher]
+
+
+def _input(
+    *rows: tuple[str, int], dispatcher_id: str = "", iterations: int = 360
+) -> ReconcileInput:
+    """A one-second-tick loop input over `(method, every_ticks)` rows."""
     return ReconcileInput(
-        tick_seconds=10.0,
+        tick_seconds=1.0,
         deployment="prod",
         rows=[ReconcileRow(method, ticks, method) for method, ticks in rows],
         dispatcher_id=dispatcher_id,
         wake_every_ticks=1,
+        iterations_per_run=iterations,
     )
 
 
-async def _tick(env: WorkflowEnvironment, queue: str, request: ReconcileInput) -> int:
-    """Run one tick to its end; how many children it started."""
-    return await env.client.execute_workflow(
-        ReconcileWorkflow.run,
-        request,
-        id=f"reconcile-{uuid4()}",
-        task_queue=queue,
+@contextlib.asynccontextmanager
+async def _running(temporal: WorkflowEnvironment, request: ReconcileInput):
+    """A worker and the reconcile loop on *request*, ended with the block."""
+    async with Worker(
+        temporal.client,
+        task_queue=QUEUE,
+        workflows=WORKFLOWS,
+        workflow_runner=UnsandboxedWorkflowRunner(),
+    ):
+        handle = await temporal.client.start_workflow(
+            ReconcileWorkflow.run,
+            request,
+            id=f"reconcile.{uuid4()}",
+            task_queue=QUEUE,
+        )
+        try:
+            yield handle
+        finally:
+            await handle.terminate()
+
+
+async def _dispatcher(temporal: WorkflowEnvironment, request: ReconcileInput) -> None:
+    """Start the fake dispatcher the loop signals, under the id the input names."""
+    await temporal.client.start_workflow(
+        _FakeDispatcher.run,
+        DispatcherInput(heartbeat_seconds=120.0),
+        id=request.dispatcher_id,
+        task_queue=QUEUE,
     )
 
 
-def test_a_row_is_due_exactly_once_per_period_and_the_every_tick_row_always() -> None:
-    """Over two periods of consecutive slots a row of N ticks is due twice."""
+def test_a_row_is_due_exactly_once_per_period_and_a_late_tick_loses_none() -> None:
+    """Over two periods of consecutive slots a row of N ticks is due twice, and a tick
+    that wakes several slots late still runs each row whose period it crossed."""
     request = _input(("every", 1), ("third", 3), ("sixth", 6))
     start = datetime(2026, 11, 7, tzinfo=UTC)
     counts = {"every": 0, "third": 0, "sixth": 0}
     for slot in range(12):
-        at = start + timedelta(seconds=10 * slot)
-        for row in due_rows(request.rows, request.tick_seconds, at):
+        last = start + timedelta(seconds=slot)
+        now = start + timedelta(seconds=slot + 1)
+        for row in due_rows(request.rows, 1.0, last, now):
             counts[row.method] += 1
     assert counts == {"every": 12, "third": 4, "sixth": 2}
+    late = due_rows(request.rows, 1.0, start, start + timedelta(seconds=7))
+    assert sorted(row.method for row in late) == ["every", "sixth", "third"]
+    assert due_rows(request.rows, 1.0, start, start + timedelta(seconds=0.5)) == []
 
 
 def test_every_default_row_runs_at_least_as_often_as_before() -> None:
@@ -132,7 +168,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
 
 
 def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() -> None:
-    """The 30 s nudge no longer starts a child: it is the tick's own signal."""
+    """The 30 s nudge no longer starts a child: it is the loop's own signal."""
     assert "wake_dispatcher" not in {row.method for row in ALL_ROWS}
     request = reconcile_input(ALL_ROWS, "prod", 120.0, "job-dispatcher.prod")
     assert (request.dispatcher_id, request.wake_every_ticks) == (
@@ -143,10 +179,15 @@ def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() 
     woken = [
         slot
         for slot in range(12)
-        if wake_due(request, start + timedelta(seconds=10 * slot))
+        if wake_due(
+            request,
+            start + timedelta(seconds=10 * slot),
+            start + timedelta(seconds=10 * (slot + 1)),
+        )
     ]
     assert len(woken) == 4 and woken[1] - woken[0] == 3
-    assert not wake_due(reconcile_input(ALL_ROWS, "prod", 120.0), start)
+    quiet = reconcile_input(ALL_ROWS, "prod", 120.0)
+    assert not wake_due(quiet, start, start + timedelta(hours=1))
 
 
 def test_every_registry_row_names_a_method_the_housekeeping_activity_can_run() -> None:
@@ -158,64 +199,30 @@ def test_every_registry_row_names_a_method_the_housekeeping_activity_can_run() -
     assert all(callable(getattr(JobActivities, name)) for name in _ACTIVITY_SWEEPS)
 
 
-async def test_a_tick_starts_the_rows_due_on_its_slot(temporal) -> None:
-    """The tick starts exactly the rows `due_rows` names for its own start time."""
-    request = _input(("every", 1), ("two", 2), ("three", 3), ("never", 10**12))
-    async with Worker(
-        temporal.client,
-        task_queue="reconcile-test",
-        workflows=[ReconcileWorkflow, _FakeHousekeeping],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        handle = await temporal.client.start_workflow(
-            ReconcileWorkflow.run,
-            request,
-            id=f"reconcile-{uuid4()}",
-            task_queue="reconcile-test",
-        )
-        started = await handle.result()
-        at = (await handle.describe()).start_time
-    expected = [row.method for row in due_rows(request.rows, 10.0, at)]
-    assert "every" in expected and "never" not in expected
-    assert started == len(expected)
-    for _ in range(100):
-        if len(STARTED) >= len(expected):
-            break
-        await asyncio.sleep(0.05)
-    assert sorted(STARTED) == sorted(expected)
+async def test_the_loop_starts_each_row_on_its_own_period(temporal) -> None:
+    """A one-tick row starts every second and a three-tick row every third, the
+    first tick starts nothing, and a row that is never due never starts."""
+    request = _input(("every", 1), ("three", 3), ("never", 10**12))
+    async with _running(temporal, request):
+        await asyncio.sleep(8.5)
+    assert 6 <= STARTED.count("every") <= 9
+    assert 2 <= STARTED.count("three") <= 3
+    assert "never" not in STARTED
 
 
 async def test_a_row_still_running_is_skipped_not_stacked(temporal) -> None:
-    """A second tick finds the first tick's `slow` child open and starts nothing."""
-    request = _input(("slow", 1))
-    async with Worker(
-        temporal.client,
-        task_queue="reconcile-test",
-        workflows=[ReconcileWorkflow, _FakeHousekeeping],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        first = await _tick(temporal, "reconcile-test", request)
-        await asyncio.sleep(0.5)
-        second = await _tick(temporal, "reconcile-test", request)
-    assert (first, second) == (1, 0)
+    """Later ticks find the `slow` child still open and start nothing."""
+    async with _running(temporal, _input(("slow", 1))):
+        await asyncio.sleep(4.5)
     assert STARTED.count("slow") == 1
 
 
 async def test_a_slow_row_never_delays_another_row(temporal) -> None:
-    """With a `slow` child still open, the next tick ends at once and starts `fast`."""
-    request = _input(("slow", 1), ("fast", 1))
-    async with Worker(
-        temporal.client,
-        task_queue="reconcile-test",
-        workflows=[ReconcileWorkflow, _FakeHousekeeping],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        await _tick(temporal, "reconcile-test", request)
-        await asyncio.sleep(0.5)
-        second = await asyncio.wait_for(_tick(temporal, "reconcile-test", request), 10)
-        await asyncio.sleep(0.5)
-    assert second == 1
-    assert STARTED.count("fast") == 2 and STARTED.count("slow") == 1
+    """With a `slow` child never ending, `fast` still starts on every later tick."""
+    async with _running(temporal, _input(("slow", 1), ("fast", 1))):
+        await asyncio.sleep(4.5)
+    assert STARTED.count("slow") == 1
+    assert STARTED.count("fast") >= 3
 
 
 async def _events(count: int) -> list[str]:
@@ -227,13 +234,76 @@ async def _events(count: int) -> list[str]:
     return sorted(DISPATCHER_EVENTS)
 
 
+async def test_the_loop_signals_a_running_dispatcher_and_starts_no_child(
+    temporal,
+) -> None:
+    """The nudge is one signal on each due tick: no `HousekeepingWorkflow` child is
+    started for it."""
+    request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
+    await _dispatcher(temporal, request)
+    async with _running(temporal, request):
+        await _events(4)
+    assert DISPATCHER_EVENTS[0] == "start" and DISPATCHER_EVENTS.count("wake") >= 3
+    assert STARTED == []
+
+
+async def test_the_loop_revives_a_dispatcher_that_is_gone_through_the_wake_row(
+    temporal,
+) -> None:
+    """A signal to a missing dispatcher fails `not found`; the isolated wake row then
+    starts it, as the 30 s row did before."""
+    request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
+    async with _running(temporal, request):
+        await asyncio.sleep(3.5)
+    assert STARTED and set(STARTED) == {"wake_dispatcher"}
+
+
+async def test_a_stalled_sweep_does_not_hold_back_the_dispatcher_signal(
+    temporal,
+) -> None:
+    """With a `slow` child never ending, every due tick still signals the dispatcher."""
+    request = _input(("slow", 1), dispatcher_id=f"job-dispatcher-{uuid4()}")
+    await _dispatcher(temporal, request)
+    async with _running(temporal, request):
+        await _events(4)
+    assert STARTED.count("slow") == 1
+    assert DISPATCHER_EVENTS.count("wake") >= 3
+
+
+async def test_a_run_continues_as_new_without_losing_a_tick(temporal) -> None:
+    """After `iterations_per_run` ticks the loop continues as new and carries the last
+    tick over, so a one-tick row keeps starting once per second across the join."""
+    request = _input(("every", 1), iterations=2)
+    async with _running(temporal, request) as handle:
+        await asyncio.sleep(7.5)
+        latest = await temporal.client.get_workflow_handle(handle.id).describe()
+        assert latest.status == WorkflowExecutionStatus.RUNNING
+        assert latest.run_id != handle.first_execution_run_id
+    assert 5 <= STARTED.count("every") <= 8
+
+
+async def test_a_configure_signal_swaps_the_registry_in_the_running_loop(
+    temporal,
+) -> None:
+    """Startup hands the running loop its new rows: the old row stops, the new one
+    starts, and the run is the same one."""
+    async with _running(temporal, _input(("old", 1))) as handle:
+        await asyncio.sleep(2.5)
+        await handle.signal(ReconcileWorkflow.configure, _input(("new", 1)))
+        await asyncio.sleep(3.5)
+        latest = await temporal.client.get_workflow_handle(handle.id).describe()
+        assert latest.run_id == handle.first_execution_run_id
+    assert "old" in STARTED and "new" in STARTED
+    assert "old" not in STARTED[STARTED.index("new") :]
+
+
 async def test_wake_dispatcher_signals_a_running_dispatcher_and_starts_a_missing_one(
     temporal,
 ) -> None:
-    """The nudge starts a dispatcher that is gone and signals one that runs; startup
-    starts one without a signal."""
+    """The revive row's activity starts a dispatcher that is gone and signals one that
+    runs; startup starts one without a signal."""
     settings = TemporalSettings(
-        control_task_queue="reconcile-test",
+        control_task_queue=QUEUE,
         dispatcher_workflow_id=f"job-dispatcher-{uuid4()}",
     )
     activities = JobActivities(
@@ -244,7 +314,7 @@ async def test_wake_dispatcher_signals_a_running_dispatcher_and_starts_a_missing
     )
     async with Worker(
         temporal.client,
-        task_queue="reconcile-test",
+        task_queue=QUEUE,
         workflows=[_FakeDispatcher],
         workflow_runner=UnsandboxedWorkflowRunner(),
     ):
@@ -258,70 +328,11 @@ async def test_wake_dispatcher_signals_a_running_dispatcher_and_starts_a_missing
     assert quiet == []
 
 
-async def _tick_with_dispatcher(
-    temporal: WorkflowEnvironment, request: ReconcileInput, *, running: bool
-) -> int:
-    """One tick against a fake dispatcher that is running or never started."""
-    async with Worker(
-        temporal.client,
-        task_queue="reconcile-test",
-        workflows=[ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        if running:
-            await temporal.client.start_workflow(
-                _FakeDispatcher.run,
-                DispatcherInput(heartbeat_seconds=120.0),
-                id=request.dispatcher_id,
-                task_queue="reconcile-test",
-            )
-        started = await _tick(temporal, "reconcile-test", request)
-        await asyncio.sleep(1)
-    return started
+async def test_the_loop_recorded_on_a_local_server_still_replays() -> None:
+    """A run recorded with child starts, dispatcher signals, a `configure` signal and a
+    continue-as-new replays on the current code: the loop is long-lived, so a change
+    to it that breaks this needs a `workflow.patched` branch."""
+    recorded = Path(__file__).parent / "data" / "reconcile_loop_history.json"
+    history = WorkflowHistory.from_json("reconcile-recorded", recorded.read_text())
 
-
-async def test_a_tick_signals_a_running_dispatcher_and_starts_no_child(
-    temporal,
-) -> None:
-    """The nudge is one signal: no `HousekeepingWorkflow` child is started for it."""
-    request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
-    started = await _tick_with_dispatcher(temporal, request, running=True)
-    assert started == 0
-    assert STARTED == []
-    assert DISPATCHER_EVENTS == ["start", "wake"]
-
-
-async def test_a_tick_revives_a_dispatcher_that_is_gone_through_the_wake_row(
-    temporal,
-) -> None:
-    """A signal to a missing dispatcher fails `not found`; the isolated wake row then
-    starts it, as the 30 s row did before."""
-    request = _input(dispatcher_id=f"job-dispatcher-{uuid4()}")
-    started = await _tick_with_dispatcher(temporal, request, running=False)
-    assert started == 1
-    assert STARTED == ["wake_dispatcher"]
-
-
-async def test_a_stalled_sweep_does_not_hold_back_the_dispatcher_signal(
-    temporal,
-) -> None:
-    """With a `slow` child never ending, the next tick still signals the dispatcher."""
-    request = _input(("slow", 1), dispatcher_id=f"job-dispatcher-{uuid4()}")
-    async with Worker(
-        temporal.client,
-        task_queue="reconcile-test",
-        workflows=[ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher],
-        workflow_runner=UnsandboxedWorkflowRunner(),
-    ):
-        await temporal.client.start_workflow(
-            _FakeDispatcher.run,
-            DispatcherInput(heartbeat_seconds=120.0),
-            id=request.dispatcher_id,
-            task_queue="reconcile-test",
-        )
-        await _tick(temporal, "reconcile-test", request)
-        await asyncio.sleep(0.5)
-        await asyncio.wait_for(_tick(temporal, "reconcile-test", request), 10)
-        woken = await _events(3)
-    assert STARTED.count("slow") == 1
-    assert woken == ["start", "wake", "wake"]
+    await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)

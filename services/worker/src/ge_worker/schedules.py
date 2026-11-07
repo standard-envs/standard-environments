@@ -1,4 +1,4 @@
-"""The housekeeping registry: data rows one reconcile Schedule per deployment runs."""
+"""The housekeeping registry: data rows the deployment's one reconcile loop runs."""
 
 from __future__ import annotations
 
@@ -6,19 +6,8 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
-from temporalio.client import (
-    Client,
-    Schedule,
-    ScheduleActionStartWorkflow,
-    ScheduleAlreadyRunningError,
-    ScheduleIntervalSpec,
-    ScheduleListActionStartWorkflow,
-    ScheduleOverlapPolicy,
-    SchedulePolicy,
-    ScheduleSpec,
-    ScheduleUpdate,
-    ScheduleUpdateInput,
-)
+from temporalio.client import Client, ScheduleListActionStartWorkflow
+from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_worker.settings import WorkerSettings
@@ -27,10 +16,9 @@ from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
 logger = logging.getLogger(__name__)
 
 _WORKFLOW = "ReconcileWorkflow"
-#: One row per Schedule before the reconcile; startup deletes any it finds.
-_ROW_WORKFLOW = "HousekeepingWorkflow"
-
-
+#: What recurring Schedules used to start (a row each, then a tick); startup deletes
+#: them.
+_RETIRED_ACTIONS = ("HousekeepingWorkflow", _WORKFLOW)
 #: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
 #: most this long.
 DISPATCHER_NUDGE = timedelta(seconds=30)
@@ -123,33 +111,7 @@ def reconcile_input(
     )
 
 
-def _schedule(
-    rows: tuple[Sweep, ...],
-    task_queue: str,
-    heartbeat_seconds: float,
-    deployment: str,
-    dispatcher_id: str,
-) -> Schedule:
-    """The deployment's one Schedule: a tick every finest-row interval."""
-    request = reconcile_input(rows, deployment, heartbeat_seconds, dispatcher_id)
-    return Schedule(
-        action=ScheduleActionStartWorkflow(
-            _WORKFLOW,
-            request,
-            id=f"reconcile-{deployment}",
-            task_queue=task_queue,
-        ),
-        spec=ScheduleSpec(
-            intervals=[
-                ScheduleIntervalSpec(every=timedelta(seconds=request.tick_seconds))
-            ]
-        ),
-        # A tick that outlives its interval is skipped, never stacked.
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
-    )
-
-
-async def ensure_schedules(
+async def ensure_reconcile(
     client: Client,
     task_queue: str,
     settings: WorkerSettings,
@@ -157,17 +119,17 @@ async def ensure_schedules(
     deployment: str,
     dispatcher_id: str,
 ) -> None:
-    """Create or update this deployment's one reconcile Schedule, and delete each
-    per-row Schedule of this deployment (or a pre-deployment, unsuffixed one)."""
+    """Delete this deployment's retired recurring Schedules (or a pre-deployment,
+    unsuffixed one), then start its one reconcile loop or hand the running one the
+    current registry."""
     rows = housekeeping(settings)
-    sid = f"reconcile.{deployment}"
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
         ours = entry.id.endswith(f".{deployment}") or "." not in entry.id
         if (
             ours
             and isinstance(action, ScheduleListActionStartWorkflow)
-            and action.workflow == _ROW_WORKFLOW
+            and action.workflow in _RETIRED_ACTIONS
         ):
             try:
                 await client.get_schedule_handle(entry.id).delete()
@@ -176,21 +138,24 @@ async def ensure_schedules(
                 if error.status != RPCStatusCode.NOT_FOUND:
                     raise
             logger.info("schedule %s removed", entry.id)
-    schedule = _schedule(
-        rows, task_queue, settings.activity_heartbeat_seconds, deployment, dispatcher_id
+    request = reconcile_input(
+        rows, deployment, settings.activity_heartbeat_seconds, dispatcher_id
     )
-    try:
-        await client.create_schedule(sid, schedule)
-    except ScheduleAlreadyRunningError:
-
-        def _replace(_: ScheduleUpdateInput) -> ScheduleUpdate:
-            """Bring the existing Schedule to the current rows and tick."""
-            return ScheduleUpdate(schedule=schedule)
-
-        await client.get_schedule_handle(sid).update(_replace)
+    await client.start_workflow(
+        _WORKFLOW,
+        request,
+        id=f"reconcile.{deployment}",
+        task_queue=task_queue,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="configure",
+        start_signal_args=[request],
+    )
     logger.info(
-        "schedule %s every %ss, %d rows", sid, tick(rows).total_seconds(), len(rows)
+        "reconcile.%s every %ss, %d rows",
+        deployment,
+        request.tick_seconds,
+        len(rows),
     )
 
 
-__all__ = ["Sweep", "ensure_schedules", "housekeeping", "reconcile_input", "tick"]
+__all__ = ["Sweep", "ensure_reconcile", "housekeeping", "reconcile_input", "tick"]

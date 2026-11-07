@@ -1,8 +1,10 @@
-"""Housekeeping Schedules and the orphan reconciler, against a real local server."""
+"""The reconcile start, the retired Schedules and the orphan reconciler, against a real
+local server."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import shutil
 from collections.abc import AsyncIterator
 from datetime import timedelta
@@ -18,6 +20,7 @@ from temporalio.client import (
     ScheduleOverlapPolicy,
     SchedulePolicy,
     ScheduleSpec,
+    WorkflowExecutionStatus,
 )
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
@@ -29,7 +32,7 @@ from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
     Sweep,
-    ensure_schedules,
+    ensure_reconcile,
     housekeeping,
     reconcile_input,
 )
@@ -69,12 +72,14 @@ async def _exists(client: Client, sid: str) -> bool:
     return True
 
 
-def _legacy_schedule(sweep: Sweep, task_queue: str, deployment: str) -> Schedule:
+def _legacy_schedule(
+    sweep: Sweep, task_queue: str, deployment: str, action: str = "HousekeepingWorkflow"
+) -> Schedule:
     """The per-row Schedule built at c7fc30cee (`schedules.py:88-101`): a
     `HousekeepingWorkflow` on the sweep's own interval."""
     return Schedule(
         action=ScheduleActionStartWorkflow(
-            "HousekeepingWorkflow",
+            action,
             HousekeepingInput(method=sweep.method, heartbeat_seconds=120.0),
             id=f"housekeeping-{sweep.schedule_id}.{deployment}",
             task_queue=task_queue,
@@ -101,34 +106,77 @@ async def _make_legacy(client: Client, rows, deployment: str, *, bare: bool = Fa
     return ids
 
 
-async def test_a_deployment_has_one_reconcile_schedule_and_its_old_housekeeping_schedules_are_deleted(  # noqa: E501
+async def _configs(client: Client, wid: str) -> list[dict]:
+    """The registry each start and `configure` signal handed workflow *wid*, oldest
+    first."""
+    history = await client.get_workflow_handle(wid).fetch_history()
+    configs = []
+    for event in history.events:
+        if event.HasField("workflow_execution_started_event_attributes"):
+            payloads = event.workflow_execution_started_event_attributes.input.payloads
+        elif event.HasField("workflow_execution_signaled_event_attributes"):
+            payloads = event.workflow_execution_signaled_event_attributes.input.payloads
+        else:
+            continue
+        configs.append(json.loads(payloads[0].data))
+    return configs
+
+
+async def test_startup_deletes_the_per_row_schedules_and_runs_one_reconcile_loop(
     temporal,
 ) -> None:
-    """Sixteen per-row Schedules became one: startup deletes the old ones and a second
-    startup leaves exactly the one reconcile."""
+    """Sixteen per-row Schedules became one workflow: startup deletes the old ones, and
+    a second startup joins the running loop instead of starting another."""
     settings = WorkerSettings(reconcile_interval_seconds=300)
     legacy = await _make_legacy(temporal.client, housekeeping(settings), PROD)
-    await ensure_schedules(
+    await ensure_reconcile(
         temporal.client,
         "ge-runs-control",
         settings,
         deployment=PROD,
         dispatcher_id=DISPATCHER,
     )
-    await ensure_schedules(
+    first = await temporal.client.get_workflow_handle("reconcile.prod").describe()
+    await ensure_reconcile(
         temporal.client,
         "ge-runs-control",
         settings,
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
+    )
+    second = await temporal.client.get_workflow_handle("reconcile.prod").describe()
+
+    for sid in legacy:
+        assert not await _exists(temporal.client, sid), sid
+    assert not await _exists(temporal.client, "reconcile.prod")
+    assert first.run_id == second.run_id
+    assert second.status == WorkflowExecutionStatus.RUNNING
+    assert second.workflow_type == "ReconcileWorkflow"
+    started = (await _configs(temporal.client, "reconcile.prod"))[0]
+    assert started["tick_seconds"] == 10 and started["dispatcher_id"] == DISPATCHER
+
+
+async def test_the_tick_schedule_of_the_previous_design_is_deleted_too(
+    temporal,
+) -> None:
+    """A stack that ran the Schedule-started tick has no second timer after startup."""
+    sweep = Sweep("tick", timedelta(seconds=10), "sweep_batch_status")
+    tick = _legacy_schedule(sweep, "ge-runs-control", PROD, "ReconcileWorkflow")
+    await temporal.client.create_schedule("reconcile.prod", tick)
+    for _ in range(100):
+        if "reconcile.prod" in await _schedule_ids(temporal.client):
+            break
+        await asyncio.sleep(0.1)
+
+    await ensure_reconcile(
+        temporal.client,
+        "ge-runs-control",
+        WorkerSettings(),
         deployment=PROD,
         dispatcher_id=DISPATCHER,
     )
 
-    assert await _exists(temporal.client, "reconcile.prod")
-    for sid in legacy:
-        assert not await _exists(temporal.client, sid), sid
-    described = await temporal.client.get_schedule_handle("reconcile.prod").describe()
-    assert described.schedule.action.workflow == "ReconcileWorkflow"
-    assert described.schedule.spec.intervals[0].every == timedelta(seconds=10)
+    assert not await _exists(temporal.client, "reconcile.prod")
 
 
 async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
@@ -150,7 +198,7 @@ async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
         return entries()
 
     monkeypatch.setattr(temporal.client, "list_schedules", lagging_listing)
-    await ensure_schedules(
+    await ensure_reconcile(
         temporal.client,
         "ge-runs-control",
         settings,
@@ -158,30 +206,28 @@ async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
         dispatcher_id=DISPATCHER,
     )
 
-    assert await _exists(temporal.client, "reconcile.prod")
+    described = await temporal.client.get_workflow_handle("reconcile.prod").describe()
+    assert described.status == WorkflowExecutionStatus.RUNNING
 
 
-async def test_a_changed_poll_interval_moves_the_one_schedule_to_the_new_tick(
+async def test_a_changed_poll_interval_reaches_the_running_loop_in_place(
     temporal,
 ) -> None:
-    """Schedules outlive the process: a settings change updates the one in place."""
-    await ensure_schedules(
-        temporal.client,
-        "ge-runs-control",
-        WorkerSettings(poll_interval_seconds=10),
-        deployment=PROD,
-        dispatcher_id=DISPATCHER,
-    )
-    await ensure_schedules(
-        temporal.client,
-        "ge-runs-control",
-        WorkerSettings(poll_interval_seconds=20),
-        deployment=PROD,
-        dispatcher_id=DISPATCHER,
-    )
+    """The loop outlives the process: a settings change is signalled to the run that
+    is already going, not a restart of it."""
+    for seconds in (10, 20):
+        await ensure_reconcile(
+            temporal.client,
+            "ge-runs-control",
+            WorkerSettings(poll_interval_seconds=seconds),
+            deployment=PROD,
+            dispatcher_id=DISPATCHER,
+        )
 
-    described = await temporal.client.get_schedule_handle("reconcile.prod").describe()
-    assert described.schedule.spec.intervals[0].every == timedelta(seconds=20)
+    configs = await _configs(temporal.client, "reconcile.prod")
+    assert [c["tick_seconds"] for c in configs] == [10, 10, 20]
+    handle = temporal.client.get_workflow_handle("reconcile.prod")
+    assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
 
 
 def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
@@ -202,7 +248,7 @@ async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
     legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
     await _make_legacy(temporal.client, [legacy], PROD)
 
-    await ensure_schedules(
+    await ensure_reconcile(
         temporal.client,
         "control",
         WorkerSettings(),
@@ -223,14 +269,14 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     # A Schedule from before deployments existed fires at a queue nobody polls.
     bare = [Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials")]
     await _make_legacy(temporal.client, bare, PROD, bare=True)
-    await ensure_schedules(
+    await ensure_reconcile(
         temporal.client,
         "ge-runs-control.prod",
         settings,
         deployment=PROD,
         dispatcher_id=DISPATCHER,
     )
-    await ensure_schedules(
+    await ensure_reconcile(
         temporal.client,
         "ge-runs-control.local-djb",
         settings,
@@ -239,12 +285,13 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     )
 
     assert not await _exists(temporal.client, "credential-refresh")
-    assert await _exists(temporal.client, "reconcile.prod")
-    assert await _exists(temporal.client, "reconcile.local-djb")
-    described = await temporal.client.get_schedule_handle(
+    for name in ("reconcile.prod", "reconcile.local-djb"):
+        handle = temporal.client.get_workflow_handle(name)
+        assert (await handle.describe()).status == WorkflowExecutionStatus.RUNNING
+    described = await temporal.client.get_workflow_handle(
         "reconcile.local-djb"
     ).describe()
-    assert described.schedule.action.task_queue == "ge-runs-control.local-djb"
+    assert described.task_queue == "ge-runs-control.local-djb"
 
 
 @workflow.defn(name="JobWorkflow")

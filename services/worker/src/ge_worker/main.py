@@ -70,7 +70,7 @@ from ge_worker.control_lease import (
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
-from ge_worker.schedules import ensure_schedules
+from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -251,7 +251,7 @@ async def serve(settings: WorkerSettings) -> None:
             for scope, queue in queues.items()
         ]
         if "control" in queues:
-            await ensure_schedules(
+            await ensure_reconcile(
                 client,
                 temporal.control_task_queue,
                 settings,

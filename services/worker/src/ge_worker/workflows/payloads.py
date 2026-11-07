@@ -101,7 +101,7 @@ class ReconcileRow:
 
 @dataclass(frozen=True)
 class ReconcileInput:
-    """What a deployment's one reconcile Schedule hands each tick."""
+    """What a deployment's one reconcile loop runs on: its tick, registry and state."""
 
     tick_seconds: float
     deployment: str
@@ -110,6 +110,10 @@ class ReconcileInput:
     #: The dispatcher a due tick signals with `wake`, every `wake_every_ticks`.
     dispatcher_id: str = ""
     wake_every_ticks: int = 3
+    #: Ticks one run loops before it continues as new, which bounds its history.
+    iterations_per_run: int = 360
+    #: When the last tick ran; carried over a continue-as-new so no period is skipped.
+    last_at: datetime | None = None
 
 
 __all__ = [
