@@ -28,7 +28,7 @@ try:
     from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
-    from suite_lock import make_gate_temp_dir
+    from suite_lock import clone_handoff, make_gate_temp_dir
 except ModuleNotFoundError:
     from scripts.coverage_map import (
         CoverageMap,
@@ -39,7 +39,7 @@ except ModuleNotFoundError:
     )
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
-    from scripts.suite_lock import make_gate_temp_dir
+    from scripts.suite_lock import clone_handoff, make_gate_temp_dir
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -202,8 +202,9 @@ def existing(paths: list[str]) -> list[str]:
     return [path for path in paths if Path(path).is_file()]
 
 
-def run(command: list[str]) -> None:
-    subprocess.run(command, check=True)
+def run(command: list[str], **options: Any) -> None:
+    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
+    subprocess.run(command, check=True, **options)
 
 
 def python_test_role(path: str) -> str | None:
@@ -1634,7 +1635,9 @@ def execute(
             )
         )
     if pytest_targets:
-        # The hook's own runner and lock, so an older pushed tree gets the same bounds.
+        # The hook's own runner and lock, so an older pushed tree gets the same bounds;
+        # the clone lock goes with it, so the runner can yield it between chunks.
+        clone_args, clone_fds = clone_handoff()
         run(
             [
                 *(
@@ -1645,8 +1648,10 @@ def execute(
                     "gate",
                     "--suite-lock",
                 ),
+                *clone_args,
                 *pytest_targets,
-            ]
+            ],
+            **({"pass_fds": clone_fds} if clone_fds else {}),
         )
     if full_web:
         run(["pnpm", "--dir", "web", "exec", "vitest", "run"])
