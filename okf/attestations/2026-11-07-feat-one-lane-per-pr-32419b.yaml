@@ -19,3 +19,10 @@
   status: pass
   method: "Read the Zero-gate sentence against scripts/run_zero_tests.py and ge_api.testing.worker_database_url. Did not re-read the rest of the note."
   details: "The Zero gate appends its gwN slot to ge_test_zero_gate before building the migration template."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/feat/one-lane-per-pr"
+  at: "2026-11-07T21:11:27Z"
+  kind: reread
+  status: pass
+  method: "Read the lane-wake and legacy-lock sentences against scripts/suite_lock.py. Did not re-read the rest of the note."
+  details: "A release wakes every waiter, a killed holder does too, and a new run shares the legacy suite lock."

@@ -1,11 +1,14 @@
 """Give each suite run a temp folder and one of ten lane slots.
 
-The slot flock is the run's `gw<n>` database, and a waiter blocks on a release.
+A waiter blocks until a slot is released or its holder exits, and shares the
+legacy suite lock so an older exclusive run cannot use the same database.
 """
 
+import errno
 import fcntl
 import os
 import pwd
+import select
 import subprocess
 import sys
 from contextlib import suppress
@@ -31,99 +34,212 @@ def _directory() -> str:
     return os.path.dirname(lock_path())
 
 
-def _waiters(admit: int) -> int:
-    """How many runs are blocked on a lane, stored in the admit lock."""
-    os.lseek(admit, 0, os.SEEK_SET)
-    raw = os.read(admit, 32).strip()
-    return int(raw) if raw.isdigit() else 0
-
-
-def _set_waiters(admit: int, count: int) -> None:
-    """Replace the waiter count; the caller holds the admit lock."""
-    os.lseek(admit, 0, os.SEEK_SET)
-    os.ftruncate(admit, 0)
-    os.write(admit, str(count).encode())
-
-
-def _signal(wake: int, count: int) -> None:
-    """Wake `count` waiters; a full pipe already has a reader blocked on it."""
+def _alive(pid: int) -> bool:
+    """Whether `pid` has not been reaped. A zombie still counts until it is."""
     try:
-        os.write(wake, b"x" * count)
-    except BlockingIOError:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _holder_pids(fds: list[int]) -> list[int]:
+    """Pids written into slots this scan could not lock, without duplicates."""
+    pids: list[int] = []
+    for fd in fds:
+        raw = os.pread(fd, 64, 0).strip()
+        if raw.isdigit() and 0 < int(raw) < 2**31:
+            pid = int(raw)
+            if pid not in pids and pid != os.getpid():
+                pids.append(pid)
+    return pids
+
+
+def _claim(fd: int) -> None:
+    """Record this process as the slot's holder so a waiter can watch its exit."""
+    os.lseek(fd, 0, os.SEEK_SET)
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+
+
+def _stamp(wake: int) -> None:
+    """Publish one release. Every armed waiter sees it; none of them consumes it."""
+    os.lseek(wake, 0, os.SEEK_SET)
+    os.write(wake, b"x")
+
+
+def _lock_legacy(fd: int) -> None:
+    """Hold the old suite lock shared, waiting while an older run holds it alone."""
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
         return
+    except BlockingIOError:
+        print(
+            "lane-slot: waiting for the legacy suite lock", file=sys.stderr, flush=True
+        )
+    fcntl.flock(fd, fcntl.LOCK_SH)
 
 
-def _open_wake(path: str) -> tuple[int, int]:
-    """A blocking read end and a nonblocking write end of the release fifo."""
-    with suppress(FileExistsError):
-        os.mkfifo(path, 0o600)
-    os.chmod(path, 0o600)
-    return os.open(path, os.O_RDWR), os.open(path, os.O_RDWR | os.O_NONBLOCK)
+class _ReleaseWatch:
+    """One process's wait for a release write or for a holder to exit."""
 
+    def __init__(self) -> None:
+        """Start with nothing open."""
+        self.kqueue: select.kqueue | None = None
+        self.inotify: int | None = None
+        self.pidfds: list[int] = []
 
-def _wait_release(read_fd: int) -> None:
-    """Block until one released slot writes a byte. An empty read is ignored."""
-    while True:
-        try:
-            if os.read(read_fd, 1):
+    def close(self) -> None:
+        """Close whatever the arm opened."""
+        if self.kqueue is not None:
+            self.kqueue.close()
+            self.kqueue = None
+        if self.inotify is not None:
+            os.close(self.inotify)
+            self.inotify = None
+        for fd in self.pidfds:
+            os.close(fd)
+        self.pidfds.clear()
+
+    def block(self) -> None:
+        """Wait until a release is written or one watched holder exits."""
+        while True:
+            try:
+                if self.kqueue is not None:
+                    self.kqueue.control(None, 1, None)
+                else:
+                    poller = select.poll()
+                    assert self.inotify is not None
+                    poller.register(self.inotify, select.POLLIN)
+                    for fd in self.pidfds:
+                        poller.register(fd, select.POLLIN)
+                    poller.poll()
                 return
-        except InterruptedError:
-            continue
+            except InterruptedError:
+                continue
+
+
+def _arm_kqueue(wake: int, pids: list[int]) -> _ReleaseWatch | None:
+    """Watch the stamp and each holder. `None` means one holder is already gone."""
+    watch = _ReleaseWatch()
+    watch.kqueue = select.kqueue()
+    vnode = select.kevent(
+        wake,
+        filter=select.KQ_FILTER_VNODE,
+        flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE | select.KQ_EV_CLEAR,
+        fflags=select.KQ_NOTE_WRITE,
+    )
+    try:
+        watch.kqueue.control([vnode], 0)
+        for pid in pids:
+            watch.kqueue.control(
+                [
+                    select.kevent(
+                        pid,
+                        filter=select.KQ_FILTER_PROC,
+                        flags=select.KQ_EV_ADD
+                        | select.KQ_EV_ENABLE
+                        | select.KQ_EV_ONESHOT,
+                        fflags=select.KQ_NOTE_EXIT,
+                    )
+                ],
+                0,
+            )
+    except OSError as exc:
+        watch.close()
+        if exc.errno == errno.ESRCH:
+            return None
+        raise
+    return watch
+
+
+def _arm_linux(path: str, pids: list[int]) -> _ReleaseWatch | None:
+    """Watch the stamp with inotify and each holder with a pidfd."""
+    watch = _ReleaseWatch()
+    watch.inotify = os.inotify_init()
+    os.inotify_add_watch(watch.inotify, path, os.IN_MODIFY)
+    try:
+        for pid in pids:
+            watch.pidfds.append(os.pidfd_open(pid))
+    except OSError as exc:
+        if exc.errno == errno.ENOSYS:
+            return watch
+        watch.close()
+        if exc.errno in {errno.ESRCH, errno.EINVAL}:
+            return None
+        raise
+    return watch
+
+
+def _arm_release(wake: int, path: str, pids: list[int]) -> _ReleaseWatch | None:
+    """Arm a release watch. `None` means a holder already exited, so scan again."""
+    if sys.platform == "linux":
+        return _arm_linux(path, pids)
+    return _arm_kqueue(wake, pids)
 
 
 class HeldSlots:
     """The lane slots one run holds. `indexes` are its `gw<n>` worker ids."""
 
     def __init__(
-        self, indexes: list[int], fds: list[int], admit: int, wake: int
+        self, indexes: list[int], fds: list[int], admit: int, wake: int, legacy: int
     ) -> None:
-        """Record the locked slots and the files that publish their release."""
+        """Record the locked slots, the release stamp, and the shared legacy lock."""
         self.indexes = indexes
         self._fds = fds
         self._admit = admit
         self._wake = wake
+        self._legacy = legacy
         self._released = False
 
     def close(self) -> None:
-        """Unlock the slots, wake a waiter for each, and close their files."""
+        """Unlock the slots, wake every waiter, and drop the legacy share."""
         if not self._released:
             self._released = True
             fcntl.flock(self._admit, fcntl.LOCK_EX)
             try:
                 for fd in self._fds:
                     fcntl.flock(fd, fcntl.LOCK_UN)
-                waiting = _waiters(self._admit)
-                if waiting:
-                    _signal(self._wake, min(len(self._fds), waiting))
+                _stamp(self._wake)
             finally:
                 fcntl.flock(self._admit, fcntl.LOCK_UN)
-        for fd in (*self._fds, self._admit, self._wake):
+            fcntl.flock(self._legacy, fcntl.LOCK_UN)
+        for fd in (*self._fds, self._admit, self._wake, self._legacy):
             os.close(fd)
 
 
 def acquire_slots(count: int) -> HeldSlots:
-    """Take `count` lane slots, blocking on a release until that many are free.
+    """Take `count` lane slots, or wait until a release or a holder exits.
     The indexes are the `gw<n>` identities, and two runs never share one."""
     if not 1 <= count <= SLOT_COUNT:
         raise ValueError(f"lane slots are 1..{SLOT_COUNT}")
     directory = _directory()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     os.chmod(directory, 0o700)
+    legacy = _open(lock_path())
+    try:
+        _lock_legacy(legacy)
+    except BaseException:
+        os.close(legacy)
+        raise
     admit = _open(os.path.join(directory, "ge-lane-admit.lock"))
-    wake_read, wake_write = _open_wake(os.path.join(directory, "ge-lane-wake.fifo"))
+    wake_path = os.path.join(directory, "ge-lane-wake.stamp")
+    wake = _open(wake_path)
     slot_fds = [
         _open(os.path.join(directory, f"ge-lane-{index}.lock"))
         for index in range(SLOT_COUNT)
     ]
-    announced = counted = False
+    announced = False
     try:
         while True:
             fcntl.flock(admit, fcntl.LOCK_EX)
-            if not counted:
-                _set_waiters(admit, _waiters(admit) + 1)
-                counted = True
-            got: list[int] = []
+            holding = True
+            watch: _ReleaseWatch | None = None
+            rescan = False
             try:
+                got: list[int] = []
                 for index, fd in enumerate(slot_fds):
                     try:
                         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -131,21 +247,36 @@ def acquire_slots(count: int) -> HeldSlots:
                         continue
                     got.append(index)
                     if len(got) == count:
-                        _set_waiters(admit, _waiters(admit) - 1)
-                        counted = False
+                        for held in got:
+                            _claim(slot_fds[held])
+                        holding = False
                         fcntl.flock(admit, fcntl.LOCK_UN)
                         for unused, open_fd in enumerate(slot_fds):
                             if unused not in got:
                                 os.close(open_fd)
-                        os.close(wake_read)
                         return HeldSlots(
-                            got, [slot_fds[index] for index in got], admit, wake_write
+                            got,
+                            [slot_fds[index] for index in got],
+                            admit,
+                            wake,
+                            legacy,
                         )
                 for index in got:
                     fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
+                busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
+                pids = _holder_pids(busy)
+                if any(not _alive(pid) for pid in pids):
+                    rescan = True
+                else:
+                    watch = _arm_release(wake, wake_path, pids)
+                    rescan = watch is None
             finally:
-                if counted:
+                if holding:
                     fcntl.flock(admit, fcntl.LOCK_UN)
+            if rescan:
+                if watch is not None:
+                    watch.close()
+                continue
             if not announced:
                 print(
                     f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
@@ -153,15 +284,13 @@ def acquire_slots(count: int) -> HeldSlots:
                     flush=True,
                 )
                 announced = True
-            _wait_release(wake_read)
-    except BaseException:
-        if counted:
-            fcntl.flock(admit, fcntl.LOCK_EX)
+            assert watch is not None
             try:
-                _set_waiters(admit, max(0, _waiters(admit) - 1))
+                watch.block()
             finally:
-                fcntl.flock(admit, fcntl.LOCK_UN)
-        for fd in (*slot_fds, admit, wake_read, wake_write):
+                watch.close()
+    except BaseException:
+        for fd in (*slot_fds, admit, wake, legacy):
             with suppress(OSError):
                 os.close(fd)
         raise

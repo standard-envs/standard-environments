@@ -1,5 +1,6 @@
 """Lane slots: one gate holds one, and the pool is what a later run waits on."""
 
+import fcntl
 import os
 import subprocess
 import sys
@@ -121,3 +122,126 @@ def test_two_runs_take_different_slots_and_a_full_pool_waits(
             waiter.wait()
         for slots in held[1:]:
             slots.close()
+
+
+def _slot_child(locks: Path, count: int) -> subprocess.Popen[str]:
+    """A process that takes `count` slots in `locks` and prints `got`."""
+    code = (
+        "import os, suite_lock\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "slots = suite_lock.acquire_slots(int(os.environ['N']))\n"
+        "print('got', flush=True)\n"
+        "slots.close()\n"
+    )
+    return subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=Path(suite_lock.__file__).parent,
+        env=os.environ
+        | {
+            "PYTHONPATH": str(Path(suite_lock.__file__).parent),
+            "LOCKS": str(locks),
+            "N": str(count),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+
+
+def _stop(process: subprocess.Popen[str]) -> None:
+    """Kill a slot child that is still blocked and wait for it."""
+    if process.poll() is None:
+        process.kill()
+    process.wait()
+
+
+def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Releasing one slot wakes the run that can use it, not only a larger one."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    larger = _slot_child(locks, 2)
+    smaller = _slot_child(locks, 1)
+    try:
+        assert larger.stderr is not None and smaller.stderr is not None
+        assert "lane-slot: waiting" in larger.stderr.readline()
+        assert "lane-slot: waiting" in smaller.stderr.readline()
+        held[0].close()
+        assert smaller.wait(timeout=5) == 0
+        assert larger.poll() is None
+    finally:
+        _stop(larger)
+        _stop(smaller)
+        for slots in held[1:]:
+            slots.close()
+
+
+def test_a_killed_holder_wakes_a_waiting_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slot owner that is killed still frees its lane for the next run."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    holder_code = (
+        "import os, time, suite_lock\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]\n"
+        "print('held', flush=True)\n"
+        "time.sleep(120)\n"
+    )
+    holder = subprocess.Popen(
+        [sys.executable, "-c", holder_code],
+        cwd=Path(suite_lock.__file__).parent,
+        env=os.environ
+        | {
+            "PYTHONPATH": str(Path(suite_lock.__file__).parent),
+            "LOCKS": str(locks),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    waiter = None
+    try:
+        assert holder.stdout is not None and holder.stdout.readline() == "held\n"
+        waiter = _slot_child(locks, 1)
+        assert waiter.stderr is not None
+        assert "lane-slot: waiting" in waiter.stderr.readline()
+        holder.kill()
+        holder.wait()
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        _stop(holder)
+        if waiter is not None:
+            _stop(waiter)
+
+
+def test_an_older_exclusive_suite_lock_blocks_a_new_lane(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legacy exclusive lock and a lane slot never use one worker database."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    os.makedirs(locks, mode=0o700)
+    legacy = os.open(suite_lock.lock_path(), os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(legacy, fcntl.LOCK_EX)
+    waiter = _slot_child(locks, 1)
+    try:
+        assert waiter.stderr is not None
+        assert "legacy suite lock" in waiter.stderr.readline()
+        assert waiter.poll() is None
+        fcntl.flock(legacy, fcntl.LOCK_UN)
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        _stop(waiter)
+        os.close(legacy)
+    slots = suite_lock.acquire_slots(1)
+    shared = os.open(suite_lock.lock_path(), os.O_RDWR)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(shared, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        slots.close()
+        os.close(shared)

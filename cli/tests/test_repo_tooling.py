@@ -283,9 +283,10 @@ def test_the_suite_lock_makes_its_own_private_folder(
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
     names = sorted(path.name for path in folder.iterdir())
     assert names == [
+        f"ge-full-suite-{os.geteuid()}.lock",
         *[f"ge-lane-{index}.lock" for index in range(10)],
         "ge-lane-admit.lock",
-        "ge-lane-wake.fifo",
+        "ge-lane-wake.stamp",
     ]
     assert {stat.S_IMODE(path.stat().st_mode) for path in folder.iterdir()} == {0o600}
 
