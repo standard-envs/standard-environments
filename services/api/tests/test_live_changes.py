@@ -357,8 +357,8 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
 async def test_a_stored_leaderboard_page_wakes_a_page_waiting_on_its_build(
     isolated_engine,
 ):
-    """A Building page waits on `leaderboard:<owner>`: a save's placeholder row sends
-    nothing, the build storing its page sends it once; every page table has it."""
+    """A Building page waits on `leaderboard:<owner>`: a placeholder sends nothing; a
+    build storing its page, or deleting the row, sends it; each table has both."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -400,18 +400,26 @@ async def test_a_stored_leaderboard_page_wakes_a_page_waiting_on_its_build(
             .values(page=page)
         )
         assert await _sent(writer, heard) == [f"leaderboard:{benchmark.benchmark_id}"]
-        tables = await writer.scalars(
-            sa.text(
-                "SELECT tgrelid::regclass::text FROM pg_trigger "
-                "WHERE tgname = 'live_leaderboard_page'"
+        # A rebuild that finds the group unavailable deletes its row instead.
+        await writer.execute(
+            sa.delete(AnalyzeGroupStats).where(
+                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
             )
         )
-        assert set(tables) == {
-            "analyze_group_stats",
-            "analyze_dataset_stats",
-            "analyze_model_stats",
-            "analyze_dataset_model_stats",
-        }
+        assert await _sent(writer, heard) == [f"leaderboard:{benchmark.benchmark_id}"]
+        for trigger in ("live_leaderboard_page", "live_leaderboard_gone"):
+            tables = await writer.scalars(
+                sa.text(
+                    "SELECT tgrelid::regclass::text FROM pg_trigger "
+                    "WHERE tgname = :name"
+                ).bindparams(name=trigger)
+            )
+            assert set(tables) == {
+                "analyze_group_stats",
+                "analyze_dataset_stats",
+                "analyze_model_stats",
+                "analyze_dataset_model_stats",
+            }
 
 
 async def test_a_purge_names_its_job_and_owner(isolated_engine):

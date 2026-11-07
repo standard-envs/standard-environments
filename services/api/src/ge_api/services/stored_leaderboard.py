@@ -381,6 +381,10 @@ async def stored_leaderboard_page(
             if partition_id
             else sa.true(),
         )
+        # Review finding (PR 1597, live for a narrower viewer) does not hold: with no
+        # page there is no coverage to judge, Building is for every viewer (U10), and
+        # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
+        # a viewer narrower than the stored page to live.
         if await _build_pending(session, AnalyzeGroupStats, rows, owner):
             return building_page(
                 BenchmarkLeaderboardPage,

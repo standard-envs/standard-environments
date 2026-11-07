@@ -141,7 +141,7 @@ Zero read uses). A token mint still pending after Zero's own 10 s connect deadli
 refused one, so the wait is bounded and REST answers. An invalidated provider
 reauthorizes after 30 seconds with a new client, and stale callbacks from the rejected
 client cannot invalidate that replacement.
-A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded), back to 30 once a client runs a whole 4-minute refresh unskewed; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
+A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded), back to 30 once a client runs a whole 4-minute refresh unskewed, and never past the longest delay a timer takes (about 24.8 days), which would fire at once; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.

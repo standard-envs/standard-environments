@@ -250,8 +250,9 @@ nothing sends nothing.
 
 Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` from a trigger on each
 stored-page table (`analyze_group_stats`, `analyze_dataset_stats`, `analyze_model_stats`,
-`analyze_dataset_model_stats`) when a page is stored; a save's empty placeholder sends
-nothing. A leaderboard answered Building waits on it and reads its page once more
+`analyze_dataset_model_stats`) when a page is stored, and from a second trigger when a row is
+deleted (a build that stores nothing, for unavailable tasks or runs or no active owner,
+deletes it); a save's empty placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it
 shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
@@ -657,8 +658,8 @@ authorization and durable evidence rules.
   durable Analyze-board demand plus shared recovery retries rebuild starts lost before
   the hook can observe them.
   `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
-  revoked connections after 30 s and skewed ones after 30 s, then 60, doubling (back to 30 once
-  a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
+  revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
+  longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
   deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and

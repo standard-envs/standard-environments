@@ -146,3 +146,31 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because task-qa.md (a note they depend on) gained the Building refusal; searched each body for Building, still building and Analyze group changed and found none; bodies not otherwise re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:39:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against 20261107_live_leaderboard_pages.py (both triggers), analyze_stats.py and leaderboard_model_groups.py (the deletes when a build stores nothing) and zero-reads.tsx (MAX_TIMEOUT_MS)."
+  details: "PR 1597 review round: the page triggers also fire on a stored-page row's delete, so a Building page leaves Building when a build stores nothing; the skew backoff stops at the longest delay setTimeout takes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:39:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against 20261107_live_leaderboard_pages.py (both triggers), analyze_stats.py and leaderboard_model_groups.py (the deletes when a build stores nothing) and zero-reads.tsx (MAX_TIMEOUT_MS)."
+  details: "PR 1597 review round: the page triggers also fire on a stored-page row's delete, so a Building page leaves Building when a build stores nothing; the skew backoff stops at the longest delay setTimeout takes."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:39:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against 20261107_live_leaderboard_pages.py (both triggers), analyze_stats.py and leaderboard_model_groups.py (the deletes when a build stores nothing) and zero-reads.tsx (MAX_TIMEOUT_MS)."
+  details: "PR 1597 review round: the page triggers also fire on a stored-page row's delete, so a Building page leaves Building when a build stores nothing; the skew backoff stops at the longest delay setTimeout takes."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:39:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against 20261107_live_leaderboard_pages.py (both triggers), analyze_stats.py and leaderboard_model_groups.py (the deletes when a build stores nothing) and zero-reads.tsx (MAX_TIMEOUT_MS)."
+  details: "PR 1597 review round: the page triggers also fire on a stored-page row's delete, so a Building page leaves Building when a build stores nothing; the skew backoff stops at the longest delay setTimeout takes."

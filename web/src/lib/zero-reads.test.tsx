@@ -443,6 +443,29 @@ it("starts the backoff over once a client has run a whole refresh interval unske
   }
 });
 
+it("caps a long skew backoff at the longest delay a timer takes, so it never fires at once", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    render(<ZeroReadProvider><span /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    /** Report a schema skew on the *index*th client the provider made. */
+    const skew = (index: number) => (sync.options[index].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE });
+    // Seventeen skews in a row, each retry waiting twice the last; the eighteenth would wait past 2^31 - 1 ms.
+    for (let n = 1; n <= 17; n++) {
+      act(() => skew(n - 1));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000 * 2 ** (n - 1)); });
+      await waitFor(() => expect(sync.options).toHaveLength(n + 1));
+    }
+    act(() => skew(17));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(sync.options).toHaveLength(18);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("reads REST once a token mint hangs past Zero's own connect deadline", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true });
   try {

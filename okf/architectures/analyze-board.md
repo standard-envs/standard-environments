@@ -281,8 +281,9 @@ the build lands, on every lane that reads a stored page: custom benchmark Standa
 pages, dataset group pages and dataset model pages. The page says "Building this leaderboard;
 it appears here when the build finishes." and reads its page once more when the owner's
 `leaderboard:<benchmark or dataset id>` live subject fires. A trigger on each stored-page
-table sends it when a page is stored (`20261107_live_leaderboard_pages`; a save's empty
-placeholder sends nothing). It is an `open_id` kind: any viewer, keyed by a row id their page
+table sends it when a page is stored or a row is deleted (`20261107_live_leaderboard_pages`):
+a build that stores nothing deletes the row, so a Building page then reads live and gets the
+unavailable answer. A save's empty placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
 the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This

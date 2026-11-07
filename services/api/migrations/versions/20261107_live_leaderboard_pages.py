@@ -1,7 +1,7 @@
-"""Live leaderboard pages: storing a leaderboard page sends `leaderboard:<owner id>`.
+"""Live leaderboard pages: storing or deleting a page sends `leaderboard:<owner id>`.
 
 A page answered Building waits on it, so a viewer Zero does not serve the stored row
-still leaves Building when the build lands.
+leaves Building when the build lands, or deletes the row because it stores nothing.
 
 Revises: 5cf673671c48
 """
@@ -23,13 +23,14 @@ PAGE_TABLES = (
 
 
 def upgrade() -> None:
-    """One notify function per owner column, one trigger per table; no row changes."""
+    """One notify function per owner column, two triggers per table; no row changes."""
     for column in sorted({column for _, column in PAGE_TABLES}):
         op.execute(
             f"""
 CREATE FUNCTION live_leaderboard_{column}() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-    PERFORM pg_notify('ge_live_changes', 'leaderboard:' || NEW.{column});
+    PERFORM pg_notify('ge_live_changes', 'leaderboard:' ||
+        CASE WHEN TG_OP = 'DELETE' THEN OLD.{column} ELSE NEW.{column} END);
     RETURN NULL;
 END;
 $$;
@@ -41,11 +42,18 @@ $$;
                 ON {table} FOR EACH ROW WHEN (NEW.page IS NOT NULL)
                 EXECUTE FUNCTION live_leaderboard_{column}()"""
         )
+        # A build that stores nothing (unavailable tasks or runs, no active owner)
+        # deletes the row; a page waiting on the build hears that too.
+        op.execute(
+            f"""CREATE TRIGGER live_leaderboard_gone AFTER DELETE ON {table}
+                FOR EACH ROW EXECUTE FUNCTION live_leaderboard_{column}()"""
+        )
 
 
 def downgrade() -> None:
     """Drop the triggers, then their functions."""
     for table, _ in PAGE_TABLES:
+        op.execute(f"DROP TRIGGER live_leaderboard_gone ON {table}")
         op.execute(f"DROP TRIGGER live_leaderboard_page ON {table}")
     for column in sorted({column for _, column in PAGE_TABLES}):
         op.execute(f"DROP FUNCTION live_leaderboard_{column}()")

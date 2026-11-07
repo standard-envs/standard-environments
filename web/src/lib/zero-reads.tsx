@@ -11,9 +11,10 @@ import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
-/** A hidden tab keeps its replica, so showing it costs nothing: the largest delay `setTimeout`
- *  accepts (about 24.8 days), since Zero's timer fires at once on anything larger. */
-export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
+/** The largest delay `setTimeout` accepts (about 24.8 days); a timer set longer fires at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+/** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
+export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
 
 // Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
 const TOKEN_DEADLINE_MS = 10_000;
@@ -58,7 +59,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       setConnection((current) => current.zero === client ? { ...current, zero: undefined, failed: true } : current);
       void client.close();
       skews += 1;
-      refresh = setTimeout(() => void connect(), 30_000 * 2 ** (skews - 1));
+      refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
     };
     /** A sync credential from the server-owned bridge; a mint still pending at the deadline fails like a refused one. */
     const mint = async (): Promise<string> => {
