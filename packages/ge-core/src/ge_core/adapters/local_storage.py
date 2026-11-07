@@ -140,9 +140,17 @@ class LocalFileStorage:
         """Local disk failures are not outages a retry gets past."""
         return False
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, upload_concurrency: int = 32) -> None:
+        if upload_concurrency < 1:
+            raise ValueError("upload_concurrency must be positive")
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
+        self._upload_concurrency = upload_concurrency
+
+    @property
+    def upload_concurrency(self) -> int:
+        """The `StorageSettings.upload_concurrency` this store was opened with."""
+        return self._upload_concurrency
 
     # -- addressing ------------------------------------------------------
 

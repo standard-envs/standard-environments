@@ -1,0 +1,98 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:31Z"
+  kind: reread
+  status: pass
+  method: "Read the ObjectStorage Protocol sentence and the GCS call-bound paragraph against ports/storage.py, GcsStorage, LocalFileStorage and build_object_storage; the rest of the note was not re-read."
+  details: "ObjectStorage gains a read-only upload_concurrency property, and upload_concurrency also bounds a dataset publish's declared-object presence check."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:32Z"
+  kind: reread
+  status: pass
+  method: "Read the Fail-Closed Behavior bullet against PostgresDatasetPublisher._require_declared_objects_present, _require_present and test_declared_objects_presence.py; the rest of the note was not re-read."
+  details: "The presence check runs upload_concurrency digests at a time; the first absent digest refuses with publication_conflict and a storage error surfaces alone."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:15:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
+  details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."

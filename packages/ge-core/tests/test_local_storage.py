@@ -9,7 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
+from ge_core.config import Settings
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -33,6 +35,29 @@ def _write_tree(root: Path) -> Path:
 def test_satisfies_the_port(storage: LocalFileStorage) -> None:
     """Conformance is structural, so assert it rather than assume it."""
     assert isinstance(storage, ObjectStorage)
+
+
+def test_upload_concurrency_is_exposed_and_must_be_positive(tmp_path: Path) -> None:
+    """The bound a caller fans out by is the one the store was opened with."""
+    assert LocalFileStorage(tmp_path / "default").upload_concurrency == 32
+    assert (
+        LocalFileStorage(tmp_path / "wide", upload_concurrency=8).upload_concurrency
+        == 8
+    )
+    with pytest.raises(ValueError, match="upload_concurrency"):
+        LocalFileStorage(tmp_path / "none", upload_concurrency=0)
+
+
+def test_factory_gives_the_local_store_the_configured_upload_concurrency(
+    tmp_path: Path,
+) -> None:
+    """The setting reaches the adapter, not just the settings object."""
+    settings = Settings(
+        data_dir=tmp_path / "data",
+        storage={"backend": "local", "upload_concurrency": 4},
+    )
+
+    assert build_object_storage(settings).upload_concurrency == 4
 
 
 async def test_digest_is_a_real_sha256(storage: LocalFileStorage) -> None:

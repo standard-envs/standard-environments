@@ -206,6 +206,12 @@ class ObjectStorage(Protocol):
         """Unpack a stored archive into `target`."""
         ...
 
+    @property
+    def upload_concurrency(self) -> int:
+        """How many objects a caller may have in flight at once, per
+        `StorageSettings.upload_concurrency`."""
+        ...
+
     async def exists(self, digest: str) -> bool: ...
 
     async def stat(self, digest: str) -> int:

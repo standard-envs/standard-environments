@@ -144,7 +144,8 @@ class StorageSettings(BaseModel):
     #: bandwidth, and the fix is to have more than one request outstanding.
     #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
     #: guidance and leaves the API-call bound (`http_pool_size`) as the outer
-    #: limit. Set to 1 to get the old strictly-serial behaviour back.
+    #: limit. Set to 1 to get the old strictly-serial behaviour back. A dataset
+    #: publish checks its declared objects against the store at this width too.
     upload_concurrency: int = 32
     #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
     upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
