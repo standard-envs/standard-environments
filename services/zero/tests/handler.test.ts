@@ -55,25 +55,17 @@ function requireAuthorization(ast: QueryAST, column: string, _kind: string, allo
   assert.doesNotMatch(JSON.stringify(ast), /sync_read_grants|sync_authorization_epoch/);
 }
 
-for (const [prefix, kind, column, argument, root] of [
-  ['jobs', 'job', 'job_id', 'jobId', 'job_submissions'],
-]) {
-  for (const mode of ['viewport']) {
-    test(`${prefix}.${mode} requires the requested IDs and allowed live grant as conjuncts`, async () => {
-      const viewport = mode === 'viewport';
-      const args = viewport ? {[argument + 's']: [taskId, deniedId]} : {[argument]: taskId};
-      const response = await handleRequest(request(`${prefix}.${mode}`, args),
-        'https://api.example.test', authorize([{kind, id: taskId}]));
-      assert.equal(response.status, 200);
-      const result = await response.json();
-      assert.equal(result.userID, 'verified-account');
-      const ast: QueryAST = result.queries[0].ast;
-      assert.equal(ast.table, root);
-      requireScalar(ast, column, viewport ? 'IN' : '=', viewport ? [taskId, deniedId] : taskId);
-      requireAuthorization(ast, column, kind);
-    });
-  }
-}
+test('jobs.viewport requires the requested IDs and allowed live grant as conjuncts', async () => {
+  const response = await handleRequest(request('jobs.viewport', {jobIds: [taskId, deniedId]}),
+    'https://api.example.test', authorize([{kind: 'job', id: taskId}]));
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  assert.equal(result.userID, 'verified-account');
+  const ast: QueryAST = result.queries[0].ast;
+  assert.equal(ast.table, 'job_submissions');
+  requireScalar(ast, 'job_id', 'IN', [taskId, deniedId]);
+  requireAuthorization(ast, 'job_id', 'job');
+});
 
 test('review events require the group grant without publishing candidates', async () => {
   for (const allowed of [true, false]) {
