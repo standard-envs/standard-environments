@@ -710,8 +710,15 @@ async def activate_gateway(
     key, which serves only the CLI's model and revokes the route's previous key."""
     lifecycle = deps.gateway
     upstream = provider_upstream(route.provider)
-    if lifecycle is None or route.gateway_id != lifecycle.gateway_id:
+    if lifecycle is None:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
+    if route.gateway_id != lifecycle.gateway_id:
+        if route.minted_at is not None and route.released_at is None:
+            raise PluginRunUnavailable("the run's key is still live on another gateway")
+        # No live key holds the route to its old gateway (a cutover since it was
+        # frozen), so its next key is minted on this one.
+        route.gateway_id = lifecycle.gateway_id
+        route.secret_ref = lifecycle.secret_ref(route.run_id)
     if upstream is None:
         raise PluginRunUnavailable("the run's gateway route names no provider")
     if not deps.byok_enabled:
@@ -727,6 +734,9 @@ async def activate_gateway(
         or not cheaperinference_price_is_fresh(route.catalog_observed_at)
     ):
         await _reprice(deps, session, route)
+    # Review (PR 1614), edge case: this locks the credential after the run's row, the
+    # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
+    # aborts cleanly, failing that launch or that revoke for a retry.
     await ensure_login_model(
         session,
         lifecycle,
@@ -760,6 +770,9 @@ async def activate_gateway(
         # revoke this key: revoke it here before the failure propagates.
         await lifecycle.release(activated)
         raise
+    # Review (PR 1614), shown not to occur: `credentials migrate-store` runs with the
+    # API and worker stopped (main-vm.md cutover steps 2-3), so no activation can
+    # overlap it; a key written during one would be replaced at the next mint.
     route.token_id, route.released_at, route.ended_at = activated.token_id, None, None
     route.minted_at = datetime.now(UTC)
     return runtime

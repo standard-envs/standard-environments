@@ -2373,6 +2373,36 @@ async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
     assert route.credential_secret_ref == credential.secret_ref
 
 
+async def test_a_route_frozen_before_a_gateway_cutover_mints_on_the_new_gateway(
+    sessions, store, tmp_path
+) -> None:
+    """A route with no live key that names a since-retired gateway moves to this one
+    at activation, so a conversation outlives a cutover."""
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route.gateway_id = "https://retired-gateway.example"
+        route.secret_ref = f"retired-secret:{analysis_id}"
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert (route.gateway_id, route.secret_ref) == (
+        gateway.gateway_id,
+        gateway.secret_ref(analysis_id),
+    )
+
+
 async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
     sessions, store, tmp_path
 ) -> None:

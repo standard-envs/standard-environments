@@ -1,4 +1,4 @@
-"""Plugin runs and Task QA sessions on an own-key API key reach it through the gateway."""
+"""Plugin runs and Task QA sessions on an own-key API key go through the gateway."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -66,6 +66,12 @@ def upgrade() -> None:
         sa.UniqueConstraint(
             "secret_ref", name=op.f("uq_plugin_run_gateway_routes_secret_ref")
         ),
+    )
+    op.create_index(
+        "ix_plugin_run_gateway_routes_pending_release",
+        "plugin_run_gateway_routes",
+        ["ended_at"],
+        postgresql_where=sa.text("ended_at IS NOT NULL AND released_at IS NULL"),
     )
 
 

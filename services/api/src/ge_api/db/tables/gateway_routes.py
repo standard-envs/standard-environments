@@ -271,6 +271,12 @@ class PluginRunGatewayRoute(Base):
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name="protocol_supported",
         ),
+        # The reconcile reads only ended, unreleased routes, oldest first.
+        sa.Index(
+            "ix_plugin_run_gateway_routes_pending_release",
+            "ended_at",
+            postgresql_where=sa.text("ended_at IS NOT NULL AND released_at IS NULL"),
+        ),
     )
 
     #: The plugin run's analysis id, or a Task QA session's id. No foreign key: a run
