@@ -346,6 +346,14 @@ def test_configuration_views_preserve_values_and_mask_type_only_code() -> None:
     assert len(result.full_code) == len(source)
 
 
+def test_query_literal_key_is_shared_with_worker() -> None:
+    """The query key survives masking while an unrelated literal stays hidden."""
+    source = 'const options = { "refetchInterval": 500, "unrelated": 1 };'
+    result = analyze(source, "js")
+    assert result.full_code.index("refetchInterval") == source.index("refetchInterval")
+    assert "unrelated" not in result.full_code
+
+
 @pytest.mark.parametrize(
     "source",
     [
