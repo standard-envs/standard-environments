@@ -859,6 +859,37 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
     assert fake.calls[-1] == "finish:exit 1"
 
 
+async def test_a_failed_route_release_still_deletes_the_generation_secret(
+    sessions, store, tmp_path
+) -> None:
+    """A database error releasing the route never leaves the generation's secret,
+    which holds its key, behind."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    gateway, secrets = FakeGateway(), FakeSecrets()
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+    launched = await activities.launch(str(session_id), 1)
+
+    async def broken(_session_id: str, _generation: int) -> None:
+        """Stand in for a release whose database call fails."""
+        raise RuntimeError("database unavailable")
+
+    activities._release_gateway = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await activities.finish(str(session_id), 1, launched, "")
+
+    assert f"ge-task-qa-{session_id}-1" in secrets.deleted
+
+
 class _PeakSessions:
     """A session factory that records how many sessions were open at once."""
 

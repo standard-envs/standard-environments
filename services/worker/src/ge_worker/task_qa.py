@@ -375,10 +375,13 @@ class TaskQaActivities:
                 execution,
             )
         finally:
-            await self._release_gateway(session_id, generation)
-            await self.deps.secrets.delete_secret(
-                f"ge-task-qa-{session_id}-{generation}"
-            )
+            try:
+                await self._release_gateway(session_id, generation)
+            finally:
+                # A route bookkeeping error never keeps the generation's secret.
+                await self.deps.secrets.delete_secret(
+                    f"ge-task-qa-{session_id}-{generation}"
+                )
 
     async def _release_gateway(self, session_id: str, generation: int) -> None:
         """Revoke the generation's gateway key unless a later generation's launch,
