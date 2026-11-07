@@ -1,0 +1,28 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:46Z"
+  kind: reread
+  status: pass
+  method: "Read the apex_terminal.py and mcp_stdio.py bullets against apex_terminal.execute (second wait-for -S on _durable_token when duration is set), wait_for_running_actions (one _checked_exec of chained wait-for under asyncio.timeout, then poll_running_actions once; a non-zero tmux exit raises ApexTerminalError), and mcp_stdio._terminate_status (_pidfd_exited(descriptor, STOP_EXIT_WAIT_SEC) then one receipt read). The rest of the note was not re-read."
+  details: "Lane M (2026-11-07): the Apex final wait blocks on a durable tmux token per pending action, and the MCP helper stop waits on its pidfd and reads the receipt once."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
+- note: "okf/agents/README.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
