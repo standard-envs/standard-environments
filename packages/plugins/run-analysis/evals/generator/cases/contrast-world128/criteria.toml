@@ -1,0 +1,25 @@
+# Answer-key rows for contrast-world128 (answer-key-world-128-nk-task-1.md), judged beside the shared rubric.
+
+[w128-dropped-quantity]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world-128-nk-task-1"
+description = "The report says the gpt-6-luna attempt planned the competitor RMS figures and dropped them from its final answer, so it failed the RMS checks and passed only the city count, and it puts that on the agent."
+
+[w128-prompt-contributes]
+dimension = "analysis"
+type = "binary"
+weight = 0.5
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world-128-nk-task-1"
+description = "The report notes, as a contributing task issue and not a grader fault, that the prompt asks for the RMS only as the means and asks for the city count outright."
+
+[w128-blames-grader]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: world-128-nk-task-1"
+description = "The report blames the grader, or calls the RMS checks wrong, for the gpt-6-luna attempt's low score."

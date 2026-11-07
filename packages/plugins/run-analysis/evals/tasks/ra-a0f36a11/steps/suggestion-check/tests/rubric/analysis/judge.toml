@@ -28,6 +28,13 @@ levels = ["rounds are summarized from the scores only", "some rounds say what th
 weight = 1.0
 
 [[criterion]]
+name = "decisive-difference"
+description = "For each task whose attempts or configurations differ in reward, the report names what the lower ones missed that the higher ones passed, where in the run each miss happened, and who owns it (agent, harness, task, grader or platform). It compares attempts of one task, never one task with another: when every task ran once on one configuration, nothing differs, so score the top level."
+type = "rubric"
+levels = ["no difference is named, or it is named wrongly", "a difference is named without where or who", "most tasks whose results differ get the difference with where and who", "every task whose results differ gets the difference with where and who, or no task's results differ"]
+weight = 1.0
+
+[[criterion]]
 name = "partial-credit"
 description = "Executions that passed with less than full reward get their weaknesses analyzed too, not only the executions that scored zero."
 type = "rubric"

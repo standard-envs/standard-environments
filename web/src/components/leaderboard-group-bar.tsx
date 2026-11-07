@@ -59,7 +59,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const [editorError, setEditorError] = useState<string>();
   const [confirmDelete, setConfirmDelete] = useState<string>();
   const [deleteBusy, setDeleteBusy] = useState(false);
-  const live = useZeroLeaderboardPage({ benchmarkId, groupId, partitionId, revision, offset, sort }, enabled && owner.live);
+  const zeroPage = owner.zeroPage(benchmarkId, groupId, partitionId);
+  const live = useZeroLeaderboardPage({ ...(zeroPage ?? { benchmarkId, groupId, partitionId }), revision, offset, sort }, enabled && zeroPage !== null);
   // When the REST page last answered again, mirrored here as the summary below is declared before that page.
   const [rest, setRest] = useState({ seen: 0, changedAt: 0 });
   const changedAt = groupChangedAt(live.updatedAt, rest.changedAt);

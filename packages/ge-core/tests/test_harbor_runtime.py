@@ -23,6 +23,42 @@ from ge_core.harbor_runtime import (
 from ge_core.ports.runner import RuntimeState
 
 
+def test_fractional_intent_deadline_matches_authoritative_expiry(tmp_path, monkeypatch):
+    """A rounded timestamp keeps its positive remainder until authority expires."""
+    import math
+    from types import SimpleNamespace
+
+    import ge_core.harbor_runtime as harbor_runtime
+
+    created = 1793979658.9094431
+    boundary = created + 0.05
+    now = [boundary]
+
+    def clock():
+        """Return the controlled timestamp at each expiry decision."""
+        return now[0]
+
+    def missing_owner(_pid):
+        """Represent an exited launcher."""
+        return None
+
+    path = tmp_path / "runtime.json"
+    harbor_runtime._publish_launch_intent(
+        path, harbor_runtime.LaunchIntent(str(uuid4()), 999999, "dead", created)
+    )
+    monkeypatch.setattr(harbor_runtime, "time", SimpleNamespace(time=clock))
+    monkeypatch.setattr(harbor_runtime, "process_start_identity", missing_owner)
+    assert harbor_runtime.launch_intent_remaining(path, timeout_seconds=0.05) > 0
+    assert (
+        runtime_state(path, launch_intent_timeout_seconds=0.05) is RuntimeState.UNKNOWN
+    )
+    now[0] = math.nextafter(boundary, math.inf)
+    assert harbor_runtime.launch_intent_remaining(path, timeout_seconds=0.05) == 0
+    assert (
+        runtime_state(path, launch_intent_timeout_seconds=0.05) is RuntimeState.INACTIVE
+    )
+
+
 def test_launch_intent_is_owner_only_fsynced_unknown_state(
     tmp_path: Path,
 ) -> None:

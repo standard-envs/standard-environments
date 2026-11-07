@@ -432,7 +432,9 @@ covers:
 
 # Run Submission and Durable Run Groups
 
-Worker schema readiness now expects trial-metric-values migration `c4e81d27a9f5` (previously stored-outcome `a7c3e9b14d20`, before that comparison-read `f62c8a1d93b0`); the runtime constant and single Alembic head are checked together before release.
+At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
+contains exactly the `ALEMBIC_HEAD` in `services/api/src/ge_api/db/schema_revision.py`.
+The migration test checks that this constant names the single Alembic head.
 
 ## Inline launch presentation
 
@@ -2995,7 +2997,8 @@ calculates a row of another shape and logs `reason=shape`, and at worker start o
 statement asks for every group with no row or a row of an older shape; there is no other
 backfill. A row keeps each zone's stockout
 mark and a reader drops lapsed ones on the database clock, because a clock-derived field would
-rewrite the row forever.
+rewrite the row forever. The row also keeps the marks' life (`ttl_seconds`), so a Zero reader,
+which has no server constant, ages them on its own clock; version 3 refilled the rows to add it.
 
 Measured read-only on production, 2026-11-06: the stockout ask took 47 ms on its worst row, and
 one group's calculation took a median 263 ms and at most 1.17 s, so filling all 383 groups takes

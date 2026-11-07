@@ -830,9 +830,10 @@ Scored run counts exclude purged jobs explicitly; grade completeness alone does 
 
 The Analyze board's Sector section, its last, reads `task_taxonomy_assignments` on the registry's
 current version, for the newest task version among each task's counted trials
-(`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only as
-"also touches", and counts a primary below `TAXONOMY_CONFIDENCE_BAR` as low-confidence. A
-relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+(`analyze_sectors.LABELS`). It uses a task's primary term per axis, counts secondaries only in
+the "Also tagged here" column, and counts a primary below `TAXONOMY_CONFIDENCE_BAR` in the
+"Unsure labels" column (both renamed from "Also touches" and "Low-confidence labels" on
+2026-11-06). A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
 ## Catalog query work (2026-10-11)

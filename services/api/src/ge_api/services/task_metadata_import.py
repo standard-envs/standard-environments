@@ -229,9 +229,8 @@ async def _instruction_sha256(storage: ObjectStorage, archive_digest: str) -> st
         if found is None:
             raise FileNotFoundError("no regular instruction.md")
         raw = found.read_bytes()
-    # Raw bytes, no newline translation (a review asked to normalize): the plugin hashes
-    # task-index text, which keeps CRLF; on all 13 CRLF instructions in harbor-datasets
-    # (agentworldbench) the index equals the raw file, so normalizing would mismatch.
+    # Raw bytes, no newline translation: the plugin hashes task-index text, which keeps
+    # CRLF as written, so normalizing here would mismatch every CRLF instruction.
     return hashlib.sha256(raw.decode("utf-8").encode("utf-8")).hexdigest()
 
 

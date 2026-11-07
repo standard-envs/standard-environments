@@ -11,7 +11,9 @@ tags:
 timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
+  - resource: "scripts/polling_guard/bindings.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
   - resource: "services/api/src/ge_api/routers/live.py"
   - resource: "packages/ge-core/src/ge_core/ports/identity.py"
@@ -31,8 +33,12 @@ sources:
   - resource: "web/src/lib/zero-reads.tsx"
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
+  - resource: "scripts/polling_guard/common.py"
 covers:
+  - "scripts/polling_guard/bindings.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
+  - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
@@ -77,6 +83,7 @@ covers:
   - "services/api/src/ge_api/cli.py"
   - "services/api/src/ge_api/services/dataset_pipelines.py"
   - "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
+  - "packages/ge-core/src/ge_core/filesystem_events.py"
   - "services/orchestrator/tests/test_runner_build_executor.py"
   - "services/orchestrator/tests/test_runner_build_executor_events.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
@@ -116,6 +123,7 @@ covers:
   - "infra/main-vm/env.example"
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
+  - "scripts/polling_guard/common.py"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -213,6 +221,7 @@ nothing sends nothing.
 | Kind | Key | Who may hear it |
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
+| `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
@@ -236,6 +245,21 @@ which `user_runs` leaves out and a listed job cannot announce for a row off the 
 end, after result ingestion, so that read sees the final row. `/runs/by-tasks` serves graded runs
 only, so it needs no per-job subject. The forked draft's gate run keeps `user`: it is one page, and
 it listens only while its gate is active.
+
+Migration `20261107_live_job_stage` adds `live_job_stage()`, which sends `job_stage:<job_id>` when a
+harbor run moves a column its row re-reads REST for: `external_ref` or `wait_reason` (its stage
+chip, `sandbox_stage`), `cancel_requested_at`, `last_error`, or `finished_at`, the finish signal
+`user_runs` also uses, whose read brings the row's final fields; any other status move sends nothing.
+`user_runs` reaches only the run's owner, so this is how a finish reaches another viewer of a public
+run. `useRuns` and `useActiveRuns` read each listed run's status from Zero (`jobs.viewport`, through
+`useZeroJobs`), laying it over a REST row that is still active and dropping that row's stage until
+the next read; the replica's `started_at` comes with it when REST had none, so a start costs no read,
+and a settled REST row is never moved back by a replica behind the read. While the replica
+is connected an active row subscribes to `job_stage:` instead of `job:`, from before its rows arrive,
+so the stream does not reopen when they land; a run the delivered rows leave out keeps `job:`, and a
+disconnected or absent replica puts every row back on `job:`. The subjects follow the REST row, not
+the overlay, so a replica showing a run finished keeps its subject until the finish read settles it. `external_ref` and `last_error` stay unpublished,
+since `run_read` withholds them from non-owners, so those fields stay REST's.
 
 Migration `20261105_live_activity_notify` adds one function, `live_activity()`, which sends the
 bare subject `activity`. Its own registry, `ACTIVITY_TABLES`, triggers it on insert and delete
@@ -400,10 +424,21 @@ re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
+`scripts/polling_guard/common.py` defines shared site identity, runtime input
+classification, configuration literal rules and matching for masked delimiters. It
+does not scan inputs or enforce the polling rule on its own.
+
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
 test-sleep and gate-time estimates were not verified and are omitted. This document
 change does not report a runtime conversion.
+
+`scripts/polling_guard/bindings.py` provides AST-only Python scope and timing-alias
+tracking for a staged guard. It does not scan the repository or report polling sites.
+Its bounded lexical hints can miss candidates or report false positives; manual review
+is required, and a lack of hints does not prove that polling is absent. Named-expression
+results assigned to an outer target and annotated-assignment annotation effects can
+execute but are outside the helper's hints and require manual review.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
@@ -415,17 +450,28 @@ authorization and durable evidence rules.
 1. `services/api/src/ge_api/services/image_compose.py` races each build child against
    `wait_cancelled` and its deadline. The worker subscribes to job and owner subjects
    before a short-session read of cancellation and suspension, then waits for events.
-2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` calls `runner.status` every
-   `poll_seconds` (5 s by default) until a Batch phase ends. Keep the separate stop and
-   channel-failure cancellation paths.
+2. `packages/ge-core/src/ge_core/gcp_batch/runner.py` arms native receipt and runtime
+   changes before submission. File events, supervisor exit, Stop and channel failure
+   wake the phase; failed subscriptions retry with backoff while exit and group events
+   remain live. A launch intent has a one-shot expiry wake, and kernel group sampling
+   does not reread receipts on each tick. An exact owned-supervisor reap replaces its
+   reusable PID check. It may retire a launcher-owned unclaimed intent only when no
+   staged handoff exists; other runtime and intent fences still apply. The separate
+   AGY sandbox transport still lacks native notifications.
 3. `packages/ge-core/src/ge_core/plugin_session.py` receives idle work and running
    Stop requests through the authenticated runtime command stream; `/next` is a short
    claim/replay after an actionable event. Generation, credential, lifetime and usage
    fences apply across Claude, Codex and Antigravity. Command wire keepalives read no
    database state. Already-running older runtimes retain their two-second calls until
    their current execution ends; browser stream reads remain a separate owner below.
-4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` reads the
-   database every 2 s until endpoint use ends or its 900 s deadline expires.
+4. `services/api/src/ge_api/services/studio_control.py::_wait_for_endpoint` subscribes
+   to a private shared job/route subject and an endpoint-specific model subject before
+   reading, then rereads after a committed notice or listener reconnection. Job and
+   route writes can wake unrelated endpoint waiters; PostgreSQL folds duplicate
+   notices in one transaction. Endpoint-model moves notify both endpoints. The API
+   and worker receive these subjects; listener loss prevents waiting while still busy,
+   while an idle endpoint can proceed. At the one-shot 900 s deadline, a final read
+   catches a release committed before a delayed notice.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.
@@ -439,7 +485,8 @@ authorization and durable evidence rules.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot, drains each changed transcript and takes a final
    snapshot at completion. Successful publication waits for an event; only failure arms
-   retry backoff. The AGY mailbox boundary below remains separate.
+   retry backoff. Its preview exclusion is local to publication, so runner state watches
+   also work under a configured `.ge-live` parent. The AGY boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
    Linux Cloud Run gVisor probe showed that host writes do
@@ -447,10 +494,11 @@ authorization and durable evidence rules.
    the 2 s wait expired. The native-watch prototype was reverted. A supported cross-boundary
    event hook is still needed; no filesystem watcher is proven across this boundary.
    Keep the current capability boundary.
-9. `packages/ge-core/src/ge_core/adapters/local_runner.py` checks the supervisor exit
-   file every 50 ms for up to 6 s after cancellation. The worker's exit callback wakes
-   active workflows, while `mark_exited_supervisors` finds adopted processes during a
-   batch pass. Keep process-group cleanup, receipt validation and macOS process handling.
+9. `packages/ge-core/src/ge_core/adapters/local_runner.py` subscribes to native
+   receipt and runtime changes before cancellation and waits for a receipt or its
+   six-second deadline. The worker's exit callback wakes active workflows, while
+   `mark_exited_supervisors` finds adopted processes during a batch pass. Existing
+   process-group cleanup, receipt authority and macOS process handling remain.
 10. `packages/ge-core/src/ge_core/plugins/skill2env/local_runner.py` and
     `packages/ge-core/src/ge_core/plugins/skill2env/local_runtime.py` recheck child and
     runtime state every 200 ms; cancellation writes a marker file. The vendored

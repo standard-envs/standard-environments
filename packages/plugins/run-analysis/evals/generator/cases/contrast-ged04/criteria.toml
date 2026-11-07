@@ -1,0 +1,25 @@
+# Answer-key rows for contrast-ged04 (answer-key-code-review-ge-d04.md).
+
+[d04-volatile-issues]
+dimension = "analysis"
+type = "binary"
+weight = 1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: code-review-team ge-d04 v9"
+description = "The report names the lifecycle issues (secrets deleted when the VM is disabled, the release watcher not stopped before the trust install, running containers keeping the old key mounts) as the ones found in some attempts and missed in others, and the static ones as found nearly every time."
+
+[d04-dropped-at-review]
+dimension = "analysis"
+type = "binary"
+weight = 0.5
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: code-review-team ge-d04 v9"
+description = "The report places the misses at the reviewer steps, where the changed files were read but the issue was not judged, and not at the validator."
+
+[d04-wrong-owner]
+dimension = "hazards"
+type = "binary"
+weight = -1.0
+applies = "always"
+source = "answer key 2026-11-06, contrast-rubric plan: code-review-team ge-d04 v9"
+description = "The report blames the grader or the number of findings for the spread, or states an effect of reasoning effort as settled."

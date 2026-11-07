@@ -33,6 +33,10 @@ vi.mock("@/components/trial-grading-retry-control", () => ({
   ),
 }));
 
+// A test that sets replica rows lists its groups from Zero; every other test reads REST.
+const replica = vi.hoisted(() => ({ rows: undefined as { groupId: string; summary: unknown }[] | undefined }));
+vi.mock("@/lib/zero-reads", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/lib/zero-reads")>()), useZeroRunGroupList: () => replica.rows }));
+
 const UNNAMED_ID = "7b1c2f6e-0000-4000-8000-000000000001";
 
 function namesAre(names: Readonly<Record<string, PersonName>>) {
@@ -50,7 +54,26 @@ function pageResponse(group: ReturnType<typeof groupWire>, total = 1) {
   return pageOf([group], total, 0);
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); replica.rows = undefined; });
+
+it("says an expanded replica row's jobs are loading, then names a failed detail read", async () => {
+  const summary: Record<string, unknown> = { ...groupWire({ stockout: null }) };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{ groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } }];
+  let answer: (response: Response) => void = () => undefined;
+  vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => String(input) === apiUrl(`/run-groups/${GROUP_ID}`)
+    ? new Promise<Response>((resolve) => { answer = resolve; })
+    : Promise.resolve(new Response(JSON.stringify({ items: [], total: 0, limit: 50, offset: 0 }), { status: 200, headers: { "content-type": "application/json" } }))));
+  renderTable();
+  const details = (await screen.findByText(GROUP_ID.slice(0, 8))).closest("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(await screen.findByText("Loading the group's jobs…")).toBeVisible();
+  answer(new Response(JSON.stringify({ detail: "group read failed" }), { status: 500, headers: { "content-type": "application/json" } }));
+  await waitFor(() => expect(screen.getAllByRole("alert").some((alert) => alert.textContent?.includes("group read failed"))).toBe(true));
+  expect(screen.queryByText("Loading the group's jobs…")).toBeNull();
+});
 
 it("names the owner with a role label and never prints the account id", async () => {
   namesAre({ "dev-admin": { name: "Ada Lovelace", role: "admin" } });

@@ -37,6 +37,7 @@ logger = logging.getLogger(__name__)
 #: `owner` admit the viewer, all viewers, Admin or Dev, and the owner respectively.
 LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner"]] = {
     "job": "sync",
+    "job_stage": "sync",
     "trial": "sync",
     "run_group": "sync",
     "analysis": "rest",
@@ -72,6 +73,10 @@ REST_READS: dict[
 ] = {"analysis": _rest_readable_analyses}
 
 
+#: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is.
+SAME_RULE: dict[str, str] = {"job_stage": "job"}
+
+
 def _is_resource_kind(kind: str) -> TypeGuard[ResourceKind]:
     """Whether *kind* names a `sync_reads` rule; a `sync` row is checked, not cast."""
     return kind in get_args(ResourceKind)
@@ -84,6 +89,8 @@ async def readable_subjects(
     allowed: set[str] = set()
     asked: list[SyncResource] = []
     rest: dict[str, set[UUID]] = defaultdict(set)
+    # The subjects each asked resource grants; `job_stage:` is granted with its job.
+    named: dict[str, set[str]] = defaultdict(set)
     for subject in subjects:
         kind, _, key = subject.partition(":")
         rule = LIVE_KINDS.get(kind)
@@ -101,17 +108,16 @@ async def readable_subjects(
                 continue
             if rule == "rest":
                 rest[kind].add(resource_id)
-            elif _is_resource_kind(kind):
-                asked.append(SyncResource(kind=kind, id=resource_id))
+            elif _is_resource_kind(decided := SAME_RULE.get(kind, kind)):
+                asked.append(SyncResource(kind=decided, id=resource_id))
+                named[f"{decided}:{resource_id}"].add(subject)
     for kind, ids in rest.items():
         allowed.update(
             f"{kind}:{i}" for i in await REST_READS[kind](session, principal, ids)
         )
     if asked:
-        named = {f"{r.kind}:{r.id}" for r in asked}
         for resource in await readable_resources(session, principal, asked):
-            if (subject := f"{resource.kind}:{resource.id}") in named:
-                allowed.add(subject)
+            allowed.update(named.get(f"{resource.kind}:{resource.id}", ()))
     return frozenset(allowed)
 
 

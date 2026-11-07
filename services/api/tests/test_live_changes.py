@@ -406,6 +406,52 @@ async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> N
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
 
 
+async def test_a_run_list_hears_a_stage_move_but_not_a_status_move(
+    isolated_engine,
+) -> None:
+    """`job_stage` fires when the columns a stage chip reads move, and stays silent on
+    a status move, which Zero carries to the list with no read."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    stage = f"job_stage:{job.job_id}"
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert stage not in await _sent(writer, heard)
+
+        await writer.execute(update.values(status=RunStatus.RUNNING))
+        await writer.commit()
+        assert stage not in await _sent(writer, heard)
+
+        await writer.execute(update.values(wait_reason="capacity"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        await writer.execute(update.values(external_ref="batch/projects/p/jobs/j"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        # An active row also shows a cancel request and its last error from REST.
+        await writer.execute(update.values(cancel_requested_at=sa.func.now()))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        await writer.execute(update.values(last_error="waiting for Temporal"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        # A finish brings the row's final REST fields; `user_runs` tells only its owner.
+        await writer.execute(
+            update.values(status=RunStatus.SUCCEEDED, finished_at=sa.func.now())
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+
 def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
     """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
     would change a list while a row on it heard nothing."""
@@ -591,6 +637,8 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
         [
             f"job:{mine.job_id}",
             f"job:{theirs.job_id}",
+            f"job_stage:{mine.job_id}",
+            f"job_stage:{theirs.job_id}",
             f"user:{users['contributor']}",
             f"user:{users['reviewer']}",
             f"user_runs:{users['contributor']}",
@@ -606,6 +654,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
     )
     assert allowed == {
         f"job:{mine.job_id}",
+        f"job_stage:{mine.job_id}",
         f"user:{users['contributor']}",
         f"user_runs:{users['contributor']}",
         "scores",

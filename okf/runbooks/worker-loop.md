@@ -776,8 +776,9 @@ Image staging is separate: the shipped entry point logs the Docker CLI in to Art
 Registry before each `stage_images` pull, because the VM's token lasts about an hour and
 a grader's tree restore comes first (70,433 files took 76 minutes on job `388b30cf`).
 Every recipe/import validates its host and expiry before copying the token into
-the private Docker config. Renewal failure cancels Harbor and fails the phase;
-all exit paths remove the file outside uploaded artifacts. Shared, scratch and
+the private Docker config. Renewal failure attempts to retire the grant before
+waking the phase to cancel Harbor; unlink errors propagate. Cleanup attempts to
+remove the file outside uploaded artifacts. Shared, scratch and
 public-only tasks create no channel. Local authentication remains unchanged.
 
 ## Prelaunch supervisor exit (2026-09-10 test audit)
