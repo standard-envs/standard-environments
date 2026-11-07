@@ -51,8 +51,10 @@ LIVE_KINDS: dict[
     "repo_imports": "self",
     "skill2env": "self",
     "scores": "open",
-    # A Building page's wake: the subject names an id the page already holds, never
-    # what changed (`20261107_live_leaderboard_pages`).
+    # Review (PR 1597), declined: any viewer may hear a Building page's wake. It names
+    # an id the page holds and says only that a page of that owner was rebuilt, like
+    # `scores`; gating it means a per-viewer leaderboard read check on each subscription
+    # (`20261107_live_leaderboard_pages`).
     "leaderboard": "open_id",
     "docs": "open",
     "docs_drafts": "operator",

@@ -68,8 +68,8 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
     }
     const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(2));
-    act(() => { for (const listener of sync.listeners) listener({ sourceRevision: "r1" }); });
-    act(() => { for (const listener of sync.listeners) listener(undefined); });
+    act(() => { for (const listener of sync.listeners) listener({ sourceRevision: "r1" }, "complete"); });
+    act(() => { for (const listener of sync.listeners) listener(undefined, "complete"); });
     expect(screen.getByTestId(kind)).toHaveTextContent("zeroReadRevokedAt");
     await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
     expect(sync.close).toHaveBeenCalledTimes(1);
@@ -155,6 +155,41 @@ it("walks an analysis's file pages and returns them once every page is complete"
 
   act(() => sync.listeners[1]([row("c.md")], "complete"));
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,b.md,c.md");
+});
+
+it("keeps a walked file list through a re-sync's partial page, as list reads keep their rows", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the walked file list, or what the hook returns instead. */
+  function Probe() {
+    const files = useZeroAnalysisFiles("a1", true);
+    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : JSON.stringify(files) ?? "rest"}</span>;
+  }
+  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([row("a.md")], "complete"));
+  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
+  act(() => sync.listeners[0]([row("b.md")], "complete"));
+  expect(screen.getByTestId("files")).toHaveTextContent("b.md");
+  expect(screen.getByTestId("files")).not.toHaveTextContent("a.md");
+});
+
+it("keeps a display row through a re-sync's partial answer, and takes a complete empty one as revocation", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the trial display row the replica serves, or what the hook returns instead. */
+  function Probe() { return <span data-testid="trial">{JSON.stringify(useZeroTrialDisplay("trial", "agent/trajectory.json", true))}</span>; }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]({ sourceRevision: "r1" }, "complete"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("r1");
+  act(() => sync.listeners[0](undefined, "unknown"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("r1");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("zeroReadRevokedAt");
 });
 
 it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {
@@ -359,6 +394,14 @@ function TilesProbe() {
   return <span data-testid="tiles">{tiles === ZERO_PENDING ? "pending" : tiles === undefined ? "rest" : Array.isArray(tiles) ? tiles.map((tile) => tile.taskId).join(",") : "revoked"}</span>;
 }
 
+it("a list read holds one subscription to the replica's connection", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.connectionListeners.size).toBe(1);
+});
+
 it("waits while the provider starts its replica, and reads REST once the start fails", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   let fail: (() => void) | undefined;
@@ -474,6 +517,7 @@ it("reads REST once a token mint hangs past Zero's own connect deadline", async 
     vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
       init.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
     })));
+    /** Show whether the board-parts read waits, reads REST, or has rows. */
     function Probe() {
       const parts = useZeroBoardParts("b1", true);
       return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : "rows"}</span>;

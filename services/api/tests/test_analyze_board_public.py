@@ -934,8 +934,8 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
             / "migrations/versions/20261106_dataset_stored_pages.py"
         )
     )
-    # The page-stored triggers watch the `page` column this revision drops: off
-    # before its downgrade, back after its upgrade, as a real downgrade runs them.
+    # The later leaderboard-wake revision comes off before this one and goes back
+    # after it, the order a real downgrade and upgrade run them in.
     pages = run_path(
         str(
             Path(__file__).parents[1]

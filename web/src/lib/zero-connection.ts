@@ -45,10 +45,15 @@ export function useZeroConnection(zero: ConnectionSource | undefined): { connect
   return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current), epoch: 0 };
 }
 
-/** Whether a read waits for the replica instead of reading REST: the one rule every Zero read uses.
- *  With no client, while the provider starts one; with one, while it will answer. */
-export function useZeroWait(zero: ConnectionSource | undefined): boolean {
+/** The client's connection and whether a read waits for it, from one subscription: with no
+ *  client a read waits while the provider starts one; with one, while it will answer. */
+export function useZeroConnectionWait(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number; wait: boolean } {
   const starting = useZeroReadStarting();
-  const { answering } = useZeroConnection(zero);
-  return zero ? answering : starting;
+  const connection = useZeroConnection(zero);
+  return { ...connection, wait: zero ? connection.answering : starting };
+}
+
+/** Whether a read waits for the replica instead of reading REST: the one rule every Zero read uses. */
+export function useZeroWait(zero: ConnectionSource | undefined): boolean {
+  return useZeroConnectionWait(zero).wait;
 }

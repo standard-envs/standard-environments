@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
-import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroWait } from "./zero-connection";
+import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroWait } from "./zero-connection";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -142,9 +142,14 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
     let revokedAt: number | undefined;
     const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
+      const complete = resultType === "complete";
       if (row) { hadRow = true; revokedAt = undefined; }
-      else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
-      setSnapshot((previous) => ({ zero, key, row, complete: resultType === "complete", providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
+      else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
+      setSnapshot((previous) => {
+        // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
+        if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
+        return { zero, key, row, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+      });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
@@ -212,7 +217,8 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
         const all = pages.flatMap((page) => page?.rows ?? []);
         if (all.length) seen = true;
         if (seen && done && !all.length) setWalk({ zero, analysisId, revokedAt: Date.now() });
-        else setWalk({ zero, analysisId, files: done ? all : undefined });
+        // A re-sync's partial page keeps the last complete walk, as list reads keep their rows.
+        else setWalk((previous) => !done && previous?.zero === zero && previous.analysisId === analysisId && previous.files ? previous : { zero, analysisId, files: done ? all : undefined });
       });
     };
     open();
@@ -240,8 +246,7 @@ export function useZeroConnected(): boolean {
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, emptyIsPending = false): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const wait = useZeroWait(zero);
-  const { connected, epoch } = useZeroConnection(zero);
+  const { wait, connected, epoch } = useZeroConnectionWait(zero);
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; complete?: boolean; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
