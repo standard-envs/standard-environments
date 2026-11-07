@@ -87,7 +87,7 @@ WORKFLOWS = [ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher]
 
 
 def _input(
-    *rows: tuple[str, int], dispatcher_id: str = "", iterations: int = 360
+    *rows: tuple[str, int], dispatcher_id: str = "", iterations: int = 180
 ) -> ReconcileInput:
     """A one-second-tick loop input over `(method, every_ticks)` rows."""
     return ReconcileInput(

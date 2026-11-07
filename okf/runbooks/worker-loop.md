@@ -397,8 +397,8 @@ It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<depl
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
-namespace, and on the control queue it creates or updates the one `reconcile.<deployment>`
-Schedule and deletes the per-row ones (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
+namespace, and on the control queue it starts the one `reconcile.<deployment>` workflow (or hands the
+running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
 `GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
@@ -587,7 +587,7 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.
 - A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. A
-  terminated or lost workflow is found by the `orphan-reconcile` Schedule, which
+  terminated or lost workflow is found by the `orphan-reconcile` row, which
   clears `workflow_run_id` so the dispatcher starts a fresh one from the row.
 - Missing task bytes or incompatible schema require fixing the authoritative
   artifact or migration state before retrying.
@@ -632,14 +632,13 @@ the `alembic downgrade` below on a current stack. Cutover is one stop-and-adopt 
 Rollback:
 1. Stop the new worker; `alembic downgrade 466a1b2c3d4e`.
 2. Terminate only the job workflows, so dataset workflows on the same server keep
-   running, then pause the deployment's `reconcile.<deployment>` Schedule:
+   running; the query includes `ReconcileWorkflow`, so the loop stops with them:
    ```
    temporal workflow terminate --query "ExecutionStatus='Running' AND WorkflowType IN ('JobWorkflow','JobDispatcherWorkflow','HousekeepingWorkflow','ReconcileWorkflow')"
-   temporal schedule toggle --pause --schedule-id reconcile.<deployment>
    ```
-   The old worker recreates its per-row Schedules at start. `reconcile.<deployment>` starts
-   a workflow type the old worker does not register, so pause it first and delete it once
-   the old worker is up.
+   The old worker recreates its per-row Schedules at start and does not register
+   `ReconcileWorkflow`, so the terminate above has to include it; a later start of the new
+   worker starts the loop again.
 3. Start the old worker. The downgrade already returned reservations that were
    admitted but never launched to the old reclaim path (an expired lease on each
    `temporal` row RUNNING without a handle), and it rebuilt a waiting job's
@@ -1308,7 +1307,7 @@ drops the rows of every family whose rows are all family-wide (a task insert or 
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
 projects nothing for them and marks their boards once for the whole set; a commit that
 projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable. The `score-drain-ask`
-Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
+row (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.

@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Temporal and Worker Orchestration"
-description: "Evaluation jobs, the job dispatcher, housekeeping Schedules and dataset workflows all run on one self-hosted Temporal server."
+description: "Evaluation jobs, the job dispatcher, the housekeeping reconcile loop and dataset workflows all run on one self-hosted Temporal server."
 resource: "services/worker/src/ge_worker/workflows/job_workflow.py"
 tags:
   - architecture
@@ -214,7 +214,7 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 `image_build`) runs as one `JobWorkflow` with id `job-<job_id>`. A singleton
 `JobDispatcherWorkflow` per deployment (id `job-dispatcher.<deployment>`) starts those workflows, delivers
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
-(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping is a registry of rows that one `reconcile.<deployment>` Schedule runs (see Schedules).
+(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping is a registry of rows that one `reconcile.<deployment>` workflow runs (see Reconcile loop).
 The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import-<import_id>`), which the API
 starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`).
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
@@ -364,7 +364,8 @@ at once; it waits for the outermost commit, since a released savepoint also fire
 and only the outermost rollback drops it. Its table registry (`dispatch_wakes`) names `job_submissions`,
 plugin-run `analyses` and `task_qa_sessions` (a new row, or a changed `status`), and the two
 `preparation_builds` inserts ask for the same wake directly (`wake_dispatcher_on_commit`). A lost signal
-costs at most one `dispatcher-wake` row (30 s), which signals the dispatcher or starts it when it is gone.
+costs at most one nudge (30 s): the reconcile loop signals the dispatcher itself, and starts the
+`wake_dispatcher` row (signal-with-start) only when no dispatcher is running to take the signal.
 `TIMERLESS_WAITS` is a deprecated marker: histories from before it no longer replay. Every activity heartbeats, and its heartbeat timeout
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
@@ -410,7 +411,7 @@ terminal proof above a cancel request: a run that ended has no VM left to stop.
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
 control, score and finish queues, the dispatcher id and the score drain id from
-`Settings.deployment`, and the reconcile Schedule is `reconcile.<deployment>` (its row
+`Settings.deployment`, and the reconcile workflow is `reconcile.<deployment>` (its row
 workflows `housekeeping-<row>.<deployment>`), so any number of stacks (ten
 developers and prod) can share one namespace with every run, pass and sweep kept
 to its own stack; a startup deletes only its own stale Schedules and the
@@ -454,22 +455,36 @@ progress the source has not sealed, since that work is the source stack's; drain
 first. The remote-lane reconcile stays global on
 purpose: both stacks share one Batch estate.
 
-## Schedules
+## Reconcile loop
 
-One Schedule per deployment, `reconcile.<deployment>`, runs every housekeeping row. It fires
-every tick (the finest row, `batch-status-sweep` at 10 s by default, never under Temporal's one
-second) with overlap policy skip and starts `ReconcileWorkflow` with the rows as payload
-(`ReconcileRow(row id, every_ticks, method)`; `every_ticks` rounds down, so a row never runs
-less often than asked). The tick reads no database: it takes its slot from the Schedule's
-nominal start time (`TemporalScheduledStartTime`, else the workflow's start), starts each row
-with `slot % every_ticks == 0` as a `HousekeepingWorkflow` child (id
-`housekeeping-<row>.<deployment>`, parent close policy abandon) and ends without awaiting any.
-A row still running refuses its second start and is skipped, as its own Schedule skipped it, so
-a slow row never delays another. With default settings that is 18,456 workflow executions a day
-before and 32,568 after: the 8,640 ticks, the same children, two new 30 s rows and one retired
-5-minute row. An owner who needs lost-notice recovery adds a `Sweep(row id, cadence, method)`
-line to `schedules.housekeeping` and a `JobService` method (or one on `JobActivities` named in
-`_ACTIVITY_SWEEPS`); a test fails when a method does not resolve.
+One long-lived workflow per deployment, `reconcile.<deployment>`, runs every housekeeping row.
+`ReconcileWorkflow` loops on one timer aligned to the tick (the finest row, `batch-status-sweep`
+at 10 s by default, never under Temporal's one second). Each iteration starts the rows whose
+period it crossed since the previous iteration (`ReconcileRow(row id, every_ticks, method)`;
+`every_ticks` rounds down, so a row never runs less often than asked, and a late wake loses no
+period) as `HousekeepingWorkflow` children (id `housekeeping-<row>.<deployment>`, parent close
+policy abandon), all in one workflow-task round trip, and awaits none of them. A row still
+running refuses its second start and is skipped, so a slow row never delays another. Every
+`wake_every_ticks` (30 s) it also signals the dispatcher directly; a signal that finds no
+dispatcher fails `ExternalWorkflowExecutionNotFound`, and the loop then starts the
+`wake_dispatcher` row, which starts one. The loop reads no database. It continues as new every
+`iterations_per_run` (180, half an hour at 10 s) iterations or when the server suggests it,
+carrying the last tick in its input, so a run's history stays near 2,500 events (14 per iteration
+at the default rows). Startup signal-with-starts it with
+id conflict policy use-existing: the first start creates it, a later one only delivers a
+`configure` signal with the current registry and tick, so a deploy that adds a row reaches the
+running loop without restarting it and a second start is a no-op. A worker restart changes
+nothing: the loop is a workflow, so it resumes on whichever control worker polls next. Its code
+is long-lived like the dispatcher's, so a change to its commands needs a `workflow.patched`
+branch (`test_the_loop_recorded_on_a_local_server_still_replays` replays a recorded run).
+Measured on the local server (`ge-polling-rt-worker` tick-cost script, Temporal CLI 1.9.1, Server
+1.32.0), a tick costs 3.1 persistence writes and 5 history events here against 6 to 8.6 writes
+and 5 events plus the Schedule's own wake-up when a Schedule started a new workflow each time;
+a child costs about 8 writes and an activity 4 more, so with default settings the roughly 21,000
+children a day, not the 8,640 ticks, are most of the load. An owner who needs lost-notice
+recovery adds a `Sweep(row id, cadence, method)` line to `schedules.housekeeping` and a
+`JobService` method (or one on `JobActivities` named in `_ACTIVITY_SWEEPS`); a test fails when a
+method does not resolve.
 
 `schedules.housekeeping(settings)` lists the rows: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
@@ -479,9 +494,7 @@ also wakes rows whose Batch job changed with no event received, logging `batch e
 for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
 status sweep
-(`batch-status-sweep`, every `poll_interval_seconds`, below), the dispatcher nudge
-(`dispatcher-wake`, every 30 s: `wake_dispatcher` starts the dispatcher if it is gone and signals
-it, the recovery for a lost wake), the held runner-image retry (`held-preparation-retry`, every
+(`batch-status-sweep`, every `poll_interval_seconds`, below), the held runner-image retry (`held-preparation-retry`, every
 30 s: `retry_held_preparation`), image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
 job's `job_finish` evaluates its own retry), campaign reconcile (`campaign-reconcile`, every
@@ -499,9 +512,9 @@ harness-version freeze pins the newest npm release, and the round registry
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
 5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
-(`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow`
-Schedule of its deployment (and the unsuffixed pre-deployment ones), and a sweep the settings
-turn off is not in the tick's payload, so it stops. The task-runtime index sweep is retired:
+(`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow` Schedule of its
+deployment (and the unsuffixed pre-deployment ones, and any `ReconcileWorkflow` Schedule), and a
+sweep the settings turn off is not in the loop's registry, so it stops. The task-runtime index sweep is retired:
 import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
 (`okf/runbooks/dataset-image-readiness.md`).
 CLI listings use a control-worker consumer only when `cli_model_listing_enabled`

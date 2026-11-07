@@ -628,16 +628,17 @@ authorization and durable evidence rules.
   watcher timeouts. `mise.toml` forces polling for the development API because its
   macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
-  rule 10 allows. The one `reconcile.<deployment>` Schedule starts `ReconcileWorkflow`
-  every tick (the finest row, 10 s by default), and each tick starts the registry rows
-  due on its slot as `HousekeepingWorkflow` children without awaiting them. The registry
+  rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
+  one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
+  registry rows whose period it crossed as `HousekeepingWorkflow` children without
+  awaiting them, and signals the dispatcher every 30 s. The registry
   holds 14 unconditional rows and four that settings gate (`remote-lane-reconcile`,
   `secret-gc` and `harness-release-sync` on by default, `usage-close` off). An owner that
   needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
-  `wake` signal or its earliest stored `look_at`/`due_at`, and the `dispatcher-wake` row
-  is the recovery for a lost wake. Campaign, orphan, status, credential and repair reads
-  remain registry rows.
+  `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
+  recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
+  Campaign, orphan, status, credential and repair reads remain registry rows.
 - `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
   `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
   preserve missed work. The CLI follow-up timer in
