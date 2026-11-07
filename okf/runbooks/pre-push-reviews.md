@@ -99,8 +99,8 @@ test step that follows.
 
 A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
 the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts
-for every worktree. The refusal names that `setup.sh` by absolute path. The launcher takes
-`.nvmrc`'s Node from PATH, or from mise when the worker reports another release.
+for every worktree. The refusal names that `setup.sh` by absolute path. Setup and the launcher
+take `.nvmrc`'s Node from PATH, or mise's install of it when PATH carries another release.
 `--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
 forms; a clean result is not proof that a file has no polling.
 

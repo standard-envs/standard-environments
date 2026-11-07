@@ -1,5 +1,6 @@
 """Diff-scoped polling check and composed inventory."""
 
+import os
 import subprocess
 import sys
 from collections import Counter
@@ -317,3 +318,22 @@ def test_a_hung_mise_lookup_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(javascript.subprocess, "run", hung)
     assert javascript._pinned_node("24.22.1") is None
+
+
+def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
+    """Setup uses mise's .nvmrc release when PATH carries another Node, as hooks do."""
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "node").write_text("#!/bin/sh\necho v26.0.0\n")
+    (fake / "node").chmod(0o755)
+    setup = (
+        Path(__file__).resolve().parents[2] / "scripts/polling_guard/parser/setup.sh"
+    )
+    result = subprocess.run(
+        ["sh", str(setup)],
+        env={**os.environ, "PATH": f"{fake}:{os.environ['PATH']}"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr

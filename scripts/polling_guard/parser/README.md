@@ -7,7 +7,8 @@ Its immutable results retain the original source, offset-preserving code and
 comments-only views, owner spans, lexical bindings, executable fragments and
 manual-review ranges. Offsets are half-open Python Unicode character positions.
 
-Put the repository's `.nvmrc` Node version and pnpm 10.32.1 on `PATH`, then run:
+Put pnpm 10.32.1 on `PATH`, with the repository's `.nvmrc` Node there or installed
+through mise, then run:
 
 ```sh
 sh scripts/polling_guard/parser/setup.sh
