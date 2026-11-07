@@ -1144,6 +1144,18 @@ def gateway_env(run: PluginRun, *, base_url: str, model: str) -> dict[str, str]:
     }
 
 
+def routed_env(
+    run: PluginRun, *, credential: CredentialKind, base_url: str | None, model: str
+) -> dict[str, str]:
+    """The gateway settings an order's CLI runs with; none for a direct credential,
+    and a refusal for a sign-in, since a gateway route carries a gateway key."""
+    if base_url is None:
+        return {}
+    if credential is not CredentialKind.API_KEY:
+        raise ValueError("a gateway route carries a gateway key")
+    return gateway_env(run, base_url=base_url, model=model)
+
+
 def credential_command(
     argv: list[str],
     *,
@@ -1211,12 +1223,14 @@ async def run_plugin(
         out = home / found.report.folder
         out.mkdir()
         env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-        if order.gateway_base_url is not None:
-            if order.credential is not CredentialKind.API_KEY:
-                raise ValueError("a gateway route carries a gateway key")
-            env.update(
-                gateway_env(row.run, base_url=order.gateway_base_url, model=order.model)
+        env.update(
+            routed_env(
+                row.run,
+                credential=order.credential,
+                base_url=order.gateway_base_url,
+                model=order.model,
             )
+        )
         command = credential_command(
             [str(binary)],
             home=home,

@@ -51,19 +51,27 @@ from ge_api.services.credentials import (
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
 from ge_api.services.gateway_login_models import ensure_login_model
+from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
-from ge_api.services.plugin_runs import parties_active, queued_run_refusal
+from ge_api.services.plugin_runs import (
+    parties_active,
+    queued_run_refusal,
+    route_price,
+)
 from ge_api.services.skill_refinement import announce_run, collect_run
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
     ExecutionState,
     ExecutionView,
     LaunchRecorder,
 )
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind, agent_secret
+from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import (
@@ -194,6 +202,10 @@ class PluginRunDeps:
     secret_project: str
     #: Mints and revokes a gateway-routed run's key; None where no gateway is set up.
     gateway: GatewayRouteLifecycle | None = None
+    #: The operator's switch for user-funded gateway routing, as jobs read it.
+    byok_enabled: bool = False
+    #: Prices a route again when its frozen price is older than admission allows.
+    catalogs: ModelCatalogService | None = None
 
 
 class PluginRunActivities:
@@ -434,8 +446,12 @@ class PluginRunActivities:
             route = await session.get(
                 PluginRunGatewayRoute, analysis.analysis_id, with_for_update=True
             )
+            # Review (PR 1614), shown not to occur: a launch failing after the mint
+            # still reaches `plugin_run_finish` (the workflow's `finally`), which
+            # revokes by alias when no token was saved; a failed revoke is retried.
+            # Minting under this lock, as jobs' `_gateway_runtime` does, stops a twin.
             runtime = (
-                await _activate_gateway(deps, session, route, payer=credential.user_id)
+                await activate_gateway(deps, session, route, payer=credential.user_id)
                 if route is not None
                 else None
             )
@@ -671,7 +687,7 @@ class PluginRunActivities:
             completed = True
         finally:
             if completed:
-                await _release_gateway(deps, analysis_id)
+                await release_gateway(deps, analysis_id)
                 await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
         await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)
@@ -681,7 +697,7 @@ class PluginRunActivities:
         return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
 
 
-async def _activate_gateway(
+async def activate_gateway(
     deps: PluginRunDeps,
     session: AsyncSession,
     route: PluginRunGatewayRoute,
@@ -689,13 +705,19 @@ async def _activate_gateway(
     payer: str,
 ) -> GatewayRuntime:
     """Write the payer's login entry if its key or price moved, then mint the run's
-    key, which serves only the CLI's model from that entry."""
+    key, which serves only the CLI's model and revokes the route's previous key."""
     lifecycle = deps.gateway
     upstream = provider_upstream(route.provider)
     if lifecycle is None or route.gateway_id != lifecycle.gateway_id:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
     if upstream is None:
         raise PluginRunUnavailable("the run's gateway route names no provider")
+    if not deps.byok_enabled:
+        raise PluginRunUnavailable("user-funded gateway routing is not enabled")
+    if route.catalog_observed_at is None or not cheaperinference_price_is_fresh(
+        route.catalog_observed_at
+    ):
+        await _reprice(deps, session, route)
     await ensure_login_model(
         session,
         lifecycle,
@@ -711,7 +733,7 @@ async def _activate_gateway(
     )
     activated = await lifecycle.prepare(
         GatewayRouteRequest(
-            job_id=route.analysis_id,
+            job_id=route.run_id,
             user_id=payer,
             model=route.cli_model,
             deployment_alias=route.deployment_alias,
@@ -723,35 +745,58 @@ async def _activate_gateway(
     ):
         await lifecycle.release(activated)
         raise RuntimeError("gateway activation disagreed with the run's route")
-    route.token_id = activated.token_id
+    route.token_id, route.released_at, route.ended_at = activated.token_id, None, None
     return await lifecycle.runtime(activated)
 
 
-async def _release_gateway(deps: PluginRunDeps, analysis_id: str) -> None:
-    """Revoke a gateway-routed run's key once the run is filed; a failed revoke is
-    logged, and the key still lapses with its lifetime."""
-    if deps.gateway is None:
-        return
+async def _reprice(
+    deps: PluginRunDeps, session: AsyncSession, route: PluginRunGatewayRoute
+) -> None:
+    """Price a route whose frozen price expired (a queued run, or a conversation
+    resumed days later) the way launch admission did, so no key bills a stale price."""
+    row = litellm_byok_provider(route.provider)
+    credential = await session.get(UserCredential, route.credential_id)
+    if deps.catalogs is None or row is None or credential is None:
+        raise PluginRunUnavailable("the run's gateway price expired")
+    try:
+        price = await admit_own_key_price(
+            session, deps.catalogs, row, credential, model_id=route.cli_model
+        )
+    except JobSubmissionRefused as exc:
+        raise PluginRunUnavailable(str(exc)) from exc
+    for name, value in route_price(price).items():
+        setattr(route, name, value)
+
+
+def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:
+    """The gateway's view of a plugin run's or conversation's key."""
+    return GatewayRoute(
+        job_id=route.run_id,
+        gateway_id=route.gateway_id,
+        key_alias=route.key_alias,
+        secret_ref=route.secret_ref,
+        token_id=route.token_id,
+    )
+
+
+async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
+    """Mark a gateway-routed run ended and revoke its key; a failed revoke is logged
+    and retried by the worker's reconcile, which sweeps ended, unreleased routes."""
     async with deps.sessions() as session, session.begin():
         route = await session.get(
-            PluginRunGatewayRoute, UUID(analysis_id), with_for_update=True
+            PluginRunGatewayRoute, UUID(run_id), with_for_update=True
         )
         if route is None or route.released_at is not None:
             return
+        route.ended_at = datetime.now(UTC)
+        if deps.gateway is None:
+            return
         try:
-            await deps.gateway.release(
-                GatewayRoute(
-                    job_id=route.analysis_id,
-                    gateway_id=route.gateway_id,
-                    key_alias=route.key_alias,
-                    secret_ref=route.secret_ref,
-                    token_id=route.token_id,
-                )
-            )
+            await deps.gateway.release(plugin_gateway_route(route))
         except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
             logger.warning(
-                "gateway key for plugin run %s not revoked: %s",
-                analysis_id,
+                "gateway key for run %s not revoked: %s",
+                run_id,
                 scrub(f"{type(exc).__name__}: {exc}")[:300],
             )
             return
@@ -796,6 +841,7 @@ async def build_plugin_run_deps(
     services: Any,
     reads: RunReads,
     sessions: async_sessionmaker[AsyncSession],
+    catalogs: ModelCatalogService | None = None,
 ) -> PluginRunDeps | None:
     """The deps from *worker*'s settings; None when no plugin job is configured."""
     settings = services.settings
@@ -836,6 +882,8 @@ async def build_plugin_run_deps(
         cas_project=cas_project,
         secret_project=project,
         gateway=services.gateway_route_lifecycle,
+        byok_enabled=settings.cheaperinference_byok_enabled,
+        catalogs=catalogs,
     )
 
 

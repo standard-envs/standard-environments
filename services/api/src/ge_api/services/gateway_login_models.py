@@ -4,7 +4,7 @@ when its key or price changed, removed once its login is revoked or its key repl
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import sqlalchemy as sa
 from pydantic import SecretStr
@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
@@ -152,15 +153,22 @@ async def sweep_stale_login_models(
     """Delete the gateway entries of revoked logins and of replaced keys no run
     still uses; a failed delete stays pending for the next pass."""
     in_use = sa.or_(
-        *(
-            sa.select(table.secret_ref)
-            .where(
-                table.deployment_alias == GatewayLoginModel.deployment_alias,
-                table.released_at.is_(None),
-            )
-            .exists()
-            for table in (JobGatewayRoute, PluginRunGatewayRoute)
+        sa.select(JobGatewayRoute.secret_ref)
+        .where(
+            JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
+            JobGatewayRoute.released_at.is_(None),
         )
+        .exists(),
+        # A plugin route whose revoke failed stops counting once its key has lapsed.
+        sa.select(PluginRunGatewayRoute.secret_ref)
+        .where(
+            PluginRunGatewayRoute.deployment_alias
+            == GatewayLoginModel.deployment_alias,
+            PluginRunGatewayRoute.released_at.is_(None),
+            PluginRunGatewayRoute.created_at
+            > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
+        )
+        .exists(),
     )
     pending = await session.scalars(
         sa.select(GatewayLoginModel)

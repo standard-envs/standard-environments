@@ -23,3 +23,52 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named for pinned_clis (new gateway_env field, claude-code row), tables/__init__ (exports PluginRunGatewayRoute), plugin_runs and jobs (admit_own_key_price extracted, behaviour unchanged). Searched each body for credential delivery, API key, gateway, pinned_clis and own-key; no passage describes plugin-run credential delivery or job pricing. Not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched both notes for credential, gateway, secret and generation launch wording; neither states how a conversation's key reaches its CLI. Bodies not re-read."
+  details: "Task QA conversations now reach an API key through the gateway; neither note describes that path."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md changed. Searched both notes for credential, gateway, secret and generation launch wording; neither states how a conversation's key reaches its CLI. Bodies not re-read."
+  details: "Task QA conversations now reach an API key through the gateway; neither note describes that path."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_credentials.py changed (a sweep test for PluginRunGatewayRoute). Searched both for _SECRET_REFERENCE_COLUMNS, copied references, migrate_secret_store and gateway-route wording; neither lists the registry's columns. Bodies not re-read."
+  details: "PluginRunGatewayRoute.secret_ref, its credential_secret_ref copy and released_at retirement joined the vault registry; neither note names that list."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_credentials.py changed (a sweep test for PluginRunGatewayRoute). Searched both for _SECRET_REFERENCE_COLUMNS, copied references, migrate_secret_store and gateway-route wording; neither lists the registry's columns. Bodies not re-read."
+  details: "PluginRunGatewayRoute.secret_ref, its credential_secret_ref copy and released_at retirement joined the vault registry; neither note names that list."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against create_session and start_session (task_qa.py, task_qa_sessions.py), TaskQaActivities.launch/finish/_release_gateway (worker task_qa.py), activate_gateway, _reprice and release_gateway (worker plugin_runs.py), _sweep_ended_plugin_routes (worker service.py) and routed_env (plugin_exec.py, plugin_session.py). Other sections not re-read."
+  details: "Task QA sessions freeze an own-key route and mint a gateway key per generation; activation honours the routing switch and re-prices a stale price; finish marks ended_at and the reconcile retries a failed revoke."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against create_session and start_session (task_qa.py, task_qa_sessions.py), TaskQaActivities.launch/finish/_release_gateway (worker task_qa.py), activate_gateway, _reprice and release_gateway (worker plugin_runs.py), _sweep_ended_plugin_routes (worker service.py) and routed_env (plugin_exec.py, plugin_session.py). Other sections not re-read."
+  details: "Task QA sessions freeze an own-key route and mint a gateway key per generation; activation honours the routing switch and re-prices a stale price; finish marks ended_at and the reconcile retries a failed revoke."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T18:45:59Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages against create_session and start_session (task_qa.py, task_qa_sessions.py), TaskQaActivities.launch/finish/_release_gateway (worker task_qa.py), activate_gateway, _reprice and release_gateway (worker plugin_runs.py), _sweep_ended_plugin_routes (worker service.py) and routed_env (plugin_exec.py, plugin_session.py). Other sections not re-read."
+  details: "Task QA sessions freeze an own-key route and mint a gateway key per generation; activation honours the routing switch and re-prices a stale price; finish marks ended_at and the reconcile retries a failed revoke."

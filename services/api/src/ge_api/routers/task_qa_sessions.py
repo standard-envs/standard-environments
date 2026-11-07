@@ -30,6 +30,7 @@ from ge_api.deps import (
     CoreServices,
     CurrentUser,
     DbSession,
+    ModelCatalogs,
     OptionalGithub,
     Storage,
 )
@@ -209,6 +210,8 @@ async def start_session(
     db: DbSession,
     github: OptionalGithub,
     storage: Storage,
+    services: CoreServices,
+    catalogs: ModelCatalogs,
 ) -> dict[str, Any]:
     """Start a conversation without launching compute until its first message."""
     from ge_api.services.task_qa_proposals import (
@@ -242,7 +245,9 @@ async def start_session(
         lock=True,
         discovery=discovery,
     )
-    row = await create_session(db, principal, body)
+    row = await create_session(
+        db, principal, body, services=services, catalogs=catalogs
+    )
     row.context = with_prompt_paths(row.context, projected)
     await db.commit()
     return _session(row)

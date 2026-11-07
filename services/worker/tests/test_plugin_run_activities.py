@@ -2205,20 +2205,24 @@ class FakeGateway:
         return None
 
 
-async def _route(sessions, analysis_id: UUID, gateway: FakeGateway) -> None:  # noqa: ANN001
-    """Freeze an own-key route on the run, as launch admission writes one."""
+async def _route(  # noqa: ANN001
+    sessions, analysis_id: UUID, gateway: FakeGateway, *, run_id: UUID | None = None
+) -> None:
+    """Freeze an own-key route on the run (or *run_id*, a conversation paid by the
+    analysis's credential), as launch admission writes one."""
+    run_id = run_id or analysis_id
     async with sessions() as session, session.begin():
         analysis = await session.get(Analysis, analysis_id)
         credential = await session.get(UserCredential, analysis.credential_id)
         session.add(
             PluginRunGatewayRoute(
-                analysis_id=analysis_id,
+                run_id=run_id,
                 gateway_id=gateway.gateway_id,
-                key_alias=f"ge-job-{analysis_id}",
+                key_alias=f"ge-job-{run_id}",
                 model="openai/gpt-6-luna",
                 cli_model="gpt-6-luna",
                 protocol="openai_compatible",
-                secret_ref=gateway.secret_ref(analysis_id),
+                secret_ref=gateway.secret_ref(run_id),
                 credential_id=credential.credential_id,
                 credential_secret_ref=credential.secret_ref,
                 provider=CredentialProvider.OPENAI,
@@ -2240,7 +2244,9 @@ async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_
     gateway, jobs, secrets = FakeGateway(), FakeJobs(), FakeSecrets()
     await _route(sessions, analysis_id, gateway)
     deps = dataclasses.replace(
-        _deps(sessions, store, tmp_path, jobs, secrets), gateway=gateway
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        gateway=gateway,
+        byok_enabled=True,
     )
 
     await PluginRunActivities(deps).launch(
@@ -2267,6 +2273,75 @@ async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_
     assert route is not None and route.token_id == f"token-{analysis_id}"
 
 
+async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A run queued past the price's freshness gets a fresh price for the CLI's model
+    before its key is minted, so no key bills a stale price."""
+    from ge_api.services.jobs import OwnKeyPrice
+    from ge_worker import plugin_runs as plugin_runs_module
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
+    asked: list[str] = []
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """Today's price for the model the key serves."""
+        asked.append(model_id)
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=2e-6,
+            output_cost_per_token=8e-6,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=None,  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+        catalogs=object(),  # type: ignore[arg-type]
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert asked == ["gpt-6-luna"]
+    ((registration,),) = [gateway.registered]
+    assert registration.input_cost_per_token == 2e-6
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None and route.input_cost_per_token == 2e-6
+
+
+async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
+    sessions, store, tmp_path
+) -> None:
+    """The operator's switch for user-funded routing stops a queued run at launch, as
+    it stops a queued job."""
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+    )
+
+    with pytest.raises(PluginRunUnavailable, match="not enabled"):
+        await PluginRunActivities(deps).launch(
+            str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+        )
+    assert gateway.prepared == []
+
+
 async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     sessions, store, tmp_path
 ) -> None:
@@ -2276,7 +2351,9 @@ async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     deps = dataclasses.replace(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
     )
     activities = PluginRunActivities(deps)
 
@@ -2292,6 +2369,38 @@ async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     assert route is not None and route.released_at is not None
 
 
+async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
+    sessions, store, tmp_path
+) -> None:
+    """A gateway that cannot revoke at finish never fails the filed run; the route is
+    marked ended and unreleased, which is what the worker's reconcile retries."""
+
+    class Unreachable(FakeGateway):
+        """A gateway whose revoke fails."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the revoke."""
+            raise OSError("gateway unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreachable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None
+    assert route.ended_at is not None and route.released_at is None
+
+
 async def test_a_run_deleted_while_it_executes_still_has_its_gateway_key_revoked(
     sessions, store, tmp_path
 ) -> None:
@@ -2305,7 +2414,9 @@ async def test_a_run_deleted_while_it_executes_still_has_its_gateway_key_revoked
             sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
         )
     deps = dataclasses.replace(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
     )
 
     await PluginRunActivities(deps).finish(

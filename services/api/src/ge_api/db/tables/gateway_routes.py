@@ -262,8 +262,8 @@ class GatewayLoginModel(Base):
 
 
 class PluginRunGatewayRoute(Base):
-    """A plugin run's own-key gateway route: frozen at launch, its key minted when
-    the worker starts the run and revoked when the run ends."""
+    """A plugin run's or Task QA session's own-key gateway route: frozen at launch,
+    its key minted when the worker starts the run and revoked when the run ends."""
 
     __tablename__ = "plugin_run_gateway_routes"
     __table_args__ = (
@@ -273,9 +273,9 @@ class PluginRunGatewayRoute(Base):
         ),
     )
 
-    #: No foreign key: a run deleted while it executes keeps this row, so its
-    #: finish still finds the key to revoke.
-    analysis_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: The plugin run's analysis id, or a Task QA session's id. No foreign key: a run
+    #: deleted while it executes keeps this row, so its finish still revokes the key.
+    run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     #: The provider-qualified model, as job routes name it (`anthropic/<id>`).
@@ -304,3 +304,6 @@ class PluginRunGatewayRoute(Base):
     catalog_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     created_at: Mapped[datetime] = created_at()
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When the run holding the key ended; ended but not released is a revoke the
+    #: worker's reconcile retries. A conversation's next generation clears it.
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)

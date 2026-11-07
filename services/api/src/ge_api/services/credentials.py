@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     JobLogRedactionContext,
     JobSubmission,
     ModelEndpoint,
+    PluginRunGatewayRoute,
     UserCredential,
 )
 from ge_api.services.user_cli_models import drop_credential_listings
@@ -299,6 +300,7 @@ SPENDLESS_AGENTS = credentialless_harnesses()
 _SECRET_REFERENCE_COLUMNS = (
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
+    PluginRunGatewayRoute.secret_ref,
     JobLogRedactionContext.secret_ref,
     ModelEndpoint.connector_secret_ref,
     ModelEndpoint.upstream_key_secret_ref,
@@ -306,12 +308,14 @@ _SECRET_REFERENCE_COLUMNS = (
 #: Columns that copy a reference another column owns; a migration moves them too.
 _SECRET_REFERENCE_COPIES = (
     JobGatewayRoute.credential_secret_ref,
+    PluginRunGatewayRoute.credential_secret_ref,
     GatewayLoginModel.credential_secret_ref,
 )
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
     UserCredential.__tablename__: UserCredential.revoked_at,
     JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
+    PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.released_at,
     JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }

@@ -56,6 +56,7 @@ from ge_api.services.credentials import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    OwnKeyPrice,
     admit_own_key_price,
     validate_models_for_selected_credential,
 )
@@ -489,12 +490,12 @@ async def launch_plugin_run(
             agents=[row.agent],
         )
         analysis_id = uuid4()
-        gateway_route = await _freeze_gateway_route(
+        gateway_route = await freeze_gateway_route(
             session,
             services,
             catalogs,
             credential,
-            analysis_id=analysis_id,
+            run_id=analysis_id,
             cli=row.agent,
             cli_model=row.picked_model or row.model,
         )
@@ -569,13 +570,13 @@ async def launch_plugin_run(
     return analysis
 
 
-async def _freeze_gateway_route(
+async def freeze_gateway_route(
     session: AsyncSession,
     services: Services,
     catalogs: ModelCatalogService | None,
     credential: UserCredential,
     *,
-    analysis_id: UUID,
+    run_id: UUID,
     cli: str,
     cli_model: str,
 ) -> PluginRunGatewayRoute | None:
@@ -611,27 +612,35 @@ async def _freeze_gateway_route(
         if definition == channel
     )
     return PluginRunGatewayRoute(
-        analysis_id=analysis_id,
+        run_id=run_id,
         gateway_id=lifecycle.gateway_id,
-        key_alias=f"ge-job-{analysis_id}",
+        key_alias=f"ge-job-{run_id}",
         model=named,
         cli_model=cli_model,
         protocol=protocol.value,
-        secret_ref=lifecycle.secret_ref(analysis_id),
+        secret_ref=lifecycle.secret_ref(run_id),
         credential_id=credential.credential_id,
-        credential_secret_ref=price.credential_secret_ref,
         provider=credential.provider,
         upstream_model=upstream_model,
         deployment_alias=login_deployment_alias(
             credential.credential_id, upstream_model
         ),
-        input_cost_per_token=price.input_cost_per_token,
-        output_cost_per_token=price.output_cost_per_token,
-        cache_read_input_token_cost=price.cache_read_input_token_cost,
-        cache_creation_input_token_cost=price.cache_creation_input_token_cost,
-        catalog_endpoint=price.catalog_endpoint,
-        catalog_observed_at=price.catalog_observed_at,
+        **route_price(price),
     )
+
+
+def route_price(price: OwnKeyPrice) -> dict[str, Any]:
+    """The route columns a fresh *price* sets: what the run's key bills at, and the
+    stored key that price was admitted for."""
+    return {
+        "credential_secret_ref": price.credential_secret_ref,
+        "input_cost_per_token": price.input_cost_per_token,
+        "output_cost_per_token": price.output_cost_per_token,
+        "cache_read_input_token_cost": price.cache_read_input_token_cost,
+        "cache_creation_input_token_cost": price.cache_creation_input_token_cost,
+        "catalog_endpoint": price.catalog_endpoint,
+        "catalog_observed_at": price.catalog_observed_at,
+    }
 
 
 async def _active_launch(

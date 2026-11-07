@@ -1,4 +1,4 @@
-"""Plugin runs on an own-key API credential reach their provider through the gateway."""
+"""Plugin runs and Task QA sessions on an own-key API key reach it through the gateway."""
 
 import sqlalchemy as sa
 from alembic import op
@@ -14,7 +14,7 @@ def upgrade() -> None:
     """Create `plugin_run_gateway_routes`, one row per gateway-routed plugin run."""
     op.create_table(
         "plugin_run_gateway_routes",
-        sa.Column("analysis_id", sa.Uuid(), nullable=False),
+        sa.Column("run_id", sa.Uuid(), nullable=False),
         sa.Column("gateway_id", sa.Text(), nullable=False),
         sa.Column("key_alias", sa.Text(), nullable=False),
         sa.Column("model", sa.Text(), nullable=False),
@@ -44,6 +44,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
         sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column("ended_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "protocol IN ('openai_compatible', 'anthropic_compatible')",
             name=op.f("ck_plugin_run_gateway_routes_protocol_supported"),
@@ -54,9 +55,7 @@ def upgrade() -> None:
             name=op.f("fk_plugin_run_gateway_routes_credential_id"),
             ondelete="RESTRICT",
         ),
-        sa.PrimaryKeyConstraint(
-            "analysis_id", name=op.f("pk_plugin_run_gateway_routes")
-        ),
+        sa.PrimaryKeyConstraint("run_id", name=op.f("pk_plugin_run_gateway_routes")),
         sa.UniqueConstraint(
             "key_alias", name=op.f("uq_plugin_run_gateway_routes_key_alias")
         ),
