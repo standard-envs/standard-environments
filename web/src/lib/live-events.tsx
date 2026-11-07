@@ -25,6 +25,9 @@ export class LiveEvents {
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
+  private hidden = false;
+  private held = new Set<string>();
+  private heldAll = false;
   private scheduled = false;
   // Refused reopens since the last ready stream; each one waits twice as long.
   private refusals = 0;
@@ -66,7 +69,35 @@ export class LiveEvents {
     this.fetchedAt.clear();
     this.gates.clear();
     this.dropped = false;
+    this.hidden = false;
+    this.held.clear();
+    this.heldAll = false;
     this.refusals = 0;
+  }
+
+  /** Keep the stream while the tab is hidden and hold its changes; showing the tab re-reads
+   *  only the subscriptions whose subjects changed meanwhile, once. */
+  setHidden(hidden: boolean): void {
+    if (hidden === this.hidden) return;
+    this.hidden = hidden;
+    if (hidden) return;
+    const [all, held] = [this.heldAll, this.held];
+    this.heldAll = false;
+    this.held = new Set();
+    if (all) this.onChange();
+    else if (held.size > 0) this.onChange(held);
+  }
+
+  /** Re-read the subscriptions hearing these subjects (all of them when none are named),
+   *  or hold the change while the tab is hidden. */
+  private onChange(subjects?: ReadonlySet<string>): void {
+    if (this.hidden) {
+      if (!subjects) this.heldAll = true;
+      else for (const subject of subjects) this.held.add(subject);
+      return;
+    }
+    if (!subjects) this.rerun(() => true);
+    else this.rerun((s) => [...s.subjects].some((subject) => subjects.has(subject)));
   }
 
   /** Reopen once per tick however many queries mounted or left in it. */
@@ -114,19 +145,21 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
-      if (this.dropped) this.rerun(() => true);
-      else if (fresh.size > 0) this.rerun((s) => [...s.subjects].some((subject) => fresh.has(subject)));
+      if (this.dropped) this.onChange();
+      else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
-    stream.addEventListener("resync", () => this.rerun(() => true));
+    stream.addEventListener("resync", () => this.onChange());
     // The server's one heartbeat timer retries a failed read, so a change whose re-read
     // failed is not lost; an API refusal (4xx) is final and is not asked again.
-    stream.addEventListener("heartbeat", () => this.rerun((s) => this.failed(s)));
+    stream.addEventListener("heartbeat", () => {
+      if (!this.hidden) this.rerun((s) => this.failed(s));
+    });
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
       for (const subject of changed) this.changedAt.set(subject, now);
-      this.rerun((s) => [...s.subjects].some((subject) => changed.has(subject)));
+      this.onChange(changed);
     };
     stream.onerror = () => {
       this.dropped = true;
@@ -204,8 +237,16 @@ const LiveEventsContext = createContext<LiveEvents | null>(null);
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [live] = useState(() => new LiveEvents(client));
-  // A hidden tab keeps its stream, so showing it re-reads nothing.
-  useEffect(() => () => live.close(), [live]);
+  useEffect(() => {
+    // A hidden tab keeps its stream; its changes wait until the tab is shown.
+    const onVisibility = () => live.setHidden(document.visibilityState === "hidden");
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      live.close();
+    };
+  }, [live]);
   return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
 }
 

@@ -534,6 +534,33 @@ describe("LiveEventsProvider", () => {
     expect(read).toHaveBeenCalledTimes(2);
   });
 
+  it("holds changes that arrive while the tab is hidden and re-reads them once when it is shown", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const read = vi.fn(async () => ["job:a"]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    );
+    renderHook(() => {
+      const runs = useQuery({ queryKey: ["runs"], queryFn: read });
+      useLiveSubjects(["user:me", ...(runs.data ?? [])], ["runs"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const show = (state: "hidden" | "visible") => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    show("hidden");
+    for (let change = 0; change < 5; change++) emitChange(["job:a"]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read).toHaveBeenCalledTimes(2);
+    show("visible");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read).toHaveBeenCalledTimes(3);
+  });
+
   it("re-reads once on ready and once per change after the provider is hidden and shown", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(1_000);
