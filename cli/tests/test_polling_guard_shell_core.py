@@ -1,5 +1,6 @@
 """Cover direct shell waits and Docker shell-form instructions."""
 
+import os
 import shlex
 import subprocess
 from collections import Counter
@@ -521,3 +522,103 @@ def test_docker_quoted_heredoc_runtime_ends_at_raw_delimiter():
         ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
     )
     assert result.stdout == "text\\\nafter\n"
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("for x in x; do echo \"${v:-'$(sleep 0)'}\"; done", 1),
+        ("for x in x; do echo ${v:-'$(sleep 0)'}; done", 0),
+        ('for x in x; do echo ${v:-$(echo "multi\nline" sleep 1)}; done', 0),
+        ('for x in x; do echo ${v:-$(sleep 0 "multi\nline")}; done', 1),
+        ("pause() { echo \\}; sleep 0; }; for x in x; do pause; done", 1),
+        ("pause() { echo \\{; sleep 0; }; for x in x; do pause; done", 1),
+        ("echo \\<<EOF\nfor x in x; do sleep 0; done\nEOF\n", 1),
+        ("(( flags = 1\n << shift ))\nfor x in x; do sleep 0; done\n", 1),
+        (
+            'echo $((1 + $(printf "%s" ")" >/dev/null; '
+            "for x in x; do sleep 0; done; printf 0)))",
+            1,
+        ),
+        ("for x in x; do printf x &>/dev/null sleep 0; done", 0),
+        ("for x in x; do printf x &>>/dev/null sleep 0; done", 0),
+        ("for x in x; do &>/dev/null sleep 0; done", 1),
+        ("for x in x; do X+=y sleep 0; done", 1),
+        ("for x in x; do echo X+=y sleep 0; done", 0),
+        ('for x in x; do case "$x" in done) sleep 0;; esac; done', 1),
+        ('for x in x; do case "$x" in while|for) sleep 0;; esac; done', 1),
+        ('for x in x; do case "$x" in sleep) echo done;; esac; done', 0),
+        ('for x in x; do case "$x" in while|for) :;; esac; done; sleep 0', 0),
+    ],
+)
+def test_reviewed_shell_quote_and_command_contexts(source, count):
+    """Distinguish executable literals from shell data and structural operators."""
+    assert sum(shell_sites("scripts/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize("launcher", ["sh", "/bin/sh", "bash", "/bin/bash"])
+def test_shell_stdin_path_qualified_launchers_execute(launcher):
+    """A literal shell path executes a quoted stdin script just like its basename."""
+    source = f"{launcher} <<'EOF'\nfor x in x; do sleep 0; done\nEOF\n"
+    assert sum(shell_sites("scripts/example.sh", source).values()) == 1
+
+
+def test_backslash_quoted_heredoc_data_is_not_executable():
+    """A backslash-quoted delimiter disables expansion of heredoc data."""
+    source = "cat <<\\EOF\nfor x in x; do sleep 0; done\nEOF\n"
+    assert not shell_sites("scripts/example.sh", source)
+
+
+@pytest.mark.parametrize("shell", ["/bin/sh", "/bin/bash"])
+def test_quoted_parameter_spy_runtime(shell):
+    """Single quotes inside outer double quotes do not suppress substitution."""
+    source = (
+        "unset v; sleep() { printf called; }; "
+        "for x in x; do printf '%s' \"${v:-'$(sleep 0)'}\"; done"
+    )
+    result = subprocess.run(
+        [shell, "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "'called'"
+
+
+def test_bash_case_assignment_and_redirection_runtime(tmp_path):
+    """A harmless Bash function records which literal command positions execute."""
+    output = tmp_path / "output"
+    source = (
+        "sleep() { printf called; }; "
+        "for x in done; do case $x in done) X+=y sleep 0;; esac; done; "
+        f"for x in x; do printf x &>{shlex.quote(str(output))} sleep 0; done"
+    )
+    result = subprocess.run(
+        ["/bin/bash", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "called"
+
+
+def test_bash_arithmetic_substitution_runtime():
+    """Quoted closing parentheses do not end nested command substitutions."""
+    source = (
+        "sleep() { printf called >&2; }; "
+        'value=$((1 + $(printf "%s" ")" >/dev/null; '
+        "for x in x; do sleep 0; done; printf 0))); printf '%s' \"$value\""
+    )
+    result = subprocess.run(
+        ["/bin/bash", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "1"
+    assert result.stderr == "called"
+
+
+@pytest.mark.parametrize("shell", ["/bin/sh", "/bin/bash"])
+def test_path_qualified_shell_stdin_runtime(shell, tmp_path):
+    """A temporary executable spies on shell-stdin scripts without sleeping."""
+    spy = tmp_path / "sleep"
+    spy.write_text("#!/bin/sh\nprintf called\n")
+    spy.chmod(0o700)
+    source = f"{shell} <<'EOF'\nfor x in x; do sleep 0; done\nEOF\n"
+    env = dict(os.environ, PATH=f"{tmp_path}:{os.environ['PATH']}")
+    result = subprocess.run(
+        ["/bin/sh", "-c", source], check=True, capture_output=True, text=True, env=env
+    )
+    assert result.stdout == "called"

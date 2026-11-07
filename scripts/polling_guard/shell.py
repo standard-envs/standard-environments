@@ -6,10 +6,54 @@ import re
 from collections import Counter
 from pathlib import Path
 
-from scripts.polling_guard.common import Site, closing
+from scripts.polling_guard.common import Site
 
 
-def mask_parameter(source: str, *, words: bool = False) -> tuple[str, int] | None:
+def escaped(source: str, offset: int) -> bool:
+    """Return whether a character has an odd number of preceding backslashes."""
+    start = offset
+    while start and source[start - 1] == "\\":
+        start -= 1
+    return (offset - start) % 2 == 1
+
+
+def shell_closing(source: str, start: int, left: str, right: str) -> int:
+    """Find a matching unescaped delimiter in already masked shell text."""
+    depth = 0
+    for offset in range(start, len(source)):
+        if escaped(source, offset):
+            continue
+        if source[offset] == left:
+            depth += 1
+        elif source[offset] == right:
+            depth -= 1
+            if not depth:
+                return offset
+    return len(source)
+
+
+def arithmetic_end(source: str) -> int:
+    """Find a simple arithmetic expansion's end, skipping nested commands."""
+    offset, depth = 3, 2
+    while offset < len(source) and depth:
+        if source.startswith("$(", offset):
+            if source.startswith("$((", offset):
+                length = arithmetic_end(source[offset:])
+            else:
+                masked = mask_shell(source[offset:])
+                end = shell_closing(masked, 1, "(", ")")
+                length = end + 1
+            offset += length
+            continue
+        if not escaped(source, offset):
+            depth += (source[offset] == "(") - (source[offset] == ")")
+        offset += 1
+    return offset
+
+
+def mask_parameter(
+    source: str, *, words: bool = False, outer_double: bool = False
+) -> tuple[str, int] | None:
     """Mask a parameter expansion's data while retaining command substitutions."""
     masked = ["\n" if char == "\n" else " " for char in source]
     if words:
@@ -20,7 +64,7 @@ def mask_parameter(source: str, *, words: bool = False) -> tuple[str, int] | Non
         if char == "\\":
             offset += 2
             continue
-        if char in {"'", '"'}:
+        if char in {"'", '"'} and not (char == "'" and outer_double and not quote):
             if not quote:
                 quote = char
             elif quote == char:
@@ -28,7 +72,9 @@ def mask_parameter(source: str, *, words: bool = False) -> tuple[str, int] | Non
             offset += 1
             continue
         if quote != "'" and source.startswith("${", offset):
-            nested = mask_parameter(source[offset:])
+            nested = mask_parameter(
+                source[offset:], words=words, outer_double=outer_double or quote == '"'
+            )
             if nested is None:
                 return None
             text, length = nested
@@ -36,17 +82,17 @@ def mask_parameter(source: str, *, words: bool = False) -> tuple[str, int] | Non
             offset += length
             continue
         if quote != "'" and source.startswith("$(", offset):
-            text = mask_shell(source[offset:])
-            end = closing(
-                source[offset:] if source.startswith("$((", offset) else text,
-                1,
-                "(",
-                ")",
-            )
-            if end == len(text):
-                return None
-            masked[offset : offset + end + 1] = text[: end + 1]
-            offset += end + 1
+            if source.startswith("$((", offset):
+                length = arithmetic_end(source[offset:])
+                text = mask_shell(source[offset : offset + length], words=words)
+            else:
+                text = mask_shell(source[offset:], words=words)
+                end = shell_closing(text, 1, "(", ")")
+                if end == len(text):
+                    return None
+                length = end + 1
+            masked[offset : offset + length] = text[:length]
+            offset += length
             continue
         if char == "}" and not quote:
             return "".join(masked[: offset + 1]), offset + 1
@@ -77,7 +123,9 @@ def mask_shell(source: str, *, words: bool = False) -> str:
             offset += 2
             continue
         elif source.startswith("${", offset):
-            parameter = mask_parameter(source[offset:], words=words)
+            parameter = mask_parameter(
+                source[offset:], words=words, outer_double=quote == '"'
+            )
             if parameter is not None:
                 text, length = parameter
                 masked[offset : offset + length] = text
@@ -87,9 +135,11 @@ def mask_shell(source: str, *, words: bool = False) -> str:
             end, depth = offset + 3, 2
             while end < len(source) and depth:
                 if source.startswith("$(", end) and not source.startswith("$((", end):
-                    stop = closing(source, end + 1, "(", ")")
-                    masked[end : stop + 1] = mask_shell(source[end : stop + 1])
-                    end = stop + 1
+                    nested = mask_shell(source[end:], words=words)
+                    stop = shell_closing(nested, 1, "(", ")")
+                    length = stop + 1
+                    masked[end : end + length] = nested[:length]
+                    end += length
                     continue
                 depth += (source[end] == "(") - (source[end] == ")")
                 end += 1
@@ -136,7 +186,7 @@ def heredoc_expansions(source: str) -> str:
             offset += 2
         elif source.startswith("$(", offset):
             masked = mask_shell(source[offset:])
-            end = closing(masked, 1, "(", ")")
+            end = shell_closing(masked, 1, "(", ")")
             if end == len(masked):
                 break
             result[offset : offset + end + 1] = masked[: end + 1]
@@ -178,32 +228,43 @@ def mask_heredocs(source: str) -> str:
         if "<<" not in line:
             index += 1
             continue
-        visible = mask_shell("".join(result))[-len(line) :]
+        visible = mask_shell("".join(result))
+        line_start = len(visible) - len(line)
         arithmetic: list[tuple[int, int]] = []
         for opening in re.finditer(r"\(\(", visible):
+            if escaped(visible, opening.start()):
+                continue
             if arithmetic and opening.start() < arithmetic[-1][1]:
                 continue
-            end = closing(visible, opening.start(), "(", ")")
+            end = shell_closing(visible, opening.start(), "(", ")")
             arithmetic.append((opening.start(), end + 1))
-        for match in re.finditer(r"(?<!<)<<-?(?!<)", visible):
+        for match in re.compile(r"(?<!<)<<-?(?!<)").finditer(visible, line_start):
+            if escaped(visible, match.start()):
+                continue
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
             word = re.match(
-                r"[ \t]*(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\1(?=[ \t\r\n;&|<>()]|$)",
-                line[match.end() :],
+                r"[ \t]*(\\?)(['\"]?)([A-Za-z_][A-Za-z_0-9-]*)\2(?=[ \t\r\n;&|<>()]|$)",
+                line[match.end() - line_start :],
             )
-            if word:
-                prefix = visible[: match.start()]
+            if word and not (word[1] and word[2]):
+                prefix = visible[line_start : match.start()]
                 start = max(prefix.rfind(char) for char in ";&|") + 1
                 executable = bool(
                     re.fullmatch(
-                        r"[ \t]*(?:ba)?sh(?:[ \t]+-[abefhkmptuvxsBCEHPT]+)*"
+                        r"[ \t]*(?:/[^\s]*/)?(?:ba)?sh"
+                        r"(?:[ \t]+-[abefhkmptuvxsBCEHPT]+)*"
                         r"(?:[ \t]+--)?[ \t]*",
-                        line[start : match.start()],
+                        line[start : match.start() - line_start],
                     )
                 )
                 pending.append(
-                    (word[2], bool(word[1]), match[0].endswith("-"), executable)
+                    (
+                        word[3],
+                        bool(word[1] or word[2]),
+                        match[0].endswith("-"),
+                        executable,
+                    )
                 )
         index += 1
     return "".join(result)
@@ -239,7 +300,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     pattern = r"\b(?:(?:function\s+)?([\w-]+)\s*\(\s*\)|function\s+([\w-]+))\s*\{"
     while function := re.search(pattern, shell):
         start = function.end() - 1
-        end = closing(shell, start, "{", "}")
+        end = shell_closing(shell, start, "{", "}")
         if end == len(shell):
             break
         name = function[1] or function[2]
@@ -262,14 +323,31 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     env_options = False
     env_operand = False
     redirect_operand = False
-    redirect = r"[0-9]*(?:>>|<<-?|<>|>\||<&|>&|[<>])"
+    case_states: list[str] = []
+    redirect = r"(?:&>>?|[0-9]*(?:>>|<<-?|<>|>\||<&|>&|[<>]))"
     word_pattern = r"(?:\\[^\n]|[^\s;&|(){}<>])+"
     tokens = (
-        rf"{redirect}(?:{word_pattern})?|for\s*\(\([^\n]*?\)\)|"
+        rf"{redirect}(?:{word_pattern})?|;;&|;;|;&|for\s*\(\([^\n]*?\)\)|"
         rf"[\n;&|(){{}}]|{word_pattern}"
     )
     for token in re.finditer(tokens, shell):
         word = token[0]
+        if case_states and case_states[-1] == "subject":
+            if word == "in":
+                case_states[-1] = "pattern"
+            continue
+        if case_states and case_states[-1] == "pattern":
+            if word == ")":
+                case_states[-1] = "body"
+                command = True
+            elif word == "esac":
+                case_states.pop()
+                command = False
+            continue
+        if case_states and word in {";;", ";&", ";;&"}:
+            case_states[-1] = "pattern"
+            command = True
+            continue
         if word in {"\n", ";", "&", "|", "(", ")", "{", "}"}:
             command = True
             command_options = False
@@ -307,7 +385,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
                 command = False
                 env_options = False
                 continue
-            if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word):
+            if re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*\+?=.*", word):
                 continue
             env_options = False
         if command_options and word in {"-v", "-V"}:
@@ -320,6 +398,14 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         elif not word.startswith("-"):
             command_options = False
         arithmetic_for = re.match(r"for\s*\(\(", word) is not None
+        if word == "case":
+            case_states.append("subject")
+            command = False
+            continue
+        if word == "esac" and case_states:
+            case_states.pop()
+            command = False
+            continue
         if word in {"while", "until", "for", "select"} or arithmetic_for:
             depth += 1
             command = word in {"while", "until"} or arithmetic_for
@@ -333,7 +419,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
         command = (
             word in {"do", "if", "elif", "then", "else", "command", "env", "time", "!"}
             or word.startswith("-")
-            or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*=.*", word))
+            or bool(re.fullmatch(r"[A-Za-z_][A-Za-z_0-9]*\+?=.*", word))
         )
     for name in called:
         sites.update(helpers[name])

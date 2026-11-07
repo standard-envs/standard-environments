@@ -29,13 +29,15 @@ Physical line continuations and quoted newlines retain command context; arithmet
 Quoted arguments, parameter-expansion data and heredoc data are masked while executable
 command substitutions and supported shell-stdin heredocs remain visible. Literal YAML
 command blocks start separate quoting contexts so metadata cannot quote later commands.
+Literal path-qualified sh and bash commands can consume stdin heredocs; single-quote,
+double-quote and simple backslash-quoted delimiters suppress heredoc expansion.
 Literal `env` prefixes recognize `-i`, `--ignore-environment`, `-u NAME`,
 `--unset NAME`, their attached unset forms, and `--`; other option grammars and dynamic
 operands require manual review.
 
 `docker_shell_sites` inspects shell-form RUN, CMD and ENTRYPOINT instructions and
-executable RUN heredocs, with backslash continuation handling. Heredoc bodies and
-delimiters are read before instruction header continuations and comments are folded.
+executable RUN heredocs, with backslash continuation handling. Header continuations
+and comments are folded outside heredoc bodies; body lines and delimiters stay raw.
 JSON exec instructions and custom Docker escape directives require separate
 execution-aware review.
 
@@ -47,3 +49,6 @@ Backtick substitutions, concatenated quoted command words and process substituti
 remain manual review boundaries.
 Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
 operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.
+Raw indented YAML block scalars require decoding before shell scanning. Multiple stdin
+heredoc redirections require manual review of which file descriptor actually supplies
+the shell; the helper does not select the effective redirection.

@@ -33,3 +33,10 @@
   status: pass
   method: "Read the complete shell helper, direct tests and this note, including the new parameter, env and raw Docker heredoc cases; repository enumeration and cross-language composition were not reread."
   details: "Record bounded env options, masked parameter data with executable substitutions, and raw Docker heredoc handling."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T01:17:25Z"
+  kind: reread
+  status: pass
+  method: "Read the complete Shell helper and its direct tests against this note, including arithmetic, quote, redirection, heredoc and case controls; other integration implementations were not reverified."
+  details: "Describe raw heredoc handling, decoded YAML boundary and unsupported multiple stdin-redirection semantics."
