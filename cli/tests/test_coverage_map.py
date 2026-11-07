@@ -204,7 +204,9 @@ def _no_tree(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(
         coverage_map,
         "acquire_slots",
-        lambda count: SimpleNamespace(indexes=list(range(count)), close=lambda: None),
+        lambda count: SimpleNamespace(
+            indexes=list(range(count)), inherited=(), close=lambda: None
+        ),
     )
 
 

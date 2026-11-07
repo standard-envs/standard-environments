@@ -69,6 +69,7 @@ def test_main_caps_lanes_without_increasing_each_lanes_resources(
         def __init__(self, count: int) -> None:
             """Remember how many slots the run asked for."""
             self.indexes = list(range(count))
+            self.inherited: tuple[int, ...] = ()
 
         def close(self) -> None:
             """Release nothing; the test never locked a slot."""

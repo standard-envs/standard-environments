@@ -34,6 +34,7 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
             """One gate asks for one slot, after the temp directory exists."""
             assert count == 1 and os.environ["TMPDIR"] == str(tmp_path)
             self.indexes = [3]
+            self.inherited: tuple[int, ...] = ()
             events.append("acquire")
 
         def close(self) -> None:
@@ -62,10 +63,11 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
         args: list[str],
         *,
         workers: list[int],
+        slot_fds: tuple[int, ...] = (),
     ) -> int:
-        """The scheduler receives the slot's worker id and no other lanes."""
+        """The scheduler receives the slot's worker id and the descriptors to keep."""
         assert planned == [["test_one.py"]] and budget == GATE and args == []
-        assert workers == [3]
+        assert workers == [3] and slot_fds == ()
         events.append("run")
         if isinstance(outcome, Exception):
             raise outcome
@@ -295,6 +297,76 @@ def test_an_older_exclusive_suite_lock_blocks_a_new_lane(
     finally:
         slots.close()
         os.close(shared)
+
+
+def test_a_child_keeps_the_slot_after_the_parent_fd_closes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed runner's child still holds the slot until that child exits."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    slots = suite_lock.acquire_slots(1)
+    path = locks / f"ge-lane-{slots.indexes[0]}.lock"
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        pass_fds=slots.inherited,
+    )
+    os.close(slots.inherited[0])
+    probe = os.open(path, os.O_RDWR)
+    try:
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        child.kill()
+        child.wait()
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(probe, fcntl.LOCK_UN)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        os.close(probe)
+        slots._fds.clear()
+        slots.close()
+
+
+def test_the_wrapper_strips_xdist_and_passes_the_slot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One slot stays one worker, and the command inherits the slot descriptor."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    monkeypatch.setattr(suite_lock, "make_gate_temp_dir", lambda: str(tmp_path))
+    monkeypatch.setenv("PYTEST_ADDOPTS", "-n 4 -x")
+    seen: dict[str, object] = {}
+
+    def fake_run(argv, *, env, pass_fds=()):
+        """Record the launch without starting pytest."""
+        seen["argv"] = argv
+        seen["addopts"] = env.get("PYTEST_ADDOPTS")
+        seen["worker"] = env.get("PYTEST_XDIST_WORKER")
+        seen["fds"] = pass_fds
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(suite_lock.subprocess, "run", fake_run)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "suite_lock.py",
+            "--",
+            sys.executable,
+            "-m",
+            "pytest",
+            "-n",
+            "2",
+            "t.py",
+        ],
+    )
+    assert suite_lock.main() == 0
+    assert seen["argv"] == [sys.executable, "-m", "pytest", "t.py"]
+    assert seen["addopts"] == "-x"
+    assert seen["worker"] == "gw0"
+    assert seen["fds"]
 
 
 def test_linux_wait_arms_inotify_through_libc(

@@ -9,7 +9,6 @@ import ctypes
 import functools
 import os
 import platform
-import re
 import select
 import selectors
 import shlex
@@ -26,7 +25,12 @@ from pathlib import Path
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.suite_lock import CloneLease, acquire_slots, make_gate_temp_dir
+from scripts.suite_lock import (
+    CloneLease,
+    acquire_slots,
+    make_gate_temp_dir,
+    serial_options,
+)
 
 
 @dataclass(frozen=True)
@@ -158,18 +162,6 @@ def enter(budget: Budget) -> None:
     if prefix := wrapper(budget):
         sys.stdout.flush()
         os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
-
-
-def serial_options(options: str) -> str:
-    """*options* without an xdist worker count, which would start a pool per lane."""
-    kept: list[str] = []
-    words = iter(shlex.split(options))
-    for word in words:
-        if word in {"-n", "--numprocesses"}:
-            next(words, None)
-        elif not re.fullmatch(r"-n=?\w+|--numprocesses=.*", word):
-            kept.append(word)
-    return shlex.join(kept)
 
 
 #: Seconds between looks at the process table while lanes run.
@@ -574,6 +566,7 @@ def run(
     cwd: Path | None = None,
     environment: dict[str, str] | None = None,
     workers: list[int] | None = None,
+    slot_fds: tuple[int, ...] = (),
     on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes, printing each as it ends and telling
@@ -581,6 +574,7 @@ def run(
     environment = dict(os.environ if environment is None else environment)
     if "PYTEST_ADDOPTS" in environment:
         environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
+    pytest_args = shlex.split(serial_options(shlex.join(pytest_args)))
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
@@ -622,6 +616,7 @@ def run(
                             env=environment
                             | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
                             start_new_session=True,
+                            pass_fds=slot_fds,
                         )
                         running[process.pid] = (process, lane, chunk, log)
                         if not exits.add(process.pid):
@@ -709,7 +704,13 @@ def main() -> int:
     try:
         slots = acquire_slots(budget.lanes)
         try:
-            return run(planned, budget, pytest_args, workers=slots.indexes)
+            return run(
+                planned,
+                budget,
+                pytest_args,
+                workers=slots.indexes,
+                slot_fds=slots.inherited,
+            )
         finally:
             slots.close()
     finally:

@@ -350,6 +350,7 @@ def _record_commit(commit: str, destination: Path) -> int:
                     cwd=tree,
                     environment=environment,
                     workers=slots.indexes,
+                    slot_fds=slots.inherited,
                     on_chunk_exit=keep_passed(saved, work, tree, data_dir),
                 )
             finally:

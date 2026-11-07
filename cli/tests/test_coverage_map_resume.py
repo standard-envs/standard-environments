@@ -166,6 +166,7 @@ class _Lock:
     def __init__(self, indexes: list[int]) -> None:
         """Keep the worker ids the recording would have locked."""
         self.indexes = indexes
+        self.inherited: tuple[int, ...] = ()
 
     def close(self) -> None:
         """Release the deterministic runner double."""

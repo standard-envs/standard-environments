@@ -7,10 +7,13 @@ import errno
 import fcntl
 import os
 import pwd
+import re
 import select
+import shlex
 import subprocess
 import sys
 from contextlib import suppress
+from pathlib import Path
 
 # The account's home, not `$HOME`: a wrapper that moves `HOME` must not move the lock.
 _CACHE = os.path.join(pwd.getpwuid(os.geteuid()).pw_dir, ".cache")
@@ -231,6 +234,11 @@ class HeldSlots:
         self._wake = wake
         self._legacy = legacy
         self._released = False
+
+    @property
+    def inherited(self) -> tuple[int, ...]:
+        """Slot and legacy descriptors a child keeps open after its parent dies."""
+        return (*self._fds, self._legacy)
 
     def close(self) -> None:
         """Unlock the slots, wake every waiter, and drop the legacy share."""
@@ -526,6 +534,38 @@ def clone_gate(
     return 1
 
 
+def serial_options(options: str) -> str:
+    """*options* without an xdist worker count, which would start a pool per slot."""
+    kept: list[str] = []
+    words = iter(shlex.split(options))
+    for word in words:
+        if word in {"-n", "--numprocesses"}:
+            next(words, None)
+        elif not re.fullmatch(r"-n=?\w+|--numprocesses=.*", word):
+            kept.append(word)
+    return shlex.join(kept)
+
+
+def _runs_pytest(argv: list[str]) -> bool:
+    """Whether *argv* starts pytest, where `-n` would spawn workers beyond the slot."""
+    if not argv:
+        return False
+    if Path(argv[0]).name == "pytest":
+        return True
+    return (
+        len(argv) >= 3
+        and Path(argv[0]).name.startswith("python")
+        and argv[1:3] == ["-m", "pytest"]
+    )
+
+
+def _one_worker(argv: list[str]) -> list[str]:
+    """Drop an explicit xdist pool so the one slot stays one worker."""
+    if not _runs_pytest(argv):
+        return argv
+    return shlex.split(serial_options(shlex.join(argv)))
+
+
 def main() -> int:
     """Run the command after `--` on one lane slot, with `TMPDIR` set for it."""
     argv = sys.argv[1:]
@@ -547,9 +587,13 @@ def main() -> int:
     slots = acquire_slots(1)
     try:
         worker = f"gw{slots.indexes[0]}"
+        env = os.environ | {"TMPDIR": temp, "PYTEST_XDIST_WORKER": worker}
+        if "PYTEST_ADDOPTS" in env:
+            env["PYTEST_ADDOPTS"] = serial_options(env["PYTEST_ADDOPTS"])
         return subprocess.run(
-            argv,
-            env=os.environ | {"TMPDIR": temp, "PYTEST_XDIST_WORKER": worker},
+            _one_worker(argv),
+            env=env,
+            pass_fds=slots.inherited,
         ).returncode
     finally:
         slots.close()
