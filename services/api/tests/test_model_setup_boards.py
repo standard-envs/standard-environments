@@ -771,12 +771,12 @@ async def test_a_model_board_ranks_only_complete_groups_on_the_frontier_it_draws
 ):
     """A partial group shrinks the shared tasks to its own; the frontier still ranks the
     complete groups on the means the chart draws and never ranks the partial one."""
-    # Equal cost per trial: model-a leads on all three tasks (0.57 to 0.43) but trails
-    # on the two model-c ran (0.4 to 0.6), as on RandomBench, where Opus ran 91 of 275.
+    # Equal cost per trial: partial model-c leads on its own mean (0.9), as Opus did on
+    # 91 of RandomBench's 275 tasks; model-a beats model-b on all three, not on two.
     rewards = {
         "model-a": (0.4, 0.4, 0.9),
         "model-b": (0.6, 0.6, 0.1),
-        "model-c": (0.5, 0.5, None),
+        "model-c": (0.9, 0.9, None),
     }
     board = await _model_board(session, rewards, tuple(rewards))
     name = {c["key"]: c["name"] for c in board["configurations"]}

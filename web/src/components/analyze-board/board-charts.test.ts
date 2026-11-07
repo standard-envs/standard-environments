@@ -160,18 +160,28 @@ it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker i
   expect(tip).not.toContain("-0.39");
 });
 
-it("keys the dashed frontier under the chart, and a still-running run group's hollow dot as unranked", () => {
+it("keys the dashed frontier under the chart, and the hollow dot of a run group short of every task as unranked", () => {
   const all = frontierScatter(patched({}), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
   expect(all.key).toEqual([{ mark: "dashed",
     text: "Frontier: the complete run groups nothing beats on both cost and reward; each step right costs more and scores higher." }]);
-  // c1 still running, as Opus 5.5 high was at 91 of RandomBench's 275 tasks (2026-11-06).
+  // c1 short of every task, as Opus 5.5 high was at 91 of RandomBench's 275 (2026-11-06).
   const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
   const built = frontierScatter(patched({ configurations: running }), "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Time" });
   expect(built.key?.map((k) => k.text)).toEqual([
     "Frontier: the complete run groups nothing beats on both waiting time and reward; each step right waits longer and scores higher.",
-    "Hollow: still running, so not ranked on the frontier."]);
+    "Hollow: covered fewer tasks, so not ranked on the frontier."]);
+  const c1 = stored.configurations.find((c) => c.key === "c1")!;
   const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: { cfg: "c1" } });
-  expect(tip).toContain("no, still running");
+  expect(tip).toContain(`no, covered ${c1.tasks}/${c1.task_count} tasks`);
+});
+
+it("says under the chart why no frontier is drawn when no drawn run group is complete", () => {
+  const none = stored.configurations.map((c) => ({ ...c, complete: false }));
+  const frontier = stored.frontier.map((r) => ({ ...r, cost_frontier: false, time_frontier: false }));
+  const v = patched({ configurations: none, frontier });
+  expect(frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).note).toBe("No frontier yet: no complete run group to rank.");
+  expect(frontierScatter(v, "cost", "cost_frontier", { scope: "lineup", unit: "usd", xName: "Cost" }).note).toBe("No frontier: no complete run group in the lineup to rank.");
+  expect(frontierScatter(patched({}), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).note).toBeUndefined();
 });
 
 it("captions the frontier without a shared-task caveat, since it ranks the means it draws", () => {
