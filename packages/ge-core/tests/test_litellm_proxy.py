@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -539,6 +540,7 @@ async def test_proxy_error_retains_sanitized_http_status() -> None:
 
 
 def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
+    """OpenRouter routes stay in config, and session forwarding is explicit."""
     config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
 
     assert config["model_list"] == [
@@ -562,11 +564,36 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
             },
         },
     ]
+    assert config["general_settings"]["forward_client_headers_to_llm_api"] is True
     assert config["general_settings"] == {
         "master_key": "os.environ/LITELLM_MASTER_KEY",
         "database_url": "os.environ/LITELLM_DATABASE_URL",
         "store_model_in_db": True,
+        "forward_client_headers_to_llm_api": True,
     }
+    assert config["litellm_settings"]["callbacks"] == ["strip_provider_headers.handler"]
+
+
+def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
+    """The forward flag must not send the Cloud Run token or x-request-id upstream."""
+    from litellm.proxy.types_utils.utils import get_instance_fn
+
+    handler = get_instance_fn(
+        "strip_provider_headers.handler",
+        config_file_path=str(ROOT / "infra/litellm/config.yaml"),
+    )
+    headers = {
+        "x-session-id": "ge-kept",
+        "X-Serverless-Authorization": "Bearer hop-token",
+        "x-request-id": "req-1",
+    }
+
+    data = asyncio.run(
+        handler.async_pre_call_hook(None, None, {"headers": headers}, "acompletion")
+    )
+
+    assert data["headers"] == {"x-session-id": "ge-kept"}
+    assert "hop-token" not in str(data["headers"])
 
 
 async def test_proxy_lists_only_one_platform_providers_db_models() -> None:

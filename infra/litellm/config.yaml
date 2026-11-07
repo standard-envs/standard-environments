@@ -29,8 +29,12 @@ general_settings:
   # falling back to /model/new when missing; rows live in LiteLLM's own DB.
   # CheaperInference catalog rows use the same DB path; literal keys never do.
   store_model_in_db: true
+  # Forward x-* so x-session-id reaches OpenRouter. The callback drops the hop
+  # token and x-request-id, which were not provider headers before this flag.
+  forward_client_headers_to_llm_api: true
 
 litellm_settings:
+  callbacks: ["strip_provider_headers.handler"]
   telemetry: false
   # Drop unsupported harness knobs; the OpenRouter entry preserves reasoning effort.
   drop_params: true
