@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from test_live_changes import _heard
 from test_migrations import _alembic_config
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import User
 from ge_api.db.tables.docs import (
     DocComment,
@@ -46,7 +46,7 @@ def test_docs_migrations_round_trip_from_current_main(database_url: str) -> None
     with temporary_migrated_database(database_url, purpose="docs-roundtrip") as url:
         config = _alembic_config(url)
         script = ScriptDirectory.from_config(config)
-        assert script.get_heads() == [ALEMBIC_HEAD]
+        assert script.get_heads() == [alembic_head()]
         engine = sa.create_engine(url.replace("+asyncpg", "+psycopg"))
         try:
             with engine.begin() as connection:

@@ -159,7 +159,7 @@ under this hook. Administrative DDL outside these writers must increment the mat
 generation and queue `pg_notify('ge_zero_publication_changed', 'ge_zero_display')` in
 its DDL transaction. No global DDL event trigger or new service is installed.
 
-The bootstrap contract now checks every table in `publication.json` (seventeen on 2026-11-06: `analyze_board_parts` since 2026-10-28, `campaigns` and `campaign_tasks` since 2026-10-31, `improvement_issues` since 2026-11-01, `public_benchmark_parts` since 2026-11-06), the eleven published columns of `analyze_group_stats` and the runtime role's matching SELECT grants; `GE_ZERO_TEST_ADMIN_USER` can select an existing local test administrator without changing the default `ge` user. The runtime schema constant (`ALEMBIC_HEAD` in `ge_api/db/schema_revision.py`) tracks the single Alembic head.
+The bootstrap contract now checks every table in `publication.json` (seventeen on 2026-11-06: `analyze_board_parts` since 2026-10-28, `campaigns` and `campaign_tasks` since 2026-10-31, `improvement_issues` since 2026-11-01, `public_benchmark_parts` since 2026-11-06), the eleven published columns of `analyze_group_stats` and the runtime role's matching SELECT grants; `GE_ZERO_TEST_ADMIN_USER` can select an existing local test administrator without changing the default `ge` user. `alembic_head()` in `ge_api/db/schema_revision.py` reads the single Alembic head from the migration scripts.
 
 The [2026-10-20 comparison experiment](../research/zero-comparison-2026-10-20.md) records measured query savings and failed acceptance criteria of the retired per-viewer document design; the stored page above replaced it. Browser A/B, authenticated denied-viewer and live-update verification against the hosted stack remain pending.
 
