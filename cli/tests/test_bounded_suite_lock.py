@@ -1,11 +1,14 @@
 """Lane slots: one gate holds one, and the pool is what a later run waits on."""
 
+import contextlib
 import errno
 import fcntl
 import os
 import select
 import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -330,6 +333,84 @@ def test_a_child_keeps_the_slot_after_the_parent_fd_closes(
         slots.close()
 
 
+def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
+    tmp_path: Path,
+) -> None:
+    """Killing the bounded runner leaves its slot held until that pytest exits."""
+    locks = tmp_path / "locks"
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "pyproject.toml").write_text("[tool.pytest.ini_options]\n")
+    (work / "test_hold.py").write_text(
+        "import time\n\ndef test_hold():\n    time.sleep(60)\n"
+    )
+    script = (
+        "import os, sys\n"
+        "from scripts import suite_lock\n"
+        "from scripts.lanes import bounded_suite\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "slots = suite_lock.acquire_slots(1)\n"
+        "print(slots.indexes[0], flush=True)\n"
+        "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+        "bounded_suite.run([sys.argv[2:]], budget, [], cwd=sys.argv[1],\n"
+        "    workers=slots.indexes, slot_fds=slots.inherited,\n"
+        "    holders=dict(zip(slots.indexes, slots.inherited, strict=False)))\n"
+    )
+    root = Path(suite_lock.__file__).resolve().parents[1]
+    err = tmp_path / "runner.err"
+    err_fh = err.open("w")
+    runner = subprocess.Popen(
+        [sys.executable, "-c", script, str(work), str(work / "test_hold.py")],
+        cwd=root,
+        env=os.environ | {"LOCKS": str(locks), "PYTHONPATH": str(root)},
+        stdout=subprocess.PIPE,
+        stderr=err_fh,
+        text=True,
+    )
+    probe = None
+    child = None
+    try:
+        assert runner.stdout is not None
+        index = int(_line(runner.stdout, 10))
+        slot = locks / f"ge-lane-{index}.lock"
+        deadline = time.monotonic() + 45
+        while time.monotonic() < deadline:
+            raw = slot.read_bytes().strip() if slot.exists() else b""
+            if raw.isdigit() and int(raw) != runner.pid:
+                child = int(raw)
+                break
+            time.sleep(0.05)
+        err_fh.flush()
+        assert child is not None, err.read_text()[-2000:]
+        runner.kill()
+        runner.wait()
+        probe = os.open(slot, os.O_RDWR)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        os.kill(child, 9)
+        gone = time.monotonic() + 5
+        while time.monotonic() < gone:
+            try:
+                os.kill(child, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("the pytest child is still running")
+        fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(probe, fcntl.LOCK_UN)
+    finally:
+        if runner.poll() is None:
+            runner.kill()
+            runner.wait()
+        if child is not None:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(child, 9)
+        if probe is not None:
+            os.close(probe)
+        err_fh.close()
+
+
 def test_the_wrapper_strips_xdist_and_passes_the_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -368,6 +449,58 @@ def test_the_wrapper_strips_xdist_and_passes_the_slot(
     assert seen["addopts"] == "-x"
     assert seen["worker"] == "gw0"
     assert seen["fds"]
+
+
+def test_a_release_wakes_a_waiter_blocked_on_another_dead_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One dead holder does not hide a different slot that just became free."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead = gone.pid
+    gone.wait()
+    suite_lock.note_holder(held[0].inherited[0], dead)
+    waiter = _slot_child(locks, 1)
+    try:
+        assert waiter.stderr is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        held[1].close()
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        _stop(waiter)
+        for slots in held:
+            with contextlib.suppress(OSError):
+                slots.close()
+
+
+def test_a_holder_update_keeps_a_readable_pid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rewriting the holder never leaves the slot file blank for a waiter."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    slots = suite_lock.acquire_slots(1)
+    fd = slots.inherited[0]
+    blanks: list[bytes] = []
+
+    def read_pid() -> None:
+        """Sample the pid while it is being rewritten."""
+        for _ in range(400):
+            raw = os.pread(fd, 64, 0).strip()
+            if not raw:
+                blanks.append(raw)
+
+    reader = threading.Thread(target=read_pid)
+    reader.start()
+    try:
+        for _ in range(400):
+            suite_lock.note_holder(fd, os.getpid())
+        reader.join()
+        assert blanks == []
+    finally:
+        slots.close()
 
 
 def test_a_dead_owner_pid_blocks_instead_of_spinning(

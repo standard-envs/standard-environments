@@ -558,6 +558,8 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+# Review 2026-11-07: workers, slot_fds and holders stay three arguments. Both
+# callers pass one HeldSlots, and a missing map only skips the pid rewrite.
 def run(
     planned: list[list[str]],
     budget: Budget,

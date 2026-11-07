@@ -340,6 +340,9 @@ def _record_commit(commit: str, destination: Path) -> int:
             planned = [chunk for chunk in planned if chunk]
             # Exit 1 still maps: a failing test ran its code until it failed, and
             # main carries red tests, so refusing it would never write a map.
+            # Review 2026-11-07: two slots stand. A recording is not a gate: the
+            # gate budget is one lane, and this budget is the two-lane recording
+            # in pre-push-reviews. GE_TEST_MAX_LANES can lower it to one.
             slots = acquire_slots(budget.lanes)
             try:
                 status = bounded_suite.run(

@@ -12,6 +12,7 @@ import select
 import shlex
 import subprocess
 import sys
+import threading
 from contextlib import suppress
 from pathlib import Path
 
@@ -61,14 +62,18 @@ def _holder_pids(fds: list[int]) -> list[int]:
 
 def _claim(fd: int, pid: int | None = None) -> None:
     """Record `pid` as the slot's holder so a waiter can watch its exit."""
-    os.lseek(fd, 0, os.SEEK_SET)
-    os.ftruncate(fd, 0)
-    os.write(fd, str(os.getpid() if pid is None else pid).encode())
+    os.pwrite(fd, f"{os.getpid() if pid is None else pid:010d}".encode(), 0)
 
 
 def note_holder(fd: int, pid: int) -> None:
-    """Point waiters at `pid` while that process is the one holding the slot."""
-    _claim(fd, pid)
+    """Point waiters at `pid` while that process holds the slot."""
+    admit = _open(os.path.join(_directory(), "ge-lane-admit.lock"))
+    try:
+        fcntl.flock(admit, fcntl.LOCK_EX)
+        _claim(fd, pid)
+    finally:
+        fcntl.flock(admit, fcntl.LOCK_UN)
+        os.close(admit)
 
 
 def _stamp(wake: int) -> None:
@@ -110,8 +115,19 @@ class _ReleaseWatch:
             os.close(fd)
         self.pidfds.clear()
 
-    def block(self) -> None:
-        """Wait until a release is written or one watched holder exits."""
+    def block(self, extra: int | None = None) -> None:
+        """Wait until a release, a holder exit, or a readable *extra*."""
+        if extra is not None and self.kqueue is not None:
+            self.kqueue.control(
+                [
+                    select.kevent(
+                        extra,
+                        filter=select.KQ_FILTER_READ,
+                        flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
+                    )
+                ],
+                0,
+            )
         while True:
             try:
                 if self.kqueue is not None:
@@ -122,6 +138,8 @@ class _ReleaseWatch:
                     poller.register(self.inotify, select.POLLIN)
                     for fd in self.pidfds:
                         poller.register(fd, select.POLLIN)
+                    if extra is not None:
+                        poller.register(extra, select.POLLIN)
                     poller.poll()
                 return
             except InterruptedError:
@@ -219,6 +237,36 @@ def _arm_linux(path: str, pids: list[int]) -> _ReleaseWatch | None:
     return watch
 
 
+def _wait_for(watch: _ReleaseWatch, dead_fds: list[int]) -> None:
+    """Block until a release is published or an inherited lock can be taken."""
+    if not dead_fds:
+        watch.block()
+        return
+    read_fd, write_fd = os.pipe()
+
+    def poke(fd: int) -> None:
+        """Take one inherited lock, drop it, and wake the scan."""
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        except OSError:
+            return
+        finally:
+            with suppress(OSError):
+                os.close(fd)
+        with suppress(OSError):
+            os.write(write_fd, b"x")
+
+    # Flock on the scan's own descriptor deadlocks the close that drops it.
+    for fd in dead_fds:
+        threading.Thread(target=poke, args=(os.dup(fd),), daemon=True).start()
+    try:
+        watch.block(read_fd)
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+
 def _arm_release(wake: int, path: str, pids: list[int]) -> _ReleaseWatch | None:
     """Arm a release watch. `None` means a holder already exited, so scan again."""
     if sys.platform == "linux":
@@ -289,7 +337,7 @@ def acquire_slots(count: int) -> HeldSlots:
             holding = True
             watch: _ReleaseWatch | None = None
             rescan = False
-            block_fd: int | None = None
+            dead_fds: list[int] = []
             try:
                 got: list[int] = []
                 for index, fd in enumerate(slot_fds):
@@ -317,34 +365,22 @@ def acquire_slots(count: int) -> HeldSlots:
                     fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                 busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
                 pids = _holder_pids(busy)
-                # A dead pid with the lock still held is a child that inherited the
-                # descriptor. Rescanning here would spin until that child exits.
-                if any(not _alive(pid) for pid in pids):
-                    block_fd = busy[0]
-                else:
-                    watch = _arm_release(wake, wake_path, pids)
-                    rescan = watch is None
+                live = [pid for pid in pids if _alive(pid)]
+                dead_fds = [
+                    fd
+                    for fd in busy
+                    if (pid := next(iter(_holder_pids([fd])), None)) is not None
+                    and not _alive(pid)
+                ]
+                # A release of any other slot must wake us, not only one dead holder.
+                watch = _arm_release(wake, wake_path, live)
+                rescan = watch is None
             finally:
                 if holding:
                     fcntl.flock(admit, fcntl.LOCK_UN)
             if rescan:
                 if watch is not None:
                     watch.close()
-                continue
-            if block_fd is not None:
-                if not announced:
-                    print(
-                        f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
-                        file=sys.stderr,
-                        flush=True,
-                    )
-                    announced = True
-                while True:
-                    try:
-                        fcntl.flock(block_fd, fcntl.LOCK_EX)
-                        break
-                    except InterruptedError:
-                        continue
                 continue
             if not announced:
                 print(
@@ -355,7 +391,7 @@ def acquire_slots(count: int) -> HeldSlots:
                 announced = True
             assert watch is not None
             try:
-                watch.block()
+                _wait_for(watch, dead_fds)
             finally:
                 watch.close()
     except BaseException:
