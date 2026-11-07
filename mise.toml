@@ -24,6 +24,7 @@ set -o pipefail
 mkdir -p logs
 # Polling, not FSEvents: the event watcher went deaf twice on 2026-09-13 and
 # served two-day-old code after fast-forwards; watchfiles documents this knob.
+# polling-allowed: blocking WATCHFILES_FORCE_POLLING 2026-11-07: native reload followed only 35 of 50 fast-forward replays within 10 s
 export WATCHFILES_FORCE_POLLING=true
 uv run uvicorn ge_api.main:app --host 127.0.0.1 --port 8001 --reload \
   --reload-dir services --reload-dir packages --reload-dir cli 2>&1 | tee -a "logs/api-$(date +%F).log"
