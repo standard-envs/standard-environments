@@ -185,10 +185,14 @@ class CloneLease:
         _wait_turn(self._turn)
 
     def acquire(self) -> None:
-        """Retake the clone; refuse if its lock file was replaced or an older hook
-        owns it now, since a second gate would then run beside this one."""
-        for fd in self.fds:
-            fcntl.flock(fd, fcntl.LOCK_EX)
+        """Retake the clone, holding the turn while it waits so the owner yields back;
+        refuse if the lock file was replaced or an older hook owns it now."""
+        fcntl.flock(self._turn, fcntl.LOCK_EX)
+        try:
+            for fd in self.fds:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        finally:
+            fcntl.flock(self._turn, fcntl.LOCK_UN)
         if not _same_file(self.fds[1], self.path) or _legacy_owner_live(self.fds[1]):
             raise RuntimeError("pre-push: the clone lock changed hands; push again")
 

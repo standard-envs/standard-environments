@@ -452,3 +452,36 @@ def test_descriptors_that_do_not_name_the_clone_files_are_not_inherited(
     assert suite_lock.inherited_clone_fds(str(tmp_path / "clone.lock")) is None
     monkeypatch.setenv(suite_lock.CLONE_LOCK_ENV, str(tmp_path / "clone.lock"))
     assert suite_lock.clone_handoff() == ([], ())
+
+
+def test_a_yielded_gate_announces_itself_while_it_waits_to_retake_the_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate that took the clone sees the yielded one waiting, so it yields back."""
+    lock = str(tmp_path / "clone.lock")
+
+    def lease_on_new_descriptors() -> suite_lock.CloneLease:
+        """A lease like each gate's: its own open descriptors on the shared files."""
+        fds = (suite_lock._open(f"{lock}.queue"), suite_lock._open(lock))
+        monkeypatch.setenv(suite_lock.CLONE_FDS_ENV, ",".join(map(str, fds)))
+        held = suite_lock.CloneLease.inherited(lock)
+        assert held is not None
+        return held
+
+    yielded, owner = lease_on_new_descriptors(), lease_on_new_descriptors()
+    owner.acquire()
+    waiter = threading.Thread(target=yielded.acquire)
+    waiter.start()
+    try:
+        deadline = time.monotonic() + 5
+        while not owner.queued() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        announced = owner.queued()
+    finally:
+        owner.release()
+        waiter.join(timeout=5)
+        for held in (yielded, owner):
+            held.close()
+            for fd in held.fds:
+                os.close(fd)
+    assert announced and not waiter.is_alive()

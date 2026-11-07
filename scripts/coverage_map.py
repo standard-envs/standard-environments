@@ -194,7 +194,10 @@ def fingerprint(commit: str, tree: Path) -> str:
     config and options, lock file and the recorder's code."""
     here = Path(__file__).resolve().parent
     parts = [commit, platform.system(), platform.machine(), platform.python_version()]
-    parts.append(os.environ.get("PYTEST_ADDOPTS", ""))  # a `-k` filter runs fewer tests
+    # Only options that choose which tests run belong here. The whole environment would
+    # differ in every shell (SHLVL, session ids) and no resume would ever match; the
+    # opt-in P116_* acceptance switches are set by hand and not part of a recording.
+    parts.append(os.environ.get("PYTEST_ADDOPTS", ""))
     parts += [_digest(tree / name) for name in ("pyproject.toml", "uv.lock")]
     parts += [_digest(here / name) for name in RECORDER_FILES]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()

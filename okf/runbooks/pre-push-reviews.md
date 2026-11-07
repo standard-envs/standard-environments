@@ -168,7 +168,8 @@ passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` ch
 checks that they still name the files at PATH. A push queued behind the gate holds
 `ge-prepush.lock.turn` while it waits. When the active chunks end, the runner releases the
 suite lock and the clone, lets that push take its turn, then retakes the clone and the suite
-lock in that order. It stops with "push again" if the lock file was replaced or a legacy gate
+lock in that order, holding each turn while it waits so the push that took the clone
+yields back after a chunk. It stops with "push again" if the lock file was replaced or a legacy gate
 now owns it. Contract, static and web stages, a runner started without those descriptors, and
 legacy hooks keep the clone for their whole command.
 The default budget is unchanged. A chunk never
