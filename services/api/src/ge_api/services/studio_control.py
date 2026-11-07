@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID
@@ -110,21 +110,13 @@ class StudioLoadJob:
     )
 
 
-def _with_job_phase(job: StudioLoadJob, live: StudioLoadProgress) -> StudioLoadProgress:
-    """Studio's snapshot with the job's own wait text first, when it has one."""
-    # Review note: `phase` is not capped. Studio sends a short phase name (recorded
-    # probe, 2026-10-04), the response cap already bounds each read, and nothing
-    # stores it.
-    return replace(live, phase=job.phase or live.phase)
-
-
 async def _read_live(job: StudioLoadJob) -> StudioLoadProgress | None:
     """Studio's progress for a load this process started, or None before its target
     resolves or when Studio is silent; it writes nothing, so it wakes no page."""
     if job.follow is None:
         return None
     try:
-        return _with_job_phase(job, await fetch_load_progress(*job.follow))
+        return await fetch_load_progress(*job.follow)
     except Exception:
         # A failed read is not an empty snapshot: the page shows no numbers.
         logger.debug("load progress unavailable for %s", job.load_request_id)

@@ -56,6 +56,9 @@ def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
         phase=job_phase,
     )
     if view.progress is not None:
+        # Review note: `phase` is not capped. Studio sends a short phase name (recorded
+        # probe, 2026-10-04), the response cap already bounds each read, and nothing
+        # stores it.
         body.phase = job_phase or view.progress.phase
         body.bytes_loaded = view.progress.bytes_loaded
         body.bytes_total = view.progress.bytes_total
