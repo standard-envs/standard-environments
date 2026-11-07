@@ -12,3 +12,52 @@
   status: pass
   method: "Read the n_cache_write_tokens sentences against checked_cache_writes, ingest_trial_result cost_values, sync_cost_attribution, the worker reconcile and backfill-cache-write-tokens. The rest of each note was not re-read."
   details: "Ingest, sync_cost_attribution and reconcile write n_cache_write_tokens; NULL means unknown; backfill-cache-write-tokens fills only null rows."
+- note: "okf/architectures/campaigns.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/architectures/task-qa.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/runbooks/worker-loop.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:39:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: ge-okf impact names these notes because run-submission.md or results.py changed. Searched the impact report for those required concept paths. The notes themselves were not read."
+  details: "Cache-write recording does not change campaigns, review, task QA, orchestration, the worker loop, dataset loading, or outcome classification."
