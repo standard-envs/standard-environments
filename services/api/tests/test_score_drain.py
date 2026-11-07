@@ -175,6 +175,53 @@ async def test_new_tasks_across_families_leave_their_rows_for_one_drain(world, a
     assert asks == [1]
 
 
+async def test_the_drain_drops_new_unscored_families_in_one_pass(
+    world, asks, monkeypatch
+):
+    """A publish's new families hold no trial, so the drain dequeues them together
+    and opens no per-family projection for any of them."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        writer.add_all(_new_tasks(5))
+        await writer.commit()
+    await asyncio.sleep(0)
+    calls: list[int] = []
+    per_family = score_projection.drain
+
+    async def counted(session, queued):
+        """Count each per-family drain the sweep opens."""
+        calls.append(len(queued))
+        return await per_family(session, queued)
+
+    monkeypatch.setattr(score_projection, "drain", counted)
+
+    await drain_queued(factory)
+
+    assert calls == [] and await _queue(factory) == []
+
+
+async def test_a_failed_skip_keeps_the_commit_that_queued_it(world, monkeypatch):
+    """A board mark that fails while skipping a new family never undoes the task write;
+    the family's row is left marked failed, as a failed projection leaves it."""
+    from ge_api.services import analyze_stats
+
+    factory, _tasks, _group_row = world
+
+    async def timed_out(*_args, **_kwargs):
+        """Fail as a board row's lock timeout would."""
+        raise RuntimeError("lock timeout")
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", timed_out)
+    (added,) = _new_tasks(1)
+    async with factory() as writer:
+        writer.add(added)
+        await writer.commit()
+
+    async with factory() as check:
+        assert await check.get(Task, added.task_id) is not None
+    assert [row.failed_at is not None for row in await _queue(factory)] == [True]
+
+
 async def test_a_task_removal_across_families_projects_in_its_commit(world, asks):
     """Deleting task rows may hide results, so it never waits for the drain."""
     factory, _tasks, _group_row = world
@@ -235,3 +282,100 @@ async def test_a_failed_family_keeps_its_row_and_ends_the_drain(
     assert await project_queued(factory) == 1
     assert await _queue(factory) == []
     assert len(await _outcomes(factory, runs)) == 2
+
+
+async def _queued_rows(factory):
+    """The queue rows as a drain reads them."""
+    async with factory() as reader:
+        return (await reader.execute(sa.select(*score_projection.QUEUE_COLUMNS))).all()
+
+
+async def test_a_family_a_projector_holds_is_left_to_the_projection(world, asks):
+    """The skip takes each family's projection lock without waiting, so a family whose
+    lock another transaction holds keeps its row and the other families are dropped."""
+    factory, _tasks, _group_row = world
+    added = _new_tasks(3)
+    async with factory() as writer:
+        writer.add_all(added)
+        await writer.commit()
+    await asyncio.sleep(0)
+    held = added[0]
+    async with factory() as holder, holder.begin():
+        await holder.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock(
+                    sa.func.hashtext(f"score:{held.org}/{held.name}")
+                )
+            )
+        )
+        async with factory() as skipper:
+            rows = await _queued_rows(factory)
+            left = await score_projection.skip_unscored(skipper, rows)
+            await skipper.commit()
+
+    assert {(row.task_org, row.task_name) for row in left} == {(held.org, held.name)}
+    assert [(row.task_org, row.task_name) for row in await _queued_rows(factory)] == [
+        (held.org, held.name)
+    ]
+
+
+async def test_a_trial_landing_before_the_lock_keeps_its_family(
+    world, asks, monkeypatch, caplog
+):
+    """The no-data check runs again under the lock, so a family that gains a trial
+    after the first read is projected, not dropped."""
+    factory, _tasks, group = world
+    added, other = _new_tasks(2)
+    async with factory() as writer:
+        writer.add_all([added, other])
+        await writer.commit()
+    await asyncio.sleep(0)
+    rows = await _queued_rows(factory)
+    first = score_projection.unscored_families
+    calls: list[int] = []
+
+    async def trial_lands_after_the_first_read(session, queued):
+        """Answer as usual, then commit a trial into the family once."""
+        found = await first(session, queued)
+        calls.append(1)
+        if len(calls) == 1:
+            async with factory() as writer:
+                await _trial(writer, group, added, reward=0.5, member=False)
+                await writer.commit()
+        return found
+
+    monkeypatch.setattr(
+        score_projection, "unscored_families", trial_lands_after_the_first_read
+    )
+    async with factory() as skipper:
+        left = await score_projection.skip_unscored(skipper, rows)
+        await skipper.commit()
+
+    assert "score skip failed" not in caplog.text
+    assert [(row.task_org, row.task_name) for row in left] == [(added.org, added.name)]
+
+
+async def test_the_sweep_locks_and_commits_a_chunk_of_families_at_a_time(
+    world, asks, monkeypatch
+):
+    """Five unscored families with a chunk of two take three commits, each holding at
+    most two advisory locks, and every row is dequeued."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        writer.add_all(_new_tasks(5))
+        await writer.commit()
+    await asyncio.sleep(0)
+    monkeypatch.setattr(score_projection, "SWEEP_FAMILIES", 2)
+    sizes: list[int] = []
+    skip = score_projection.skip_unscored
+
+    async def counted(session, queued):
+        """Note how many families each sweep chunk holds."""
+        sizes.append(len({(row.task_org, row.task_name) for row in queued}))
+        return await skip(session, queued)
+
+    monkeypatch.setattr(score_projection, "skip_unscored", counted)
+
+    await drain_queued(factory)
+
+    assert sizes == [2, 2, 1] and await _queue(factory) == []
