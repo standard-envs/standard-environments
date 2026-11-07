@@ -27,12 +27,6 @@ ALLOWED = {
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"
     ),
-    "workflows/plugin_run.py:PluginRunWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
-    ),
-    "workflows/task_qa.py:TaskQaWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
-    ),
     "watchdog.py:LoopWatchdog._stamp_forever": "the worker process's own liveness tick",
     "activity_heartbeat.py:heartbeating.beat": (
         "Temporal's heartbeat while one activity runs, not a wait for a change"

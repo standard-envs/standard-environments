@@ -554,7 +554,7 @@ async def test_workflow_always_retires_generation(monkeypatch):
     ]:
         execute = AsyncMock(side_effect=results)
         monkeypatch.setattr(task_qa.workflow, "execute_activity", execute)
-        monkeypatch.setattr(task_qa.workflow, "patched", lambda _patch: True)
+        monkeypatch.setattr(task_qa.workflow, "deprecate_patch", lambda _patch: None)
         await task_qa.TaskQaWorkflow().run("session", 1)
         assert execute.call_args.args == ("task_qa_finish",)
         assert execute.call_args.kwargs["args"] == ["session", 1, execution, error]

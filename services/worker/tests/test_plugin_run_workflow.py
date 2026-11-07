@@ -605,13 +605,13 @@ async def test_a_source_that_never_finishes_fails_the_comparison_at_the_deadline
 
 @pytest.mark.parametrize(
     "recorded",
-    ["plugin_run_timed_waits_history.json", "task_qa_timed_waits_history.json"],
+    ["plugin_run_timerless_history.json", "task_qa_timerless_history.json"],
 )
-async def test_a_history_recorded_with_30_second_sleeps_still_replays(
+async def test_a_timerless_history_recorded_before_the_removal_still_replays(
     recorded: str,
 ) -> None:
-    """R13: runs begun before the deploy (recorded at 12d5ee5f4 with `workflow.sleep`
-    between looks) replay on the patched workflow and finish on the old shape."""
+    """Runs recorded from main (c7fc30cee) waited on `wake` with no timer: the workflows
+    without their `_legacy_pause` branch replay them, and the history holds no timer."""
     from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
@@ -620,7 +620,7 @@ async def test_a_history_recorded_with_30_second_sleeps_still_replays(
     history = WorkflowHistory.from_json(
         "recorded", (Path(__file__).parent / "data" / recorded).read_text()
     )
-    assert _timers(history) >= 2
+    assert _timers(history) == 0
     await Replayer(workflows=[PluginRunWorkflow, TaskQaWorkflow]).replay_workflow(
         history
     )

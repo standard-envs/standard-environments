@@ -12,6 +12,7 @@ with workflow.unsafe.imports_passed_through():
 
 
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
+#: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "task-qa-timerless-v1"
 
 
@@ -28,15 +29,11 @@ class TaskQaWorkflow:
         """The session's execution ended."""
         self._woken = True
 
-    async def _legacy_pause(self) -> None:
-        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
-        await workflow.sleep(30)
-
     @workflow.run
     async def run(self, session_id: str, generation: int) -> None:
         """Launch once, poll durably, and always retire the generation's secret."""
         execution, error = "", ""
-        timerless = workflow.patched(TIMERLESS_WAITS)
+        workflow.deprecate_patch(TIMERLESS_WAITS)
         try:
             execution = await workflow.execute_activity(
                 "task_qa_launch",
@@ -60,10 +57,7 @@ class TaskQaWorkflow:
                     if seen.state is not ExecutionState.SUCCEEDED:
                         error = seen.message or "Conversation runtime failed"
                     return
-                if timerless:
-                    await workflow.wait_condition(lambda: self._woken)
-                else:
-                    await self._legacy_pause()
+                await workflow.wait_condition(lambda: self._woken)
         except asyncio.CancelledError:
             error = "Conversation workflow cancelled"
             raise
