@@ -245,9 +245,12 @@ class PythonSites(ast.NodeVisitor):
                 for target in statement.targets:
                     if isinstance(target, ast.Name):
                         mark_nontimer(target.id)
-            elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-                if isinstance(statement.target, ast.Name):
-                    mark_nontimer(statement.target.id)
+            elif (
+                isinstance(statement, ast.AnnAssign)
+                and statement.value is not None
+                and isinstance(statement.target, ast.Name)
+            ):
+                mark_nontimer(statement.target.id)
         self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
