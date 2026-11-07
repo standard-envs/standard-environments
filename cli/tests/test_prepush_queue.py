@@ -470,12 +470,19 @@ def test_a_yielded_gate_announces_itself_while_it_waits_to_retake_the_clone(
 
     yielded, owner = lease_on_new_descriptors(), lease_on_new_descriptors()
     owner.acquire()
+    reached, real_flock = threading.Event(), fcntl.flock
+
+    def flock(fd: int, operation: int) -> None:
+        """Signal when the yielded gate reaches its blocking wait for the queue."""
+        if fd == yielded.fds[0] and operation == fcntl.LOCK_EX:
+            reached.set()
+        real_flock(fd, operation)
+
+    monkeypatch.setattr(suite_lock.fcntl, "flock", flock)
     waiter = threading.Thread(target=yielded.acquire)
     waiter.start()
     try:
-        deadline = time.monotonic() + 5
-        while not owner.queued() and time.monotonic() < deadline:
-            time.sleep(0.01)
+        assert reached.wait(5)
         announced = owner.queued()
     finally:
         owner.release()
