@@ -9,6 +9,7 @@ import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
 import { PRESETS } from "@/lib/identity-store";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 
@@ -378,4 +379,16 @@ it("keeps the Standard group's rows on the SE Analyze tab under Standard", async
   expect(await screen.findByRole("table", { name: "Model rows" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText("Early window")).not.toBeInTheDocument();
+});
+
+it("says a Building group is building, not that it has no graded attempts", async () => {
+  remember("custom", "standard");
+  window.history.replaceState(null, "", "/?view=analyze");
+  // The group was saved moments ago: its page answers Building until the build stores it.
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: {} }
+    : path.endsWith("/groups/summary") || !path.includes("/leaderboard?") ? groupsResponse(path)
+    : { ...groupsResponse(path) as object, items: [], incomplete: [], total: 0, revision: "", building: true });
+  mount("custom");
+  expect(await screen.findByText(BUILDING_PAGE)).toBeInTheDocument();
+  expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
 });

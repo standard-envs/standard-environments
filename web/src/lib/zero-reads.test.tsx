@@ -1,15 +1,17 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
+import { useEffect } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 
+import { ZERO_PENDING } from "./zero-connection";
 import { ZeroReadProvider, useInvalidateZeroReadClient, useZeroAnalysisFiles, useZeroBoardParts, useZeroCampaignCards, useZeroImprovementIssues, useZeroCampaignTasks, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay } from "./zero-reads";
 
-const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", connectionListeners: new Set<(state: { name: string }) => void>() }));
+const sync = vi.hoisted(() => ({ userId: "alice", options: [] as Record<string, unknown>[], close: vi.fn(), connect: vi.fn(), listeners: [] as ((...args: unknown[]) => void)[], queries: [] as unknown[], unsubscribe: vi.fn(), destroy: vi.fn(), connection: "connected", reason: undefined as string | undefined, connectionListeners: new Set<(state: { name: string; reason?: string }) => void>() }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: sync.userId } }) }));
 vi.mock("../../../services/zero/src/schema", () => ({ schema: {} }));
 vi.mock("../../../services/zero/src/queries", () => ({ ANALYSIS_FILE_PAGE: 2, queries: { improvementIssues: { viewport: vi.fn((args) => args) }, campaigns: { tasks: vi.fn((args) => args), viewport: vi.fn((args) => args) }, analyses: { files: vi.fn((args) => args) }, analyzeBoards: { parts: vi.fn((args) => args) }, tasks: { display: vi.fn((args) => args) }, trials: { display: vi.fn((args) => args) } } }));
 vi.mock("@rocicorp/zero", () => ({
   Zero: class {
-    connection = { connect: sync.connect, state: { get current() { return { name: sync.connection }; },
+    connection = { connect: sync.connect, state: { get current() { return { name: sync.connection, reason: sync.reason }; },
       /** Report each connection-state change until unsubscribed. */
       subscribe: (listener: (state: { name: string }) => void) => { sync.connectionListeners.add(listener); return () => { sync.connectionListeners.delete(listener); }; } } };
     /** Record credentials and storage selected by the actual provider. */
@@ -23,7 +25,8 @@ vi.mock("@rocicorp/zero", () => ({
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); sync.options.length = 0; sync.listeners.length = 0; sync.queries.length = 0; sync.close.mockClear(); sync.unsubscribe.mockClear(); sync.destroy.mockClear(); sync.userId = "alice"; sync.connection = "connected"; sync.connectionListeners.clear(); });
 /** Move the fake replica to a connection state and tell every subscriber. */
-const connectTo = (name: string) => { sync.connection = name; for (const listener of [...sync.connectionListeners]) listener({ name }); };
+const connectTo = (name: string, reason?: string) => { sync.connection = name; sync.reason = reason; for (const listener of [...sync.connectionListeners]) listener({ name, reason }); };
+afterEach(() => { sync.connection = "connected"; sync.reason = undefined; });
 
 it("leaves sync disabled without the explicit URL flag", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "");
@@ -65,8 +68,8 @@ it.each(["task", "trial"])("retains a %s revocation marker when the sync connect
     }
     const view = render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
     await waitFor(() => expect(sync.listeners).toHaveLength(2));
-    act(() => { for (const listener of sync.listeners) listener({ sourceRevision: "r1" }); });
-    act(() => { for (const listener of sync.listeners) listener(undefined); });
+    act(() => { for (const listener of sync.listeners) listener({ sourceRevision: "r1" }, "complete"); });
+    act(() => { for (const listener of sync.listeners) listener(undefined, "complete"); });
     expect(screen.getByTestId(kind)).toHaveTextContent("zeroReadRevokedAt");
     await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
     expect(sync.close).toHaveBeenCalledTimes(1);
@@ -90,19 +93,22 @@ it.each(["task", "trial"])("preserves %s subscription cleanup and resource isola
   function Contents({ resourceId = "one", artifactPath = "agent/trajectory.json", enabled = true }: { resourceId?: string; artifactPath?: string; enabled?: boolean }) {
     return <ZeroReadProvider><Probe resourceId={resourceId} artifactPath={artifactPath} enabled={enabled} /></ZeroReadProvider>;
   }
+  // A switch waits for the replica: an overlay (task) shows nothing, the trial lane reports pending.
+  const waiting = kind === "trial" ? "pending" : "absent";
   const view = render(<Contents />);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
-  act(() => { sync.listeners[0](undefined); });
+  act(() => { sync.listeners[0](undefined, "complete"); });
   expect(screen.getByTestId("display")).toHaveTextContent("absent");
-  act(() => { sync.listeners[0]({ sourceRevision: "private-one" }); });
+  act(() => { sync.listeners[0]({ sourceRevision: "private-one" }, "complete"); });
   expect(screen.getByTestId("display")).toHaveTextContent("private-one");
   view.rerender(<Contents resourceId="two" />);
-  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  expect(screen.getByTestId("display")).toHaveTextContent(waiting);
+  expect(screen.getByTestId("display")).not.toHaveTextContent("private-one");
   expect(sync.unsubscribe).toHaveBeenCalledTimes(1);
   expect(sync.destroy).toHaveBeenCalledTimes(1);
-  act(() => { sync.listeners[1]({ sourceRevision: "private-two" }); sync.listeners[1](undefined); });
+  act(() => { sync.listeners[1]({ sourceRevision: "private-two" }, "complete"); sync.listeners[1](undefined, "complete"); });
   expect(screen.getByTestId("display")).toHaveTextContent("zeroReadRevokedAt");
-  act(() => { sync.listeners[1]({ sourceRevision: "reauthorized-two" }); });
+  act(() => { sync.listeners[1]({ sourceRevision: "reauthorized-two" }, "complete"); });
   expect(screen.getByTestId("display")).toHaveTextContent("reauthorized-two");
   expect(screen.getByTestId("display")).not.toHaveTextContent("zeroReadRevokedAt");
   view.rerender(<Contents resourceId="two" enabled={false} />);
@@ -110,17 +116,19 @@ it.each(["task", "trial"])("preserves %s subscription cleanup and resource isola
   expect(sync.destroy).toHaveBeenCalledTimes(2);
   view.rerender(<Contents resourceId="two" />);
   await waitFor(() => expect(sync.listeners).toHaveLength(3));
-  act(() => { sync.listeners[2]({ sourceRevision: "private-alice" }); sync.listeners[2](undefined); });
+  act(() => { sync.listeners[2]({ sourceRevision: "private-alice" }, "complete"); sync.listeners[2](undefined, "complete"); });
   sync.userId = "bob";
   view.rerender(<Contents resourceId="two" />);
-  expect(screen.getByTestId("display")).toHaveTextContent("absent");
+  expect(screen.getByTestId("display")).toHaveTextContent(waiting);
+  expect(screen.getByTestId("display")).not.toHaveTextContent("private-alice");
   await waitFor(() => expect(sync.listeners).toHaveLength(4));
-  act(() => { sync.listeners[3](undefined); });
+  act(() => { sync.listeners[3](undefined, "complete"); });
   expect(screen.getByTestId("display")).toHaveTextContent("absent");
   if (kind === "trial") {
-    act(() => { sync.listeners[3]({ sourceRevision: "old-artifact" }); });
+    act(() => { sync.listeners[3]({ sourceRevision: "old-artifact" }, "complete"); });
     view.rerender(<Contents resourceId="two" artifactPath="other/trajectory.json" />);
-    expect(screen.getByTestId("display")).toHaveTextContent("absent");
+    expect(screen.getByTestId("display")).toHaveTextContent(waiting);
+    expect(screen.getByTestId("display")).not.toHaveTextContent("old-artifact");
   }
   view.unmount();
   expect(sync.destroy).toHaveBeenCalledTimes(sync.listeners.length);
@@ -149,13 +157,48 @@ it("walks an analysis's file pages and returns them once every page is complete"
   expect(screen.getByTestId("files")).toHaveTextContent("a.md,b.md,c.md");
 });
 
+it("keeps a walked file list through a re-sync's partial page, as list reads keep their rows", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the walked file list, or what the hook returns instead. */
+  function Probe() {
+    const files = useZeroAnalysisFiles("a1", true);
+    return <span data-testid="files">{Array.isArray(files) ? files.map((file) => file.path).join(",") : JSON.stringify(files) ?? "rest"}</span>;
+  }
+  const row = (path: string) => ({ analysisId: "a1", path, digest: "sha256:x", sizeBytes: 3, narrative: true });
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([row("a.md")], "complete"));
+  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("files")).toHaveTextContent("a.md");
+  act(() => sync.listeners[0]([row("b.md")], "complete"));
+  expect(screen.getByTestId("files")).toHaveTextContent("b.md");
+  expect(screen.getByTestId("files")).not.toHaveTextContent("a.md");
+});
+
+it("keeps a display row through a re-sync's partial answer, and takes a complete empty one as revocation", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  /** Show the trial display row the replica serves, or what the hook returns instead. */
+  function Probe() { return <span data-testid="trial">{JSON.stringify(useZeroTrialDisplay("trial", "agent/trajectory.json", true))}</span>; }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]({ sourceRevision: "r1" }, "complete"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("r1");
+  act(() => sync.listeners[0](undefined, "unknown"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("r1");
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("trial")).toHaveTextContent("zeroReadRevokedAt");
+});
+
 it("returns a board's parts once they arrive complete, and a revocation when they go", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   /** Show what the hook returns for one board. */
   function Probe({ id }: { id: string }) {
     const parts = useZeroBoardParts(id, true);
-    return <span data-testid="parts">{parts === undefined ? "pending" : Array.isArray(parts) ? parts.map((p) => p.part).join(",") : "revoked"}</span>;
+    return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : Array.isArray(parts) ? parts.map((p) => p.part).join(",") : "revoked"}</span>;
   }
   const view = render(<ZeroReadProvider><Probe id="b1" /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
@@ -179,7 +222,7 @@ it("returns a campaign's tiles once they arrive complete, and a revocation when 
   /** Show what the hook returns for one campaign. */
   function Probe() {
     const tiles = useZeroCampaignTasks("c1", true);
-    return <span data-testid="tiles">{tiles === undefined ? "pending" : Array.isArray(tiles) ? tiles.map((tile) => `${tile.ordinal}:${tile.state}`).join(",") : "revoked"}</span>;
+    return <span data-testid="tiles">{tiles === ZERO_PENDING ? "pending" : tiles === undefined ? "rest" : Array.isArray(tiles) ? tiles.map((tile) => `${tile.ordinal}:${tile.state}`).join(",") : "revoked"}</span>;
   }
   /** A tile with only the fields this probe reads. */
   const tile = (ordinal: number, state: string) => ({ campaignId: "c1", taskId: `t${ordinal}`, ordinal, state });
@@ -215,25 +258,26 @@ it("asks for the campaign cards on screen by id", async () => {
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
 });
 
-it("hands a list back to REST while the replica is disconnected, and shows rows again only once re-delivered", async () => {
+it("keeps a list's rows through a disconnect and the reconnect's re-sync, until a complete answer replaces them (Q1)", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
   /** Show which cards the hook returned. */
   function Probe() {
     const cards = useZeroCampaignCards(["c1"], true);
-    return <span data-testid="cards">{Array.isArray(cards) ? cards.map((card) => card.campaignId).join(",") : "pending"}</span>;
+    return <span data-testid="cards">{Array.isArray(cards) ? cards.map((card) => card.campaignId).join(",") : "none"}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
   await waitFor(() => expect(sync.listeners).toHaveLength(1));
   act(() => sync.listeners[0]([{ campaignId: "c1" }], "complete"));
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
-  act(() => connectTo("disconnected"));
-  expect(screen.getByTestId("cards")).toHaveTextContent("pending");
+  act(() => connectTo("disconnected", "offline"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("c1");
   act(() => connectTo("connected"));
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
-  expect(screen.getByTestId("cards")).toHaveTextContent("pending");
-  act(() => sync.listeners[1]([{ campaignId: "c1" }], "complete"));
+  act(() => sync.listeners[1]([], "unknown"));
   expect(screen.getByTestId("cards")).toHaveTextContent("c1");
+  act(() => sync.listeners[1]([{ campaignId: "c1" }, { campaignId: "c3" }], "complete"));
+  expect(screen.getByTestId("cards")).toHaveTextContent("c1,c3");
 });
 
 it("asks for the issues on screen by id", async () => {
@@ -329,8 +373,9 @@ it("a skew in the same batch as a revocation keeps the revocation boundary", asy
   let client: unknown;
   /** Expose the provider's invalidation and client, and show what the file hook returns. */
   function Probe() {
-    invalidateClient = useInvalidateZeroReadClient();
-    client = useZeroReadClient() ?? client;
+    const invalidate = useInvalidateZeroReadClient();
+    const current = useZeroReadClient();
+    useEffect(() => { invalidateClient = invalidate; client = current ?? client; });
     return <span data-testid="files">{JSON.stringify(useZeroAnalysisFiles("a1", true)) ?? "rest"}</span>;
   }
   render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
@@ -342,3 +387,149 @@ it("a skew in the same batch as a revocation keeps the revocation boundary", asy
   });
   expect(screen.getByTestId("files")).toHaveTextContent("zeroReadRevokedAt");
 });
+
+/** Show what a list hook returns: the replica's rows, a pending wait, REST, or a revocation. */
+function TilesProbe() {
+  const tiles = useZeroCampaignTasks("c1", true);
+  return <span data-testid="tiles">{tiles === ZERO_PENDING ? "pending" : tiles === undefined ? "rest" : Array.isArray(tiles) ? tiles.map((tile) => tile.taskId).join(",") : "revoked"}</span>;
+}
+
+it("a list read holds one subscription to the replica's connection", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  expect(sync.connectionListeners.size).toBe(1);
+});
+
+it("waits while the provider starts its replica, and reads REST once the start fails", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  let fail: (() => void) | undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((_, reject) => { fail = () => reject(new Error("sync down")); })));
+  render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(fail).toBeTypeOf("function"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  await act(async () => { fail!(); });
+  await waitFor(() => expect(screen.getByTestId("tiles")).toHaveTextContent("rest"));
+});
+
+it("waits for a connected replica's complete answer, and keeps the rows it showed through a reconnect (Q1)", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  const tile = { campaignId: "c1", taskId: "t0", ordinal: 0, state: "open" };
+  render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(1));
+  act(() => sync.listeners[0]([], "unknown"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  act(() => sync.listeners[0]([tile], "complete"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("t0");
+  act(() => connectTo("connecting", "AbruptClose"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("t0");
+  act(() => connectTo("connected"));
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  // The reconnect's re-sync answers partially first; the shown rows stay until a complete answer.
+  act(() => sync.listeners[1]([], "unknown"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("t0");
+});
+
+it("waits through the replica's first connect attempt, and reads REST once an attempt fails", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt", expires_at: 9999999999 })));
+  sync.connection = "connecting";
+  render(<ZeroReadProvider><TilesProbe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.options).toHaveLength(1));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("pending");
+  act(() => connectTo("connecting", "ConnectTimeout"));
+  expect(screen.getByTestId("tiles")).toHaveTextContent("rest");
+});
+
+it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    render(<ZeroReadProvider><span /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    /** Report a schema skew on the *index*th client the provider made. */
+    const skew = (index: number) => (sync.options[index].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE });
+    act(() => skew(0));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    act(() => skew(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    expect(sync.options).toHaveLength(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(3));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+it("starts the backoff over once a client has run a whole refresh interval unskewed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    render(<ZeroReadProvider><span /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    /** Report a schema skew on the *index*th client the provider made. */
+    const skew = (index: number) => (sync.options[index].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE });
+    act(() => skew(0));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    // The second client runs its four-minute refresh with no skew: it is healthy.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    act(() => skew(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(3));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("caps a long skew backoff at the longest delay a timer takes, so it never fires at once", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    render(<ZeroReadProvider><span /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    /** Report a schema skew on the *index*th client the provider made. */
+    const skew = (index: number) => (sync.options[index].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE });
+    // Seventeen skews in a row, each retry waiting twice the last; the eighteenth would wait past 2^31 - 1 ms.
+    for (let n = 1; n <= 17; n++) {
+      act(() => skew(n - 1));
+      await act(async () => { await vi.advanceTimersByTimeAsync(30_000 * 2 ** (n - 1)); });
+      await waitFor(() => expect(sync.options).toHaveLength(n + 1));
+    }
+    act(() => skew(17));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(sync.options).toHaveLength(18);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reads REST once a token mint hangs past Zero's own connect deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    // A mint that never answers, as fetch behaves: only its signal ends it.
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+    })));
+    /** Show whether the board-parts read waits, reads REST, or has rows. */
+    function Probe() {
+      const parts = useZeroBoardParts("b1", true);
+      return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : "rows"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
