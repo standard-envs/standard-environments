@@ -6,20 +6,32 @@ import { ApiRequestError, requestErrorDetail } from "./client";
 import type { RoundTarget } from "./dataset-client";
 import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
 
-/** A Library round or a Community Standard row's round, which a start may convert. */
-export type ConvertedRound = Exclude<RoundTarget, { kind: "modelGroup" }>;
+/** A Library round, or a Community Standard row's or model group's round, which a start
+ *  may convert; a Library model group's round is not converted. */
+export type ConvertedRound =
+  | Exclude<RoundTarget, { kind: "modelGroup" }>
+  | (Extract<RoundTarget, { kind: "modelGroup" }> & { readonly ownerKind: "custom" });
+
+/** Whether a start may convert `target`'s round. */
+export function isConvertedRound(target: RoundTarget): target is ConvertedRound {
+  return target.kind !== "modelGroup" || target.ownerKind === "custom";
+}
 
 /** The start request's `round`: the identity the round's panel names it by. */
 function roundField(round: ConvertedRound): Record<string, unknown> {
-  return round.kind === "dataset"
-    ? { kind: "dataset", config_digest: round.configDigest, incomplete_offset: round.incompleteOffset }
-    : {
-        kind: "standard",
-        configuration_id: round.configurationId,
-        round_number: round.roundNumber,
-        group_id: round.groupId,
-        partition_id: round.partitionId,
-      };
+  if (round.kind === "dataset") {
+    return { kind: "dataset", config_digest: round.configDigest, incomplete_offset: round.incompleteOffset };
+  }
+  if (round.kind === "modelGroup") {
+    return { kind: "model_group", model_group_id: round.modelGroupId, round_number: round.roundNumber };
+  }
+  return {
+    kind: "standard",
+    configuration_id: round.configurationId,
+    round_number: round.roundNumber,
+    group_id: round.groupId,
+    partition_id: round.partitionId,
+  };
 }
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */

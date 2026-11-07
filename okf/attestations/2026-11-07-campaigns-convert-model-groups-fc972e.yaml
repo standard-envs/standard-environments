@@ -1,0 +1,26 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/convert-model-groups"
+  at: "2026-11-07T02:54:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Converting a round rule and the Convert to Campaign UI paragraph against convertible_round, model_group_round_gap and RoundGap.fills in round_completion.py, _carry and start_campaign in campaigns.py, CampaignModelGroupRound in schemas.py, and isConvertedRound/roundField in campaigns-client.ts; the rest of the note was not re-read."
+  details: "Community model-group rounds now convert (kind model_group); Library model-group rounds still do not."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/convert-model-groups"
+  at: "2026-11-07T02:54:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion paragraph naming Convert to Campaign against canConvert in custom-benchmark-detail.tsx, CustomBenchmarkLeaderboard and LeaderboardGrouping/ModelGroupsLeaderboard (convertible on RowRoundProgress); the rest of the note was not re-read."
+  details: "A published benchmark's model-group round also offers Convert to Campaign; canConvert reaches both leaderboards."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/convert-model-groups"
+  at: "2026-11-07T02:54:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed; searched each for Convert to Campaign, canConvert and model-group round text and found none; nothing else was read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/convert-model-groups"
+  at: "2026-11-07T02:54:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because custom-benchmarks.md changed; searched each for Convert to Campaign, canConvert and model-group round text and found none; nothing else was read."

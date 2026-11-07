@@ -43,6 +43,11 @@ function standard(roundNumber: number): RowRound["target"] {
   };
 }
 
+/** A model group's round target on a Community benchmark or a Library dataset. */
+function modelGroup(ownerKind: "custom" | "dataset", roundNumber: number): RowRound["target"] {
+  return { kind: "modelGroup", ownerKind, ownerId: "bm-1", audience: "public", modelGroupId: "mg-1", roundNumber };
+}
+
 /** Render the panel for `rounds` inside a query client; `rerender` re-renders it. */
 function mount(rounds: readonly RowRound[], convertible = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -510,15 +515,38 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     expect(within(confirm).getByRole("button", { name: "Start campaign" })).toBeDisabled();
   });
 
-  it("offers a conversion only where the page allows one, and never on a model group", /** A model group pools setups a campaign cannot lock. */ () => {
+  it("offers a conversion only where the page allows one, and on a Community model group but not a Library one", /** A Library model group's round is not converted. */ () => {
     mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
     expect(screen.queryByRole("button", { name: "Convert to Campaign" })).not.toBeInTheDocument();
     cleanup();
 
-    mount(incompleteRowRounds([row()], (_row, roundNumber) => ({
-      kind: "modelGroup", ownerKind: "custom", ownerId: "bm-1", audience: "public", modelGroupId: "mg-1", roundNumber,
-    }), () => "Group"), true);
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => modelGroup("custom", roundNumber), () => "Group"), true);
+    expect(screen.getByRole("button", { name: "Convert to Campaign" })).toBeInTheDocument();
+    cleanup();
+
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => modelGroup("dataset", roundNumber), () => "Group"), true);
     expect(screen.queryByRole("button", { name: "Convert to Campaign" })).not.toBeInTheDocument();
+  });
+
+  it("converts a Community model group's round on its benchmark", /** The start names the group's round and the benchmark that owns it. */ async () => {
+    const user = userEvent.setup();
+    const run = { agents: ["codex"], credential_id: "cred-1", harness_versions: { codex: "0.156.1" } };
+    vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
+      kind: "ready", missingTaskCount: 1, regrades: [], requests: [{ run }],
+    });
+    const launch = vi.spyOn(campaignsApi, "launchCampaignRange").mockResolvedValue({ campaignId: "camp-1", claimed: 1 });
+    mount(incompleteRowRounds([row()], (_row, roundNumber) => modelGroup("custom", roundNumber), () => "Group"), true);
+
+    await user.click(screen.getByRole("button", { name: "Convert to Campaign" }));
+    const confirm = await screen.findByRole("group", { name: "Convert round to campaign" });
+    await user.click(within(confirm).getByRole("button", { name: "Start campaign" }));
+
+    await waitFor(() => expect(launch).toHaveBeenCalledTimes(1));
+    expect(launch).toHaveBeenCalledWith(expect.objectContaining({
+      target: { source: { kind: "custom", id: "bm-1" } },
+      round: modelGroup("custom", 1),
+      run: { wire: run },
+    }));
   });
 
   it("links a round a live campaign holds to that campaign", /** The refusal carries the campaign that fills the round. */ async () => {

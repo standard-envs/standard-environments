@@ -15,8 +15,10 @@ from test_campaigns_api import _cells, _range
 from test_campaigns_custom_api import _publish
 from test_custom_benchmark_publishing import _awaiting_review
 from test_private_round_completion_api import (
+    _model_group,
     _newer_version,
     _private_source,
+    _save_model_group,
     _standard_url,
 )
 from test_round_completion_api import (
@@ -1176,3 +1178,51 @@ async def test_a_group_holding_an_unreviewed_task_carries_no_trial(
         for tile in await _cells(session, converted.json()["campaign_id"])
     }
     assert (states[scored], states[missing]) == ("claimed", "claimed")
+
+
+@pytest.mark.parametrize(
+    ("release", "scored_state"),
+    [("0.155.0", "finished"), ("0.156.1", "open")],
+    ids=("round-release", "other-release"),
+)
+async def test_a_model_group_round_converts_and_carries_its_releases_trial(
+    client, session, users, fake_catalogs, release, scored_state
+) -> None:
+    """A convert locks one of the group's CLI releases: a task scored on it starts
+    finished, one scored on another stays open, and the pledge takes the missing one."""
+    benchmark, tasks, _, _ = await _private_source(client, session, fake_catalogs)
+    scored, missing = (task.task_id for task in tasks)
+    base = f"/custom-benchmarks/{benchmark.benchmark_id}/leaderboard/model-groups"
+    group = _model_group()
+    await _save_model_group(client, base, group)
+    await _publish(client, str(benchmark.benchmark_id))
+    await _own_api_key(client, session, OTHER)
+    round_params = {"model_group_id": group["group_id"], "round_number": 1}
+    run = await _plan_run(
+        client, f"{base}/completion", {**round_params, "harness_version": release}
+    )
+    assert run["harness_versions"] == {"codex": release}
+
+    converted = await client.post(
+        "/campaigns",
+        json=_range(
+            run,
+            0,
+            1,
+            "convert",
+            custom_benchmark_id=str(benchmark.benchmark_id),
+            max_tasks=1,
+            round={"kind": "model_group", **round_params},
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert converted.status_code == 202, converted.text
+    tiles = {
+        tile.task_id: tile
+        for tile in await _cells(session, converted.json()["campaign_id"])
+    }
+    assert tiles[missing].state == "claimed"
+    assert (tiles[scored].state if scored in tiles else "open") == scored_state
+    if scored_state == "finished":
+        assert tiles[scored].contributor_user_id == USER

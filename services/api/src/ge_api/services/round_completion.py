@@ -43,6 +43,7 @@ from ge_api.schemas import (
     BenchmarkLeaderboardPage,
     BenchmarkLeaderboardRow,
     CampaignDatasetRound,
+    CampaignModelGroupRound,
     CampaignStandardRound,
     DatasetLeaderboardContributorRead,
     DatasetLeaderboardMissingTaskRead,
@@ -662,12 +663,12 @@ async def convertible_round(
     session: AsyncSession,
     principal: Principal,
     source: TaskSource,
-    round_ref: CampaignDatasetRound | CampaignStandardRound,
+    round_ref: CampaignDatasetRound | CampaignStandardRound | CampaignModelGroupRound,
     *,
     page_size: int,
 ) -> RoundGap:
     """The round a campaign converts, its `covered` kept to trials every signed-in user
-    may see: a Library round's public pool, or a Community row's non-private groups."""
+    may see: a Library round's public pool, or a Community round's shared groups."""
     if isinstance(round_ref, CampaignDatasetRound):
         assert source.dataset_id is not None
         progress, missing = await _round_gap(
@@ -707,17 +708,29 @@ async def convertible_round(
         raise RoundCompletionRefused(
             "only a Library or Community benchmark's round can become a campaign"
         )
-    gap = await private_round_gap(
-        session,
-        principal,
-        benchmark,
-        configuration_id=round_ref.configuration_id,
-        round_number=round_ref.round_number,
-        group_id=round_ref.group_id,
-        partition_id=round_ref.partition_id,
-        missing_limit=page_size,
-        missing_offset=0,
-    )
+    if isinstance(round_ref, CampaignModelGroupRound):
+        # A model group runs one model on several CLI releases, as a pooled row does;
+        # `fills` admits each, and `_carry` keeps only trials of the campaign's release.
+        gap = await model_group_round_gap(
+            session,
+            ModelGroupOwner(benchmark.benchmark_id, principal, benchmark),
+            model_group_id=round_ref.model_group_id,
+            round_number=round_ref.round_number,
+            missing_limit=page_size,
+            missing_offset=0,
+        )
+    else:
+        gap = await private_round_gap(
+            session,
+            principal,
+            benchmark,
+            configuration_id=round_ref.configuration_id,
+            round_number=round_ref.round_number,
+            group_id=round_ref.group_id,
+            partition_id=round_ref.partition_id,
+            missing_limit=page_size,
+            missing_offset=0,
+        )
     groups = uuid_array({group for _, _, group in gap.covered if group is not None})
     # Only what every signed-in reader sees carries, as `shared_group` shares it; a
     # task whose trials are all withheld is the campaign's to run.

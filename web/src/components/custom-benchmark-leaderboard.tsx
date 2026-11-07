@@ -131,5 +131,5 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 
 /** Keep Standard behavior intact while offering a separately saved model leaderboard. */
 export function CustomBenchmarkLeaderboard({ canConvert, ...props }: { benchmarkId: string; devUserId: string; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean }) {
-  return <LeaderboardGrouping {...props} standard={<StandardBenchmarkLeaderboard {...props} canConvert={canConvert} />} />;
+  return <LeaderboardGrouping {...props} canConvert={canConvert} standard={<StandardBenchmarkLeaderboard {...props} canConvert={canConvert} />} />;
 }
