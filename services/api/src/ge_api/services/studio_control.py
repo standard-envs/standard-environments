@@ -6,13 +6,12 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets as _secrets
-from dataclasses import dataclass, field, fields, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
-from typing import Any, Literal, cast
+from typing import Literal
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm import selectinload
 
@@ -91,17 +90,11 @@ _MAX_JOBS = 256
 _SETTINGS_WAIT_SECONDS = 900
 _STUDIO_IN_USE_JOBS = "studio-in-use:jobs"
 _SETTINGS_LEASE_SECONDS = _SETTINGS_WAIT_SECONDS + STUDIO_LOAD_TIMEOUT_SECONDS + 120
-#: How long an adopted load is followed: the lease a load started here gets.
-_ADOPTED_LEASE = timedelta(seconds=_SETTINGS_LEASE_SECONDS)
-#: Studio has no progress push, so one follower per process reads every running load
-#: at the cadence the load form read it before (studio-load-form.tsx, 2 s).
-_FOLLOW_SECONDS = 2
 
 
 @dataclass
 class StudioLoadJob:
-    """A load this process follows, started here or adopted from Studio; its progress
-    is stored for the page."""
+    """A load this process started; the progress route reads its numbers from Studio."""
 
     load_request_id: str
     gateway_alias: str
@@ -111,89 +104,31 @@ class StudioLoadJob:
     task: asyncio.Task[None] | None = field(default=None, repr=False)
     phase: str | None = None
     model_id: str | None = None
-    lease_until: datetime | None = None
-    #: Where the follower reads Studio's progress, once the load resolved it.
+    #: Where progress is read from Studio, once the load task resolved it.
     follow: tuple[EndpointTransport, ProbeTarget] | None = field(
         default=None, repr=False
     )
-    stored: StudioLoadProgress | None = field(default=None, repr=False)
-    #: Set when the load's final clear failed; the follower writes it again each tick.
-    clear_pending: bool = False
 
 
-#: Each process's one follower, by the identity of the job registry it follows.
-_followers: dict[int, asyncio.Task[None]] = {}
-
-
-def _stored_progress(
-    job: StudioLoadJob, live: StudioLoadProgress | None
-) -> StudioLoadProgress:
-    """The progress row a page reads: the job's own phase first, then Studio's."""
+def _with_job_phase(job: StudioLoadJob, live: StudioLoadProgress) -> StudioLoadProgress:
+    """Studio's snapshot with the job's own wait text first, when it has one."""
     # Review note: `phase` is not capped. Studio sends a short phase name (recorded
-    # probe, 2026-10-04), the response cap already bounds each read, a row is written
-    # only when progress changes, and no write volume has been measured that needs one.
-    base = live or StudioLoadProgress(None, bytes_loaded=0, bytes_total=0, fraction=0.0)
-    return replace(base, phase=job.phase or base.phase)
+    # probe, 2026-10-04), the response cap already bounds each read, and nothing
+    # stores it.
+    return replace(live, phase=job.phase or live.phase)
 
 
-#: The `model_endpoints` column that stores each Studio progress field.
-_PROGRESS_COLUMNS = {
-    item.name: f"studio_load_{item.name}" for item in fields(StudioLoadProgress)
-}
-
-
-def _progress_columns(stored: StudioLoadProgress | None) -> dict[str, object]:
-    """Column values for a stored progress row; all null when no load runs."""
-    return {
-        column: None if stored is None else getattr(stored, name)
-        for name, column in _PROGRESS_COLUMNS.items()
-    }
-
-
-def _row_progress(endpoint: ModelEndpoint) -> StudioLoadProgress | None:
-    """The follower's last stored progress for `endpoint`, or None when none is."""
-    values = {
-        name: getattr(endpoint, column) for name, column in _PROGRESS_COLUMNS.items()
-    }
-    return None if values["bytes_loaded"] is None else StudioLoadProgress(**values)
-
-
-def _ensure_follower(
-    jobs: dict[UUID, StudioLoadJob],
-    sessionmaker: async_sessionmaker[AsyncSession],
-) -> None:
-    """Start this registry's follower unless one is already following it."""
-    running = _followers.get(id(jobs))
-    if running is None or running.done():
-        _followers[id(jobs)] = asyncio.create_task(_follow_loads(jobs, sessionmaker))
-
-
-async def _store_progress(
-    sessionmaker: async_sessionmaker[AsyncSession],
-    endpoint_id: UUID,
-    job: StudioLoadJob,
-    stored: StudioLoadProgress | None,
-) -> bool:
-    """Write `stored` to the endpoint row while `job`'s lease still holds it, and say
-    whether it did: a lease another process moved or cleared leaves the row as it is."""
-    async with sessionmaker() as session:
-        result = await session.execute(
-            sa.update(ModelEndpoint)
-            .where(
-                ModelEndpoint.endpoint_id == endpoint_id,
-                ModelEndpoint.studio_load_expires_at == job.lease_until,
-            )
-            .values(**_progress_columns(stored))
-        )
-        await session.commit()
-    job.stored = stored
-    return bool(cast(CursorResult[Any], result).rowcount)
-
-
-def _still_loading(job: StudioLoadJob) -> bool:
-    """Whether a load is in flight: an adopted one has no task, and a task can end with
-    its job still loading (endpoint deleted, or cancelled), which nothing follows."""
-    return job.task is None or not job.task.done()
+async def _read_live(job: StudioLoadJob) -> StudioLoadProgress | None:
+    """Studio's progress for a load this process started, or None before its target
+    resolves or when Studio is silent; it writes nothing, so it wakes no page."""
+    if job.follow is None:
+        return None
+    try:
+        return _with_job_phase(job, await fetch_load_progress(*job.follow))
+    except Exception:
+        # A failed read is not an empty snapshot: the page shows no numbers.
+        logger.debug("load progress unavailable for %s", job.load_request_id)
+        return None
 
 
 async def _clear_lease(
@@ -201,7 +136,7 @@ async def _clear_lease(
     endpoint_id: UUID,
     lease_until: datetime | None,
 ) -> None:
-    """Release a load's lease and its stored progress, unless another load took it."""
+    """Release a load's lease, which wakes its page, unless another load took it."""
     async with sessionmaker() as session:
         await session.execute(
             sa.update(ModelEndpoint)
@@ -209,9 +144,30 @@ async def _clear_lease(
                 ModelEndpoint.endpoint_id == endpoint_id,
                 ModelEndpoint.studio_load_expires_at == lease_until,
             )
-            .values(studio_load_expires_at=None, **_progress_columns(None))
+            .values(studio_load_expires_at=None)
         )
         await session.commit()
+
+
+async def _clear_lease_with_backoff(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    endpoint_id: UUID,
+    lease_until: datetime,
+) -> None:
+    """Write a load's last clear again, 1 s then doubling, until it lands or the lease
+    has lapsed, which frees the endpoint by itself."""
+    # polling-allowed: retry _clear_lease_with_backoff failure-only, ends with the lease
+    delay = 1.0
+    while True:
+        try:
+            await _clear_lease(sessionmaker, endpoint_id, lease_until)
+            return
+        except Exception:
+            logger.warning("clearing the load lease failed for %s", endpoint_id)
+        if datetime.now(UTC) >= lease_until:
+            return
+        await asyncio.sleep(delay)
+        delay *= 2
 
 
 async def _wake_endpoint_pages(
@@ -229,83 +185,20 @@ async def _wake_endpoint_pages(
         await session.commit()
 
 
-async def _follow_one(
+async def _set_wait_text(
+    sessionmaker: async_sessionmaker[AsyncSession],
     endpoint_id: UUID,
     job: StudioLoadJob,
-    jobs: dict[UUID, StudioLoadJob],
-    sessionmaker: async_sessionmaker[AsyncSession],
+    text: str | None,
 ) -> None:
-    """Read one load's progress from Studio and store it if it changed, or write a
-    finished load's failed clear again."""
-    if job.clear_pending:
-        try:
-            await _clear_lease(sessionmaker, endpoint_id, job.lease_until)
-        except Exception:
-            logger.warning("clearing the load lease failed again for %s", endpoint_id)
-            return
-        job.clear_pending = False
+    """Set the load's wait text and, if it changed, wake its owner's page."""
+    if job.phase == text:
         return
-    # An adopted load ends when Studio goes idle or a started load's lease, counted from
-    # adoption, runs out; checked before the read, so a dead Studio cannot extend it.
-    # Review note: not the stored lease. Ending at a lapsed one while Studio still loads
-    # re-adopts it on the next read every tick; refusing adoption freezes the page.
-    expired = job.task is None and datetime.now(UTC) - job.started_at > _ADOPTED_LEASE
-    live = None
-    if job.follow is not None and not expired:
-        try:
-            live = await fetch_load_progress(*job.follow)
-        except Exception:
-            # A failed read is not an empty snapshot; keep what is stored.
-            logger.debug("load progress unavailable for %s", endpoint_id)
-            return
-    ended = expired or (job.task is None and live is not None and live.phase is None)
-    stored = None if ended else _stored_progress(job, live)
-    if stored == job.stored or job.state != "loading":
-        return
+    job.phase = text
     try:
-        wrote = await _store_progress(sessionmaker, endpoint_id, job, stored)
+        await _wake_endpoint_pages(sessionmaker, endpoint_id)
     except Exception:
-        # `stored` stays unchanged, so the next tick writes it again.
-        logger.warning("storing load progress failed for %s", endpoint_id)
-        return
-    if ended:
-        # Review (#1443): the lease stays (PR 766). An adopted load's task may still
-        # run in another process, and freeing its lease would let a second load start
-        # before that task's flag clear lands (PR 479); its expiry bounds the wait.
-        jobs.pop(endpoint_id, None)
-        if wrote:
-            return
-        # The load ended in another process, which cleared the row; this process's last
-        # reply may have said it was loading, so wake the page to read again.
-        try:
-            await _wake_endpoint_pages(sessionmaker, endpoint_id)
-        except Exception:
-            logger.warning("waking pages for %s failed", endpoint_id)
-
-
-async def _follow_loads(
-    jobs: dict[UUID, StudioLoadJob],
-    sessionmaker: async_sessionmaker[AsyncSession],
-) -> None:
-    """Store every running load's progress when it changes; exit once none runs."""
-    try:
-        while True:
-            await asyncio.sleep(_FOLLOW_SECONDS)
-            loading = [
-                (key, job)
-                for key, job in jobs.items()
-                if job.clear_pending or (job.state == "loading" and _still_loading(job))
-            ]
-            if not loading:
-                return
-            # One batched tick follows every load at once, so a slow Studio holds back
-            # no other load's write and a tick costs at most the slowest read.
-            await asyncio.gather(
-                *(_follow_one(key, job, jobs, sessionmaker) for key, job in loading)
-            )
-    finally:
-        if _followers.get(id(jobs)) is asyncio.current_task():
-            del _followers[id(jobs)]
+        logger.warning("waking pages for %s failed", endpoint_id)
 
 
 @dataclass(frozen=True)
@@ -522,6 +415,7 @@ async def _wait_for_endpoint(
     job: StudioLoadJob,
 ) -> None:
     """Wait for running trials before changing the model they are using."""
+    # polling-allowed: lease-expiry _wait_for_endpoint one-shot 900 s deadline
     loop = asyncio.get_running_loop()
     deadline = loop.time() + _SETTINGS_WAIT_SECONDS
     with worker_wakes.subscription(
@@ -532,7 +426,7 @@ async def _wait_for_endpoint(
             async with sessionmaker() as session:
                 busy = await _endpoint_in_use(session, endpoint_id)
             if not busy:
-                job.phase = None
+                await _set_wait_text(sessionmaker, endpoint_id, job, None)
                 return
             worker_wakes.require_available()
             remaining = deadline - loop.time()
@@ -542,7 +436,12 @@ async def _wait_for_endpoint(
                     "Settings were saved but the server is still serving "
                     "running trials. Try again when they finish.",
                 )
-            job.phase = "waiting for running trials before applying settings"
+            await _set_wait_text(
+                sessionmaker,
+                endpoint_id,
+                job,
+                "waiting for running trials before applying settings",
+            )
             try:
                 await asyncio.wait_for(changed.wait(), timeout=remaining)
             except TimeoutError:
@@ -619,7 +518,6 @@ async def begin_load(
         gateway_alias=gateway_alias,
         started_at=datetime.now(UTC),
         model_id=model.model_id,
-        lease_until=lease_until,
     )
     jobs[endpoint.endpoint_id] = job
     _enforce_registry_cap(jobs)
@@ -796,16 +694,10 @@ async def begin_load(
             # the state "loading" with the endpoint's flags just as stale (430).
             if load_sent and job.state != "loaded":
                 await _clear_loaded_flags(sessionmaker, endpoint_id)
-            try:
-                await _clear_lease(sessionmaker, endpoint_id, lease_until)
-            except Exception:
-                # The page hears the load end only from this write, so retry it.
-                logger.warning("clearing the load lease failed for %s", endpoint_id)
-                job.clear_pending = True
-                _ensure_follower(jobs, sessionmaker)
+            # The page hears the load end only from this write, so a failure retries it.
+            await _clear_lease_with_backoff(sessionmaker, endpoint_id, lease_until)
 
     job.task = asyncio.create_task(run())
-    _ensure_follower(jobs, sessionmaker)
     return job
 
 
@@ -853,10 +745,9 @@ async def progress(
     gateway_alias: str,
     *,
     jobs: dict[UUID, StudioLoadJob],
-    sessionmaker: async_sessionmaker[AsyncSession],
 ) -> StudioProgressView:
-    """The process-local job when it matches this alias, else a state
-    derived from Studio's own live status and progress."""
+    """The process-local job when it matches this alias, else a state derived from
+    Studio's own status and progress; Studio is read when asked, never on a clock."""
     _guard_studio(endpoint)
     tracked = jobs.get(endpoint.endpoint_id)
     job = (
@@ -876,8 +767,7 @@ async def progress(
         None,
     ) or _model_row(endpoint, gateway_alias)
     if job is not None and job.state != "loaded":
-        # The follower stores a running load's progress; the read serves that row.
-        live = _row_progress(endpoint) if job.state == "loading" else None
+        live = await _read_live(job) if job.state == "loading" else None
         return StudioProgressView(state=job.state, job=job, progress=live)
     if tracked is not None and tracked.state == "loading":
         # Another alias is loading; the endpoint-wide live phase is its
@@ -921,24 +811,6 @@ async def progress(
         if job is not None:
             jobs.pop(endpoint.endpoint_id, None)
         state = "loading"
-        if endpoint.endpoint_id not in jobs:
-            # A load no job follows (its process restarted) is followed from here;
-            # storing it now means its end always changes the row the page waits on.
-            adopted = StudioLoadJob(
-                "adopted",
-                gateway_alias,
-                datetime.now(UTC),
-                lease_until=endpoint.studio_load_expires_at,
-                follow=(default_transport, target),
-            )
-            await _store_progress(
-                sessionmaker,
-                endpoint.endpoint_id,
-                adopted,
-                _stored_progress(adopted, live),
-            )
-            jobs[endpoint.endpoint_id] = adopted
-            _ensure_follower(jobs, sessionmaker)
     else:
         if job is not None:
             jobs.pop(endpoint.endpoint_id, None)

@@ -868,3 +868,122 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
         waiter.cancel()
         await asyncio.gather(waiter, return_exceptions=True)
         await listener.close()
+
+
+async def test_waiting_for_trials_wakes_the_page_once_at_start_and_once_at_end(
+    monkeypatch,
+):
+    """The wait text reaches the owner's page by a wake each time it changes, so the
+    page reads it without a clock: once when it is set, none while it holds, once when
+    it clears."""
+    from ge_api.services import studio_control as control
+    from ge_api.services.worker_wakes import WorkerWakes
+
+    endpoint = uuid4()
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(control, "worker_wakes", wakes, raising=False)
+    job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
+    woken: list[str | None] = []
+
+    async def wake(_factory, endpoint_id):
+        """Note the text the page would read when this wake reaches it."""
+        assert endpoint_id == endpoint
+        woken.append(job.phase)
+
+    monkeypatch.setattr(control, "_wake_endpoint_pages", wake, raising=False)
+    reads = 0
+
+    async def busy(_session, _endpoint):
+        """Stay busy for two reads, then release."""
+        nonlocal reads
+        reads += 1
+        return reads <= 2
+
+    monkeypatch.setattr(control, "_endpoint_in_use", busy)
+
+    class Session:
+        """Supply the async session context used by the wait."""
+
+        async def __aenter__(self):
+            """Enter the read context."""
+            return self
+
+        async def __aexit__(self, *_args):
+            """Close the read context."""
+
+    async def reads_reach(count: int) -> None:
+        """Wait until the waiter has made this many authoritative reads."""
+        while reads < count:
+            await asyncio.sleep(0)
+
+    task = asyncio.create_task(control._wait_for_endpoint(Session, endpoint, job))
+    try:
+        await asyncio.wait_for(reads_reach(1), 1)
+        waiting = "waiting for running trials before applying settings"
+        assert woken == [waiting]
+        wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
+        await asyncio.wait_for(reads_reach(2), 1)
+        await asyncio.sleep(0)
+        assert woken == [waiting]
+        wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint}")
+        await asyncio.wait_for(task, 1)
+        assert woken == [waiting, None]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_studio_progress_drop_migration_round_trips(engine):
+    """Downgrade restores the four progress columns, nullable, with the trigger that
+    watched them; upgrade drops both and the lease column stays watched."""
+    path = Path("services/api/migrations/versions/20261107_drop_studio_progress.py")
+    spec = importlib.util.spec_from_file_location("studio_progress_migration", path)
+    assert spec is not None and spec.loader is not None
+    migration = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(migration)
+    progress = {
+        "studio_load_phase": ("text", "YES"),
+        "studio_load_bytes_loaded": ("bigint", "YES"),
+        "studio_load_bytes_total": ("bigint", "YES"),
+        "studio_load_fraction": ("double precision", "YES"),
+    }
+
+    def round_trip(connection):
+        """Exercise the migration against the real schema in one transaction."""
+        columns = sa.text(
+            "SELECT column_name, data_type, is_nullable "
+            "FROM information_schema.columns "
+            "WHERE table_name = 'model_endpoints' AND column_name LIKE 'studio_load_%'"
+        )
+        watched = sa.text(
+            "SELECT lower(pg_get_triggerdef(t.oid)) FROM pg_trigger t "
+            "JOIN pg_class c ON c.oid = t.tgrelid "
+            "WHERE c.relname = 'model_endpoints' AND t.tgname = 'live_change_update' "
+            "AND NOT t.tgisinternal"
+        )
+        with Operations.context(MigrationContext.configure(connection)):
+            present = {row[0]: (row[1], row[2]) for row in connection.execute(columns)}
+            assert set(present) == {"studio_load_expires_at"}
+            trigger = connection.scalar(watched)
+            assert "new.studio_load_expires_at" in trigger
+            assert not any(f"new.{name}" in trigger for name in progress)
+            migration.downgrade()
+            restored = {row[0]: (row[1], row[2]) for row in connection.execute(columns)}
+            assert {k: v for k, v in restored.items() if k in progress} == progress
+            trigger = connection.scalar(watched)
+            assert all(f"new.{name}" in trigger for name in progress)
+            assert "new.studio_load_expires_at" in trigger
+            migration.upgrade()
+            present = {row[0]: (row[1], row[2]) for row in connection.execute(columns)}
+            assert set(present) == {"studio_load_expires_at"}
+            trigger = connection.scalar(watched)
+            assert "new.studio_load_expires_at" in trigger
+            assert not any(f"new.{name}" in trigger for name in progress)
+
+    async with engine.connect() as connection:
+        transaction = await connection.begin()
+        try:
+            await connection.run_sync(round_trip)
+        finally:
+            await transaction.rollback()

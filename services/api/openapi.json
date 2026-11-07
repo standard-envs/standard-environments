@@ -52262,7 +52262,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Poll an Unsloth Studio load",
+        "summary": "Read an Unsloth Studio load's progress",
         "tags": [
           "settings"
         ]
