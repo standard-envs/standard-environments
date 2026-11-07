@@ -558,6 +558,7 @@ resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_openrouter_catalog
   member   = "serviceAccount:${google_service_account.catalog_scheduler.email}"
 }
 
+# polling-allowed: recovery google_cloud_scheduler_job.openrouter_catalog_sync one batched reconcile per run
 resource "google_cloud_scheduler_job" "openrouter_catalog_sync" {
   name        = "${local.name}-openrouter-sync"
   description = "Refresh OpenRouter model registrations before the 24-hour freshness cutoff."
