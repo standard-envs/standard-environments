@@ -1,7 +1,5 @@
 """Give each suite run a temp folder and one of ten lane slots.
-
-A waiter blocks until a slot is released or its holder exits, and shares the
-legacy suite lock so an older exclusive run cannot use the same database.
+A waiter blocks on a release or the holder's exit, and shares the legacy lock.
 """
 
 import ctypes
@@ -156,8 +154,23 @@ def _arm_kqueue(wake: int, pids: list[int]) -> _ReleaseWatch | None:
     return watch
 
 
-#: Linux inotify bit for a write to the watched file. libc's IN_MODIFY.
+#: Linux inotify bits: a write to the file, and the file itself going away.
 _IN_MODIFY = 2
+_IN_DELETE_SELF = 0x400
+
+
+def _inotify_add(notify: int, path: str, mask: int) -> bool:
+    """Add one inotify watch through libc. False when *path* is already gone."""
+    library = ctypes.CDLL(None, use_errno=True)
+    add = library.inotify_add_watch
+    add.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32)
+    add.restype = ctypes.c_int
+    if add(notify, os.fsencode(path), mask) >= 0:
+        return True
+    error = ctypes.get_errno()
+    if error == errno.ENOENT:
+        return False
+    raise OSError(error, os.strerror(error))
 
 
 def _linux_inotify(path: str) -> int:
@@ -170,26 +183,27 @@ def _linux_inotify(path: str) -> int:
     if descriptor < 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error))
-    add = library.inotify_add_watch
-    add.argtypes = (ctypes.c_int, ctypes.c_char_p, ctypes.c_uint32)
-    add.restype = ctypes.c_int
-    if add(descriptor, os.fsencode(path), _IN_MODIFY) < 0:
-        error = ctypes.get_errno()
-        os.close(descriptor)
-        raise OSError(error, os.strerror(error))
-    return descriptor
+    if _inotify_add(descriptor, path, _IN_MODIFY):
+        return descriptor
+    os.close(descriptor)
+    raise OSError(errno.ENOENT, "stamp is gone")
 
 
 def _arm_linux(path: str, pids: list[int]) -> _ReleaseWatch | None:
-    """Watch the stamp with inotify and each holder with a pidfd."""
+    """Watch the stamp, and each holder through a pidfd or `/proc`."""
     watch = _ReleaseWatch()
     watch.inotify = _linux_inotify(path)
     try:
         for pid in pids:
-            watch.pidfds.append(os.pidfd_open(pid))
+            try:
+                watch.pidfds.append(os.pidfd_open(pid))
+            except OSError as exc:
+                if exc.errno != errno.ENOSYS:
+                    raise
+                if not _inotify_add(watch.inotify, f"/proc/{pid}", _IN_DELETE_SELF):
+                    watch.close()
+                    return None
     except OSError as exc:
-        if exc.errno == errno.ENOSYS:
-            return watch
         watch.close()
         if exc.errno in {errno.ESRCH, errno.EINVAL}:
             return None

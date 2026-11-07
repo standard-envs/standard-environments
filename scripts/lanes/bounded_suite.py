@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run pytest targets in small chunks on one lane inside a memory and CPU cap,
-each lane under an xdist worker identity, which gives it the per-worker database."""
+"""Run pytest chunks on the budget's lanes, inside that budget's memory and CPU cap.
+Each lane gets an xdist worker id and that worker's own database."""
 
 from __future__ import annotations
 
@@ -427,7 +427,7 @@ def end_lanes(pids: Collection[int]) -> None:
                     exits.add(pid, group)
                     pinned[pid] = group
             # A member that left its group (`setsid`) is beyond every group signal, so
-            # awaiting it would hold the suite lock until that process chooses to exit.
+            # awaiting it would hold the lane slot until that process chooses to exit.
             for pid, group in pinned.items():
                 if pid in exits.members and _left_group(pid, group):
                     exits.remove(pid)

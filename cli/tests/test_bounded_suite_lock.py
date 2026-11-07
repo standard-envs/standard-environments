@@ -1,5 +1,6 @@
 """Lane slots: one gate holds one, and the pool is what a later run waits on."""
 
+import errno
 import fcntl
 import os
 import select
@@ -346,3 +347,61 @@ def test_linux_wait_arms_inotify_through_libc(
         else:
             os.close(notify)
             os.close(holder)
+
+
+def test_linux_wait_watches_proc_when_pidfd_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Without pidfd, a killed holder still wakes the waiter through `/proc`."""
+    stamp = tmp_path / "stamp"
+    stamp.write_bytes(b"x")
+    notify = os.open(stamp, os.O_RDONLY)
+    calls: list[tuple[object, ...]] = []
+
+    class Init:
+        """A stand-in that returns the inotify descriptor."""
+
+        argtypes = None
+        restype = None
+
+        def __call__(self, *_args: object) -> int:
+            """Return the real descriptor the test will close."""
+            return notify
+
+    class Add:
+        """A stand-in that records every inotify_add_watch."""
+
+        argtypes = None
+        restype = None
+
+        def __call__(self, *args: object) -> int:
+            """Record the watch and report success."""
+            calls.append(args)
+            return 1
+
+    class Library:
+        """libc with inotify and no other symbols."""
+
+        def __init__(self) -> None:
+            """Expose the two inotify calls."""
+            self.inotify_init1 = Init()
+            self.inotify_add_watch = Add()
+
+    def missing(_pid: int) -> int:
+        """The kernel has no pidfd."""
+        raise OSError(errno.ENOSYS, "enosys")
+
+    monkeypatch.setattr(suite_lock.ctypes, "CDLL", lambda *_a, **_k: Library())
+    monkeypatch.setattr(suite_lock.os, "pidfd_open", missing, raising=False)
+    watch = None
+    try:
+        watch = suite_lock._arm_linux(str(stamp), [4321])
+        assert watch is not None and watch.pidfds == []
+        assert ("/proc/4321", 0x400) in {
+            (os.fsdecode(path), mask) for _fd, path, mask in calls
+        }
+    finally:
+        if watch is not None:
+            watch.close()
+        else:
+            os.close(notify)
