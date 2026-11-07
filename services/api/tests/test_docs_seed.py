@@ -258,17 +258,22 @@ async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client,
     assert result.status_code == 200, result.text
     created = {page["slug"]: page for page in result.json()["created"]}
     assert "tasks" in created and "harnesses" in created
-    assert created["tasks"]["published_revision_id"] == created["tasks"]["revision_id"]
-    assert (
-        created["harnesses"]["published_revision_id"]
-        == created["harnesses"]["revision_id"]
-    )
+    assert created["tasks"]["published_revision_id"] is None
+    assert created["harnesses"]["published_revision_id"] is None
     assert any(t["key"] == "tasks" for t in created["tasks"]["targets"])
     assert any(t["key"] == "harnesses" for t in created["harnesses"]["targets"])
-    assert (await client.get("/docs/pages/tasks", headers=READER)).status_code == 200
-    assert (
-        await client.get("/docs/pages/harnesses", headers=READER)
-    ).status_code == 200
+    legacy_pub_before = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub_before["targets"] == [
+        {"key": "tasks", "block_id": "intro"},
+        {"key": "harnesses", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]
+    await publish(client, created["tasks"])
+    await publish(client, created["harnesses"])
     legacy_draft = (
         await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)
     ).json()
@@ -315,6 +320,7 @@ async def test_import_preserves_draft_when_only_published_legacy_has_split_targe
     created = {page["slug"]: page for page in result.json()["created"]}
     assert "tasks" not in created and "harnesses" in created
     assert any(t["key"] == "harnesses" for t in created["harnesses"]["targets"])
+    await publish(client, created["harnesses"])
     legacy_draft = (
         await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)
     ).json()
