@@ -714,8 +714,15 @@ async def activate_gateway(
         raise PluginRunUnavailable("the run's gateway route names no provider")
     if not deps.byok_enabled:
         raise PluginRunUnavailable("user-funded gateway routing is not enabled")
-    if route.catalog_observed_at is None or not cheaperinference_price_is_fresh(
-        route.catalog_observed_at
+    credential = await session.get(UserCredential, route.credential_id)
+    replaced = credential is not None and (
+        credential.secret_ref != route.credential_secret_ref
+    )
+    # A stale price, or a key replaced since it was priced, is admitted again.
+    if (
+        replaced
+        or route.catalog_observed_at is None
+        or not cheaperinference_price_is_fresh(route.catalog_observed_at)
     ):
         await _reprice(deps, session, route)
     await ensure_login_model(

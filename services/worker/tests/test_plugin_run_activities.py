@@ -2324,6 +2324,55 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     assert route is not None and route.input_cost_per_token == 2e-6
 
 
+async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A conversation whose credential's key was replaced while its price is still
+    fresh is admitted again on the new key, rather than refused on the old one."""
+    from ge_api.services.jobs import OwnKeyPrice
+    from ge_worker import plugin_runs as plugin_runs_module
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route.credential_secret_ref = "local:replaced-key-version"
+    asked: list[str] = []
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """A fresh price on the credential's current key."""
+        asked.append(model_id)
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=1e-6,
+            output_cost_per_token=4e-6,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=None,  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(plugin_runs_module, "admit_own_key_price", price)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+        catalogs=object(),  # type: ignore[arg-type]
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert asked == ["gpt-6-luna"]
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        credential = await session.get(UserCredential, route.credential_id)
+    assert route.credential_secret_ref == credential.secret_ref
+
+
 async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
     sessions, store, tmp_path
 ) -> None:

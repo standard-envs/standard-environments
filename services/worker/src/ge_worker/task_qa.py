@@ -386,6 +386,9 @@ class TaskQaActivities:
         assert self.deps is not None
         async with self.deps.sessions() as db, db.begin():
             row = await db.get(TaskQaSession, UUID(session_id), with_for_update=True)
+            # Review (PR 1614), shown not to occur: if the newer generation never mints,
+            # its own finish (the workflow's `finally`) is current and revokes this
+            # generation's token, which `released_at` still leaves unreleased.
             if row is None or row.generation == generation:
                 await release_gateway(self.deps, session_id)
 

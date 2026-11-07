@@ -311,6 +311,10 @@ _SECRET_REFERENCE_COPIES = (
     PluginRunGatewayRoute.credential_secret_ref,
     GatewayLoginModel.credential_secret_ref,
 )
+#: Set once a row's material exists; until then its reference names nothing yet.
+_SECRET_OWNER_WRITTEN = {
+    PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.minted_at,
+}
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
     UserCredential.__tablename__: UserCredential.revoked_at,
@@ -1734,6 +1738,9 @@ async def _live_secret_refs(session: AsyncSession) -> set[str]:
     for column in _SECRET_REFERENCE_COLUMNS:
         retired = _SECRET_OWNER_RETIRED[column.class_.__tablename__]
         stmt = sa.select(column).where(column.is_not(None), retired.is_(None))
+        written = _SECRET_OWNER_WRITTEN.get(column.class_.__tablename__)
+        if written is not None:
+            stmt = stmt.where(written.is_not(None))
         live.update(await session.scalars(stmt))
     return live
 

@@ -323,3 +323,47 @@ async def test_material_a_revoke_failed_to_delete_is_left_behind(
 
     assert (report.copied, report.retired) == (1, 1)
     assert [ref async for ref in vault.iter_refs()] == ["kms:" + live[5:]]
+
+
+async def test_a_gateway_route_with_no_key_yet_does_not_refuse_the_migration(
+    session, users, tmp_path: Path
+) -> None:
+    """A queued plugin run or an unlaunched conversation names its key's reference
+    before any key exists, so the migration moves the reference and asks no material."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    files = LocalFileSecretStore(tmp_path / "secrets")
+    vault = kms_store(tmp_path / "vault")
+    ref = await _credential(session, files, users, "one", "sk-ant-api03-" + "e" * 40)
+    credential_id = await session.scalar(
+        sa.select(UserCredential.credential_id).where(UserCredential.secret_ref == ref)
+    )
+    run_id = uuid4()
+    unminted = files.reference_for(f"gateway:gateway-test:{run_id}")
+    session.add(
+        PluginRunGatewayRoute(
+            run_id=run_id,
+            gateway_id="gateway-test",
+            key_alias=f"ge-job-{run_id}",
+            model="anthropic/claude-x",
+            cli_model="claude-x",
+            protocol="anthropic_compatible",
+            secret_ref=unminted,
+            credential_id=credential_id,
+            credential_secret_ref=ref,
+            provider=CredentialProvider.ANTHROPIC,
+            upstream_model="anthropic/claude-x",
+            deployment_alias="ge-own-test-claude-x",
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    await migrate_secret_store(session, files, vault)
+
+    route = await session.get(PluginRunGatewayRoute, run_id)
+    assert route is not None and route.secret_ref == "kms:" + unminted[5:]
