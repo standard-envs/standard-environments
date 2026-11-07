@@ -6,6 +6,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, type ConvertedRound } from "@/data/campaigns-client";
+import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
   type DatasetLeaderboardContributor,
@@ -19,10 +21,18 @@ import {
   fetchRoundCompletion,
   fetchRoundGap,
 } from "@/data/dataset-client";
-import { submitRunGroupBody } from "@/data/run-groups-client";
+import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
 import { useSpendLimit } from "@/data/spend-limit-hooks";
+import {
+  CONVERT_NOTE,
+  CONVERT_OWN_ROUTE,
+  OWN_ROUTE_NOTE,
+  PLEDGE_NOTE,
+  PUBLIC_NAME_NOTE,
+  RUN_NOW_NOTE,
+} from "@/lib/campaign-copy";
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
@@ -43,6 +53,7 @@ type CompletionPlan = {
   readonly regrades: readonly RoundRegrade[];
   readonly harnessVersions?: readonly string[];
   readonly harnessVersion?: string | null;
+  readonly campaignId?: string;
   readonly configuration?: DatasetLeaderboardProgressConfiguration;
   readonly missingTasks?: readonly DatasetLeaderboardMissingTask[];
 };
@@ -62,7 +73,7 @@ type CompleteRoundState =
       readonly groupIds: readonly string[];
       readonly regradeFailures: readonly string[];
     }
-  | { readonly step: "refused" | "failed"; readonly message: string };
+  | { readonly step: "refused" | "failed"; readonly message: string; readonly campaignId?: string };
 
 /** "N task(s)" for a confirm or success line. */
 function taskCount(count: number): string {
@@ -132,6 +143,7 @@ function CompleteRoundAction({
   missingTaskTotal,
   missingTasks,
   runsHref,
+  convertible = false,
 }: {
   target: RoundTarget;
   configuration: RoundConfiguration;
@@ -139,8 +151,13 @@ function CompleteRoundAction({
   /** The tasks the confirm lists; a plan's own list is used when left out. */
   missingTasks?: readonly DatasetLeaderboardMissingTask[];
   runsHref: (groupId: string) => string;
+  /** A Library round or a published benchmark's Standard row, which may become a campaign. */
+  convertible?: boolean;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
+  // Which action opened the confirm: its plan, judge and version are the same for both.
+  const [mode, setMode] = useState<"complete" | "convert">("complete");
+  const converting = convertible && mode === "convert" && target.kind !== "modelGroup" ? target : null;
   const [cap, setCap] = useState("");
   const [spend, setSpend] = useState("");
   const [choosingJudge, setChoosingJudge] = useState(false);
@@ -160,9 +177,8 @@ function CompleteRoundAction({
    * confirm open, so the caller can pick a judge they can run. */
   const planned = (completion: RoundCompletion): CompleteRoundState => {
     if (completion.kind === "ready") return { step: "confirm", plan: completion };
-    return completion.judgeReplaceable
-      ? { step: "confirm", plan: null, refusal: completion.reason }
-      : { step: "refused", message: completion.reason };
+    if (completion.judgeReplaceable) return { step: "confirm", plan: null, refusal: completion.reason };
+    return { step: "refused", message: completion.reason, campaignId: completion.campaignId };
   };
   /** Pre-set the cap and spend limit from a ready plan: the untouched ones, or `all`. */
   const prefill = (completion: RoundCompletion, all = false) => {
@@ -275,6 +291,13 @@ function CompleteRoundAction({
       setState({ step: "failed", message: `${errorMessage(error)}${launched}` });
     }
   };
+  /** Close the confirm, dropping any re-plan still answering and the version pick. */
+  const cancel = () => {
+    planRead.current += 1;
+    setReplanning(false);
+    setHarnessVersion(null);
+    setState({ step: "idle" });
+  };
   if (state.step === "confirm") {
     const plan = state.plan;
     const shown = plan?.configuration ?? configuration;
@@ -292,14 +315,16 @@ function CompleteRoundAction({
     return (
       <section
         role="group"
-        aria-label="Confirm round completion"
+        aria-label={converting ? "Convert round to campaign" : "Confirm round completion"}
         className="mt-2 grid gap-3 rounded-[var(--radius)] border border-border p-3"
       >
         <p>
           {state.changed ? "The round changed since you opened this. " : ""}
-          {`Launches the ${tasks} this round is missing with its model locked`}
+          {converting
+            ? `${CONVERT_NOTE} The campaign locks the round's model`
+            : `Launches the ${tasks} this round is missing with its model locked`}
           {` (${shown.harness} ${shown.harnessVersion}, ${shown.reasoningEffort})`}
-          {plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
+          {converting ? "." : plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
           <dt className="font-mono text-[10.5px]">model · locked</dt>
@@ -331,10 +356,18 @@ function CompleteRoundAction({
             <span className="text-faint">Any version this group admits fills the round.</span>
           </label>
         ) : null}
+        {plan?.campaignId ? (
+          <p>
+            {converting
+              ? "A campaign already holds some of this round's tasks."
+              : "A campaign is running some of this round's tasks, so they are left out."}{" "}
+            <Link className="underline" href={`/campaigns/${plan.campaignId}`}>Open campaign</Link>
+          </p>
+        ) : null}
         <ul aria-label="Tasks to complete" className="grid gap-1">
           {listed.map((task) => (
             <li key={task.taskId} className="flex items-center gap-2">
-              {plan ? (
+              {plan && !converting ? (
                 <Chip tone={regraded.has(task.taskId) ? "accent" : "neutral"}>
                   {regraded.has(task.taskId) ? "regrade" : "re-run"}
                 </Chip>
@@ -383,6 +416,14 @@ function CompleteRoundAction({
             />
           ) : null}
         </fieldset>
+        {converting ? (
+          <ConvertRound
+            target={converting}
+            plan={plan}
+            blocked={replanning || (choosingJudge && (judge === null || judgeRefusal !== null))}
+            onCancel={cancel}
+          />
+        ) : (
         <div className="flex flex-wrap items-center gap-2">
           {plan?.requests.length ? (
             <label className="flex items-center gap-1">
@@ -425,21 +466,14 @@ function CompleteRoundAction({
           >
             {`Launch ${tasks}`}
           </Button>
-          <Button
-            size="sm"
-            onClick={() => {
-              planRead.current += 1;
-              setReplanning(false);
-              setHarnessVersion(null);
-              setState({ step: "idle" });
-            }}
-          >
+          <Button size="sm" onClick={cancel}>
             Cancel
           </Button>
         </div>
+        )}
         {choosingJudge && judgeRefusal ? <p role="alert" className="text-err">{judgeRefusal}</p> : null}
-        {capRefusal ? <p role="alert" className="text-err">{capRefusal}</p> : null}
-        {spendRefusal ? <p role="alert" className="text-err">{spendRefusal}</p> : null}
+        {capRefusal && !converting ? <p role="alert" className="text-err">{capRefusal}</p> : null}
+        {spendRefusal && !converting ? <p role="alert" className="text-err">{spendRefusal}</p> : null}
       </section>
     );
   }
@@ -461,17 +495,35 @@ function CompleteRoundAction({
     );
   }
   const busy = state.step === "preparing" || state.step === "launching";
+  /** Open the confirm for `next`: both actions read the same plan. */
+  const open = (next: "complete" | "convert") => {
+    setMode(next);
+    void prepare(judge);
+  };
   return (
     <div className="mt-2 flex flex-wrap items-center gap-2">
-      <Button variant="primary" disabled={busy} onClick={() => void prepare(judge)}>
-        {state.step === "preparing"
+      <Button variant="primary" disabled={busy} onClick={() => open("complete")}>
+        {state.step === "preparing" && mode === "complete"
           ? "Preparing…"
           : state.step === "launching"
             ? "Launching…"
             : `Complete this round (${taskCount(missingTaskTotal)})`}
       </Button>
+      {convertible && target.kind !== "modelGroup" ? (
+        <Button disabled={busy} onClick={() => open("convert")}>
+          {state.step === "preparing" && mode === "convert" ? "Preparing…" : "Convert to Campaign"}
+        </Button>
+      ) : null}
       {state.step === "refused" || state.step === "failed" ? (
-        <p role="alert" className="text-err">{state.message}</p>
+        <p role="alert" className="text-err">
+          {state.message}
+          {state.step === "refused" && state.campaignId ? (
+            <>
+              {" "}
+              <Link className="underline" href={`/campaigns/${state.campaignId}`}>Open campaign</Link>
+            </>
+          ) : null}
+        </p>
       ) : null}
     </div>
   );
@@ -504,6 +556,131 @@ function SpendLimitField({
       />
       per task
     </label>
+  );
+}
+
+/** The bottom of a confirm opened to convert: how many missing tasks to pledge, Run
+ *  immediately, and the start, which posts the plan's own run with the round named. */
+function ConvertRound({
+  target,
+  plan,
+  blocked,
+  onCancel,
+}: {
+  target: ConvertedRound;
+  /** Null while the round's judge route refuses the caller and no judge is picked. */
+  plan: CompletionPlan | null;
+  /** A re-plan is answering, or a judge is still being picked. */
+  blocked: boolean;
+  onCancel: () => void;
+}) {
+  const { identity } = useIdentity();
+  const startCampaign = useStartCampaign(identity.userId);
+  const missing = plan?.missingTaskCount ?? 0;
+  // One start is one launch; the round's further tasks are joined from the campaign.
+  const most = Math.min(missing, CAMPAIGN_LAUNCH_TASKS);
+  const [count, setCount] = useState<string | null>(null);
+  const [runNow, setRunNow] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [stopped, setStopped] = useState<{ readonly message: string; readonly campaignId?: string } | null>(null);
+  // One key per open confirm, so a second click replays the first start.
+  const key = useRef(`convert:${crypto.randomUUID()}`);
+  const run = plan?.requests[0]?.run as Record<string, unknown> | undefined;
+  const pledged = fieldNumber(count ?? String(most));
+  const refusal = plan === null
+    ? null
+    : plan.campaignId
+      ? "Join that campaign instead: one round fills one campaign."
+      : !run
+        ? "Every missing task only needs a regrade, so complete this round instead."
+        : planOnPlatform(plan)
+          ? CONVERT_OWN_ROUTE
+          : null;
+  const countRefusal =
+    pledged === null || !Number.isSafeInteger(pledged) || pledged < 1 || pledged > most
+      ? `Enter a whole number from 1 to ${most}.`
+      : null;
+  /** Start the campaign as one launch; the server claims `pledged` of the round's missing
+   *  tasks by id, since a saved comparison's tasks are not the benchmark's ordinals. */
+  const start = async () => {
+    if (!plan || !run || pledged === null) return;
+    setStarting(true);
+    setStopped(null);
+    try {
+      const stop = await startCampaign({
+        target: { source: target.kind === "dataset" ? datasetSource(target.datasetId) : customBenchmarkSource(target.benchmarkId) },
+        fromOrdinal: 0,
+        toOrdinal: most - 1,
+        maxTasks: pledged,
+        round: target,
+        idempotencyKey: key.current,
+        run: { wire: run },
+        ...(runNow ? { runImmediately: true } : {}),
+      });
+      if (stop) setStopped({ message: stop.message, campaignId: stop.campaignId });
+    } catch (cause) {
+      setStopped({
+        message: errorMessage(cause),
+        ...(cause instanceof CampaignHeldError && cause.campaignId ? { campaignId: cause.campaignId } : {}),
+      });
+    } finally {
+      setStarting(false);
+    }
+  };
+  return (
+    <div className="grid gap-2">
+      {refusal ? <p role="alert" className="text-err">{refusal}</p> : null}
+      {plan && !refusal ? (
+        <>
+          <label className="flex flex-wrap items-center gap-1">
+            Pledge
+            <input
+              type="number"
+              min={1}
+              max={most}
+              step={1}
+              value={count ?? String(most)}
+              aria-label="Tasks to pledge"
+              className="input w-20"
+              onChange={/** Keep the typed count; `countRefusal` judges it. */ (event) => setCount(event.target.value)}
+            />
+            {`of the ${taskCount(missing)} this round is missing`}
+          </label>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={runNow}
+              onChange={/** Fire the campaign at start instead of when it fills. */ (event) => setRunNow(event.target.checked)}
+            />
+            Run immediately
+          </label>
+          <p className="text-faint">{`${runNow ? RUN_NOW_NOTE : PLEDGE_NOTE} ${OWN_ROUTE_NOTE} ${PUBLIC_NAME_NOTE}`}</p>
+        </>
+      ) : null}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="primary"
+          size="sm"
+          disabled={plan === null || refusal !== null || countRefusal !== null || blocked || starting}
+          onClick={/** Start the converted campaign with this pledge. */ () => void start()}
+        >
+          {starting ? "Starting…" : "Start campaign"}
+        </Button>
+        <Button size="sm" disabled={starting} onClick={onCancel}>Cancel</Button>
+      </div>
+      {plan && !refusal && countRefusal ? <p role="alert" className="text-err">{countRefusal}</p> : null}
+      {stopped ? (
+        <p role="alert" className="text-err">
+          {stopped.message}
+          {stopped.campaignId ? (
+            <>
+              {" "}
+              <Link className="underline" href={`/campaigns/${stopped.campaignId}`}>Open campaign</Link>
+            </>
+          ) : null}
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -706,6 +883,7 @@ export function IncompleteRoundProgress({
         missingTaskTotal={progress.missingTaskTotal}
         missingTasks={progress.missingTasks}
         runsHref={(groupId) => `/benchmarks/${datasetId}?view=runs&group=${groupId}`}
+        convertible
       />
       <p className="mt-1 text-faint">{`Contributors: ${contributorsText(progress.contributors)}`}</p>
       <p className="mt-1 text-faint">{setupLine(configuration, progress.roundNumber)}</p>
@@ -796,11 +974,14 @@ export function RowRoundProgress({
   rounds,
   runsHref,
   canLaunch = true,
+  convertible = false,
 }: {
   rounds: readonly RowRound[];
   runsHref: (groupId: string) => string;
   /** False for a reader `POST /run-groups` refuses: a view-only share or archived benchmark. */
   canLaunch?: boolean;
+  /** A published benchmark's rows, whose rounds may become campaigns. */
+  convertible?: boolean;
 }) {
   const [position, setPosition] = useState({ key: "", offset: 0 });
   const roundsKey = rounds.map((round) => round.key).join("|");
@@ -825,6 +1006,7 @@ export function RowRoundProgress({
           configuration={round.configuration}
           missingTaskTotal={missingCount}
           runsHref={runsHref}
+          convertible={convertible}
         />
       ) : null}
       <p className="mt-1 text-faint">{setupLine(round.configuration, round.roundNumber)}</p>

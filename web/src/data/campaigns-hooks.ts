@@ -1,10 +1,14 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "next/navigation";
 
 import {
+  CampaignDuplicateError,
+  CampaignRangeError,
   fetchCampaign,
   fetchCampaignComparison,
   fetchCampaigns,
   fetchCampaignTasks,
+  launchCampaignRange,
   type Campaign,
 } from "./campaigns-client";
 
@@ -53,4 +57,29 @@ export function useCampaignComparison(userId: string, campaignId: string, status
     queryFn: ({ signal }) => fetchCampaignComparison(campaignId, signal),
     enabled: status !== undefined,
   });
+}
+
+/** Start a campaign's range and land on its board: a duplicate lands on the live one, and
+ *  a part-way stop refreshes the list and comes back as the error the form shows. */
+export function useStartCampaign(userId: string) {
+  const router = useRouter();
+  const queryClient = useQueryClient();
+  return async (input: Parameters<typeof launchCampaignRange>[0]): Promise<CampaignRangeError | null> => {
+    try {
+      const { campaignId } = await launchCampaignRange(input);
+      await queryClient.invalidateQueries({ queryKey: campaignKeys.all(userId) });
+      router.push(`/campaigns/${campaignId}`);
+      return null;
+    } catch (cause) {
+      // Review finding shown invalid: a second click before this lands starts nothing. A
+      // setup holds one live campaign, so it arrives here as a duplicate of the first.
+      if (cause instanceof CampaignDuplicateError) {
+        router.push(`/campaigns/${cause.campaignId}?duplicate=${cause.differences.join(",")}`);
+        return null;
+      }
+      if (!(cause instanceof CampaignRangeError)) throw cause;
+      await queryClient.invalidateQueries({ queryKey: campaignKeys.all(userId) });
+      return cause;
+    }
+  };
 }

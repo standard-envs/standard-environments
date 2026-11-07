@@ -1819,7 +1819,7 @@ async def _held_by_campaign(
     effort: str | None = "high",
     provider: str = "openai",
     custom_benchmark_id: UUID | None = None,
-) -> None:
+) -> UUID:
     """A campaign on this benchmark, or on *custom_benchmark_id*, holding `task_id`."""
     campaign = Campaign(
         dataset_id=None if custom_benchmark_id else dataset_id,
@@ -1856,6 +1856,7 @@ async def _held_by_campaign(
         )
     )
     await session.commit()
+    return campaign.campaign_id
 
 
 async def test_a_task_a_matching_campaign_holds_is_not_planned(
@@ -1864,12 +1865,35 @@ async def test_a_task_a_matching_campaign_holds_is_not_planned(
     """R31: the two ways to finish a benchmark never pay for one task twice."""
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
     await _own_api_key(client, session, OTHER)
-    await _held_by_campaign(session, dataset_id, children[1].task_id)
+    held = await _held_by_campaign(session, dataset_id, children[1].task_id)
 
     preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
 
     assert preview.status_code == 409, preview.text
-    assert "campaign" in preview.json()["detail"]
+    assert preview.json()["detail"] == {
+        "reason": "a campaign holds these tasks; it fills the round when it ends",
+        "campaign_id": str(held),
+    }
+
+
+async def test_a_plan_names_the_campaign_holding_some_of_its_tasks(
+    client, session, users, fake_catalogs
+) -> None:
+    """A campaign holding one of two missing tasks is named on the plan, which re-runs
+    only the other, so the panel can link to the campaign."""
+    dataset_id, children, _ = await _round_source(
+        client, session, fake_catalogs, count=3
+    )
+    held_task, open_task = children[1].task_id, children[2].task_id
+    await _own_api_key(client, session, OTHER)
+    held = await _held_by_campaign(session, dataset_id, held_task)
+
+    preview = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
+
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["campaign_id"] == str(held)
+    [request] = preview.json()["requests"]
+    assert request["selection"]["task_ids"] == [str(open_task)]
 
 
 @pytest.mark.parametrize("status", ["open", "filling", "starting"])
@@ -1930,7 +1954,7 @@ async def test_a_community_campaign_holds_its_tasks_from_its_own_round_only(
     )
     session.add(benchmark)
     await session.flush()
-    await _held_by_campaign(
+    held = await _held_by_campaign(
         session,
         dataset_id,
         children[1].task_id,
@@ -1951,10 +1975,10 @@ async def test_a_community_campaign_holds_its_tasks_from_its_own_round_only(
 
     custom = TaskSource(custom_benchmark_id=benchmark.benchmark_id)
     assert await _tasks_in_campaigns(session, configuration, gap(custom)) == {
-        children[1].task_id
+        children[1].task_id: held
     }
     dataset = TaskSource(dataset_id)
-    assert await _tasks_in_campaigns(session, configuration, gap(dataset)) == set()
+    assert await _tasks_in_campaigns(session, configuration, gap(dataset)) == {}
 
 
 async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
@@ -1968,7 +1992,7 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
     )
 
     dataset_id, children, _ = await _round_source(client, session, fake_catalogs)
-    await _held_by_campaign(
+    campaign_id = await _held_by_campaign(
         session, dataset_id, children[1].task_id, digest=None, effort=None
     )
     configuration = SimpleNamespace(
@@ -1984,7 +2008,7 @@ async def test_a_campaign_with_no_effort_matches_a_provider_default_round(
 
     held = await _tasks_in_campaigns(session, configuration, gap)
 
-    assert held == {children[1].task_id}
+    assert held == {children[1].task_id: campaign_id}
 
 
 async def test_a_pooled_campaign_holds_nothing_its_version_list_leaves_out(
@@ -2017,7 +2041,7 @@ async def test_a_pooled_campaign_holds_nothing_its_version_list_leaves_out(
         admitted_models={"codex": {"0.155.0": [("openai", "gpt-5.5")]}},
     )
 
-    assert await _tasks_in_campaigns(session, configuration, gap) == set()
+    assert await _tasks_in_campaigns(session, configuration, gap) == {}
 
 
 @pytest.mark.parametrize(
