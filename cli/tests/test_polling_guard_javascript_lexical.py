@@ -355,6 +355,86 @@ def test_query_literal_key_is_shared_with_worker() -> None:
 
 
 @pytest.mark.parametrize(
+    "declaration,shadowed",
+    [
+        ("type poll = number;", False),
+        ("interface poll { value: number };", False),
+        ("const poll = other;", True),
+    ],
+)
+def test_type_only_bindings_do_not_shadow_runtime_owner(declaration, shadowed):
+    """Only a value-space binding can hide a runtime callback."""
+    source = f"function poll() {{ {{ {declaration} setTimeout(poll, 1); }} }}"
+    result = analyze(source, "ts")
+    owner = next(owner for owner in result.owners if owner.symbol == "poll")
+    assert result.is_shadowed(owner, "poll", source.index("setTimeout")) is shadowed
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "const x = value as { refetchInterval: number }; run(x);",
+        "const x = value satisfies { refetchInterval: number }; run(x);",
+        "const x = call<{ refetchInterval: number }>(value); run(x);",
+        "const x = <{ refetchInterval: number }>value; run(x);",
+    ],
+)
+def test_type_only_operands_are_not_runtime_configuration(source):
+    """Type operands and generic arguments are masked, not runtime expressions."""
+    result = analyze(source, "ts")
+    assert "refetchInterval" not in result.full_code
+    assert result.full_code.index("value") == source.index("value")
+    assert result.full_code.index("run(x)") == source.index("run(x)")
+
+
+def test_type_operand_mask_does_not_hide_runtime_option():
+    """A real property remains visible when a matching type is masked."""
+    source = "const x = { refetchInterval: 1 } satisfies { refetchInterval: number };"
+    result = analyze(source, "ts")
+    assert result.full_code.count("refetchInterval") == 1
+    assert result.full_code.index("refetchInterval") == source.index("refetchInterval")
+
+
+@pytest.mark.parametrize(
+    "path,mode", [("src/input.cjs", "js"), ("src/input.cts", "ts")]
+)
+def test_commonjs_extension_uses_script_scope(path, mode):
+    """Explicit CommonJS files admit bindings disallowed in ES modules."""
+    source = "const await = 1; function poll() { setTimeout(poll, await); }"
+    result = analyze_batch([SourceDocument(path, source, mode)])[0]
+    assert result.full_code.index("setTimeout") == source.index("setTimeout")
+    scope = next(
+        scope
+        for scope in result.scopes
+        if any(b.name == "await" for b in scope.bindings)
+    )
+    assert scope.depth == 0
+
+
+@pytest.mark.parametrize("path,mode", [("src/input.js", "js"), ("src/input.ts", "ts")])
+def test_ambiguous_extensions_keep_module_scope(path, mode):
+    """Ordinary inputs retain the existing module default."""
+    source = "const item = 1;"
+    result = analyze_batch([SourceDocument(path, source, mode)])[0]
+    scope = next(
+        scope
+        for scope in result.scopes
+        if any(b.name == "item" for b in scope.bindings)
+    )
+    assert scope.depth == 1
+
+
+def test_astro_script_nested_in_expression_is_manual():
+    """A rendered nested script cannot disappear without a manual span."""
+    source = "<main>{flag && <script>setInterval(read, 1)</script>}</main>"
+    result = analyze(source, "astro")
+    assert any(
+        "<script>setInterval(read, 1)</script>" in source[x.start : x.end]
+        for x in result.manual
+    )
+
+
+@pytest.mark.parametrize(
     "source",
     [
         "const less = (a <b) > c; setInterval(real, 1); "

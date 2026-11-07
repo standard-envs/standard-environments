@@ -443,7 +443,10 @@ or Astro sources to one finite worker. The worker returns lexical masks, owners,
 bindings, references and executable Astro fragments at original Python offsets.
 Comments-only and full-code views serve different configuration readers. Unknown
 Astro script types, dynamic attributes and self-closing executable scripts are
-manual-review ranges. Astro frontmatter and individual server expressions are
+manual-review ranges, as are scripts nested in server expressions. Inline type
+operands and generic arguments are masked in the runtime view, and shadow checks
+use the parser's value-namespace metadata. Explicit .cjs and .cts paths use script
+scope; other paths retain module scope. Astro frontmatter and server expressions are
 parsed as separate fragments, so references between them require manual review;
 the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly. The

@@ -44,6 +44,7 @@ class Binding(NamedTuple):
 
     name: str
     definitions: tuple[Definition, ...]
+    is_value: bool
 
 
 class Scope(NamedTuple):
@@ -99,7 +100,7 @@ class LexicalAnalysis:
     """Keep the original source with its masks, owners and lexical bindings."""
 
     document: SourceDocument
-    masked: str
+    full_code: str
     comments_masked: str
     template_masked: str
     types_masked: str
@@ -109,11 +110,6 @@ class LexicalAnalysis:
     references: tuple[Reference, ...]
     fragments: tuple[ExecutableFragment, ...]
     manual: tuple[ManualSpan, ...]
-
-    @property
-    def full_code(self) -> str:
-        """Return code with literals, comments and type declarations masked."""
-        return self.masked
 
     def is_shadowed(self, owner: JavaScriptOwner, name: str, offset: int) -> bool:
         """Check whether the innermost binding differs from this owner's name."""
@@ -130,7 +126,7 @@ class LexicalAnalysis:
         )
         for scope in candidates:
             for binding in scope.bindings:
-                if binding.name != name:
+                if binding.name != name or not binding.is_value:
                     continue
                 return not any(
                     (definition.start, definition.end)
@@ -259,7 +255,11 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
     for scope in item["scopes"]:
         start, end = _range(scope, utf16)
         bindings = tuple(
-            Binding(binding["name"], _definitions(binding["definitions"], utf16))
+            Binding(
+                binding["name"],
+                _definitions(binding["definitions"], utf16),
+                binding["isValue"],
+            )
             for binding in scope["bindings"]
         )
         scopes.append(Scope(start, end, scope["depth"], bindings, scope["context"]))

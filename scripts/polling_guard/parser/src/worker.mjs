@@ -59,11 +59,11 @@ function ownerFor(node, parent, base) {
 }
 
 /** Parse one JavaScript fragment and return spans, owners and lexical bindings. */
-function parseFragment(parser, source, file, base, configNames, context) {
+function parseFragment(parser, source, file, base, configNames, context, sourceType = "module") {
   const jsx = /\.(jsx|tsx)$/i.test(file);
   const parsed = parser.parseForESLint(source, {
     filePath: file, range: true, loc: true, tokens: true, comment: true,
-    sourceType: "module", ecmaVersion: "latest",
+    sourceType, ecmaVersion: "latest",
     ecmaFeatures: { jsx },
   });
   const spans = [];
@@ -88,6 +88,12 @@ function parseFragment(parser, source, file, base, configNames, context) {
       } else add(node.regex ? "regex" : "string", node.range);
     }
     if (["TSInterfaceDeclaration", "TSTypeAliasDeclaration", "TSTypeAnnotation"].includes(node.type)) add("type", node.range);
+    if (["TSAsExpression", "TSSatisfiesExpression", "TSTypeAssertion"].includes(node.type) && node.typeAnnotation?.range) {
+      add("type", node.typeAnnotation.range);
+    }
+    for (const key of ["typeArguments", "typeParameters"]) {
+      if (node[key]?.range) add("type", node[key].range);
+    }
     if (["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type)) {
       const owner = ownerFor(node, parent, base);
       if (owner) owners.push({ ...owner, context });
@@ -115,6 +121,7 @@ function parseFragment(parser, source, file, base, configNames, context) {
     for (let upper = scope.upper; upper; upper = upper.upper) depth++;
     const bindings = scope.variables.filter((variable) => variable.defs.length).map((variable) => ({
       name: variable.name,
+      isValue: variable.isValueVariable,
       definitions: variable.defs.map((definition) => ({ type: definition.type,
         range: definition.name?.range?.map((offset) => base + offset) ?? null })),
     }));
@@ -139,11 +146,25 @@ function astroFragments(ast, source) {
   const front = ast.frontmatter?.program;
   if (front && front.end > front.start) fragments.push({ start: front.start, end: front.end, context: "server" });
 
+  /** Mark scripts inside server expressions without guessing their client execution. */
+  function embeddedScripts(node) {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(embeddedScripts); return; }
+    if (node.type === "JSXElement" && node.openingElement?.name?.name === "script") {
+      manual.push({ start: node.openingElement.start, end: node.end, reason: "script nested in server expression" });
+      return;
+    }
+    for (const [key, value] of Object.entries(node)) {
+      if (!["loc", "range", "parent"].includes(key)) embeddedScripts(value);
+    }
+  }
+
   /** Record an embedded server expression once, avoiding nested duplicate spans. */
   function expression(node) {
     const part = node.expression;
     if (part && part.type !== "JSXEmptyExpression" && typeof part.start === "number" && part.end > part.start) {
       fragments.push({ start: part.start, end: part.end, context: "server-expression" });
+      embeddedScripts(part);
     }
   }
 
@@ -198,7 +219,9 @@ function parseDocument(parser, astro, document, configNames) {
     throw new Error("Each document needs a path, source and explicit supported mode");
   }
   if (mode !== "astro") {
-    return { path, mode, ...parseFragment(parser, source, `input.${mode}`, 0, configNames, "script"),
+    const commonjs = /\.(?:cjs|cts)$/i.test(path);
+    const file = commonjs ? `input.${path.split(".").at(-1)}` : `input.${mode}`;
+    return { path, mode, ...parseFragment(parser, source, file, 0, configNames, "script", commonjs ? "script" : "module"),
       fragments: [{ start: 0, end: source.length, context: "script" }], manual: [] };
   }
   const parsed = astro.parse(source);

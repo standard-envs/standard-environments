@@ -18,6 +18,8 @@ runtime does not install packages or fall back to another checkout. Missing
 dependencies, parser failures and the Astro loader's incompatible strict native
 version check fail visibly. Dynamic or unknown Astro script types are reported
 for manual review; callers must inspect those ranges before drawing conclusions.
-Executable self-closing script tags also require manual review. Astro frontmatter
+Executable self-closing scripts and scripts nested inside Astro expressions also
+require manual review. Astro frontmatter
 and each server expression are parsed separately: bindings and references across
 those fragments are not resolved as a single module and require manual review.
+Explicit `.cjs` and `.cts` paths use script scope; other paths use module scope.

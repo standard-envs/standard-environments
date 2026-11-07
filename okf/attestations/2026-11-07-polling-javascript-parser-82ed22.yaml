@@ -26,3 +26,10 @@
   status: pass
   method: "Read the polling guard section, common lexical keys, JavaScript adapter, parser worker and focused tests against the review fixes; other architecture sections and application implementations were not reread."
   details: "Record explicit Astro fragment boundaries, self-closing script manual ranges and bounded shared lexical keys."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-parser"
+  at: "2026-11-07T01:30:39Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section, JavaScript adapter, parser worker and focused tests against the reviewed namespace, type-span, CommonJS and Astro changes; other architecture sections were not reread."
+  details: "Record value-space shadowing, type-only masks, explicit script scope and nested Astro manual spans."
