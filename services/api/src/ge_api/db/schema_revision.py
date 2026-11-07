@@ -15,6 +15,10 @@ from alembic.util import CommandError
 
 from ge_core.enclosing import enclosing
 
+# Review (PR 1598), shown invalid: `ramp-up/public/media/api-request-path/gatecheck.py`
+# still imports `ALEMBIC_HEAD`. It is a recording made on another machine (its paths, a
+# fixed port), served as a static file and run by nothing here; its caption dates it.
+
 #: Where a checkout, and the control-plane image's `/app`, keep the scripts.
 MIGRATIONS = Path("services") / "api" / "migrations"
 #: The module-level names Alembic reads from each script.
