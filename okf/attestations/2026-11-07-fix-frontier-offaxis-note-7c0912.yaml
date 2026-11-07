@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because it lists analyze-board.md as a source. Searched it for frontier, log axis and self-hosted: no text on the frontier note. The rest of the note was not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-frontier-offaxis-note"
+  at: "2026-11-07T02:52:24Z"
+  kind: reread
+  status: pass
+  method: "Re-read the off-axis sentence after the review round against frontierScatter (offAxis note on both the drawn and empty returns) and the card's render order (skipped list above the note). The rest of the note was not re-read."
+  details: "The off-axis note shows in the empty state too and points to the list above it."
