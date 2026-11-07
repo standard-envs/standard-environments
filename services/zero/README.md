@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.11.2**, published **2026-10-21T23:16:18.975Z**, resolved on 2026-11-06 from the npm registry. The lockfile was resolved with `npx npm@10.9.9 install --before=2026-10-23T00:00:00Z`; dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-28](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.11.2**, published **2026-10-21T23:16:18.975Z**, resolved on 2026-11-06 from the npm registry. The lockfile was resolved with `npx npm@10.9.9 install --before=2026-10-23T00:00:00Z`; dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
 
 ## Identity and authorization
 
