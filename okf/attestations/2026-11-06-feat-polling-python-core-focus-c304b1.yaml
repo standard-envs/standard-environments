@@ -1,0 +1,91 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T16:41:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Python core scope paragraph against python.py and its direct tests; the remaining architecture was not re-read."
+  details: "Document the partial Python scanner and its manual review boundaries."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T16:41:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, polling_guard and polling inventory; the note was not re-read."
+  details: "The live-events dependency describes a partial Python scanner."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T19:41:27Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner scope paragraph against the recursion visitor and direct test cases; the remaining architecture was not reread."
+  details: "Clarify the nested class-body manual review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:31:36Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner scope paragraph against recursion and alias handling; the remaining architecture was not reread."
+  details: "Record the aliased decorator and nested-class qualified call manual-review boundaries."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:37:35Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against recursion and alias handling after merging main; the remaining architecture was not reread."
+  details: "Confirm the supported scanner cut and manual-review boundaries."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:50:45Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against context-target and declaration handling; the remaining architecture was not reread."
+  details: "Confirm bounded scope hints after preserving declaration-local target state."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T20:59:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against the generator recursion visitor; the remaining architecture was not reread."
+  details: "Record immediately consumed generator bodies as a manual-review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T21:25:00Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against comprehension and alias-state handling; the remaining architecture was not reread."
+  details: "Document comprehension assignment-expression outer-alias effects as a manual boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T21:27:42Z"
+  kind: reread
+  status: pass
+  method: "Reread the merged Python scanner scope paragraph against comprehension, recursion and alias handling; the remaining architecture was not reread."
+  details: "Confirm bounded scanner behavior and manual-review limits after merging main."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T22:11:12Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner and bindings scope paragraphs against the Temporal target registry, annotation and comprehension visitors; the remaining architecture was not reread."
+  details: "Document bounded alias, comprehension, lambda and coroutine review limits."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-06T22:50:55Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against assignment and comprehension target traversal; the remaining architecture was not reread."
+  details: "Confirm the bounded scanner and documented manual-review limits."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T00:22:39Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against match, assertion and loop-else visitors; the remaining architecture was not reread."
+  details: "Document complex loop-else break paths as a manual-review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T00:45:05Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against module, match, loop, lambda and exception-group visitors; the remaining architecture was not reread."
+  details: "Document direct module binding coverage and valid forms requiring manual review."
