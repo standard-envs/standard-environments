@@ -45,7 +45,11 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
-from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
+from ge_core.storage_stream import (
+    DEFAULT_UPLOAD_CONCURRENCY,
+    UPLOAD_CHUNK_BYTES,
+    validate_upload_chunk,
+)
 
 SERVICE_ACCOUNT_EMAIL_PATTERN = r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
 
@@ -144,9 +148,8 @@ class StorageSettings(BaseModel):
     #: bandwidth, and the fix is to have more than one request outstanding.
     #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
     #: guidance and leaves the API-call bound (`http_pool_size`) as the outer
-    #: limit. Set to 1 to get the old strictly-serial behaviour back. A dataset
-    #: publish checks its declared objects against the store at this width too.
-    upload_concurrency: int = 32
+    #: limit. Set to 1 to get the old strictly-serial behaviour back.
+    upload_concurrency: int = DEFAULT_UPLOAD_CONCURRENCY
     #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
     upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
 

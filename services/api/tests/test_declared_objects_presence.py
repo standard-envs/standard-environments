@@ -1,8 +1,6 @@
-"""The publisher's check that the store holds every declared object runs concurrently.
+"""The publisher checks that the store holds every declared object, concurrently.
 
-No database: `_require_declared_objects_present` only reads the manifest's object
-digests and asks the store, so these tests hand it a store that counts calls in flight.
-"""
+No database: the check reads only the manifest's digests, so the store is a fake."""
 
 from __future__ import annotations
 
@@ -32,6 +30,7 @@ class HeldStore:
     """
 
     def __init__(self, bound: int, *, hold: bool = False) -> None:
+        """A store reporting `bound` as its `upload_concurrency`."""
         self.upload_concurrency = bound
         self.hold = hold
         self.held: dict[str, asyncio.Future[bool]] = {}
@@ -117,6 +116,7 @@ def _stray_tasks() -> list[asyncio.Task[object]]:
 async def test_checks_run_in_parallel_up_to_the_upload_concurrency_bound(
     canonical_import: ValidatedDatasetImport, bound: int
 ) -> None:
+    """Calls overlap up to the bound and no further, and every digest is asked."""
     store = HeldStore(bound)
 
     await _publisher(store)._require_declared_objects_present(
@@ -130,6 +130,7 @@ async def test_checks_run_in_parallel_up_to_the_upload_concurrency_bound(
 async def test_only_the_bound_is_started_before_any_answer(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """Work is created lazily: 4 calls start for 40 declared objects, not 40."""
     store = HeldStore(4, hold=True)
     validated = _declaring(canonical_import, 40)
     check = asyncio.create_task(
@@ -150,6 +151,7 @@ async def test_only_the_bound_is_started_before_any_answer(
 async def test_one_missing_digest_refuses_and_cancels_the_calls_in_flight(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """The first absent digest refuses with `publication_conflict`, siblings stopped."""
     store = HeldStore(4, hold=True)
     validated = _declaring(canonical_import, 40)
     check = asyncio.create_task(
@@ -172,6 +174,7 @@ async def test_one_missing_digest_refuses_and_cancels_the_calls_in_flight(
 async def test_a_storage_error_surfaces_alone_not_as_an_exception_group(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """One call's transient error reaches the caller as itself, siblings stopped."""
     store = HeldStore(4, hold=True)
     validated = _declaring(canonical_import, 40)
     check = asyncio.create_task(
@@ -192,6 +195,7 @@ async def test_a_storage_error_surfaces_alone_not_as_an_exception_group(
 async def test_an_empty_declared_list_makes_no_calls(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """Nothing declared means nothing asked, and nothing is left running."""
     store = HeldStore(4)
 
     await _publisher(store)._require_declared_objects_present(
@@ -205,6 +209,7 @@ async def test_an_empty_declared_list_makes_no_calls(
 async def test_a_list_shorter_than_the_bound_is_checked_all_at_once(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """Three declared objects under a bound of eight overlap as three calls."""
     store = HeldStore(8)
 
     await _publisher(store)._require_declared_objects_present(
@@ -219,6 +224,7 @@ async def test_a_list_shorter_than_the_bound_is_checked_all_at_once(
 async def test_cancelling_mid_check_leaves_no_call_running(
     canonical_import: ValidatedDatasetImport,
 ) -> None:
+    """Cancelling the caller cancels every call in flight and leaves no task."""
     store = HeldStore(4, hold=True)
     check = asyncio.create_task(
         _publisher(store)._require_declared_objects_present(

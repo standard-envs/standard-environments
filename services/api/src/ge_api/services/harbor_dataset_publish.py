@@ -1041,9 +1041,9 @@ class PostgresDatasetPublisher:
         # What bounds them, stated correctly: `put_file` reaches
         # `_upload_file` without ever acquiring the adapter's `_object_uploads`
         # semaphore, so these are bounded by the adapter's API-call bound
-        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which only
-        # governs `put_dir_layered`. The fan-out here is one coroutine per
-        # object with no cap of its own.
+        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which
+        # governs `put_dir_layered`, not `put_file`. The fan-out here is one
+        # coroutine per object with no cap of its own.
         #
         # `TaskGroup` rather than `gather`: `gather` hands the first exception
         # to its awaiter and leaves every sibling *running*, so a publication
@@ -1108,6 +1108,8 @@ class PostgresDatasetPublisher:
         digests = iter(record.digest for record in validated.manifest.objects)
         try:
             async with asyncio.TaskGroup() as group:
+                # Review note: both stores reject a bound under 1 when opened, and the
+                # port says at least 1, so this never starts zero workers.
                 for _ in range(self._storage.upload_concurrency):
                     group.create_task(self._require_present(digests))
         except BaseExceptionGroup as group_error:

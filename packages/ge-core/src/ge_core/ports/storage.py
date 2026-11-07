@@ -208,8 +208,7 @@ class ObjectStorage(Protocol):
 
     @property
     def upload_concurrency(self) -> int:
-        """How many objects a caller may have in flight at once, per
-        `StorageSettings.upload_concurrency`."""
+        """How many objects a caller may have in flight at once, at least 1."""
         ...
 
     async def exists(self, digest: str) -> bool: ...
