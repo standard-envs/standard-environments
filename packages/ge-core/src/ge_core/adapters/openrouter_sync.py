@@ -30,6 +30,17 @@ def _pricing_version(price: ModelPrice) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def _retained_aliases(dropped: tuple[str, ...]) -> set[str]:
+    """Gateway names of dropped ids that still match the reviewed shape."""
+    kept: set[str] = set()
+    for model_id in dropped:
+        try:
+            kept.add(_PROVIDER.model_name(model_id))
+        except ValueError:
+            continue
+    return kept
+
+
 def _registration(model: CatalogModel) -> dict[str, object]:
     """One exact OpenRouter row, marked only where the shared rule says."""
     assert model.price is not None
@@ -81,8 +92,8 @@ async def sync_openrouter_catalog(
     proxy: LiteLlmProxyClient,
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
-    """Register one exact LiteLLM row per OpenRouter catalog model; retire this
-    provider's stale rows."""
+    """Register one exact row per priced model and retire rows that left.
+    A dropped id is kept, so a short parse does not delete that row."""
     owned = http is None
     client = http or httpx.AsyncClient(timeout=10.0)
     try:
@@ -95,12 +106,15 @@ async def sync_openrouter_catalog(
             models, dropped = openrouter_catalog_read(response.content)
         except RecursionError:
             raise ValueError("OpenRouter catalog is invalid") from None
-        if dropped:
-            raise ValueError("OpenRouter catalog dropped rows")
         if not models:
             raise ValueError("OpenRouter catalog lists no priced model")
         registrations = [_registration(model) for model in models]
-        return await apply_platform_registrations(proxy, _PROVIDER, registrations)
+        return await apply_platform_registrations(
+            proxy,
+            _PROVIDER,
+            registrations,
+            retain=_retained_aliases(dropped),
+        )
     finally:
         if owned:
             await client.aclose()

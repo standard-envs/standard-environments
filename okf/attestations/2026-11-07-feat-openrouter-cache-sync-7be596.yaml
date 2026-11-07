@@ -43,3 +43,23 @@
   status: pass
   method: "Reread the OpenRouter sync sentences against openrouter_catalog_read and sync_openrouter_catalog. The rest of the note was not reread."
   details: "A tolerated parse drop refuses the sync, so the dropped model's row is not retired."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:30Z"
+  kind: reread
+  status: pass
+  method: "Reread the Prompt caching OpenRouter sentences against sync_openrouter_catalog, _retained_aliases and apply_platform_registrations, and the runbook's OpenRouter paragraph against infra/litellm/gcp/main.tf and outputs.tf. Dropped ids are retained, the OpenRouter scheduler is gone, and the job timeout is 1800s. The CheaperInference schedule is unchanged. The rest of each note was not reread."
+  details: "A few dropped catalog rows are kept and do not block refresh. The OpenRouter job is manual. Its timeout is one unmeasured 1800-second pass."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:30Z"
+  kind: reread
+  status: pass
+  method: "Reread the Prompt caching OpenRouter sentences against sync_openrouter_catalog, _retained_aliases and apply_platform_registrations, and the runbook's OpenRouter paragraph against infra/litellm/gcp/main.tf and outputs.tf. Dropped ids are retained, the OpenRouter scheduler is gone, and the job timeout is 1800s. The CheaperInference schedule is unchanged. The rest of each note was not reread."
+  details: "A few dropped catalog rows are kept and do not block refresh. The OpenRouter job is manual. Its timeout is one unmeasured 1800-second pass."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform-gateway.md changed again. Searched the body for catalog sync, OpenRouter scheduler and dropped rows. Hits stay the virtual-aggregator decision. The rest of the ADR was not read."

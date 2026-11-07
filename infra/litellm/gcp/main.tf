@@ -496,7 +496,8 @@ resource "google_cloud_scheduler_job" "catalog_sync" {
 }
 
 # -- OpenRouter catalog refresh ----------------------------------------------
-# The image entrypoint is the CheaperInference CLI and ignores this id.
+# The pinned image entrypoint is the CheaperInference CLI and ignores this id,
+# so this job stays manual. 1800s is one unmeasured pass, not a second timer.
 
 resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
   name                = "${local.name}-openrouter-sync"
@@ -509,7 +510,7 @@ resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
 
     template {
       service_account = google_service_account.catalog_sync.email
-      timeout         = "300s"
+      timeout         = "1800s"
       max_retries     = 1
 
       containers {
@@ -550,40 +551,4 @@ resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
   ]
 }
 
-resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_openrouter_catalog_sync" {
-  project  = var.project_id
-  location = var.region
-  name     = google_cloud_run_v2_job.openrouter_catalog_sync.name
-  role     = "roles/run.invoker"
-  member   = "serviceAccount:${google_service_account.catalog_scheduler.email}"
-}
 
-# polling-allowed: recovery google_cloud_scheduler_job.openrouter_catalog_sync one batched reconcile per run
-resource "google_cloud_scheduler_job" "openrouter_catalog_sync" {
-  name        = "${local.name}-openrouter-sync"
-  description = "Refresh OpenRouter model registrations before the 24-hour freshness cutoff."
-  region      = var.region
-  schedule    = "47 */6 * * *"
-  time_zone   = "Etc/UTC"
-
-  retry_config {
-    retry_count          = 3
-    min_backoff_duration = "30s"
-    max_backoff_duration = "300s"
-  }
-
-  http_target {
-    http_method = "POST"
-    uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.openrouter_catalog_sync.name}:run"
-    body        = base64encode("{}")
-    headers     = { "Content-Type" = "application/json" }
-    oauth_token {
-      service_account_email = google_service_account.catalog_scheduler.email
-    }
-  }
-
-  depends_on = [
-    google_project_service.apis["cloudscheduler.googleapis.com"],
-    google_cloud_run_v2_job_iam_member.scheduler_runs_openrouter_catalog_sync,
-  ]
-}

@@ -38,16 +38,22 @@ def _stale_openrouter_row() -> dict[str, object]:
 
 
 async def _run(
-    body: bytes, *, info: list[dict[str, object]] | None = None
+    body: bytes,
+    *,
+    info: list[dict[str, object]] | None = None,
+    status: int = 200,
+    fail: Exception | None = None,
 ) -> tuple[object | None, ValueError | None, list[httpx.Request], list[httpx.Request]]:
     """Sync one catalog body; keep the error so a refusal can show no writes."""
     provider_requests: list[httpx.Request] = []
     proxy_requests: list[httpx.Request] = []
 
     def provider_response(request: httpx.Request) -> httpx.Response:
-        """Return the recorded catalog body from OpenRouter's public URL."""
+        """Return the recorded catalog body, or the failure this case names."""
         provider_requests.append(request)
-        return httpx.Response(200, content=body)
+        if fail is not None:
+            raise fail
+        return httpx.Response(status, content=body)
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
         """Answer the gateway's model list, and treat a missing row as new."""
@@ -205,6 +211,23 @@ async def test_a_new_family_in_the_catalog_gets_its_row_with_no_code_change() ->
     )
 
 
+async def test_a_provider_http_failure_writes_nothing() -> None:
+    """A 503 or a dropped connection retires nothing."""
+    retained = [_stale_openrouter_row()]
+    for kwargs in (
+        {"status": 503},
+        {"fail": httpx.ConnectError("dropped")},
+    ):
+        result, error, _provider, proxy_requests = await _run(
+            b"", info=retained, **kwargs
+        )
+        assert result is None
+        assert error is not None and "unavailable" in str(error)
+        assert [
+            request.url.path for request in proxy_requests if request.method == "POST"
+        ] == []
+
+
 async def test_empty_catalog_retires_nothing() -> None:
     """An empty or invalid catalog raises and does not delete retained rows."""
     retained = [_stale_openrouter_row()]
@@ -246,31 +269,39 @@ async def test_the_openrouter_cli_does_not_require_the_provider_key(
     assert seen == {"provider_id": "openrouter", "api_key": ""}
 
 
-async def test_a_dropped_row_retires_nothing() -> None:
-    """A tolerated parse drop refuses the sync, so a glitch cannot delete the row."""
+async def test_a_dropped_row_is_kept_and_a_missing_row_is_retired() -> None:
+    """A tolerated parse drop is not deleted; a row that left the catalog is."""
     document = json.loads(_INVENTED.read_text())
     broken = json.loads(json.dumps(document["data"][0]))
     broken["id"] = "invented/unpriceable"
     broken["canonical_slug"] = "invented/unpriceable"
     broken["pricing"]["prompt"] = "not-a-price"
     document["data"].append(broken)
-    alias = "openrouter/invented/unpriceable"
+    dropped_alias = "openrouter/invented/unpriceable"
     retained = [
         {
-            "model_name": alias,
-            "model_info": {"id": alias, "ge_platform_provider": "openrouter"},
-        }
+            "model_name": dropped_alias,
+            "model_info": {"id": dropped_alias, "ge_platform_provider": "openrouter"},
+        },
+        _stale_openrouter_row(),
     ]
 
     result, error, _provider, proxy_requests = await _run(
         json.dumps(document).encode(), info=retained
     )
 
-    assert result is None
-    assert error is not None
-    assert [
-        request.url.path for request in proxy_requests if request.method == "POST"
-    ] == []
+    assert error is None
+    assert getattr(result, "upserted", None) == 1
+    assert getattr(result, "retired", None) == 1
+    deletes = [
+        json.loads(request.read())
+        for request in proxy_requests
+        if request.method == "POST" and request.url.path == "/model/delete"
+    ]
+    assert deletes == [{"id": "openrouter/retired/old"}]
+    names = set(_by_name(_writes(proxy_requests)))
+    assert "openrouter/invented/cache-writer-1" in names
+    assert dropped_alias not in names
 
 
 async def test_stale_rows_are_retired() -> None:

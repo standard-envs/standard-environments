@@ -742,11 +742,17 @@ marks the system message only. The OpenRouter sync passes the catalog's
 cache-write price and writes whatever points the rule returns, including the
 system-only points for `google/*`. A model with no write price and no
 `anthropic/*` match stays unmarked. `sync_openrouter_catalog` registers one
-exact row per public-catalog model and retires only rows tagged `openrouter`.
-A parse that drops a row refuses the run, so that row is not retired.
-The roster does not probe that provider, and OpenRouter is not a
-platform-billed judge, so those rows do not change the agent or judge pickers.
-The job is one batched reconcile per run, not a per-model poll.
+exact row per priced public-catalog model and retires only rows tagged
+`openrouter` that left the catalog. A parse that drops a few rows still
+upserts the priced ones and keeps those ids, so a variable-priced row such
+as `typesafe/jev-router` is not retired and does not block the refresh. A
+bad body, a duplicate id, or a drop past the existing floor still refuses
+the run before any write. The roster does not probe that provider, and
+OpenRouter is not a platform-billed judge, so those rows do not change the
+agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
+only scheduled reconcile stays the CheaperInference job, because the pinned
+image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
+is one 1800-second pass; that bound is not a measured catalog time.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is
