@@ -195,15 +195,15 @@ def test_a_missing_provider_is_not_a_cheaperinference_marker_claim() -> None:
         for mode, cached in (("unmarked", 0), ("marked", 900)):
             part = _pair(mode, rep, 1000, cached)
             for row in part:
-                row["model"] = "qwen3.7-flash"
+                row["model"] = "probe-model"
                 row["upstream"] = "cheaperinference"
             blank.extend(row | {"provider": None} for row in part)
             named.extend(row | {"provider": "Alibaba"} for row in part)
     assert probe.classify(blank).cls == "provider-confound"
     blank_rows = probe.report(blank, pinned=True, probed_on="2026-11-07")
-    assert "qwen3.7-flash" not in blank_rows.split("override rows:", 1)[1]
+    assert "probe-model" not in blank_rows.split("override rows:", 1)[1]
     named_rows = probe.report(named, pinned=False, probed_on="2026-11-07")
-    assert "qwen3.7-flash" in named_rows.split("override rows:", 1)[1]
+    assert "probe-model" in named_rows.split("override rows:", 1)[1]
 
 
 def test_usage_inflation_is_compared_within_one_repeat() -> None:
@@ -398,8 +398,11 @@ def test_one_usage_inflated_repeat_is_not_a_pasteable_row() -> None:
     for row in second:
         row["catalog"]["rep"] = 1
         row["nonce"] = f"{row['nonce']}-r1"
-    repeated = probe.report(one + second, pinned=True, probed_on="2026-11-07")
-    assert "google/gemini-3.7-flash" in repeated.split("override rows:", 1)[1]
+    renamed = json.loads(json.dumps(one + second))
+    for row in renamed:
+        row["model"] = "synthetic/inflated"
+    repeated = probe.report(renamed, pinned=True, probed_on="2026-11-07")
+    assert "synthetic/inflated" in repeated.split("override rows:", 1)[1]
 
 
 def test_classify_gpt_oss_120b_unpinned_is_provider_confound() -> None:
@@ -551,6 +554,79 @@ def test_a_top_level_cached_token_count_is_kept() -> None:
         None,
     )
     assert record["cached"] == 80
+
+
+def test_a_malformed_catalog_write_price_is_dropped() -> None:
+    """A non-decimal write price is not stored for the report to parse."""
+    prices = probe.catalog_write_prices(
+        {
+            "data": [
+                {
+                    "id": "alpha/a",
+                    "pricing": {
+                        "input_cache_read": "0.1",
+                        "input_cache_write": "not-a-price",
+                    },
+                }
+            ]
+        },
+        "openrouter",
+    )
+    assert prices["alpha/a"] is None
+
+
+def test_a_nan_budget_does_not_start_the_probe() -> None:
+    """NaN is not a cap, so no paid call is sent."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record a call that a NaN budget must not allow."""
+        seen.append(url)
+        return 200, {"usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0}}
+
+    out = _scratch("nan-budget")
+    try:
+        with pytest.raises(ValueError, match="budget"):
+            probe.run_probe(
+                upstream="cheaperinference",
+                models=["qwen3.7-flash"],
+                key="k",
+                budget=float("nan"),
+                gap_seconds=0,
+                out=out,
+                transport=transport,
+            )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert seen == []
+
+
+def test_a_successful_usage_payload_does_not_keep_a_key() -> None:
+    """A 200 usage object keeps the token counts and drops every other field."""
+    key = "sk-live-secret"
+    record = probe._shape_record(
+        200,
+        {
+            "usage": {
+                "prompt_tokens": 10,
+                "cost": 0,
+                "note": key,
+                "prompt_tokens_details": {"cached_tokens": 4, "echo": key},
+            }
+        },
+        "openrouter",
+        "alpha/a",
+        "unmarked",
+        2,
+        0,
+        "nonce",
+        None,
+        key,
+        None,
+    )
+    assert key not in json.dumps(record)
+    assert record["prompt"] == 10
+    assert record["cached"] == 4
 
 
 def test_non_finite_usage_cost_does_not_count() -> None:

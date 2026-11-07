@@ -18,7 +18,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from inspect import signature
 from ipaddress import ip_address
 from pathlib import Path
@@ -37,6 +37,9 @@ EXPLICIT_FLOOR = 0.05
 EXPLICIT_MARKED_MIN = 0.40
 #: Marked prompt_tokens more than 5% above unmarked are inflated.
 USAGE_INFLATION = 1.05
+#: Usage keys a results row keeps. Anything else can echo a credential.
+_USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "cost", "cached_tokens")
+_DETAIL_FIELDS = ("cached_tokens", "cache_write_tokens")
 #: Marked prompt_tokens at 1.5x unmarked are double-counted.
 DOUBLE_COUNT = 1.5
 #: One repeat is never enough to call marking-hurts.
@@ -337,6 +340,8 @@ def run_probe(
     """Probe models, append results.jsonl, and stop before the budget."""
     if repeat < MIN_HURTS_REPEATS:
         raise ValueError("repeat minimum is 2")
+    if not math.isfinite(budget) or budget <= 0:
+        raise ValueError("budget must be a finite amount above zero")
     directory = refuse_output_dir(out)
     directory.mkdir(parents=True, exist_ok=True)
     if via_litellm and not gateway_key:
@@ -450,8 +455,7 @@ def catalog_write_prices(
         if not isinstance(row, dict) or not row.get("id"):
             continue
         pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
-        raw = pricing.get("input_cache_write")
-        found[str(row["id"])] = raw if isinstance(raw, str) and raw else None
+        found[str(row["id"])] = _decimal_text(pricing.get("input_cache_write"))
     return found
 
 
@@ -1111,7 +1115,7 @@ def _shape_record(
         "provider": payload.get("provider")
         if isinstance(payload.get("provider"), str)
         else None,
-        "usage_raw": usage,
+        "usage_raw": _kept_usage(usage),
         "error": error,
         "model": model,
         "mode": "unmarked" if placement == "unmarked" else "marked",
@@ -1315,13 +1319,36 @@ def _catalog_write_price(row: Mapping[str, Any]) -> Decimal | None:
     return Decimal(raw)
 
 
+def _decimal_text(raw: object) -> str | None:
+    """A decimal string, or None when the value is blank or not a number."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        Decimal(raw)
+    except InvalidOperation:
+        return None
+    return raw
+
+
+def _kept_usage(usage: Mapping[str, Any]) -> dict[str, Any]:
+    """Numeric usage fields the probe reads. Other keys are dropped."""
+    kept = {name: usage[name] for name in _USAGE_FIELDS if name in usage}
+    details = usage.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        nested = {name: details[name] for name in _DETAIL_FIELDS if name in details}
+        if nested:
+            kept["prompt_tokens_details"] = nested
+    return kept
+
+
 def _record_write_price(records: Sequence[Mapping[str, Any]]) -> Decimal | None:
     """The catalog write price stored on a probe record, if it has one."""
     for record in records:
         catalog = record.get("catalog")
         raw = catalog.get("write") if isinstance(catalog, dict) else None
-        if isinstance(raw, str) and raw:
-            return Decimal(raw)
+        text = _decimal_text(raw)
+        if text is not None:
+            return Decimal(text)
     return None
 
 
