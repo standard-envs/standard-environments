@@ -56,12 +56,9 @@ function requireAuthorization(ast: QueryAST, column: string, _kind: string, allo
 }
 
 for (const [prefix, kind, column, argument, root] of [
-  ['tasks', 'task', 'task_id', 'taskId', 'tasks'],
-  ['trials', 'trial', 'trial_id', 'trialId', 'trials'],
   ['jobs', 'job', 'job_id', 'jobId', 'job_submissions'],
-  ['runGroups', 'run_group', 'group_id', 'groupId', 'run_groups'],
 ]) {
-  for (const mode of ['get', 'viewport']) {
+  for (const mode of ['viewport']) {
     test(`${prefix}.${mode} requires the requested IDs and allowed live grant as conjuncts`, async () => {
       const viewport = mode === 'viewport';
       const args = viewport ? {[argument + 's']: [taskId, deniedId]} : {[argument]: taskId};
@@ -118,6 +115,18 @@ test('prepared documents conjunctively require authorization and supported versi
   }
 });
 
+test('entity queries no page calls are unknown names, refused before authorization', async () => {
+  let calls = 0;
+  const fetcher: typeof fetch = async () => {calls++; throw new Error('unexpected authorization');};
+  for (const [name, args] of [['tasks.get', {taskId}], ['tasks.viewport', {taskIds: [taskId]}], ['trials.get', {trialId: taskId}],
+    ['trials.viewport', {trialIds: [taskId]}], ['jobs.get', {jobId: taskId}], ['runGroups.get', {groupId: taskId}],
+    ['runGroups.viewport', {groupIds: [taskId]}]] as const) {
+    const response = await handleRequest(request(name, args), 'https://api.example.test', fetcher);
+    assert.equal(response.status, 400, name);
+  }
+  assert.equal(calls, 0);
+});
+
 test('client ASTs and unknown query names cannot reach authorization', async () => {
   let calls = 0;
   const fetcher: typeof fetch = async () => {calls++; throw new Error('unexpected authorization');};
@@ -125,19 +134,19 @@ test('client ASTs and unknown query names cannot reach authorization', async () 
     'https://api.example.test', fetcher);
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
-  const anonymous = await handleRequest(request('tasks.get', {taskId}, ''), 'https://api.example.test', fetcher);
+  const anonymous = await handleRequest(request('tasks.display', {taskId}, ''), 'https://api.example.test', fetcher);
   assert.equal(anonymous.status, 401);
 });
 
 test('expired sessions are rejected instead of returning a previous query', async () => {
   const fetcher: typeof fetch = async () => new Response(null, {status: 401});
-  const response = await handleRequest(request('tasks.get', {taskId}), 'https://api.example.test', fetcher);
+  const response = await handleRequest(request('tasks.display', {taskId}), 'https://api.example.test', fetcher);
   assert.equal(response.status, 401);
   assert.deepEqual(await response.json(), {error: 'Unauthorized'});
 });
 
 test('denied resource subsets yield an empty root filter', async () => {
-  const response = await handleRequest(request('tasks.get', {taskId}), 'https://api.example.test', authorize([]));
+  const response = await handleRequest(request('tasks.display', {taskId}), 'https://api.example.test', authorize([]));
   const result = await response.json();
   requireAuthorization(result.queries[0].ast, 'task_id', 'task', []);
 });
@@ -153,7 +162,7 @@ test('empty periodic revalidation still authenticates and returns verified ident
 test('malformed resource IDs fail with 400 before authorization', async () => {
   let calls = 0;
   const fetcher: typeof fetch = async () => {calls++; throw new Error('unexpected authorization');};
-  const response = await handleRequest(request('tasks.get', {taskId: 'invalid-uuid'}), 'https://api.example.test', fetcher);
+  const response = await handleRequest(request('tasks.display', {taskId: 'invalid-uuid'}), 'https://api.example.test', fetcher);
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
 });
@@ -258,8 +267,9 @@ test('no exported query reads a grant or epoch table, and each kind takes its li
   const {schema} = await import('../src/schema.ts');
   assert.doesNotMatch(JSON.stringify(schema.tables), /sync_read_grants|sync_authorization_epoch|comparison_reads/);
   for (const row of READ_KINDS.filter(candidate => candidate.prefix)) {
-    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId']} as Record<string, [string, string] | undefined>)[row.prefix!];
-    const name = single ? single[0] : row.prefix === 'tasks' ? 'tasks.viewport' : `${row.prefix}.viewport`;
+    const single = ({analyses: ['analyses.files', 'analysisId'], analyzeBoards: ['analyzeBoards.parts', 'boardId'], tasks: ['tasks.display', 'taskId'],
+      trials: ['trials.display', 'trialId'], runGroups: ['runGroups.reviewEvents', 'groupId']} as Record<string, [string, string] | undefined>)[row.prefix!];
+    const name = single ? single[0] : `${row.prefix}.viewport`;
     const args = single ? {[single[1]]: taskId} : {[row.ids!.at(-1)!]: [taskId, deniedId]};
     const result = await handleQueryRequest({schema, userID: 'u', query: new URLSearchParams(), body: ['transform', [{id: 'q', name, args: [args]}]],
       handler: (queryName, queryArgs) => mustGetQuery(queries, queryName).fn({args: queryArgs, ctx: {userId: 'u', [row.context]: [deniedId]}})});
@@ -327,7 +337,7 @@ test('the next kind is one registry row: the handler forwards its ids and fills 
   const {READ_KINDS} = await import('../src/kinds.ts');
   const {queries} = await import('../src/queries.ts');
   const widgets = defineQueries({widgets: {get: defineQuery(z.object({widgetId: z.uuid()}), ({args, ctx}) =>
-    zql.tasks.where('taskId', args.widgetId).where('taskId', 'IN', (ctx as unknown as {allowedWidgets: string[]}).allowedWidgets))}});
+    zql.taskDisplay.where('taskId', args.widgetId).where('taskId', 'IN', (ctx as unknown as {allowedWidgets: string[]}).allowedWidgets))}});
   const kinds = [...READ_KINDS, {kind: 'widget', prefix: 'widgets', ids: ['widgetId'], context: 'allowedWidgets'}];
   const response = await handleRequest(request('widgets.get', {widgetId: taskId}), 'https://api.example.test', async (_url, init) => {
     assert.deepEqual(JSON.parse(String(init?.body)).resources, [{kind: 'widget', id: taskId}]);
@@ -493,7 +503,7 @@ test('every private query is refused signed out, and Python is never asked', asy
 
 test('a signed-out request naming a public and a private query is refused whole', async () => {
   const body = ['transform', [{id: 'q1', name: 'publicBenchmark.page', args: []},
-    {id: 'q2', name: 'tasks.get', args: [{taskId}]}]];
+    {id: 'q2', name: 'tasks.display', args: [{taskId}]}]];
   const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: JSON.stringify(body)}), 'http://authorize', noCall);
   assert.equal(response.status, 401);
 });

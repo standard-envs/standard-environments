@@ -4,23 +4,12 @@ import {publicBenchmarkParts} from './public-schema.ts';
 const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
 }).primaryKey('userId');
-const tasks = table('tasks').columns({
-  taskId: string().from('task_id'), org: string(), name: string(), version: number(),
-  digest: string(), state: string(), visibility: string(),
-}).primaryKey('taskId');
 const taskDisplay = table('taskDisplay').from('task_display_projections').columns({
   taskId: string().from('task_id'), sourceDigest: string().from('source_digest'),
   archiveDigest: string().from('archive_digest'), sourceRevision: string().from('source_revision'),
   projectorVersion: number().from('projector_version'), state: string(), document: json().optional(),
   reason: string().optional(), updatedAt: number().from('updated_at'),
 }).primaryKey('taskId');
-const trials = table('trials').columns({
-  trialId: string().from('trial_id'), jobId: string().from('job_id').optional(),
-  taskId: string().from('task_id').optional(), trialName: string().from('trial_name'),
-  taskName: string().from('task_name'), agentName: string().from('agent_name'),
-  modelName: string().from('model_name').optional(), startedAt: number().from('started_at').optional(),
-  finishedAt: number().from('finished_at').optional(), exceptionType: string().from('exception_type').optional(),
-}).primaryKey('trialId');
 const trialDisplay = table('trialDisplay').from('trial_display_projections').columns({
   trialId: string().from('trial_id'), artifactPath: string().from('artifact_path'), revision: string(),
   sourceRevision: string().from('source_revision'), projectorVersion: number().from('projector_version'),
@@ -36,11 +25,6 @@ const jobs = table('jobs').from('job_submissions').columns({
 }).primaryKey('jobId');
 const runGroupReviewEvents = table('runGroupReviewEvents').from('run_group_review_events').columns({
   groupId: string().from('group_id'), revision: number(),
-}).primaryKey('groupId');
-const runGroups = table('runGroups').from('run_groups').columns({
-  groupId: string().from('group_id'), selectedTaskCount: number().from('selected_task_count'),
-  totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
-  cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
 /** The page payload every stored-page table publishes; each table adds only its owner keys. */
 const storedPageColumns = {
@@ -102,7 +86,7 @@ const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, publicBenchmarkParts],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, taskDisplay, trialDisplay, jobs, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, publicBenchmarkParts],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
 export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
