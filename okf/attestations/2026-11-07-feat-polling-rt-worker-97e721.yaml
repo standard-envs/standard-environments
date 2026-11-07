@@ -51,3 +51,31 @@
   status: pass
   method: "Read the Operating jobs bullets against schedules.py and ensure_schedules. The rest of the runbook was not re-read."
   details: "The Operating jobs list names the one reconcile.<deployment> Schedule instead of per-row housekeeping Schedules."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
