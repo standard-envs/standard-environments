@@ -133,6 +133,55 @@ def test_classify_marking_hurts_needs_the_drop_on_every_repeat() -> None:
     assert probe.classify(every_drop).cls == "marking-hurts"
 
 
+def test_a_provider_mismatch_is_not_a_marker_effect() -> None:
+    """A different server on the marked placement is a confound."""
+    inflated = []
+    for placement, prompt, provider in (
+        ("unmarked", 1000, "Google"),
+        ("system-and-last", 3000, "Other"),
+    ):
+        for call in (1, 2):
+            inflated.append(
+                {
+                    "status": 200,
+                    "prompt": prompt,
+                    "cached": 0,
+                    "write": 0,
+                    "provider": provider,
+                    "model": "synthetic/inflated",
+                    "mode": placement,
+                    "placement": placement,
+                    "call": call,
+                    "nonce": placement,
+                    "catalog": {"rep": 0, "pin": "pinned", "write": None},
+                    "usage_raw": {},
+                }
+            )
+    hurts = []
+    for rep in (0, 1):
+        hurts.extend(_pair("unmarked", rep, 5000, 4000))
+        marked = _pair("marked", rep, 5000, 100)
+        for row in marked:
+            row["provider"] = "Other"
+        hurts.extend(marked)
+    assert probe.classify(inflated).cls == "provider-confound"
+    assert probe.classify(hurts).cls == "provider-confound"
+
+
+def test_one_usage_inflated_repeat_is_not_a_pasteable_row() -> None:
+    """One finished placement pass is not a marker-table row."""
+    one = _records("gemini_placements.jsonl")
+    text = probe.report(one, pinned=True, probed_on="2026-11-07")
+    assert probe.classify(one).cls == "usage-inflated"
+    assert "google/gemini-3.7-flash" not in text.split("override rows:", 1)[1]
+    second = json.loads(json.dumps(one))
+    for row in second:
+        row["catalog"]["rep"] = 1
+        row["nonce"] = f"{row['nonce']}-r1"
+    repeated = probe.report(one + second, pinned=True, probed_on="2026-11-07")
+    assert "google/gemini-3.7-flash" in repeated.split("override rows:", 1)[1]
+
+
 def test_classify_gpt_oss_120b_unpinned_is_provider_confound() -> None:
     """AkashML unmarked and Crusoe marked is a provider difference,
     not a marker effect."""
@@ -383,6 +432,46 @@ def test_a_cheaperinference_pair_shares_one_cache_session() -> None:
     assert len(seen) == 2
     assert seen[0] and seen[0] == seen[1]
     assert users[0] != users[1]
+
+
+def test_the_gateway_pair_waits_outside_the_direct_gap(monkeypatch) -> None:
+    """The direct pair finishes its gap before the gateway pair starts."""
+    order: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record the URL order and return a tiny successful usage body."""
+        order.append(url)
+        return 200, {
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 1,
+                "cost": 0,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            }
+        }
+
+    pauses: list[list[str]] = []
+    monkeypatch.setattr(probe, "pause", lambda _seconds: pauses.append(list(order)))
+    probe._run_pair(
+        transport,
+        "https://ci.test",
+        "cheaperinference",
+        "qwen3.7-flash",
+        "unmarked",
+        0,
+        None,
+        "key",
+        12,
+        "http://gateway.test/v1",
+        "gateway-key",
+        None,
+        lambda: True,
+        lambda _record, _cost: True,
+    )
+    direct = "https://ci.test/chat/completions"
+    gateway = "http://gateway.test/v1/chat/completions"
+    assert order == [direct, direct, gateway, gateway]
+    assert pauses == [[direct], [direct, direct, gateway]]
 
 
 def test_one_unpinable_model_does_not_drop_a_pinned_model() -> None:

@@ -573,6 +573,16 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
         )
     exact = _exact_placement(records)
     if _usage_inflated(records):
+        inflated = _pairs(
+            _observations(records, "unmarked"),
+            _observations(records, "system-and-last"),
+        )
+        if inflated and any(
+            left.provider != right.provider for left, right in inflated
+        ):
+            return Classification(
+                model, "provider-confound", None, "", double, write_priced
+            )
         note = exact or "no placement kept prompt_tokens within 5% of unmarked"
         return Classification(
             model, "usage-inflated", exact, note, double, write_priced
@@ -587,17 +597,20 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
         for left, right in pairs
     ]
     note = ""
+    mismatched = any(left.provider != right.provider for left, right in pairs)
     if _flips([item.share for item in unmarked]) or _flips(
         [item.share for item in marked]
     ):
         cls = "flaky"
+    elif len(hurts) >= MIN_HURTS_REPEATS and all(hurts) and mismatched:
+        cls = "provider-confound"
     elif len(hurts) >= MIN_HURTS_REPEATS and all(hurts):
         cls = "marking-hurts"
     elif any(hurts) and not all(hurts):
         cls = "flaky"
     elif unmarked and all(item.share >= IMPLICIT_SHARE for item in unmarked):
         cls = "implicit"
-    elif any(left.provider != right.provider for left, right in pairs):
+    elif mismatched:
         cls = "provider-confound"
     elif (
         len(pairs) >= MIN_HURTS_REPEATS
@@ -619,6 +632,20 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
     else:
         cls = "flaky"
     return Classification(model, cls, None, note, double, write_priced)
+
+
+def _completed_repeat_ids(records: Sequence[Mapping[str, Any]]) -> set[int]:
+    """Repeat ids that reached call 2, so one pass cannot mint a row."""
+    found: set[int] = set()
+    for record in records:
+        catalog = record.get("catalog")
+        if (
+            record.get("call") == 2
+            and isinstance(catalog, dict)
+            and isinstance(catalog.get("rep"), int)
+        ):
+            found.add(catalog["rep"])
+    return found
 
 
 def _observations(records: Sequence[Mapping[str, Any]], placement: str) -> list[_Obs]:
@@ -744,8 +771,11 @@ def _rows_for(
         f"exact_placement={item.exact_placement or 'none'}"
     )
     rows: list[OverrideRow] = []
+    repeated = len(_completed_repeat_ids(model_records)) >= MIN_HURTS_REPEATS
     needs_marker_row = item.cls == "explicit-only" or (
-        item.cls == "usage-inflated" and item.exact_placement == "system-only"
+        item.cls == "usage-inflated"
+        and item.exact_placement == "system-only"
+        and repeated
     )
     if needs_marker_row and not marked:
         rows.append(
@@ -758,6 +788,7 @@ def _rows_for(
         item.cls == "usage-inflated"
         and item.exact_placement == "system-only"
         and points != system_only
+        and repeated
     ):
         rows.append(
             OverrideRow(
@@ -818,6 +849,52 @@ def _render_row(row: OverrideRow) -> str:
     return f"{comment}\n{json.dumps(row.glob)},"
 
 
+def _placement_pair(
+    send: _Transport,
+    url: str,
+    upstream: str,
+    model: str,
+    placement: str,
+    rep: int,
+    tag: str | None,
+    key: str,
+    gap_seconds: float,
+    nonce: str,
+    write_price: str | None,
+    via: str | None,
+    allow: Callable[[], bool],
+    capture: Callable[[dict[str, Any], float], bool],
+) -> tuple[int | None, bool]:
+    """Call 1, the gap, then call 2. Returns call 2's prompt and whether it ran."""
+    call2: int | None = None
+    for call in (1, 2):
+        if not allow():
+            return call2, False
+        record, cost = _post_chat(
+            send,
+            url,
+            key,
+            upstream,
+            model,
+            placement,
+            call,
+            rep,
+            nonce,
+            tag,
+            write_price,
+            via,
+        )
+        if call == 2 and isinstance(record.get("prompt"), int):
+            call2 = record["prompt"]
+        if not capture(record, cost):
+            return call2, False
+        if call == 1:
+            if record.get("status") != 200:
+                return call2, False
+            pause(gap_seconds)
+    return call2, True
+
+
 def _run_pair(
     send: _Transport,
     base: str,
@@ -834,51 +911,41 @@ def _run_pair(
     allow: Callable[[], bool],
     capture: Callable[[dict[str, Any], float], bool],
 ) -> int | None:
-    """Two identical calls for one placement. Returns call 2's prompt_tokens."""
+    """The direct pair, then the gateway pair on its own gap."""
     nonce = uuid.uuid4().hex[:12]
-    call2: int | None = None
-    for call in (1, 2):
-        if not allow():
-            break
-        record, cost = _post_chat(
+    call2, finished = _placement_pair(
+        send,
+        base.rstrip("/") + "/chat/completions",
+        upstream,
+        model,
+        placement,
+        rep,
+        tag,
+        key,
+        gap_seconds,
+        nonce,
+        write_price,
+        None,
+        allow,
+        capture,
+    )
+    if via_litellm and finished:
+        _placement_pair(
             send,
-            base + "/chat/completions",
-            key,
+            via_litellm.rstrip("/") + "/chat/completions",
             upstream,
             model,
             placement,
-            call,
             rep,
-            nonce,
             tag,
+            gateway_key or "",
+            gap_seconds,
+            nonce,
             write_price,
-            None,
+            "litellm",
+            allow,
+            capture,
         )
-        if call == 2 and isinstance(record.get("prompt"), int):
-            call2 = record["prompt"]
-        if not capture(record, cost):
-            break
-        if via_litellm and allow():
-            via_record, via_cost = _post_chat(
-                send,
-                via_litellm.rstrip("/") + "/chat/completions",
-                gateway_key or "",
-                upstream,
-                model,
-                placement,
-                call,
-                rep,
-                nonce,
-                tag,
-                write_price,
-                "litellm",
-            )
-            if not capture(via_record, via_cost):
-                break
-        if call == 1:
-            if record.get("status") != 200:
-                break
-            pause(gap_seconds)
     return call2
 
 
