@@ -2297,7 +2297,10 @@ own-key route is unreleased, because the table is the only record of those entri
 Migration `e3a9c51f7b20` (2026-10-18) adds `gateway_login_models.cache_markers`, so an
 entry written without prompt-cache markers is rewritten on its login's next run, and
 `cost_attribution.n_cache_write_tokens`, the cache-write count a direct OpenRouter
-reconciliation priced and compares on replay.
+reconciliation priced and compares on replay. Ingest, `sync_cost_attribution` and that
+reconcile write the column from `checked_cache_writes`. NULL means the total is unknown
+(or the guard dropped it because reads plus writes exceed the input), never zero, and
+`ge_api.cli backfill-cache-write-tokens` fills only null rows that have a total.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

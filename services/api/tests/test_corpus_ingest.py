@@ -1973,3 +1973,192 @@ async def test_a_graded_trial_with_no_result_is_incomplete_and_says_so(
 
 
 # --- cost attribution and credential source (SPEC 5.3c, D14) ---------------
+
+
+def _seal_cache_writes(
+    trial_dir: Path,
+    *,
+    agent: str,
+    write_key: str | None,
+    written: int | None,
+    n_input: int,
+    n_cache: int,
+    n_output: int,
+) -> UUID:
+    """Point one trial at a production sealed write total and matching token counts."""
+    result_path = trial_dir / "result.json"
+    document = json.loads(result_path.read_text())
+    document["agent_info"]["name"] = agent
+    document["agent_result"] = {
+        "n_input_tokens": n_input,
+        "n_cache_tokens": n_cache,
+        "n_output_tokens": n_output,
+        "cost_usd": 0.35,
+    }
+    result_path.write_text(json.dumps(document))
+    extra = (
+        {write_key: written} if write_key is not None and written is not None else {}
+    )
+    trajectory = {
+        "schema_version": "ATIF-v1.8",
+        "agent": {"name": agent, "version": "1.0.0"},
+        "steps": [],
+        "final_metrics": {
+            "total_prompt_tokens": n_input,
+            "total_cached_tokens": n_cache,
+            "total_completion_tokens": n_output,
+            **({"extra": extra} if extra else {}),
+        },
+    }
+    agent_dir = trial_dir / "agent"
+    agent_dir.mkdir(parents=True, exist_ok=True)
+    (agent_dir / "trajectory.json").write_text(json.dumps(trajectory))
+    return UUID(document["id"])
+
+
+async def _cost_writes(session, trial_id: UUID) -> int | None:
+    """The cost row's cache-write count, or None when the column was not set."""
+    row = await session.get(CostAttribution, trial_id)
+    assert row is not None
+    return row.n_cache_write_tokens
+
+
+async def test_ingest_records_cache_write_tokens_from_claude_code_retained_metrics(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Claude Code's sealed creation total is stored, and a replay keeps it."""
+    job_dir = write_job(tmp_path / "claude")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="claude__t",
+        task_name="claude",
+        task_digest="sha256:" + "c" * 64,
+    )
+    trial_id = _seal_cache_writes(
+        trial_dir,
+        agent="claude-code",
+        write_key="total_cache_creation_input_tokens",
+        written=1500,
+        n_input=5000,
+        n_cache=3000,
+        n_output=40,
+    )
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _cost_writes(session, trial_id) == 1500
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _cost_writes(session, trial_id) == 1500
+
+
+async def test_ingest_records_cache_write_tokens_from_codex_retained_metrics(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Codex's sealed write total lands on the cost row, and a replay keeps it."""
+    job_dir = write_job(tmp_path / "codex")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="codex__t",
+        task_name="codex",
+        task_digest="sha256:" + "d" * 64,
+    )
+    trial_id = _seal_cache_writes(
+        trial_dir,
+        agent="codex",
+        write_key="total_cache_write_input_tokens",
+        written=800,
+        n_input=2000,
+        n_cache=500,
+        n_output=40,
+    )
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _cost_writes(session, trial_id) == 800
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    assert await _cost_writes(session, trial_id) == 800
+
+
+async def test_ingest_leaves_cache_write_tokens_null_when_a_trajectory_reports_none(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """A trajectory with no write total leaves the cost column null, not zero."""
+    job_dir = write_job(tmp_path / "silent")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="silent__t",
+        task_name="silent",
+        task_digest="sha256:" + "e" * 64,
+    )
+    trial_id = _seal_cache_writes(
+        trial_dir,
+        agent="claude-code",
+        write_key=None,
+        written=None,
+        n_input=5000,
+        n_cache=3000,
+        n_output=40,
+    )
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert await _cost_writes(session, trial_id) is None
+
+
+async def test_ingest_drops_a_write_total_that_exceeds_the_input(
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """Reads plus writes past the input are not stored, and not stored as zero."""
+    job_dir = write_job(tmp_path / "over")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="over__t",
+        task_name="over",
+        task_digest="sha256:" + "f" * 64,
+    )
+    trial_id = _seal_cache_writes(
+        trial_dir,
+        agent="codex",
+        write_key="total_cache_write_input_tokens",
+        written=2500,
+        n_input=5000,
+        n_cache=3000,
+        n_output=40,
+    )
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    assert await _cost_writes(session, trial_id) is None
+
+
+async def test_ingest_does_not_clobber_a_reconcile_written_value_when_the_total_is_unknown(  # noqa: E501
+    session, users, bundle_storage, tmp_path: Path
+) -> None:
+    """An unknown replay leaves a cache-write count the reconcile already stored."""
+    job_dir = write_job(tmp_path / "kept")
+    trial_dir = write_trial(
+        job_dir,
+        trial_name="kept__t",
+        task_name="kept",
+        task_digest="sha256:" + "a" * 64,
+    )
+    trial_id = _seal_cache_writes(
+        trial_dir,
+        agent="claude-code",
+        write_key=None,
+        written=None,
+        n_input=5000,
+        n_cache=3000,
+        n_output=40,
+    )
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+    attribution = await session.get(CostAttribution, trial_id)
+    assert attribution is not None
+    assert attribution.n_cache_write_tokens is None
+    attribution.n_cache_write_tokens = 42
+    await session.commit()
+
+    await ingest_job(session, bundle_storage, ADMIN, job_dir)
+
+    await session.refresh(attribution)
+    assert attribution.n_cache_write_tokens == 42

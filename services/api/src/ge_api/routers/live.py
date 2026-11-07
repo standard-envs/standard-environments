@@ -55,10 +55,12 @@ async def stream_changes(
 
     async def frames() -> AsyncIterator[str]:
         """Deliver public wakes and heartbeats during privileged verification."""
+        # polling-allowed: event-batch stream_changes.frames one hold per data frame
         with live_wakes.subscribe(subjects) as live:
 
             async def reauthenticate() -> frozenset[str] | None:
                 """Retry unavailable identity checks with bounded failure backoff."""
+                # polling-allowed: retry stream_changes.frames.reauthenticate backoff
                 delay = _AUTH_RETRY_SECONDS
                 while True:
                     try:

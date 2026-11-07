@@ -237,7 +237,8 @@ timestamps (`timeline.tsx`): a revision follows the last saved turn at or before
 open and takes focus; earlier ones are collapsed and mount their card on opening. The rail
 keeps the index of revisions, with a link to each inline card. The header carries the
 connection status (`Connecting…` before the first stream opens, `Reconnecting…` only after
-a drop) and an Export menu holding the conversation bundle and trace downloads.
+a drop; a refused stream is reopened after 2 s doubling to 30 s with jitter, back to 2 s once
+it opens) and an Export menu holding the conversation bundle and trace downloads.
 The evidence controls, composer action selector, conversation status, export links,
 and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
 dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
@@ -353,14 +354,26 @@ identifiers, shows New conversation for the default untitled name, and refreshes
 server-generated first-message title after acceptance; meaningful saved titles remain visible.
 Repeated names receive numbered labels in retained history order, including unsent chats. Opening a
 conversation rechecks all current and historical evidence scopes.
-SSE rechecks those scopes before every event batch. After an empty read the next batch
+SSE rechecks those scopes before every event batch, once on its first pass after it
+subscribes (so a change between the route's check and the subscription is not missed), and
+whenever an authorization hint arrives. After an empty read the next batch
 waits out the second since the last one, while events that commit during a batch are read at
-once. While idle it rechecks on the first wake after 60 seconds, about every 75 seconds.
-Between wakes an open stream runs no query: `append_event` runs `pg_notify` on
-`ge_task_qa_events` in its own transaction, so a committed event wakes that conversation's
-streams through the API's one `LISTEN` connection and a rolled-back event wakes nothing.
-One per-process timer wakes every open stream each 15 seconds to read anything a lost
-notice missed and to keep the tunnel from closing a quiet connection.
+once. A hint-driven recheck starts the same one-second hold, so a burst of hints costs one
+recheck a second. Between wakes an open stream runs no query and has no timer that reads:
+`append_event` runs `pg_notify` on `ge_task_qa_events` in its own transaction, so a committed
+event wakes that conversation's streams through the API's one `LISTEN` connection and a
+rolled-back event wakes nothing. Revocation uses the `ge_task_qa_commands` hints below: the
+stream subscribes with `command_wakes.subscribe(session_id, auth_only=True)`, which hears
+authorization hints and listener resyncs but not command-revision notices, and
+`identify` scopes it to the user and frozen evidence its own authorization read returned. A
+hint that revokes ends an idle stream with `event: unavailable`; a dependency that no hint
+names is caught at the next event batch or at reconnect. A comment frame every 15 seconds
+keeps the tunnel from closing a quiet connection and reads nothing. When LISTEN drops, the
+stream rechecks once and ends, the browser reopens it from its cursor (the first pass
+reads everything after it), and a new stream gets 503 before any database read until LISTEN
+is back. A LISTEN connection that stays open but stops delivering is dropped by the
+listener's own probe (`SELECT 1` every 30 s, terminated after 5 s with no answer) and
+then handled as a drop, for this stream, the live stream and the runtime stream alike.
 Runtime commands use capability-authenticated `GET /runtime/{session}/{generation}/events`;
 `POST` on that path still ingests transcript events. The runtime sends `X-QA-Capability`
 and subscribes before the authoritative ready snapshot. A command snapshot checks the
@@ -417,7 +430,7 @@ normal metering still uses Cloud Run's execution timestamps. The release
 applies the migration and deploys the API before updating the plugin-run job image.
 Existing runtimes retain their two-second `/next` calls until their current
 generations drain, within 110 minutes.
-The browser transcript stream's shared recovery timer is unchanged by this slice.
+The browser transcript stream takes the same hints with no timer; see the paragraph on SSE above.
 
 Completed groups freeze their job membership and displayed aggregates;
 saved reports freeze their manifest. Later retries cannot silently change a turn's

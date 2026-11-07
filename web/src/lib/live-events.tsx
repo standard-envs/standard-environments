@@ -5,6 +5,7 @@ import { hashKey, useQueryClient, type QueryClient, type QueryKey } from "@tanst
 
 import { ApiRequestError } from "@/data/client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { refusalDelay } from "@/lib/stream-backoff";
 
 /** A query to invalidate, or a read to run again, when one of its subjects changes;
  *  `since` is when a read-callback's own last read began. */
@@ -176,9 +177,8 @@ export class LiveEvents {
       // EventSource retries a dropped connection itself; an HTTP refusal closes it.
       if (stream.readyState === EventSource.CLOSED && stream === this.stream) {
         this.stream = undefined;
-        const delay = Math.min(2000 * 2 ** this.refusals, 30_000);
+        this.retry = setTimeout(() => this.open(), refusalDelay(this.refusals));
         this.refusals += 1;
-        this.retry = setTimeout(() => this.open(), delay * (1 + Math.random() / 4));
       }
     };
   }

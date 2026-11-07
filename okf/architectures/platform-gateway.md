@@ -720,8 +720,17 @@ A local LiteLLM 1.100.4 probe on 2026-10-18 sent the same prompt twice per route
   only Claude.
 
 OpenRouter keeps a session on the provider holding its cache when the body carries
-`session_id` or `prompt_cache_key`, which Harbor's client sends. LiteLLM drops an
-`X-Session-ID` header, and the runtime facade passes the body through unchanged.
+`session_id` or `prompt_cache_key`, which Harbor's client sends. With
+`forward_client_headers_to_llm_api` LiteLLM forwards a client `x-session-id`
+(probe 2026-11-07: a header-only session stays on one provider, and the client's
+`x-api-key` is not forwarded upstream); when that header is absent the runtime
+facade adds a stable per-job `x-session-id` hashed from the virtual key, and still
+passes the body through unchanged. The same flag would also copy every other
+`x-*` header that reaches LiteLLM, including the facade's
+`x-serverless-authorization` hop token and `x-request-id`, neither of which was
+a provider header before the flag. `strip_provider_headers` drops those two
+before the provider call. The facade allowlist is what reaches LiteLLM, so a
+Cloud Run job cannot add an arbitrary `x-*` header.
 
 Writes are metered apart from reads:
 - Harbor records each call's `cache_write_input_tokens` (harbor-patches PR 36), and the
@@ -730,6 +739,8 @@ Writes are metered apart from reads:
   every trajectory reports one. The direct OpenRouter route prices that total at the
   catalog's write rate.
 - `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
+  Ingest, `sync_cost_attribution` and reconcile write it from `checked_cache_writes`;
+  NULL means unknown, and `backfill-cache-write-tokens` fills only those null rows.
 
 ## Compute usage metering (2026-10-18)
 

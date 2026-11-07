@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import gzip
+import hashlib
 import json
 import logging
 from collections.abc import AsyncIterator
@@ -231,6 +232,210 @@ async def test_proxy_passes_a_trials_session_id_and_cache_key_through_unchanged(
     assert response.status_code == 200
     assert seen is not None
     assert json.loads(seen.content) == body
+
+
+def _job_session(key: str) -> str:
+    """The per-job header the facade derives, never the virtual key."""
+    return "ge-" + hashlib.sha256(key.encode()).hexdigest()[:40]
+
+
+@pytest.mark.asyncio
+async def test_proxy_adds_a_stable_per_job_session_header_when_the_client_sent_none():
+    """One job key stays on one session id; a different key gets a different one."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep each forwarded request and answer as the gateway would."""
+        seen.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        for token in ("job-virtual-key", "job-virtual-key", "other-virtual-key"):
+            response = await client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"Bearer {token}"},
+                json={"model": "job-model", "messages": []},
+            )
+            assert response.status_code == 200
+
+    assert len(seen) == 3
+    first, second, other = (request.headers["x-session-id"] for request in seen)
+    assert first == second == _job_session("job-virtual-key")
+    assert other == _job_session("other-virtual-key")
+    assert first != other
+    assert len(first) == 43 and all(char in "0123456789abcdef" for char in first[3:])
+    assert "job-virtual-key" not in first
+    assert "other-virtual-key" not in other
+
+
+@pytest.mark.asyncio
+async def test_proxy_derives_the_same_session_when_the_bearer_scheme_case_changes() -> (
+    None
+):
+    """A case-insensitive Bearer scheme still hashes only the virtual key."""
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep each forwarded session id and answer as the gateway would."""
+        seen.append(request.headers["x-session-id"])
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        for scheme in ("Bearer", "bearer", "BEARER"):
+            response = await client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"{scheme} job-virtual-key"},
+                json={"model": "job-model", "messages": []},
+            )
+            assert response.status_code == 200
+
+    assert seen == [_job_session("job-virtual-key")] * 3
+
+
+@pytest.mark.asyncio
+async def test_proxy_keeps_a_client_supplied_session_header() -> None:
+    """A client x-session-id is forwarded as sent and not replaced."""
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={
+                "Authorization": "Bearer job-virtual-key",
+                "x-session-id": "client-session",
+            },
+            json={"model": "job-model", "messages": []},
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.headers["x-session-id"] == "client-session"
+    assert seen.headers["x-session-id"] != _job_session("job-virtual-key")
+
+
+@pytest.mark.asyncio
+async def test_proxy_derives_the_session_from_x_api_key_on_the_anthropic_route() -> (
+    None
+):
+    """The Anthropic route's x-api-key is the credential the session id hashes."""
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/messages",
+            headers={"x-api-key": "anthropic-virtual-key"},
+            json={"model": "job-model", "messages": []},
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.headers["x-session-id"] == _job_session("anthropic-virtual-key")
+    assert "anthropic-virtual-key" not in seen.headers["x-session-id"]
+
+
+@pytest.mark.asyncio
+async def test_proxy_leaves_the_body_untouched_when_it_adds_the_session_header() -> (
+    None
+):
+    """Adding the session header does not read or rewrite the streamed body."""
+    seen: httpx.Request | None = None
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request and answer as the gateway would."""
+        nonlocal seen
+        seen = request
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    body = (
+        b'{"model":"job-model","messages":[],"session_id":"trial-a__agent",'
+        b'"prompt_cache_key":"trial-a__agent"}'
+    )
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions",
+            headers={
+                "Authorization": "Bearer job-virtual-key",
+                "content-type": "application/json",
+            },
+            content=body,
+        )
+
+    assert response.status_code == 200
+    assert seen is not None
+    assert seen.content == body
+    assert seen.headers["x-session-id"] == _job_session("job-virtual-key")
 
 
 @pytest.mark.asyncio

@@ -2,9 +2,10 @@
 # One public https origin every lane (laptop Docker, GCP Batch VMs) can dial.
 
 locals {
-  name       = "ge-litellm-${var.environment_name}"
-  config     = file("${path.module}/../config.yaml")
-  secret_ids = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
+  name          = "ge-litellm-${var.environment_name}"
+  config        = file("${path.module}/../config.yaml")
+  header_filter = file("${path.module}/../strip_provider_headers.py")
+  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
 }
 
 resource "google_project_service" "apis" {
@@ -63,6 +64,14 @@ resource "google_secret_manager_secret_version" "cheaperinference_api_key" {
 resource "google_secret_manager_secret_version" "config" {
   secret      = google_secret_manager_secret.gateway["config"].id
   secret_data = local.config
+}
+
+# Same secret as the yaml so both files mount in /config. A second volume would
+# change the order Cloud Run returns, which every plan then shows as a swap.
+resource "google_secret_manager_secret_version" "header_filter" {
+  secret      = google_secret_manager_secret.gateway["config"].id
+  secret_data = local.header_filter
+  depends_on  = [google_secret_manager_secret_version.config]
 }
 
 # -- database -----------------------------------------------------------------
@@ -186,6 +195,10 @@ resource "google_cloud_run_v2_service" "gateway" {
         items {
           version = google_secret_manager_secret_version.config.version
           path    = "config.yaml"
+        }
+        items {
+          version = google_secret_manager_secret_version.header_filter.version
+          path    = "strip_provider_headers.py"
         }
       }
     }
