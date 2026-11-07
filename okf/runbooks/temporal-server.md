@@ -173,10 +173,12 @@ survive the restart; activities in flight retry after their heartbeat timeout.
 - `temporal workflow describe -w job-<job_id>` shows a job's pending step.
 - `temporal workflow cancel`, never `terminate`, a stuck job workflow: cancel
   lets the row's own cancel path run. If a workflow was terminated anyway, the
-  `orphan-reconcile` Schedule clears the row's `workflow_run_id` within five
+  `orphan-reconcile` row of the reconcile clears the row's `workflow_run_id` within five
   minutes and the dispatcher starts a new one from the row.
-- `temporal schedule list` shows the housekeeping Schedules; pausing one stops
-  that sweep only.
+- `temporal schedule list` shows the deployment's one `reconcile.<deployment>`
+  Schedule; pausing it stops every housekeeping sweep and the dispatcher's
+  `dispatcher-wake` nudge. A single sweep is turned off by its setting, since
+  `schedules.housekeeping` is the registry the Schedule runs.
 
 ## Loss recovery
 
