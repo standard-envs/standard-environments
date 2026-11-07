@@ -89,3 +89,10 @@
   status: pass
   method: "Read and verified against updated docs_seed.py, docs-reader.tsx, and library.tsx"
   details: "Addressed PR #1584 round-2 review findings and merged origin/main"
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T06:14:22Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md against web/src/components/analyze-board/fixtures/stored-board.json, web/src/components/analyze-board/fixtures/stored-board-parts.json, and services/api/tests/test_analyze_board.py::test_the_web_parts_fixture_is_what_the_api_splits_its_board_into"
+  details: "Regenerated stored-board-parts.json from stored-board.json so the board part carries the complete frontier field from PR #1583"

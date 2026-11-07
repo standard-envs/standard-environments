@@ -307,6 +307,12 @@ host = "SCRATCH"
 reason = "make_home: one private vendor CLI home per listing call, removed by its caller"
 
 [[allow]]
+module = "packages/ge-core/src/ge_core/credentials/usage.py"
+names = ["tempfile"]
+host = "SCRATCH"
+reason = "_anthropic_sdk_events: one TemporaryDirectory per Claude subscription usage check, removed when the call returns"
+
+[[allow]]
 module = "services/worker/src/ge_worker/service.py"
 function = "JobService.list_cli_models"
 names = ["cli_home_root"]
