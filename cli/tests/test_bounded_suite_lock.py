@@ -1023,3 +1023,83 @@ def test_linux_wait_watches_proc_when_pidfd_is_unavailable(
         else:
             os.close(notify)
         os.close(poke)
+
+
+def test_linux_own_helpers_are_not_watched_through_proc(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A helper we still have to reap is not watched through `/proc`."""
+    stamp = tmp_path / "stamp"
+    stamp.write_text("x")
+    notify = os.open(stamp, os.O_RDONLY)
+    calls: list[tuple[object, ...]] = []
+
+    class Init:
+        """A stand-in that returns the inotify descriptor."""
+
+        argtypes = None
+        restype = None
+
+        def __call__(self, *_args: object) -> int:
+            """Return the descriptor the test closes."""
+            return notify
+
+    class Add:
+        """A stand-in that records every inotify_add_watch."""
+
+        argtypes = None
+        restype = None
+
+        def __call__(self, *args: object) -> int:
+            """Record the watch and report success."""
+            calls.append(args)
+            return 1
+
+    class Library:
+        """libc with inotify and no other symbols."""
+
+        def __init__(self) -> None:
+            """Expose the two inotify calls."""
+            self.inotify_init1 = Init()
+            self.inotify_add_watch = Add()
+
+    def missing(_pid: int) -> int:
+        """The kernel has no pidfd."""
+        raise OSError(errno.ENOSYS, "enosys")
+
+    monkeypatch.setattr(suite_lock.ctypes, "CDLL", lambda *_a, **_k: Library())
+    monkeypatch.setattr(suite_lock.os, "pidfd_open", missing, raising=False)
+    watch = suite_lock._arm_linux(str(stamp), [4321, 99], own={4321})
+    try:
+        watched = {(os.fsdecode(path), mask) for _fd, path, mask in calls}
+        assert ("/proc/4321", 0x400) not in watched
+        assert ("/proc/99", 0x400) in watched
+    finally:
+        assert watch is not None
+        watch.close()
+
+
+def test_a_child_signal_wakes_a_pidfd_less_wait() -> None:
+    """A helper's exit signal wakes a wait that cannot see `/proc` disappear."""
+    quiet_read, quiet_write = os.pipe()
+    child_read, child_write = os.pipe()
+    watch = suite_lock._ReleaseWatch()
+    watch.inotify = quiet_read
+    watch.child_fd = child_read
+    woke = threading.Event()
+
+    def wait() -> None:
+        """Block until the child signal or the stamp is readable."""
+        watch.block()
+        woke.set()
+
+    threading.Thread(target=wait, daemon=True).start()
+    try:
+        assert not woke.wait(0.2)
+        os.write(child_write, b"x")
+        assert woke.wait(2)
+    finally:
+        watch.close()
+        os.close(quiet_write)
+        os.close(child_read)
+        os.close(child_write)
