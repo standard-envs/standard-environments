@@ -40,18 +40,39 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
     }
 
 
-def _cache_markers(route: JobGatewayRoute) -> bool:
-    """Whether this route's model id or its stored write price needs markers."""
+def _cache_points(route: JobGatewayRoute) -> list[dict[str, object]] | None:
+    """The route's injection points, or None when it needs no markers."""
     upstream = provider_upstream(route.provider) if route.provider else None
     if upstream is None:
-        return False
+        return None
     raw = route.cache_creation_input_token_cost
     write = None if raw is None else Decimal(str(raw))
-    return (
-        upstream.cache_control_points(
-            route.model.partition("/")[2], cache_write_price=write
-        )
-        is not None
+    return upstream.cache_control_points(
+        route.model.partition("/")[2], cache_write_price=write
+    )
+
+
+def _cache_markers(route: JobGatewayRoute) -> bool:
+    """Whether this route's model id or its stored write price needs markers."""
+    return _cache_points(route) is not None
+
+
+def _login_registration(
+    route: JobGatewayRoute, *, api_base: str, api_key: SecretStr
+) -> LoginModelRegistration:
+    """The login entry for this route, with the rule's points when it has any."""
+    points = _cache_points(route)
+    return LoginModelRegistration(
+        alias=route.deployment_alias or "",
+        upstream_model=route.upstream_model or "",
+        api_base=api_base,
+        api_key=api_key,
+        input_cost_per_token=route.input_cost_per_token or 0,
+        output_cost_per_token=route.output_cost_per_token or 0,
+        cache_read_input_token_cost=route.cache_read_input_token_cost,
+        cache_creation_input_token_cost=route.cache_creation_input_token_cost,
+        cache_markers=points is not None,
+        cache_control_injection_points=None if points is None else tuple(points),
     )
 
 
@@ -74,17 +95,7 @@ async def ensure_login_model(
         or route.output_cost_per_token is None
     ):
         raise ValueError("own-key gateway route is incomplete")
-    registration = LoginModelRegistration(
-        alias=alias,
-        upstream_model=route.upstream_model,
-        api_base=api_base,
-        api_key=api_key,
-        input_cost_per_token=route.input_cost_per_token,
-        output_cost_per_token=route.output_cost_per_token,
-        cache_read_input_token_cost=route.cache_read_input_token_cost,
-        cache_creation_input_token_cost=route.cache_creation_input_token_cost,
-        cache_markers=_cache_markers(route),
-    )
+    registration = _login_registration(route, api_base=api_base, api_key=api_key)
     # Two runs of one login starting together must not both create the entry.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),

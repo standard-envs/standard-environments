@@ -46,3 +46,39 @@ def test_own_key_openrouter_passes_its_stored_write_price() -> None:
 
     assert _cache_markers(priced)
     assert not _cache_markers(_route(CredentialProvider.OPENROUTER, model))
+
+
+def test_priced_openrouter_google_registers_the_system_point_only() -> None:
+    """A priced Gemini own-key entry marks the system message, not the last one."""
+    from pydantic import SecretStr
+
+    from ge_api.services.gateway_login_models import _login_registration
+    from ge_core.adapters.litellm_proxy import ByokModelRegistration
+
+    route = _route(CredentialProvider.OPENROUTER, "openrouter/google/gemini-3.7-flash")
+    route.deployment_alias = "ge-login-gemini"
+    route.upstream_model = "google/gemini-3.7-flash"
+    route.input_cost_per_token = 0.00000075
+    route.output_cost_per_token = 0.00000375
+    route.cache_creation_input_token_cost = 0.0000001
+    registration = _login_registration(
+        route, api_base="https://openrouter.ai/api/v1", api_key=SecretStr("key")
+    )
+    payload = ByokModelRegistration(
+        alias=registration.alias,
+        upstream_model=registration.upstream_model,
+        api_base=registration.api_base,
+        api_key=registration.api_key,
+        input_cost_per_token=registration.input_cost_per_token,
+        output_cost_per_token=registration.output_cost_per_token,
+        cache_markers=registration.cache_markers,
+        cache_control_injection_points=(
+            None
+            if registration.cache_control_injection_points is None
+            else [dict(point) for point in registration.cache_control_injection_points]
+        ),
+    ).payload()
+
+    assert payload["litellm_params"]["cache_control_injection_points"] == [
+        {"location": "message", "role": "system"}
+    ]

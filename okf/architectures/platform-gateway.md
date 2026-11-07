@@ -724,9 +724,10 @@ own-key login entries call this rule. The CheaperInference sync passes the catal
 while `CatalogModel.provider` stays the platform id. The provider sync passes
 nothing new. An own-key login passes the write price stored on its route and
 still passes no vendor, so a priced OpenRouter model is marked and a vendor-only
-id is not. This does not register per-model OpenRouter rows; until that sync
-lands, only the static `anthropic/*` wildcard is marked on the live OpenRouter
-route.
+id is not. The login payload uses the rule's points, so a priced Google model
+marks the system message only. This does not register per-model OpenRouter rows;
+until that sync lands, only the static `anthropic/*` wildcard is marked on the
+live OpenRouter route.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is

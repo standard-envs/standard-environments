@@ -222,6 +222,8 @@ class LoginModelRegistration:
     cache_creation_input_token_cost: float | None = None
     #: The provider row says this model reads its cache only when marked.
     cache_markers: bool = False
+    #: The rule's points. None keeps the boolean's default pair.
+    cache_control_injection_points: tuple[Mapping[str, object], ...] | None = None
 
     def __post_init__(self) -> None:
         """Refuse an entry with a blank name or a price that is not a real number."""

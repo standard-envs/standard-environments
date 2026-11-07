@@ -26,3 +26,10 @@
   status: pass
   method: "Reread the OpenRouter and own-key marker paragraph against cache_control_points and gateway_login_models._cache_markers. The rest of the note was not reread."
   details: "An own-key login passes the route's stored cache-write price. It still passes no vendor."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-cache-marker-rule"
+  at: "2026-11-07T20:11:13Z"
+  kind: reread
+  status: pass
+  method: "Reread the own-key marker paragraph against _login_registration, ByokModelRegistration.payload, and cache_control_points. The rest of the note was not reread."
+  details: "A priced Google own-key login keeps the system-only points. The payload no longer widens that flag to the default pair."
