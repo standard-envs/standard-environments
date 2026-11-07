@@ -14,6 +14,7 @@ covers:
   - "services/api/src/ge_api/services/task_metadata_import.py"
   - "services/api/migrations/versions/20261106_task_metadata_documents.py"
   - "services/api/tests/test_task_metadata_import.py"
+  - "catalog/task-metadata/README.md"
 related:
   - "okf/architectures/prepared-display-reads.md"
   - "okf/runbooks/controlled-taxonomy-rollout.md"
@@ -38,6 +39,9 @@ copies from `task.toml`.
 - New task versions and forks get no document until one is imported.
 
 ## Import
+
+The records are kept in `catalog/task-metadata/<benchmark>.jsonl.gz`, written by the
+plugin's `task-metadata export`; decompress a file to pass it as `--input`.
 
 `ge-ingest task-metadata-import --input FILE.jsonl` is a dry run; `--apply`
 writes. `--report-json PATH` also saves the report, `--concurrency N` bounds
