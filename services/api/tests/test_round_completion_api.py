@@ -25,15 +25,12 @@ from ge_api.db.tables import (
     JobCredential,
     JobProviderPhase,
     JobSubmission,
-    RunGroup,
-    RunGroupJob,
     Task,
     Trial,
     TrialReward,
     UserCredential,
 )
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
-from ge_api.db.tables.run_groups import RunGroupAttemptExecution
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.run_groups import execution_snapshot
 from ge_api.services.run_outputs import LOCAL_SHIP_PHASE
@@ -79,7 +76,6 @@ async def _round_source(
     *,
     count: int = 2,
     credential_id: str | None = None,
-    spend_limit: float | None = None,
 ) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
@@ -94,7 +90,6 @@ async def _round_source(
                 "harness_versions": {"codex": "0.155.0"},
                 "agent_options": {"reasoning_effort": "high"},
                 **({"credential_id": credential_id} if credential_id else {}),
-                **({"max_spend_per_run_usd": spend_limit} if spend_limit else {}),
             },
         ),
         headers=as_user(USER),
@@ -577,7 +572,6 @@ async def test_completion_funds_an_own_key_gateway_round_with_the_callers_key(
             gateway_id="https://gateway.test",
             key_alias=f"ge-job-{source.job_id}",
             model="openai/gpt-5.4-mini",
-            max_budget_usd=1.0,
             token_id=f"gateway-token-{source.job_id}",
             secret_ref=f"secret://gateway/{source.job_id}",
             funding_route="byo_api_key",
@@ -879,58 +873,6 @@ async def test_completion_leaves_an_api_key_round_uncapped(
     assert plan.json()["requests"][0]["run"]["max_concurrency"] is None
 
 
-async def test_completion_carries_the_limit_the_callers_own_launch_stated(
-    client, session, users, fake_catalogs
-) -> None:
-    """Completing a round you launched with a spend limit launches the missing
-    tasks under the same limit: a completion is a launch like any other."""
-    dataset_id, _, _ = await _round_source(
-        client, session, fake_catalogs, spend_limit=25
-    )
-
-    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
-
-    assert plan.status_code == 200, plan.text
-    [request] = plan.json()["requests"]
-    assert request["run"]["max_spend_per_run_usd"] == 25.0
-    launched = await client.post("/run-groups", json=request, headers=as_user(USER))
-    assert launched.status_code == 202, launched.text
-    stored = await session.scalar(
-        sa.select(RunGroup.max_spend_per_run_usd).where(
-            RunGroup.group_id == UUID(launched.json()["group_id"])
-        )
-    )
-    assert stored == 25.0
-
-
-async def test_completion_does_not_take_another_contributors_limit(
-    client, session, users, fake_catalogs
-) -> None:
-    """The limit is the launcher's own money choice, so another contributor's
-    completion states none and takes their own Settings number."""
-    dataset_id, _, _ = await _round_source(
-        client, session, fake_catalogs, spend_limit=25
-    )
-    await _own_api_key(client, session, OTHER)
-
-    plan = await client.get(_completion_url(dataset_id), headers=as_user(OTHER))
-
-    assert plan.status_code == 200, plan.text
-    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] is None
-
-
-async def test_completion_of_a_launch_without_a_limit_states_none(
-    client, session, users, fake_catalogs
-) -> None:
-    """A source launch that stated no limit replays with none."""
-    dataset_id, _, _ = await _round_source(client, session, fake_catalogs)
-
-    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
-
-    assert plan.status_code == 200, plan.text
-    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] is None
-
-
 def _gateway_proven_codex(api_app) -> None:
     """Give the app a platform gateway and a registry whose codex row is proven on
     it for `openai/gpt-5.4-mini`, as a deployment with the gateway configured has."""
@@ -979,7 +921,7 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
     client, api_app, session, users, fake_catalogs
 ) -> None:
     """A platform-gateway round's plan names the model as the launch form does, so
-    the server accepts its own plan, and it carries the launch's spend limit."""
+    the server accepts its own plan."""
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
@@ -996,7 +938,6 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
                 ],
                 "gateway": "litellm",
                 "harness_versions": {"codex": "0.155.0"},
-                "max_spend_per_run_usd": 25,
             },
         ),
         headers=as_user(USER),
@@ -1022,12 +963,10 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
     assert replay["run"]["agents"] == []
     assert replay["run"]["models"] is None
     assert replay["run"]["gateway"] == "litellm"
-    assert replay["run"]["max_spend_per_run_usd"] == 25.0
     launched = await client.post("/run-groups", json=replay, headers=as_user(USER))
     assert launched.status_code == 202, launched.text
     [child] = await _children(session, launched)
     assert child.gateway_route.model == children[0].gateway_route.model
-    assert child.gateway_route.max_budget_usd == 25.0
     assert execution_snapshot(child).targets == execution_snapshot(children[0]).targets
 
 
@@ -1090,64 +1029,6 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
     assert plan.status_code == 200, plan.text
     [replay] = plan.json()["requests"]
     assert replay["run"]["compaction"] == expected
-
-
-async def test_completion_carries_the_limit_when_a_retry_produced_the_round(
-    client, session, users, fake_catalogs
-) -> None:
-    """A retry's replacement belongs to its launch only through its execution row,
-    so the limit is found there when the replacement is what scored the round."""
-    request = await _versioned_codex_launch(
-        client, session, fake_catalogs, enabled=True
-    )
-    created = await client.post(
-        "/run-groups",
-        json=request(
-            "retried-round-source",
-            run={
-                "harness_versions": {"codex": "0.155.0"},
-                "agent_options": {"reasoning_effort": "high"},
-                "max_spend_per_run_usd": 25,
-            },
-        ),
-        headers=as_user(USER),
-    )
-    assert created.status_code == 202, created.text
-    initial = (await _children(session, created))[0]
-    initial.status = RunStatus.FAILED
-    initial.terminal_status = RunStatus.FAILED
-    initial.failure_stage = "agent"
-    initial.failure_reason = "model_execution"
-    initial.failure_retryable = False
-    await session.commit()
-    retried = await client.post(
-        f"/run-groups/{created.json()['group_id']}/retry",
-        json={
-            "idempotency_key": "retried-round-source-retry",
-            "reason_codes": ["platform_failure"],
-            "max_replacements": 1,
-        },
-        headers=as_user(USER),
-    )
-    assert retried.status_code == 202, retried.text
-    assert retried.json()["created_count"] == 1, retried.text
-    replacement = await session.scalar(
-        sa.select(JobSubmission)
-        .join(
-            RunGroupAttemptExecution,
-            RunGroupAttemptExecution.job_id == JobSubmission.job_id,
-        )
-        .where(RunGroupAttemptExecution.attempt_number > 0)
-    )
-    assert replacement is not None
-    assert await session.get(RunGroupJob, replacement.job_id) is None
-    await _score(session, replacement, harness_version="0.155.0")
-    dataset_id = UUID(request("unused")["dataset_id"])
-
-    plan = await client.get(_completion_url(dataset_id), headers=as_user(USER))
-
-    assert plan.status_code == 200, plan.text
-    assert plan.json()["requests"][0]["run"]["max_spend_per_run_usd"] == 25.0
 
 
 @pytest.mark.parametrize(

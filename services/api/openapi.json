@@ -24584,18 +24584,6 @@
             ],
             "title": "Max Concurrency"
           },
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
-          },
           "model_effort": {
             "anyOf": [
               {
@@ -24815,18 +24803,6 @@
               }
             ],
             "title": "Max Concurrency"
-          },
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
           },
           "model_effort": {
             "anyOf": [
@@ -27990,25 +27966,6 @@
           "view"
         ],
         "title": "SourceTree",
-        "type": "object"
-      },
-      "SpendLimitRead": {
-        "description": "461: the caller's own cap on one run's gateway spend; null is no cap.",
-        "properties": {
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
-          }
-        },
-        "title": "SpendLimitRead",
         "type": "object"
       },
       "StudioLoadOptionsRead": {
@@ -52769,67 +52726,6 @@
           }
         },
         "summary": "Replace your own profile",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
-    "/settings/spend-limit": {
-      "get": {
-        "operationId": "readSpendLimit",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpendLimitRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Your own cap on one run's gateway spend",
-        "tags": [
-          "settings"
-        ]
-      },
-      "put": {
-        "description": "461: null clears the cap. The number applies to runs launched from now on.",
-        "operationId": "writeSpendLimit",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpendLimitRead"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpendLimitRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set or clear your own cap on one run's gateway spend",
         "tags": [
           "settings"
         ]

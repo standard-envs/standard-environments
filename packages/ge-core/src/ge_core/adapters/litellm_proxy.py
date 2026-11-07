@@ -101,8 +101,6 @@ class VirtualKeyRequest(BaseModel):
     trial_id: UUID | None = None
     user_id: str = Field(min_length=1)
     model: str = Field(min_length=1)
-    #: 461: the user's own per-run cap; None mints a key with no spend limit.
-    max_budget_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     #: A key outlives one Batch phase at its ceiling, 2 days queued and 14 run
     #: (cloud.google.com/batch/quotas); the terminal sweep revokes it. Two phases at the
     #: ceiling would need 32 days, but the longest task declares 24 h (258 run-group
@@ -279,7 +277,7 @@ class LiteLlmProxyClient:
         return await self.mint_scoped_key(
             alias=alias,
             models=(request.model, *request.extra_models),
-            max_budget_usd=request.max_budget_usd,
+            max_budget_usd=None,
             duration=request.duration,
             metadata=metadata,
             aliases=request.aliases,

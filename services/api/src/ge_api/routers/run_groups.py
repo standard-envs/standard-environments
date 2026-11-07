@@ -454,7 +454,6 @@ async def _fan_out_group(
             task_continuation=continuations[selected.ran.archive_digest],
             continue_until_budget=launch.continue_until_budget,
             compaction=launch.compaction,
-            max_spend_per_run_usd=launch.max_spend_per_run_usd,
             skill_overlay=skill_overlay,
         )
         jobs.append(job)

@@ -189,8 +189,6 @@ class GatewayRouteRequest:
     user_id: str
     #: The model name the run asks for; on an own-key route it is the real model.
     model: str
-    #: 461: the submitter's per-run cap, or None for a key with no spend limit.
-    max_budget_usd: float | None
     #: Further gateway models the same key may reach (a self-hosted judge).
     extra_models: tuple[str, ...] = ()
     #: An own-key route's gateway entry; the key serves `model` from it.
@@ -201,10 +199,6 @@ class GatewayRouteRequest:
             raise ValueError("gateway route user and model must be nonempty")
         if any(not model for model in self.extra_models):
             raise ValueError("gateway route extra models must be nonempty")
-        if self.max_budget_usd is not None and (
-            not isfinite(self.max_budget_usd) or self.max_budget_usd <= 0
-        ):
-            raise ValueError("gateway route budget must be finite and positive")
         # Review (own-key routing PR): a route admitted before 2026-10-05 names
         # `ge-ci-<job id>` as both model and entry and is refused here. The principal
         # chose not to carry such runs over: one existed, a throwaway, already released.

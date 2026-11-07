@@ -101,7 +101,6 @@ OWN_LAUNCH_FIELDS = {
     "gateway",
     "judge_credential_id",
     "max_concurrency",
-    "max_spend_per_run_usd",
 }
 
 

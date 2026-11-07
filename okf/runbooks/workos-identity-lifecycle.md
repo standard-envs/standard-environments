@@ -101,8 +101,7 @@ can proceed. Reads stabilize the owner's mapping set with a key-share row lock;
 first-login insertion commits before final principal validation to preserve lock order.
 Any tombstoned linked identity denies that GE account;
 recovery/linking requires a separate reviewed procedure. GE's `is_active`, roles,
-capabilities, owned data, mappings and the owner's own per-run spend cap
-(`max_spend_per_run_usd`, 461) remain unchanged. Events cannot clear a local
+capabilities, owned data and mappings remain unchanged. Events cannot clear a local
 suspension or grant privileges. Creation/profile events are deliberately not consumed,
 so reordered delivery cannot resurrect a deleted subject. Ordinary logout is unrelated
 to this deletion feed and does not change existing run authority.

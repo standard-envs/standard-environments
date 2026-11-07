@@ -68,7 +68,6 @@ from ge_api.schemas import (
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
-    SpendLimitRead,
     UsageBalanceRead,
     UsageWindowRead,
     UserCredentialCreate,
@@ -174,9 +173,7 @@ _LISTING_RECENT_USERS = 1024
 #: Same shape as a model listing: one in-flight usage check per principal,
 #: four on the process, and the same per-principal window.
 _USAGE_PROCESS_SLOTS = asyncio.Semaphore(4)
-_USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
-    WeakValueDictionary()
-)
+_USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = WeakValueDictionary()
 _USAGE_WINDOW_SECONDS = 60.0
 _USAGE_WINDOW_LIMIT = 30
 _USAGE_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
@@ -872,37 +869,6 @@ async def refresh_credential_catalog(
             detail=f"provider {provider!r} has no refreshable catalog",
         )
     return CatalogRefreshRead(cleared=list(cleared))
-
-
-@router.get(
-    "/spend-limit",
-    response_model=SpendLimitRead,
-    summary="Your own cap on one run's gateway spend",
-)
-async def read_spend_limit(
-    principal: CurrentUser, session: DbSession
-) -> SpendLimitRead:
-    cap = await session.scalar(
-        sa.select(User.max_spend_per_run_usd).where(User.user_id == principal.user_id)
-    )
-    return SpendLimitRead(max_spend_per_run_usd=cap)
-
-
-@router.put(
-    "/spend-limit",
-    response_model=SpendLimitRead,
-    summary="Set or clear your own cap on one run's gateway spend",
-)
-async def write_spend_limit(
-    principal: CurrentUser, session: DbSession, body: SpendLimitRead
-) -> SpendLimitRead:
-    """461: null clears the cap. The number applies to runs launched from now on."""
-    await session.execute(
-        sa.update(User)
-        .where(User.user_id == principal.user_id)
-        .values(max_spend_per_run_usd=body.max_spend_per_run_usd)
-    )
-    return body
 
 
 def _key_read(row: ApiKey, key_prefix: str) -> ApiKeyRead:
