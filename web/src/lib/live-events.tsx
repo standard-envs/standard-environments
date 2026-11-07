@@ -26,7 +26,6 @@ export class LiveEvents {
   private stopCache: (() => void) | undefined;
   private dropped = false;
   private scheduled = false;
-  private hidden = false;
   // Refused reopens since the last ready stream; each one waits twice as long.
   private refusals = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -67,21 +66,7 @@ export class LiveEvents {
     this.fetchedAt.clear();
     this.gates.clear();
     this.dropped = false;
-    this.hidden = false;
     this.refusals = 0;
-  }
-
-  /** Hold no stream while the tab is hidden; showing it reopens and re-reads everything once. */
-  setHidden(hidden: boolean): void {
-    if (hidden === this.hidden) return;
-    this.hidden = hidden;
-    if (!hidden) return this.schedule();
-    clearTimeout(this.retry);
-    this.retire();
-    if (this.stream) this.dropped = true;
-    this.stream?.close();
-    this.stream = undefined;
-    this.streamSet = "";
   }
 
   /** Reopen once per tick however many queries mounted or left in it. */
@@ -97,7 +82,6 @@ export class LiveEvents {
   /** Open a stream for the current subject set; older ones close once the new one is ready,
    *  so no change falls in a gap between them. */
   private open(): void {
-    if (this.hidden) return;
     const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
     const set = subjects.join("\n");
     if (set === this.streamSet && this.stream) return;
@@ -220,15 +204,8 @@ const LiveEventsContext = createContext<LiveEvents | null>(null);
 export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [live] = useState(() => new LiveEvents(client));
-  useEffect(() => {
-    const onVisibility = () => live.setHidden(document.visibilityState === "hidden");
-    onVisibility();
-    document.addEventListener("visibilitychange", onVisibility);
-    return () => {
-      document.removeEventListener("visibilitychange", onVisibility);
-      live.close();
-    };
-  }, [live]);
+  // A hidden tab keeps its stream, so showing it re-reads nothing.
+  useEffect(() => () => live.close(), [live]);
   return <LiveEventsContext.Provider value={live}>{children}</LiveEventsContext.Provider>;
 }
 

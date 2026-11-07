@@ -158,7 +158,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
-  A hidden tab holds no stream; showing it reopens the stream and re-reads once.
+  A hidden tab keeps its stream and its Zero replica, so showing it re-reads nothing.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
@@ -379,8 +379,8 @@ development-identity, other API requests and other streams retain their existing
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
-the delay starts over once a stream sends `ready`. While `document.visibilityState` is
-`hidden` the provider closes the stream and keeps its subscriptions.
+the delay starts over once a stream sends `ready`. A hidden tab keeps its stream open, and
+Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so the tab keeps its replica too.
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close
 that gap. When a stream sends `ready`, every subscription whose subject that stream newly

@@ -254,25 +254,6 @@ describe("LiveEvents", () => {
     }
   });
 
-  it("holds no stream while the tab is hidden, and re-reads everything once it is shown", async () => {
-    const live = new LiveEvents(client, "/live");
-    live.add(["job:a"], ["job", "a"]);
-    await tick();
-    FakeSource.instances[0].emit("ready");
-    await settled();
-    invalidate.mockClear();
-    live.setHidden(true);
-    expect(FakeSource.instances[0].closed).toBe(true);
-    live.add(["job:b"], ["job", "b"]);
-    await tick();
-    expect(FakeSource.instances).toHaveLength(1);
-    live.setHidden(false);
-    await tick();
-    expect(FakeSource.instances).toHaveLength(2);
-    FakeSource.instances[1].emit("ready");
-    expect(invalidate).toHaveBeenCalledTimes(2);
-  });
-
   it("closes the stream when the last subscription leaves", async () => {
     const live = new LiveEvents(client, "/live");
     const remove = live.add(["job:a"], ["job", "a"]);
@@ -528,6 +509,30 @@ describe("readUntil", () => {
 describe("LiveEventsProvider", () => {
   beforeEach(() => installFakeEventSource());
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("keeps its stream while the tab is hidden, so showing the tab re-reads nothing", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const read = vi.fn(async () => ["job:a"]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    );
+    renderHook(() => {
+      const runs = useQuery({ queryKey: ["runs"], queryFn: read });
+      useLiveSubjects(["user:me", ...(runs.data ?? [])], ["runs"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const opened = FakeSource.instances.length;
+    for (const state of ["hidden", "visible"] as const) {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(FakeSource.instances).toHaveLength(opened);
+    expect(FakeSource.instances.at(-1)?.closed).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
 
   it("re-reads once on ready and once per change after the provider is hidden and shown", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
