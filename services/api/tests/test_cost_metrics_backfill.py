@@ -650,28 +650,43 @@ async def test_backfill_cache_write_tokens_sleeps_between_batches(
     """A full batch is committed, then the command sleeps, before the next page."""
     from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
 
+    write_id = UUID("00000000-0000-4000-8000-000000000001")
     slept: list[float] = []
+    commits = 0
+    original_commit = session.commit
+
+    async def counting_commit() -> None:
+        """Count commits so a sleep before the batch commit fails the test."""
+        nonlocal commits
+        await original_commit()
+        commits += 1
 
     async def fake_sleep(seconds: float) -> None:
+        """Record the pace and require the first page's write to be committed."""
         slept.append(seconds)
         if len(slept) > 2:
             raise AssertionError("sleep ran more than twice")
+        assert commits >= 1
+        session.expire_all()
+        stored = await session.get(CostAttribution, write_id)
+        assert stored is not None
+        assert stored.n_cache_write_tokens == 100
 
     monkeypatch.setattr(
         "ge_api.services.cost_metrics_backfill.asyncio.sleep", fake_sleep
     )
-    first = _cost_trial(SILENT_ID, tmp_path, summary=_silent_summary())
-    second = _cost_trial(
-        UUID("00000000-0000-4000-8000-000000000007"),
-        tmp_path,
-        summary=_silent_summary(),
-    )
-    third = _cost_trial(
-        UUID("00000000-0000-4000-8000-000000000008"),
+    first = _cost_trial(
+        write_id,
         tmp_path,
         summary=_write_summary("total_cache_creation_input_tokens", 100),
         n_input=5000,
         n_cache=0,
+    )
+    second = _cost_trial(SILENT_ID, tmp_path, summary=_silent_summary())
+    third = _cost_trial(
+        UUID("00000000-0000-4000-8000-000000000007"),
+        tmp_path,
+        summary=_silent_summary(),
     )
     session.add_all(
         [
@@ -684,6 +699,8 @@ async def test_backfill_cache_write_tokens_sleeps_between_batches(
         ]
     )
     await session.commit()
+    commits = 0
+    session.commit = counting_commit
 
     report = await backfill_cache_write_tokens(
         session, batch_size=2, sleep_seconds=0.25
@@ -692,9 +709,7 @@ async def test_backfill_cache_write_tokens_sleeps_between_batches(
     assert slept == [0.25]
     assert report.updated == 1
     assert report.left_unknown == 2
+    assert (await session.get(CostAttribution, write_id)).n_cache_write_tokens == 100
     assert (
         await session.get(CostAttribution, third.trial_id)
-    ).n_cache_write_tokens == 100
-    assert (
-        await session.get(CostAttribution, first.trial_id)
     ).n_cache_write_tokens is None
