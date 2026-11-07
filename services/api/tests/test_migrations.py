@@ -3273,6 +3273,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("skill_refinements", "target"),
         # Task content is derived and read as a document; SQL uses relational identity.
         ("task_display_projections", "document"),
+        # A generated document and its provenance are replaced whole by an import.
+        ("task_metadata_documents", "document"),
+        ("task_metadata_documents", "generator"),
         # QA retains whole request, event, proposal and native-usage documents.
         # Status, lease, ownership and ordering remain relational; SQL reads no JSON.
         ("task_qa_events", "payload"),
