@@ -238,6 +238,46 @@ async def test_start_up_pass_rebuilds_boards_whose_statistics_predate_a_field(
     assert await backfill(_sessions(session)) == 0
 
 
+async def test_start_up_pass_rebuilds_boards_whose_frontier_predates_complete(
+    client, session, users
+):
+    """A board whose frontier rows lack `complete` is rebuilt once."""
+    from ge_api.db.tables import AnalyzeBoardPart
+    from ge_api.services.analyze_parts import BOARD_PART
+
+    await _saved(client, session)
+    built = AnalyzeBoardPart.part == BOARD_PART
+    fronted = built & (
+        sa.func.jsonb_array_length(AnalyzeBoardPart.content["frontier"]) > 0
+    )
+    stored = await session.scalar(sa.select(sa.func.count()).where(fronted))
+    # Frontier rows written before the field: each row loses it and the digest is stale.
+    rows = sa.func.jsonb_array_elements(
+        AnalyzeBoardPart.content["frontier"]
+    ).table_valued("value")
+    stripped = (
+        sa.select(sa.func.jsonb_agg(rows.c.value.op("-")("complete")))
+        .select_from(rows)
+        .scalar_subquery()
+    )
+    await session.execute(
+        sa.update(AnalyzeBoardPart)
+        .where(fronted)
+        .values(
+            content=sa.func.jsonb_set(
+                AnalyzeBoardPart.content,
+                sa.cast(["frontier"], ARRAY(sa.Text)),
+                stripped,
+            ),
+            digest="before-complete",
+        )
+    )
+    backfill = analyze_stats.backfill_board_sections
+    assert stored and await backfill(_sessions(session)) == stored
+    await rebuild_all_marked(worker_sessions(session))
+    assert await backfill(_sessions(session)) == 0
+
+
 async def test_start_up_pass_leaves_judge_boards_alone(client, session, users):
     """A judge board's document never carries usage, so the pass never marks it."""
     from ge_api.db.tables import AnalyzeJudgeStats

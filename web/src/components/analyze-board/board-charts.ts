@@ -5,10 +5,12 @@ import { alpha, isDark, PALETTE, SECTOR_HUES, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
+/** One entry of the key under a chart: a mark its legend does not name, and what that mark means. */
+export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
 /** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
     `listed` a long list the card opens from a one-line count. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] } }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -444,6 +446,17 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing };
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
+  // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
+  const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
+  const key: KeyItem[] = [
+    // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
+    ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),
+    ...(rows.some((r) => !v.m.cfg[r.config].complete) ? [{ mark: "hollow" as const, text: "Hollow: covered fewer tasks, so not ranked on the frontier." }] : [])];
+  // Only complete run groups are ranked (2026-11-06): with none drawn there is no step, and the chart says why.
+  // Review finding (PR 1583, a complete group dropped off the log axis reads as none) does not apply: no stored
+  // frontier row of a complete group had a zero or missing cost or wall time on any of 16 boards (2026-11-06).
+  const note = front.length || rows.some((r) => v.m.cfg[r.config].complete) ? undefined
+    : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.";
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
@@ -474,7 +487,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     },
   });
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  return { h: 440, skipped, missing, opt: { ...base(v),
+  return { h: 440, skipped, missing, key, note, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
     xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
@@ -483,7 +496,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
       return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_frontier" : "time_frontier");
+        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }

@@ -35,6 +35,8 @@ sources:
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
+  - resource: "scripts/polling_guard/javascript.py"
+  - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
   - "scripts/polling_guard/python.py"
@@ -126,6 +128,12 @@ covers:
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
+  - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/parser/src/worker.mjs"
+  - "scripts/polling_guard/parser/setup.sh"
+  - "scripts/polling_guard/parser/package.json"
+  - "scripts/polling_guard/parser/pnpm-lock.yaml"
+  - "scripts/polling_guard/parser/pnpm-workspace.yaml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -428,7 +436,25 @@ re-reads an unchanged load.
 
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
 classification, configuration literal rules and matching for masked delimiters. It
-does not scan inputs or enforce the polling rule on its own.
+also exposes JavaScript lexical keys, including query intervals whose disabling rules
+differ from configuration settings. It does not scan inputs or enforce the polling
+rule on its own.
+
+`scripts/polling_guard/javascript.py` sends an explicit batch of JS, JSX, TS, TSX
+or Astro sources to one finite worker. The worker returns lexical masks, owners,
+bindings, references and executable Astro fragments at original Python offsets.
+Comments-only and full-code views serve different configuration readers. Unknown
+Astro script types, dynamic attributes and self-closing executable scripts are
+manual-review ranges, as are scripts nested in server expressions. Inline type
+operands and generic arguments are masked in the runtime view, and shadow checks
+use the parser's value-namespace metadata. Explicit .cjs and .cts paths use script
+scope; other paths retain module scope. Astro frontmatter and server expressions are
+parsed as separate fragments, so references between them require manual review;
+the fragment scopes are not a combined Astro module. Parse errors,
+missing dependencies and unsupported strict native loading fail visibly; the worker
+imports a dependency only from the package's own `node_modules`, never a parent copy. The
+package's pinned setup is separate from runtime and does not enable scanning,
+classify polling sites or prove that a source has no polling.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,

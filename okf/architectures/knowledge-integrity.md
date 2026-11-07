@@ -202,6 +202,8 @@ Application source changes retain owning-package suites. Tooling, workflow, `scr
 describes CI as it runs on dispatch. A dispatch has no PR base or push `before`, so
 the OKF freshness and impact steps then compare against the ref's merge base with
 `origin/main`; on `main` that base is `HEAD` itself (2026-09-27).
+The dispatched tools partition installs the `.nvmrc` Node and pinned pnpm runtime for
+CLI parser tests; the parser fixture installs its own frozen, scripts-disabled packages.
 
 Before the pause, PR CI ran only touched owner suites using the complete PR diff;
 shared Python config selected all Python suites, and unmapped source paths selected

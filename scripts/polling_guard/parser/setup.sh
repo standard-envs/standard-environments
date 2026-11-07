@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+
+package_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+repo_dir=$(CDPATH= cd -- "$package_dir/../../.." && pwd)
+expected_node=$(cat "$repo_dir/.nvmrc")
+actual_node=$(node --version 2>/dev/null || true)
+actual_pnpm=$(pnpm --version 2>/dev/null || true)
+if [ "$actual_node" != "v$expected_node" ]; then
+  echo "polling parser setup requires Node $expected_node on PATH (found ${actual_node:-none})" >&2
+  exit 1
+fi
+if [ "$actual_pnpm" != "10.32.1" ]; then
+  echo "polling parser setup requires pnpm 10.32.1 on PATH (found ${actual_pnpm:-none})" >&2
+  exit 1
+fi
+exec pnpm --dir "$package_dir" install --frozen-lockfile --ignore-scripts

@@ -1,0 +1,7 @@
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "codex/polling-js-ci-bootstrap"
+  at: "2026-11-07T01:29:04Z"
+  kind: reread
+  status: pass
+  method: "Read the CI test audit section against ci.yml, ci_test_plan.py, the parser setup script and the workflow contract tests; unrelated knowledge-integrity paths were not reverified."
+  details: "Document the tools partition runtime bootstrap for parser fixtures and retain existing dispatch-only execution."
