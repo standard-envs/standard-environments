@@ -1376,3 +1376,28 @@ def test_unpacked_module_timer_retains_conservative_bare_name(assignment):
         "def poll():\n    while ready():\n        sleep(1)\n"
     )
     assert sum(scan_python("example.py", source).sites.values()) == 1
+
+
+@pytest.mark.parametrize("scope", ["module", "function"])
+@pytest.mark.parametrize("level", [".", ".."])
+def test_relative_workflow_import_is_not_a_temporal_wait(scope, level):
+    """Local workflow helpers retain their relative package identity."""
+    body = (
+        f"from {level}workflow import wait_condition as pause\n"
+        "while ready():\n    pause(check, timeout=1)\n"
+    )
+    if scope == "function":
+        body = "def poll():\n" + "".join(
+            "    " + line for line in body.splitlines(True)
+        )
+    assert not scan_python("example.py", body).sites
+
+
+@pytest.mark.parametrize("value,count", [("print", 0), ("time.sleep", 1)])
+def test_direct_module_named_expression_keeps_binding_identity(value, count):
+    """A direct expression mutation preserves timing and non-timing identities."""
+    source = (
+        f"import time\nfrom time import sleep\n(sleep := {value})\n"
+        "def poll():\n    while ready():\n        sleep(1)\n"
+    )
+    assert sum(scan_python("example.py", source).sites.values()) == count

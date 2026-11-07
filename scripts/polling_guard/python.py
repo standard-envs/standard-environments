@@ -220,6 +220,8 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_Module(self, node: ast.Module) -> None:
         """Collect module bindings and detect postponed annotations."""
+        # Annotation hints follow the repository's pinned runtime semantics;
+        # later-runtime default-lazy annotation modes require manual review.
         self.future_annotations = any(
             isinstance(statement, ast.ImportFrom)
             and statement.module == "__future__"
@@ -251,6 +253,10 @@ class PythonSites(ast.NodeVisitor):
                 and isinstance(statement.target, ast.Name)
             ):
                 mark_nontimer(statement.target.id)
+            elif isinstance(statement, ast.Expr) and isinstance(
+                statement.value, ast.NamedExpr
+            ):
+                mark_nontimer(statement.value.target.id)
         self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
@@ -260,8 +266,7 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         """Keep direct imports of timing primitives visible through aliases."""
-        for alias in node.names:
-            self.aliases[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        ScopeImports(self.aliases).visit_ImportFrom(node)
 
     def visit_Import(self, node: ast.Import) -> None:
         """Keep module aliases such as asyncio as aio visible."""

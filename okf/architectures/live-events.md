@@ -458,6 +458,8 @@ repository inventory or enforcement.
 
 Unknown module unpacking retains conservative bare-name candidates; this pass does
 not infer timer values through destructuring.
+Annotation hints model the runtime pinned by `.python-version`; Python 3.14+ default-lazy
+annotation targets require manual review rather than host-version inference.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit

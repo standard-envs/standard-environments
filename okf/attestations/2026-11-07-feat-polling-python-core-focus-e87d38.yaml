@@ -5,3 +5,10 @@
   status: pass
   method: "Read the scoped Python scanner contract against its module marker, ordered targets and existing binding-flow code; read the unpacking regressions and affected suite output. Other runtime conversion groups were not reverified."
   details: "Unresolved destructuring retains conservative bare-name hints instead of claiming a definite non-timing binding."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T01:08:55Z"
+  kind: reread
+  status: pass
+  method: "Read the scoped Python contract against direct module expression bindings, shared import resolution, frozen ff484 regression proof and pinned .python-version/pyproject metadata; other runtime conversion groups were not reverified."
+  details: "Preserve direct binding changes and relative-import identity; document the pinned annotation target and manual later-runtime modes."
