@@ -1,6 +1,7 @@
 """Diff-scoped polling check and composed inventory."""
 
 import os
+import shutil
 import subprocess
 import sys
 from collections import Counter
@@ -309,8 +310,30 @@ def test_unreadable_files_refuse_with_their_path(
         commit(repo, {})
 
 
+@pytest.fixture
+def pinned_install(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Give MISE_DATA_DIR a private install of the .nvmrc Node from this machine."""
+    from scripts.polling_guard import javascript
+
+    expected = (Path(__file__).resolve().parents[2] / ".nvmrc").read_text().strip()
+    real = javascript._pinned_node(expected)
+    on_path = shutil.which("node")
+    if real is None and on_path:
+        version = subprocess.run(
+            [on_path, "-p", "process.versions.node"], capture_output=True, text=True
+        )
+        real = on_path if version.stdout.strip() == expected else None
+    if real is None:
+        pytest.skip(f"Node {expected} is not installed")
+    bin_dir = tmp_path / "mise" / "installs" / "node" / expected / "bin"
+    bin_dir.mkdir(parents=True)
+    (bin_dir / "node").symlink_to(real)
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path / "mise"))
+    return bin_dir
+
+
 def test_launcher_runs_one_pinned_node_whatever_path_carries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pinned_install: Path
 ) -> None:
     """mise's .nvmrc install is used directly, so a batch still starts one process."""
     from scripts.polling_guard import javascript
@@ -329,6 +352,7 @@ def test_launcher_runs_one_pinned_node_whatever_path_carries(
     assert analysis.full_code == "run();\n"
 
 
+@pytest.mark.usefixtures("pinned_install")
 def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
     """Setup uses mise's .nvmrc release when PATH carries another Node, as hooks do."""
     fake = tmp_path / "bin"
@@ -346,3 +370,30 @@ def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_pinned_node_lookup_only_accepts_a_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A .nvmrc value that is not a version cannot steer the launcher elsewhere."""
+    from scripts.polling_guard import javascript
+
+    (tmp_path / "mise" / "installs" / "node").mkdir(parents=True)
+    (tmp_path / "x" / "bin").mkdir(parents=True)
+    (tmp_path / "x" / "bin" / "node").write_text("#!/bin/sh\n")
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path / "mise"))
+    assert javascript._pinned_node("../../../x") is None
+
+
+def test_setup_refuses_an_nvmrc_that_is_not_a_version(tmp_path: Path) -> None:
+    """Setup reads only a plain version from .nvmrc before building any path."""
+    root = Path(__file__).resolve().parents[2]
+    package = tmp_path / "scripts" / "polling_guard" / "parser"
+    package.mkdir(parents=True)
+    shutil.copy(root / "scripts/polling_guard/parser/setup.sh", package / "setup.sh")
+    (tmp_path / ".nvmrc").write_text("../../x\n")
+    result = subprocess.run(
+        ["sh", str(package / "setup.sh")], capture_output=True, text=True, check=False
+    )
+    assert result.returncode == 1
+    assert "must hold a version" in result.stderr

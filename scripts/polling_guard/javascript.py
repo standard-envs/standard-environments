@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -297,6 +298,8 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
 
 def _pinned_node(expected: str) -> str | None:
     """Find mise's install of the .nvmrc Node release on disk, when present."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", expected):
+        return None
     data = os.environ.get("MISE_DATA_DIR") or os.path.join(
         os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "mise"
     )
