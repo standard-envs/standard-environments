@@ -15,6 +15,7 @@ from typing import cast
 
 import httpx
 
+from ge_core.config import get_settings
 from ge_core.credentials.grok_session import (
     GrokSessionInvalid,
     grok_access_token,
@@ -23,6 +24,7 @@ from ge_core.credentials.grok_session import (
 from ge_core.credentials.live_probe import PROBE_TIMEOUT_SECONDS
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.provider_upstreams import provider_upstream
+from ge_core.pinned_clis import _mkdir_private
 
 #: One Agent SDK turn. `claude-agent-sdk` 0.2.169 reports plan windows only there.
 _ANTHROPIC_SDK_PROMPT = "Reply with ok."
@@ -942,7 +944,9 @@ async def _anthropic_sdk_events(token: str) -> list[Mapping[str, object]]:
     """Rate-limit events from one Agent SDK turn for this stored sign-in."""
     events: list[Mapping[str, object]] = []
     refused = False
-    with tempfile.TemporaryDirectory(prefix="ge-claude-usage-") as directory:
+    root = get_settings().cli_home_root.resolve()
+    _mkdir_private(root)
+    with tempfile.TemporaryDirectory(prefix="ge-claude-usage-", dir=root) as directory:
         turn = _sdk_query(
             _ANTHROPIC_SDK_PROMPT, _anthropic_sdk_env(token, directory), directory
         )

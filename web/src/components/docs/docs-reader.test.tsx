@@ -4,9 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, canWrite: true, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
-vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin } }) }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin, canWrite: state.canWrite } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
@@ -14,7 +14,7 @@ const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, po
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.canWrite = true; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
@@ -242,7 +242,7 @@ it("reveals a renamed guide's target after its alias resolves", /** Preserve fol
   fireEvent.click(await screen.findByRole("link", { name: "Old guide" }));
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="old-guide" /></QueryClientProvider>);
   await screen.findByRole("heading", { name: "Other" });
-  await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings", "automatic"));
+  await waitFor(/** Wait for the canonical page binding to reveal its control. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings"));
 });
 
 it("does not offer an admin-only Task QA target to other readers", /** Avoid revealing a control the reader cannot access. */ async () => {
@@ -282,4 +282,190 @@ it("validates a linked passage after another guide resolves", /** Do not assign 
   fireEvent.click(screen.getByRole("button", { name: "Discussion (0)" }));
   expect(screen.getByLabelText("Comment on this page")).toBeVisible();
   expect(screen.queryByLabelText("Comment on selected section")).not.toBeInTheDocument();
+});
+
+it("nests level-3 headings under level-2 headings in the tree and falls back to the parent section target", /** Render nested tree headings across 3 levels and reveal the parent section target for unbound subsections. */ async () => {
+  state.currentSlug = "credentials";
+  state.follow = true;
+  const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
+  state.pages.mockResolvedValue({ items: [credSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...credSummary,
+    blocks: [
+      { id: "sec-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Settings overview" }] },
+      { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
+      { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+    ],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  const parentLink = await screen.findByRole("link", { name: "Credentials" });
+  const childLink = await screen.findByRole("link", { name: "Connect with the se relay" });
+  expect(parentLink.closest("li")?.contains(childLink)).toBe(true);
+  expect(parentLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sec-cred");
+  expect(childLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sub-relay");
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Credentials" }));
+  expect(screen.queryByRole("link", { name: "Connect with the se relay" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Connect with the se relay", { selector: "h4" }));
+  expect(state.select).toHaveBeenCalledWith("credentials", "sub-relay");
+  expect(state.showInApp).toHaveBeenCalledWith("settings-credentials");
+  expect(await screen.findByRole("link", { name: "Connect with the se relay" })).toBeVisible();
+});
+
+it("waits for destination guide blocks before resolving a cross-guide subsection's parent target", /** Defer parent heading target fallback until the linked guide loads. */ async () => {
+  state.follow = true;
+  const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
+  state.pages.mockResolvedValue({ items: [summary, credSummary], total: 2 });
+  state.page.mockImplementation(/** Return the origin guide or the destination Settings guide. */ async (slug: string) => slug === "credentials"
+    ? {
+        ...credSummary,
+        blocks: [
+          { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
+          { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+          { id: "sub-relay-body", type: "paragraph", content: [{ type: "text", text: "Relay details" }] },
+        ],
+      }
+    : {
+        ...summary,
+        blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/credentials#sub-relay-body", content: [{ type: "text", text: "Relay setup" }] }] }],
+      });
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Relay setup" }));
+  expect(state.showInApp).not.toHaveBeenCalled();
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Connect with the se relay" });
+  await waitFor(/** Wait for the destination guide's parent section target to reveal. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings-credentials"));
+});
+
+it("prefers a mounted target when a section binds multiple targets and reveals even when Follow is off", /** Fall through to a visible mounted target when an earlier binding is absent. */ async () => {
+  state.currentSlug = "tasks";
+  state.follow = false;
+  const tasksSummary = {
+    ...summary,
+    id: "tasks",
+    slug: "tasks",
+    title: "Tasks",
+    targets: [
+      { key: "tasks-forks", block_id: "sub-tables" },
+      { key: "tasks-table", block_id: "sub-tables" },
+    ],
+  };
+  state.pages.mockResolvedValue({ items: [tasksSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...tasksSummary,
+    blocks: [
+      { id: "sec-scope", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "My tasks" }] },
+      { id: "sub-tables", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Forks and My tasks tables" }] },
+    ],
+  });
+  const mountedTable = document.createElement("div");
+  mountedTable.dataset.docsTarget = "tasks-table";
+  document.body.append(mountedTable);
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("link", { name: "Forks and My tasks tables" }));
+    expect(state.showInApp).toHaveBeenCalledWith("tasks-table");
+  } finally {
+    mountedTable.remove();
+  }
+});
+
+it("expands a collapsed parent guide when its child guide becomes selected and handles article heading clicks", /** Keep active child guides visible in the tree and select plain article headings unless text is highlighted or inside a disclosure summary. */ async () => {
+  const child = { ...summary, id: "child", slug: "child", title: "Child guide", parent_id: "page" };
+  state.pages.mockResolvedValue({ items: [summary, child], total: 2 });
+  state.page.mockImplementation(/** Return the requested guide with a toggleable heading and a plain heading. */ async (slug: string) => ({
+    ...(slug === "child" ? child : summary),
+    blocks: [
+      { id: "toggle-sec", type: "heading", props: { isToggleable: true, level: 2 }, content: [{ type: "text", text: "Toggleable section" }], children: [{ id: "toggle-body", type: "paragraph", content: [{ type: "text", text: "Inside toggle" }] }] },
+      { id: "plain-sec", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Plain section" }] },
+    ],
+  }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Collapse Guide" }));
+  expect(screen.queryByRole("link", { name: "Child guide" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Toggleable section", { selector: "h3" }));
+  expect(state.select).not.toHaveBeenCalled();
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection);
+  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  expect(state.select).not.toHaveBeenCalled();
+  selection.mockReturnValue({ isCollapsed: true } as Selection);
+  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  expect(state.select).toHaveBeenCalledWith("guide", "plain-sec");
+  selection.mockRestore();
+  state.blockId = "plain-sec";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: "Plain section" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Guide" }));
+  state.currentSlug = "child";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="child" /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: "Child guide" })).toBeVisible();
+});
+
+it("resolves the nearest lower-level parent heading target and falls back from write-only targets for read-only users", /** Walk ancestor headings from nearest parent outward and skip inaccessible write-only targets. */ async () => {
+  state.currentSlug = "credentials";
+  state.admin = false;
+  state.canWrite = false;
+  const credSummary = {
+    ...summary,
+    id: "cred",
+    slug: "credentials",
+    title: "Settings",
+    targets: [
+      { key: "settings", block_id: "h1-root" },
+      { key: "settings-api-keys", block_id: "h2-keys" },
+      { key: "settings-api-keys-create", block_id: "h3-create" },
+      { key: "settings-organizations", block_id: "h2-orgs" },
+      { key: "settings-organizations-members", block_id: "h3-members" },
+      { key: "settings-skill-revisions", block_id: "h2-revisions" },
+    ],
+  };
+  state.pages.mockResolvedValue({ items: [credSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...credSummary,
+    blocks: [
+      { id: "h1-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Settings overview" }] },
+      { id: "h2-keys", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "API keys" }] },
+      { id: "h3-create", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Create a key" }] },
+      { id: "h2-orgs", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Organizations" }] },
+      { id: "h3-members", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Organization members" }] },
+      { id: "h2-revisions", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Private skill revisions" }] },
+    ],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("link", { name: "Create a key" }));
+  expect(state.showInApp).toHaveBeenCalledWith("settings-api-keys");
+  fireEvent.click(await screen.findByRole("link", { name: "Organization members" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings");
+  fireEvent.click(await screen.findByRole("link", { name: "Private skill revisions" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions");
+});
+
+it("cancels a deferred cross-guide reveal when history leaves the destination before its blocks load", /** Do not repeat an abandoned cross-guide reveal when Forward returns to that guide. */ async () => {
+  let resolveCred!: (value: unknown) => void;
+  const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
+  state.pages.mockResolvedValue({ items: [summary, credSummary], total: 2 });
+  state.page.mockImplementation(/** Hold the destination guide until after Back and Forward navigation. */ (slug: string) => slug === "credentials"
+    ? new Promise(/** Capture the destination guide resolver. */ (resolve) => { resolveCred = resolve; })
+    : Promise.resolve({
+        ...summary,
+        blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/credentials#sub-relay", content: [{ type: "text", text: "Relay setup" }] }] }],
+      }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Relay setup" }));
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  await waitFor(/** Wait for the destination guide request to start. */ () => expect(resolveCred).toBeDefined());
+  fireEvent.popState(window);
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  await act(/** Resolve the destination guide after Forward navigation. */ async () => resolveCred({
+    ...credSummary,
+    blocks: [
+      { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
+      { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+    ],
+  }));
+  await screen.findByRole("heading", { name: "Connect with the se relay" });
+  expect(state.showInApp).not.toHaveBeenCalled();
 });

@@ -1050,7 +1050,7 @@
   },
   {
     "part": "[\"board\"]",
-    "digest": "4e9dc4d305664434e9c81fc82de122a40bd66351c5a3a753ddcbb1d22b9a3cd3",
+    "digest": "17b84cd6f1bc46988415b341cf3dcd4c20b63d927709d6452ce5b3f0669ffdd0",
     "content": {
       "cells": [],
       "group": {
@@ -2033,6 +2033,7 @@
           "reward": 0.6,
           "cost_frontier": true,
           "time_frontier": true,
+          "complete": true,
           "cost_per_tenth": 0.04166666666666667
         },
         {
@@ -2042,6 +2043,7 @@
           "reward": 0.26666666666666666,
           "cost_frontier": false,
           "time_frontier": false,
+          "complete": true,
           "cost_per_tenth": 0.09375
         }
       ],

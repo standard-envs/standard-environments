@@ -264,15 +264,17 @@ export function Repositories() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <p className="max-w-prose text-[12.5px] text-muted">
-        Connect a repository through the platform&apos;s GitHub App. The
-        platform reads it with a short-lived token for that repository alone.
-        Each <code>se.toml</code> in it is an eval set, imported and kept on a
-        benchmark of its own: Import evals reads every folder holding a{" "}
-        <code>task.toml</code> under the folder it names (<code>evals/</code>{" "}
-        when the repository has none) into your tasks.
-      </p>
-      <Button onClick={() => void connect()}>Connect GitHub</Button>
+      <div data-docs-target="settings-repositories-connect" tabIndex={-1} className="space-y-4">
+        <p className="max-w-prose text-[12.5px] text-muted">
+          Connect a repository through the platform&apos;s GitHub App. The
+          platform reads it with a short-lived token for that repository alone.
+          Each <code>se.toml</code> in it is an eval set, imported and kept on a
+          benchmark of its own: Import evals reads every folder holding a{" "}
+          <code>task.toml</code> under the folder it names (<code>evals/</code>{" "}
+          when the repository has none) into your tasks.
+        </p>
+        <Button onClick={() => void connect()}>Connect GitHub</Button>
+      </div>
       {error ? (
         <p role="alert" className="text-[12px] text-warn">
           {error}
@@ -294,38 +296,40 @@ export function Repositories() {
           takesReturns
         />
       ) : null}
-      {sources.data && sources.data.length > 0 ? (
-        <table className="w-full max-w-4xl text-left">
-          <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">
-            <tr>
-              <th className="px-3 py-2 font-medium">Repository</th>
-              <th className="px-3 py-2 font-medium">Branch</th>
-              <th className="px-3 py-2 font-medium">Manifest</th>
-              <th className="px-3 py-2 font-medium">Evals</th>
-              <th className="px-3 py-2" />
-            </tr>
-          </thead>
-          <tbody>
-            {sources.data.map((source) => (
-              <SourceRow key={source.source_id} source={source} />
-            ))}
-          </tbody>
-        </table>
-      ) : null}
-      {sources.data && sources.data.length >= MAX_REPO_SOURCES ? (
-        <p className="text-[11.5px] text-faint">
-          {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
-        </p>
-      ) : null}
-      {sources.data && sources.data.length > 0 ? null : sources.data ? (
-        <p className="font-mono text-[11px] text-faint">
-          No repositories connected yet.
-        </p>
-      ) : sources.error ? (
-        <p role="alert" className="text-[12px] text-warn">
-          {sources.error.message}
-        </p>
-      ) : null}
+      <div data-docs-target="settings-repositories-import" tabIndex={-1} className="space-y-4">
+        {sources.data && sources.data.length > 0 ? (
+          <table className="w-full max-w-4xl text-left">
+            <thead className="border-y border-border-soft bg-elev text-[10.5px] text-faint">
+              <tr>
+                <th className="px-3 py-2 font-medium">Repository</th>
+                <th className="px-3 py-2 font-medium">Branch</th>
+                <th className="px-3 py-2 font-medium">Manifest</th>
+                <th className="px-3 py-2 font-medium">Evals</th>
+                <th className="px-3 py-2" />
+              </tr>
+            </thead>
+            <tbody>
+              {sources.data.map((source) => (
+                <SourceRow key={source.source_id} source={source} />
+              ))}
+            </tbody>
+          </table>
+        ) : null}
+        {sources.data && sources.data.length >= MAX_REPO_SOURCES ? (
+          <p className="text-[11.5px] text-faint">
+            {`Showing the newest ${MAX_REPO_SOURCES} repositories; remove some to see older ones.`}
+          </p>
+        ) : null}
+        {sources.data && sources.data.length > 0 ? null : sources.data ? (
+          <p className="font-mono text-[11px] text-faint">
+            No repositories connected yet.
+          </p>
+        ) : sources.error ? (
+          <p role="alert" className="text-[12px] text-warn">
+            {sources.error.message}
+          </p>
+        ) : null}
+      </div>
     </div>
   );
 }

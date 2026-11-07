@@ -335,6 +335,7 @@ function IdentityTasksPage({
             {capabilities.canWrite ? (
               <button
                 type="button"
+                data-docs-target="tasks-new-draft"
                 className="button-primary"
                 disabled={creatingAny}
                 onClick={() => {
@@ -522,7 +523,7 @@ function IdentityTasksPage({
         </p>
       ) : null}
       {benchmarks.data ? (
-        <section aria-label="My benchmarks" className="surface-card mb-4 overflow-hidden">
+        <section data-docs-target="tasks-custom-benchmarks" tabIndex={-1} aria-label="My benchmarks" className="surface-card mb-4 overflow-hidden">
           <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
             <span className="section-label">My benchmarks</span>
             <span className="font-mono text-[10.5px] text-faint">
@@ -596,7 +597,7 @@ function IdentityTasksPage({
         </p>
       ) : null}
       {forks.data && forks.data.total > 0 ? (
-        <section aria-label="Forks" className="surface-card mb-4 overflow-hidden">
+        <section data-docs-target="tasks-forks" tabIndex={-1} aria-label="Forks" className="surface-card mb-4 overflow-hidden">
           <div className="flex items-center gap-2 border-b border-border-soft bg-elev/65 px-4 py-2.5">
             <span className="section-label">Forks</span>
             <span className="font-mono text-[10.5px] text-faint">
@@ -654,12 +655,12 @@ function IdentityTasksPage({
           </button>
         </div>
       ) : data?.items.length === 0 ? (
-        <p className="surface-card p-5 font-mono text-[11.5px] text-faint">
+        <p data-docs-target="tasks-table" tabIndex={-1} className="surface-card p-5 font-mono text-[11.5px] text-faint">
           You haven&apos;t authored any tasks yet. Create one, or fork a task
           from a <Link href="/benchmarks" className="underline">benchmark</Link>.
         </p>
       ) : (
-        <div className="surface-card overflow-hidden">
+        <div data-docs-target="tasks-table" tabIndex={-1} className="surface-card overflow-hidden">
           <FourRowScroll
             label="My tasks"
             viewportRef={taskViewport}

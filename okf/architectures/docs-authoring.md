@@ -15,6 +15,7 @@ covers:
   - "web/src/components/docs/docs-contributions.test.tsx"
   - "web/src/app/(app)/docs/**/edit/page.tsx"
   - "services/api/src/ge_api/docs_seed.json"
+  - "services/api/src/ge_api/docs_seed/*.json"
   - "services/api/src/ge_api/services/docs_seed.py"
   - "services/api/tests/test_docs_seed.py"
 ---
@@ -44,9 +45,17 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
-Seven checked-in guides distill the cited OKF notes and are maintained manually.
+Eight checked-in guides (`getting-started`, `benchmarks`, `starting-runs`, `results`,
+`tasks`, `harnesses`, `task-qa`, and `credentials`) distill the cited OKF notes and are
+maintained manually. `Tasks` and `Harnesses` are separate top-level guides with
+section-level context targets across `Tasks`, `Harnesses`, and `Settings`.
 An operator can import missing guides as private drafts; import never publishes or
-replaces an existing page. Historical published slugs retain their page identity
+replaces an existing page. When importing onto an installation that still holds the
+legacy combined `tasks-and-harnesses` guide, import retires the split `tasks` and
+`harnesses` target bindings from the legacy guide's draft revision so the new `tasks`
+and `harnesses` drafts receive their route bindings, and publishing either replacement
+guide transfers its published binding from the legacy guide's published revision.
+Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a
 matching private editor by stable ID.
 Concurrent imports serialize before checking which guides exist. Campaign and human
