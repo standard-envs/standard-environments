@@ -21,6 +21,9 @@ path and caller-supplied owner in each shared `Site` identity. Directly invoked 
 helpers contribute their waits to the calling loop; dynamic names and indirect helper
 chains require manual review.
 
+Escaped command characters are normalized before command lookup; leading literal
+redirections retain command position, including quoted operands and descriptor copies.
+
 Quoted arguments and heredoc data are masked while executable command substitutions
 and supported shell-stdin heredocs remain visible. Literal YAML command blocks start
 separate quoting contexts so metadata cannot quote later commands.
@@ -33,3 +36,5 @@ These helpers supply candidates to later inventory composers and policy checks.
 Cross-language extraction, repository enumeration, ledger validation and enforcement
 remain integration responsibilities. A missing candidate does not prove the absence
 of polling; dynamic syntax and unsupported shell grammar require manual review.
+Backtick substitutions, concatenated quoted command words and process substitutions
+remain manual review boundaries.

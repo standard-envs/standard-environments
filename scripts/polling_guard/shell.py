@@ -9,8 +9,8 @@ from pathlib import Path
 from scripts.polling_guard.common import Site, closing
 
 
-def mask_shell(source: str) -> str:
-    """Mask quoted data and comments while retaining `$()` command substitutions."""
+def mask_shell(source: str, *, words: bool = False) -> str:
+    """Mask quoted data and comments, keeping substitutions and optional word slots."""
     # Backtick substitutions execute, but their grammar requires manual review.
     masked = ["\n" if char == "\n" else " " for char in source]
     quote = ""
@@ -24,7 +24,7 @@ def mask_shell(source: str) -> str:
                 quote = ""
         elif char == "\\":
             if not quote and offset + 1 < len(source) and source[offset + 1] != "\n":
-                masked[offset : offset + 2] = "__"
+                masked[offset : offset + 2] = source[offset : offset + 2]
             offset += 2
             continue
         elif source.startswith("$((", offset):
@@ -53,6 +53,8 @@ def mask_shell(source: str) -> str:
             if literal:
                 start = offset + 1
                 masked[start : start + len(literal[2])] = literal[2]
+            elif words:
+                masked[offset] = "_"
             quote = char
         # Parameter operators such as `${value#prefix}` are not comment starts.
         elif char == "#" and (offset == 0 or source[offset - 1] in " \t\r\n;()&|"):
@@ -121,12 +123,12 @@ def mask_heredocs(source: str) -> str:
             index += 1
             continue
         visible = mask_shell("".join(result))[-len(line) :]
-        arithmetic = []
-        for start in re.finditer(r"\(\(", visible):
-            if arithmetic and start.start() < arithmetic[-1][1]:
+        arithmetic: list[tuple[int, int]] = []
+        for opening in re.finditer(r"\(\(", visible):
+            if arithmetic and opening.start() < arithmetic[-1][1]:
                 continue
-            end = closing(visible, start.start(), "(", ")")
-            arithmetic.append((start.start(), end + 1))
+            end = closing(visible, opening.start(), "(", ")")
+            arithmetic.append((opening.start(), end + 1))
         for match in re.finditer(r"(?<!<)<<-?(?!<)", visible):
             if any(start <= match.start() < end for start, end in arithmetic):
                 continue
@@ -175,7 +177,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
                     else None
                 )
             chunks[-1].append(line)
-    shell = "".join(mask_shell("".join(chunk)) for chunk in chunks)
+    shell = "".join(mask_shell("".join(chunk), words=True) for chunk in chunks)
     # Dynamic names and indirect helper chains require manual review.
     helpers: dict[str, Counter[Site]] = {}
     pattern = r"\b(?:(?:function\s+)?([\w-]+)\s*\(\s*\)|function\s+([\w-]+))\s*\{"
@@ -201,14 +203,29 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
     called: set[str] = set()
     command = True
     command_options = False
-    for token in re.finditer(r"for\s*\(\([^\n]*?\)\)|[\n;&|(){}]|[^\s;&|(){}]+", shell):
+    redirect_operand = False
+    redirect = r"[0-9]*(?:>>|<<-?|<>|>\||<&|>&|[<>])"
+    word_pattern = r"(?:\\[^\n]|[^\s;&|(){}<>])+"
+    tokens = (
+        rf"{redirect}(?:{word_pattern})?|for\s*\(\([^\n]*?\)\)|"
+        rf"[\n;&|(){{}}]|{word_pattern}"
+    )
+    for token in re.finditer(tokens, shell):
         word = token[0]
         if word in {"\n", ";", "&", "|", "(", ")", "{", "}"}:
             command = True
             command_options = False
+            redirect_operand = False
             continue
         if not command:
             continue
+        if redirect_operand:
+            redirect_operand = False
+            continue
+        if redirection := re.fullmatch(rf"{redirect}(.*)", word):
+            redirect_operand = not redirection[1]
+            continue
+        word = re.sub(r"\\(.)", r"\1", word)
         if command_options and word in {"-v", "-V"}:
             command = False
             continue

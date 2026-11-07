@@ -12,3 +12,10 @@
   status: pass
   method: "Read the complete extracted shell helper, all retained direct-shell tests and this note against the executable paths; repository enumeration and cross-language composers are outside this helper."
   details: "Describe bounded direct shell and Docker shell-form candidate extraction and its manual-review limits."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:35:48Z"
+  kind: reread
+  status: pass
+  method: "Read all five extracted functions, retained direct-shell tests, the review fixes and their exact-count/runtime-spy cases against this complete note; no repository enumeration or cross-language coverage is asserted."
+  details: "Literal escaped words and leading redirections preserve command identity; unsupported dynamic and compound source forms remain manual."

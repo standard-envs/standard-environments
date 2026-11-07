@@ -1,5 +1,6 @@
 """Cover direct shell waits and Docker shell-form instructions."""
 
+import subprocess
 from collections import Counter
 
 import pytest
@@ -348,3 +349,44 @@ def test_docker_run_options_before_executable_heredoc():
         "RUN --mount=type=cache,target=/tmp <<EOF\nwhile :; do sleep 1; done\nEOF\n"
     )
     assert sum(docker_shell_sites("images/Dockerfile", source).values()) == 1
+
+
+@pytest.mark.parametrize(
+    "command,count",
+    [
+        (r"sl\eep 1", 1),
+        (r"\sleep 1", 1),
+        (r"/usr/bin/sl\eep 1", 1),
+        (r"echo\ sleep 1", 0),
+        (r"echo\;sleep 1", 0),
+        (r"echo 'sl\eep 1'", 0),
+        ("2>/dev/null sleep 1", 1),
+        ("2> /dev/null sleep 1", 1),
+        (">/dev/null sleep 1", 1),
+        ("< /dev/null sleep 1", 1),
+        ("2>&1 sleep 1", 1),
+        ('2>"/dev/null" sleep 1', 1),
+        ('>"/dev/null" echo sleep', 0),
+        ('> "$target" echo sleep', 0),
+        ('2>> "$log" sleep 1', 1),
+        ("2>/dev/null </dev/null sleep 1", 1),
+        ("echo 2>/dev/null sleep 1", 0),
+        ("2 > /dev/null sleep 1", 0),
+        ("sleep>/dev/null 1", 1),
+    ],
+)
+def test_literal_shell_words_and_redirections(command, count):
+    """Normalize literal words and redirections without counting arguments."""
+    source = f"for item in once; do {command}; done"
+    assert sum(shell_sites("scripts/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize("command", [r"sl\eep 1", "2>/dev/null sleep 1"])
+def test_shell_runtime_resolves_literal_wait_commands(command):
+    """Use a harmless shell function to prove command resolution without waiting."""
+    source = 'sleep() { printf "called:%s\\n" "$1"; }; '
+    source += f"for item in once; do {command}; done"
+    result = subprocess.run(
+        ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "called:1\n"
