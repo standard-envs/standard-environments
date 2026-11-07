@@ -122,3 +122,10 @@
   status: pass
   method: "Re-read both passages against schema_revision.py (_revisions, RevisionMap), deploy.yml's apply step and test_schema_revision.py's parity test."
   details: "PR 1598 review round 1: alembic_head() reads each script's revision literals and lets Alembic's RevisionMap name the head, running no script; the release check's head read syncs with beast's own git login (GH_TOKEN unset)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T07:05:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read against migrate-database.yml's verify step and services/api/scripts/migrations_report.py render()."
+  details: "PR 1598 review: Migrate's verify step checks the report's last line (single head, 0 pending) and reads no head from the checked-out code."

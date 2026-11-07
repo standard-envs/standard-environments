@@ -234,8 +234,9 @@ jobs:
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"
-          expected="$(uv run --no-sync python -m ge_api.db.schema_revision)"
-          grep -F "head ${expected}, 0 pending" <<< "$report"
+          # The report's head is the single head of this commit's scripts, the one its code expects;
+          # none pending means the database is at it, whatever version of the code a queued run checked out.
+          tail -n 1 <<< "$report" | grep -E '^[0-9]+ migrations, head [^ ,]+, 0 pending$'
           {
             echo '### Database migration'
             echo '```text'

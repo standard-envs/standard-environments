@@ -190,7 +190,9 @@ When a merge carries a migration, the run appears under **Actions → Migrate
 database** by itself and starts with no approval step; `Deploy` releases once
 it succeeds. To run it by hand, open **Run workflow**, select `main`, inspect that
 commit's migrations, and dispatch it. The job summary records the ordered migration
-chain and must end with the repository head and `0 pending`.
+chain and must end with the repository head and `0 pending`; that last line is the whole
+check (2026-11-07), so a queued run that checked out code older than its workflow verifies
+the same way.
 
 If a newer migration landed on `main` before the job runs, the job fails
 before GCP authentication and releases wait, since the newest migration run failed; a
