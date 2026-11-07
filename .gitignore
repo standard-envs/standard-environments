@@ -15,7 +15,13 @@ __pycache__/
 logs/
 .claude/worktrees/
 /Plans/
-.agents/
+.agents/*
+!.agents/rules/
+.agents/rules/*
+!.agents/rules/in-app-docs.md
+!.agents/skills/
+.agents/skills/*
+!.agents/skills/in-app-docs/
 .cloudflare/
 .backup/
 .worktrees
