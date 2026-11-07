@@ -863,13 +863,16 @@ class _PeakSessions:
     """A session factory that records how many sessions were open at once."""
 
     def __init__(self, sessions) -> None:  # noqa: ANN001
+        """Wrap *sessions*, starting with none open."""
         self._sessions, self.open, self.peak = sessions, 0, 0
 
     def __getattr__(self, name: str):  # noqa: ANN204
+        """Pass anything else through to the wrapped factory."""
         return getattr(self._sessions, name)
 
     @contextlib.asynccontextmanager
     async def __call__(self):  # noqa: ANN204
+        """Open a session, counting it while it stays open."""
         async with self._sessions() as db:
             self.open += 1
             self.peak = max(self.peak, self.open)
