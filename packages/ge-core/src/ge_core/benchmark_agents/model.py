@@ -15,9 +15,8 @@ from harbor.agents.model_connection import (
 )
 from harbor.models.agent.context import AgentContext
 
-# Review 2026-11-07: provider_upstreams.py stays out of the direct-port hash.
-# The agent reads a map the runner already wrote. Hashing that module would
-# treat a catalog edit as an agent-source change. Both sides share this name.
+# provider_upstreams.py stays out of the direct-port hash. The agent reads a
+# map the runner wrote, so a catalog edit is not an agent-source change.
 from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 
 DIRECT_MODEL_CONNECTION = ModelConnectionSpec()
