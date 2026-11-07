@@ -106,6 +106,7 @@ from ge_core.models.model_shapes import (
     names_self_hosted_model,
 )
 from ge_core.models.platform_gateway_providers import is_platform_gateway_model
+from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV, provider_upstream
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -999,6 +1000,23 @@ class LocalHarborRunner:
                     "its API key"
                 )
             agent_env[runtime.base_url_env] = runtime.base_url
+            upstream = provider_upstream(spec.model_route.provider)
+            if upstream is not None:
+                # LiteLLM 1.100.4 applies this flag for anthropic/* and drops it
+                # for openrouter/qwen and openrouter/google. The wire fix is that hook.
+                needing = {
+                    target.harbor_model_name: points
+                    for target in spec.model_route.targets
+                    if (
+                        points := upstream.cache_control_points(
+                            target.provider_model_id,
+                            cache_write_price=target.price.input_cache_write_usd_per_token,
+                        )
+                    )
+                    is not None
+                }
+                if needing:
+                    agent_env[PROMPT_CACHE_MODELS_ENV] = json.dumps(needing)
         if spec.judge_credential is not None:
             verifier_env = spec.judge_credential.apply(
                 {} if spec.gateway_runtime else verifier_env

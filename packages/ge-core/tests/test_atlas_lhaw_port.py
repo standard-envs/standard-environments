@@ -1,9 +1,14 @@
 import asyncio
 import importlib
 import json
+import threading
+from collections.abc import Iterator
 from copy import deepcopy
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
+from typing import Any
 
+import litellm
 import pytest
 from direct_port_fakes import ScopedEnvironment
 from harbor.models.agent.context import AgentContext
@@ -296,6 +301,119 @@ def test_anthropic_cache_breakpoint_supports_multipart_tool_content():
     )
 
     assert request_messages[-1]["content"][-1]["cache_control"] == {"type": "ephemeral"}
+
+
+def _wire_cache_marks(body: dict[str, Any]) -> list[tuple[Any, ...]]:
+    """Every cache_control on a completion body, messages first, then tools."""
+    found: list[tuple[Any, ...]] = []
+    for index, message in enumerate(body.get("messages") or []):
+        if not isinstance(message, dict):
+            continue
+        content = message.get("content")
+        if isinstance(content, list):
+            for part, block in enumerate(content):
+                if isinstance(block, dict) and block.get("cache_control") is not None:
+                    found.append(("block", index, part, block["cache_control"]))
+        elif message.get("cache_control") is not None:
+            found.append(("message", index, message["cache_control"]))
+    for index, tool in enumerate(body.get("tools") or []):
+        if not isinstance(tool, dict):
+            continue
+        function = tool.get("function")
+        if isinstance(function, dict) and function.get("cache_control") is not None:
+            found.append(("function", index, function["cache_control"]))
+    return found
+
+
+@pytest.fixture
+def _completion_upstream() -> Iterator[tuple[list[dict[str, Any]], str]]:
+    """A local chat-completions server that records each request body."""
+    bodies: list[dict[str, Any]] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        """Record the JSON body and answer with one assistant message."""
+
+        def do_POST(self) -> None:
+            """Store the request and return a tiny completion."""
+            length = int(self.headers.get("Content-Length", "0"))
+            bodies.append(json.loads(self.rfile.read(length)))
+            payload = {
+                "id": "x",
+                "object": "chat.completion",
+                "created": 0,
+                "model": "test",
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "ok"},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1,
+                    "completion_tokens": 1,
+                    "total_tokens": 2,
+                },
+            }
+            data = json.dumps(payload).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def log_message(self, format: str, *args: object) -> None:
+            """Drop the default access log."""
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    host, port = server.server_address
+    try:
+        yield bodies, f"http://{host}:{port}/api/v1"
+    finally:
+        server.shutdown()
+
+
+async def test_atlas_lhaw_claude_request_keeps_its_own_markers_when_points_are_injected(
+    _completion_upstream: tuple[list[dict[str, Any]], str],
+) -> None:
+    """Injected points must not add breakpoints beside Atlas's own Claude marks."""
+    from ge_core.models.provider_upstreams import CACHE_CONTROL_INJECTION_POINTS
+
+    bodies, api_base = _completion_upstream
+    module = _module()
+    model = "openrouter/anthropic/claude-sonnet-4.5"
+    messages = [
+        {"role": "system", "content": "policy"},
+        {"role": "user", "content": "one"},
+        {"role": "assistant", "content": "two"},
+        {"role": "user", "content": "three"},
+        {"role": "user", "content": "four"},
+    ]
+    request_messages, request_tools = module.lhaw_request(
+        messages, _catalog("inspect"), model
+    )
+
+    await litellm.acompletion(
+        model=model,
+        messages=request_messages,
+        tools=request_tools,
+        api_base=api_base,
+        api_key="sk-test",
+        num_retries=0,
+        timeout=20,
+        cache_control_injection_points=[
+            dict(point) for point in CACHE_CONTROL_INJECTION_POINTS
+        ],
+    )
+
+    assert len(bodies) == 1
+    assert _wire_cache_marks(bodies[0]) == _wire_cache_marks(
+        {"messages": request_messages, "tools": request_tools}
+    )
+    assert "provider" not in bodies[0]
 
 
 def test_gemini_schema_transform_preserves_parameter_names():
