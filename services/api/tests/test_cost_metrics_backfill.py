@@ -302,6 +302,55 @@ async def test_backfill_cache_write_tokens_fills_only_null_rows(
     assert (await session.get(CostAttribution, OVER_ID)).n_cache_write_tokens is None
 
 
+async def test_backfill_cache_write_tokens_keeps_a_count_written_after_the_read(
+    session, users, tmp_path
+) -> None:
+    """A count saved after the batch was read is left in place."""
+    import sqlalchemy as sa
+
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    trial = _cost_trial(
+        NULL_CODEX_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 800),
+        n_input=2000,
+        n_cache=500,
+    )
+    session.add_all([trial, _attribution(trial)])
+    await session.commit()
+    original = session.execute
+    stolen = False
+
+    async def execute(statement, *args, **kwargs):
+        nonlocal stolen
+        result = await original(statement, *args, **kwargs)
+        text = str(statement)
+        if (
+            stolen
+            or not text.startswith("SELECT")
+            or "n_cache_write_tokens" not in text
+        ):
+            return result
+        stolen = True
+        await original(
+            sa.update(CostAttribution)
+            .where(CostAttribution.trial_id == NULL_CODEX_ID)
+            .values(n_cache_write_tokens=999)
+        )
+        return result
+
+    session.execute = execute
+    report = await backfill_cache_write_tokens(session, sleep_seconds=0)
+    session.expire_all()
+
+    assert stolen
+    assert report.updated == 0
+    kept = await session.get(CostAttribution, NULL_CODEX_ID)
+    assert kept is not None
+    assert kept.n_cache_write_tokens == 999
+
+
 async def test_backfill_cache_write_tokens_dry_run_writes_nothing(
     session, users, tmp_path
 ) -> None:

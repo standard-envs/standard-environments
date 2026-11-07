@@ -122,8 +122,17 @@ async def backfill_cache_write_tokens(
             if dry_run:
                 report.would_update += 1
                 continue
-            attribution.n_cache_write_tokens = written
-            report.updated += 1
+            result = await session.execute(
+                sa.update(CostAttribution)
+                .where(
+                    CostAttribution.trial_id == attribution.trial_id,
+                    CostAttribution.n_cache_write_tokens.is_(None),
+                )
+                .values(n_cache_write_tokens=written)
+            )
+            if result.rowcount:
+                report.updated += 1
+            session.expire(attribution, ["n_cache_write_tokens"])
         after = rows[-1][0].trial_id
         await session.commit()
         if len(rows) < batch_size:
