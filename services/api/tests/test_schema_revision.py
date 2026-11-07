@@ -60,6 +60,25 @@ def test_a_script_is_read_never_run(tmp_path: Path) -> None:
     assert alembic_head(tmp_path) == "b2"
 
 
+@pytest.mark.parametrize("linked", ["script", "versions"])
+def test_a_linked_script_is_refused_not_followed(tmp_path: Path, linked: str) -> None:
+    """PR 1598 review: an archived commit's tree may link to a runner file, whose text a
+    parse error would print; the read refuses the link instead of following it."""
+    outside = tmp_path / "outside"
+    tree = tmp_path / "tree"
+    if linked == "script":
+        _revision(tree / "versions", "a1", None)
+        _revision(outside, "b2", "a1")
+        (tree / "versions" / "b2.py").symlink_to(outside / "b2.py")
+    else:
+        _revision(outside, "a1", None)
+        tree.mkdir()
+        (tree / "versions").symlink_to(outside)
+
+    with pytest.raises(RuntimeError, match="symbolic link"):
+        alembic_head(tree)
+
+
 def test_the_literals_read_give_alembics_own_map() -> None:
     """Every real script's revision and parents, read as literals, match what Alembic
     finds by running them; merge revisions name tuples of parents."""

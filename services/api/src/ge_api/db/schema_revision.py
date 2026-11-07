@@ -22,9 +22,15 @@ _FIELDS = ("revision", "down_revision", "depends_on", "branch_labels")
 
 
 def _revisions(versions: Path) -> Iterator[Revision]:
-    """Each script's revision metadata, read as literals: no migration code runs, so a
-    release check may read the scripts of any commit."""
-    for path in sorted(versions.glob("*.py")):
+    """Each script's revision metadata, read as literals from plain files: no code runs
+    and no link is followed, so a release check may read any commit's scripts."""
+    paths = sorted(versions.glob("*.py"))
+    for path in (versions.parent, versions, *paths):
+        if path.is_symlink():
+            raise RuntimeError(
+                f"{path} is a symbolic link; migrations are read as files"
+            )
+    for path in paths:
         fields: dict[str, Any] = {}
         for node in ast.parse(path.read_text(), str(path)).body:
             if isinstance(node, ast.Assign) and len(node.targets) == 1:

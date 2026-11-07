@@ -129,3 +129,10 @@
   status: pass
   method: "Re-read against migrate-database.yml's verify step and services/api/scripts/migrations_report.py render()."
   details: "PR 1598 review: Migrate's verify step checks the report's last line (single head, 0 pending) and reads no head from the checked-out code."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T07:26:31Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passage against schema_revision._revisions and test_schema_revision's linked-script test."
+  details: "PR 1598 review round 3: alembic_head() refuses a symbolic link at the migrations folder, versions/ or any script instead of following it."

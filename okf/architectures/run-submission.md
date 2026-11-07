@@ -435,7 +435,8 @@ covers:
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
 contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
 `services/api/src/ge_api/db/schema_revision.py` reads each script's `revision` and
-`down_revision` from `services/api/migrations` as literals, never running a script, and
+`down_revision` from `services/api/migrations` as literals, never running a script or
+following a symbolic link (a link refuses the read), and
 Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`. No constant names the head, so a
 migration needs no second edit, and more than one head refuses to start.
 
