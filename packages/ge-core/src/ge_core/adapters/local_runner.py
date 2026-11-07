@@ -1002,6 +1002,10 @@ class LocalHarborRunner:
             agent_env[runtime.base_url_env] = runtime.base_url
             upstream = provider_upstream(spec.model_route.provider)
             if upstream is not None:
+                # Review 2026-11-07: the flag is what the SDK receives. LiteLLM
+                # 1.100.4 places those points for anthropic/* and drops them for
+                # openrouter/qwen and openrouter/google. The wire fix is that
+                # hook, not a second flag.
                 needing = {
                     target.harbor_model_name: points
                     for target in spec.model_route.targets

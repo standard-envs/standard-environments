@@ -15,6 +15,9 @@ from harbor.agents.model_connection import (
 )
 from harbor.models.agent.context import AgentContext
 
+# Review 2026-11-07: provider_upstreams.py stays out of the direct-port hash.
+# The agent reads a map the runner already wrote. Hashing that module would
+# treat a catalog edit as an agent-source change. Both sides share this name.
 from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 
 DIRECT_MODEL_CONNECTION = ModelConnectionSpec()
@@ -172,7 +175,14 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
             scoped_env=extra_env,
         )
     )
-    flagged = json.loads(extra_env.get(PROMPT_CACHE_MODELS_ENV, "{}"))
+    # Review 2026-11-07: system-only points stay system-only with no system
+    # message. A last-message marker doubles Gemini prompt tokens (measured
+    # 2026-11-07). This function does not invent a system message.
+    raw = extra_env.get(PROMPT_CACHE_MODELS_ENV, "{}")
+    try:
+        flagged = json.loads(raw or "{}")
+    except ValueError as error:
+        raise ValueError(f"{PROMPT_CACHE_MODELS_ENV} must be a JSON object") from error
     if isinstance(flagged, dict) and model_name in flagged:
         kwargs["cache_control_injection_points"] = flagged[model_name]
     return kwargs

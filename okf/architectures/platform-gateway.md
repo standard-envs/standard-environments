@@ -770,7 +770,8 @@ harbor model name to that model's points. Google stays on the system message, be
 is what the rule returns. Nothing is written when no target needs markers or the provider
 has no upstream row, so an unmarked run's environment is unchanged. `scoped_model_kwargs`
 is the one reader: a model that is a key gets `cache_control_injection_points` on the SDK
-call. Every direct port uses that function, including `archipelago_responses`. Atlas LHAW
+call. A value that is not JSON fails that call and names `GE_PROMPT_CACHE_MODELS`.
+Every direct port uses that function, including `archipelago_responses`. Atlas LHAW
 still adds its own Claude breakpoints. LiteLLM 1.100.4 stands down when the request
 already carries any `cache_control`, including one on a tool, so those marks are not
 doubled. The name is not a user job-env selector.

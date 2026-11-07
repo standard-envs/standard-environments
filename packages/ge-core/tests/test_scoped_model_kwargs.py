@@ -57,6 +57,34 @@ def test_scoped_model_kwargs_adds_nothing_without_the_flag() -> None:
     }
 
 
+def test_scoped_model_kwargs_rejects_a_malformed_cache_flag() -> None:
+    """A broken cache-model flag fails before the call and names the env var."""
+    env = _route_env()
+    env[PROMPT_CACHE_MODELS_ENV] = "{"
+
+    with pytest.raises(ValueError, match=PROMPT_CACHE_MODELS_ENV):
+        scoped_model_kwargs(_QWEN, env)
+
+
+def test_scoped_model_kwargs_treats_a_blank_cache_flag_as_absent() -> None:
+    """A blank cache-model flag leaves the call unmarked."""
+    env = _route_env()
+    env[PROMPT_CACHE_MODELS_ENV] = ""
+
+    result = scoped_model_kwargs(_QWEN, env)
+
+    assert "cache_control_injection_points" not in result
+
+
+def test_scoped_model_kwargs_ignores_the_process_cache_flag(monkeypatch) -> None:
+    """The process env cannot mark a model this call's env left out."""
+    monkeypatch.setenv(PROMPT_CACHE_MODELS_ENV, json.dumps({_QWEN: _DEFAULT_POINTS}))
+
+    result = scoped_model_kwargs(_QWEN, _route_env())
+
+    assert "cache_control_injection_points" not in result
+
+
 def test_scoped_model_kwargs_flag_is_per_model_in_a_matrix() -> None:
     """Only the flagged model in a two-model map receives points."""
     env = _route_env({_QWEN: _DEFAULT_POINTS})

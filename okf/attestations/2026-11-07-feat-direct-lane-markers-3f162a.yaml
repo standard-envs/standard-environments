@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Impact named this note because test_local_runner.py is in covers. Searched for cache_control, scoped_model_kwargs, GE_PROMPT, _credential_channels, and agent env: no hits. Credential hits are creation credentials, not the cache flag. The body was not otherwise reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:55:20Z"
+  kind: reread
+  status: pass
+  method: "Reread the direct-lane GE_PROMPT_CACHE_MODELS paragraph against scoped_model_kwargs. The rest of the note was not reread."
+  details: "A non-JSON GE_PROMPT_CACHE_MODELS fails the direct-port call and names that env var. A blank value stays unmarked."
