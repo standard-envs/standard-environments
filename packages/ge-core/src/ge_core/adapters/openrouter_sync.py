@@ -37,6 +37,10 @@ def _retained_aliases(dropped: tuple[str, ...]) -> set[str]:
         try:
             kept.add(_PROVIDER.model_name(model_id))
         except ValueError:
+            # Invalid review: "<no id>" fails model_name, so it names no prior
+            # exact row. A model that still arrives with an id stays in the
+            # live set and is upserted. Only an id absent from both the live
+            # set and these named drops is retired.
             continue
     return kept
 

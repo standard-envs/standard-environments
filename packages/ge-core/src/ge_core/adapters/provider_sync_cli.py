@@ -33,6 +33,8 @@ def _api_key(provider_id: str) -> str:
 
 
 async def _main() -> None:
+    """Sync the provider named by GE_PROVIDER_SYNC_ID.
+    A public catalog may omit its key; every other provider must set one."""
     provider_id = os.environ.get("GE_PROVIDER_SYNC_ID", "cheaperinference")
     if provider_id not in PLATFORM_GATEWAY_PROVIDERS:
         raise SystemExit(

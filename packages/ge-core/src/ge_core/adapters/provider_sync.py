@@ -101,6 +101,8 @@ async def _sync_static_priced_catalog(
     api_key: str,
     http: httpx.AsyncClient | None,
 ) -> SyncResult:
+    """Upsert one provider's static-priced rows and retire ids that left.
+    An empty or unpriced listing fails closed and leaves the roster."""
     provider = MODEL_PROVIDERS[provider_id]
     gateway = PLATFORM_GATEWAY_PROVIDERS[provider_id]
     owned = http is None
