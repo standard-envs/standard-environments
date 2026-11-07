@@ -1012,7 +1012,8 @@ async def _backfill_replayed_usage(
     catalogs: ModelCatalogService | None,
     catalog_cache: dict[str, Any] | None,
 ) -> None:
-    """Backfill derived usage after receipt validation; preserve grades and costs."""
+    """Backfill derived usage after receipt validation; preserve grades and costs.
+    Copy a known write total onto a null ingest row, never a gateway snapshot."""
     changed = False
     submission = await session.get(JobSubmission, job.job_id)
     pricing_job_id = (
@@ -1041,6 +1042,20 @@ async def _backfill_replayed_usage(
                 candidate.evidence.reasoning_efforts
             )
         trial.harbor_payload = payload
+        attribution = await session.get(CostAttribution, trial.trial_id)
+        if (
+            attribution is not None
+            and attribution.n_cache_write_tokens is None
+            and attribution.cost_measurement_source
+            is not CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        ):
+            written = checked_cache_writes(
+                summary,
+                n_input=trial.n_input_tokens,
+                n_cache=trial.n_cache_tokens,
+            )
+            if written is not None:
+                attribution.n_cache_write_tokens = written
         changed = True
     if not changed:
         return

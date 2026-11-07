@@ -5,10 +5,12 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import unquote, urlsplit
 from uuid import UUID
 
 import sqlalchemy as sa
+from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CostAttribution, Trial
@@ -99,6 +101,9 @@ async def backfill_cache_write_tokens(
             .join(Trial, Trial.trial_id == CostAttribution.trial_id)
             .where(
                 CostAttribution.n_cache_write_tokens.is_(None),
+                CostAttribution.cost_measurement_source.is_distinct_from(
+                    CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+                ),
                 sa.func.jsonb_typeof(summary) == "object",
             )
             .order_by(CostAttribution.trial_id)
@@ -130,7 +135,7 @@ async def backfill_cache_write_tokens(
                 )
                 .values(n_cache_write_tokens=written)
             )
-            if result.rowcount:
+            if cast(CursorResult[Any], result).rowcount:
                 report.updated += 1
             session.expire(attribution, ["n_cache_write_tokens"])
         after = rows[-1][0].trial_id
