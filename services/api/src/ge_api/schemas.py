@@ -1300,8 +1300,19 @@ class CampaignStandardRound(BaseModel):
     partition_id: str | None = Field(default=None, max_length=256)
 
 
+class CampaignModelGroupRound(BaseModel):
+    """A Community benchmark model group's round to convert, as its panel names it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["model_group"]
+    model_group_id: UUID
+    round_number: int = Field(ge=1)
+
+
 CampaignRound = Annotated[
-    CampaignDatasetRound | CampaignStandardRound, Field(discriminator="kind")
+    CampaignDatasetRound | CampaignStandardRound | CampaignModelGroupRound,
+    Field(discriminator="kind"),
 ]
 
 
@@ -1328,8 +1339,8 @@ class CampaignStartRequest(CampaignRangeRequest):
             self.dataset_id is not None
         ):
             raise ValueError(
-                "a Library round converts on its dataset, and a Standard row's round"
-                " on its Community benchmark"
+                "a Library round converts on its dataset, and a Standard row's or model"
+                " group's round on its Community benchmark"
             )
         return self
 

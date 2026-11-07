@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
-import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, type ConvertedRound } from "@/data/campaigns-client";
+import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, isConvertedRound, type ConvertedRound } from "@/data/campaigns-client";
 import { useStartCampaign } from "@/data/campaigns-hooks";
 import {
   type CompletionJudge,
@@ -138,13 +138,14 @@ function CompleteRoundAction({
   /** The tasks the confirm lists; a plan's own list is used when left out. */
   missingTasks?: readonly DatasetLeaderboardMissingTask[];
   runsHref: (groupId: string) => string;
-  /** A Library round or a published benchmark's Standard row, which may become a campaign. */
+  /** A Library round, or a published benchmark's Standard row or model group, which may
+   *  become a campaign. */
   convertible?: boolean;
 }) {
   const [state, setState] = useState<CompleteRoundState>({ step: "idle" });
   // Which action opened the confirm: its plan, judge and version are the same for both.
   const [mode, setMode] = useState<"complete" | "convert">("complete");
-  const converting = convertible && mode === "convert" && target.kind !== "modelGroup" ? target : null;
+  const converting = convertible && mode === "convert" && isConvertedRound(target) ? target : null;
   const [cap, setCap] = useState("");
   const [choosingJudge, setChoosingJudge] = useState(false);
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
@@ -475,7 +476,7 @@ function CompleteRoundAction({
             ? "Launching…"
             : `Complete this round (${taskCount(missingTaskTotal)})`}
       </Button>
-      {convertible && target.kind !== "modelGroup" ? (
+      {convertible && isConvertedRound(target) ? (
         <Button disabled={busy} onClick={() => open("convert")}>
           {state.step === "preparing" && mode === "convert" ? "Preparing…" : "Convert to Campaign"}
         </Button>
@@ -544,7 +545,12 @@ function ConvertRound({
     setStopped(null);
     try {
       const stop = await startCampaign({
-        target: { source: target.kind === "dataset" ? datasetSource(target.datasetId) : customBenchmarkSource(target.benchmarkId) },
+        target: {
+          source:
+            target.kind === "dataset"
+              ? datasetSource(target.datasetId)
+              : customBenchmarkSource(target.kind === "standard" ? target.benchmarkId : target.ownerId),
+        },
         fromOrdinal: 0,
         toOrdinal: most - 1,
         maxTasks: pledged,

@@ -190,6 +190,25 @@ describe("launchCampaignRange", () => {
     });
   });
 
+  it("names a Community model group's round by its group and round number", /** The identity the round panel sends for a model group. */ async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "custom", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: {
+        kind: "modelGroup", ownerKind: "custom", ownerId: DATASET, audience: "custom", modelGroupId: GROUP,
+        roundNumber: 3,
+      },
+    });
+
+    expect(bodies(fetcher)[0]?.round).toEqual({ kind: "model_group", model_group_id: GROUP, round_number: 3 });
+  });
+
   it("names the campaign that holds a round a start would convert", /** A held 409 keeps its reason and the campaign the panel links to. */ async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json(
       { detail: { reason: "a campaign already holds some of this round's tasks; join it instead", campaign_id: CAMPAIGN } },

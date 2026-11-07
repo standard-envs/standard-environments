@@ -4283,6 +4283,34 @@
         "title": "CampaignJoinRequest",
         "type": "object"
       },
+      "CampaignModelGroupRound": {
+        "additionalProperties": false,
+        "description": "A Community benchmark model group's round to convert, as its panel names it.",
+        "properties": {
+          "kind": {
+            "const": "model_group",
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_group_id": {
+            "format": "uuid",
+            "title": "Model Group Id",
+            "type": "string"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "model_group_id",
+          "round_number"
+        ],
+        "title": "CampaignModelGroupRound",
+        "type": "object"
+      },
       "CampaignRead": {
         "description": "One campaign; the reader's own fields are filled only on a single read.",
         "properties": {
@@ -4647,6 +4675,7 @@
                 "discriminator": {
                   "mapping": {
                     "dataset": "#/components/schemas/CampaignDatasetRound",
+                    "model_group": "#/components/schemas/CampaignModelGroupRound",
                     "standard": "#/components/schemas/CampaignStandardRound"
                   },
                   "propertyName": "kind"
@@ -4657,6 +4686,9 @@
                   },
                   {
                     "$ref": "#/components/schemas/CampaignStandardRound"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CampaignModelGroupRound"
                   }
                 ]
               },
