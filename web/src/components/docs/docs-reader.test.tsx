@@ -304,9 +304,12 @@ it("nests level-3 headings under level-2 headings in the tree and falls back to 
   expect(parentLink.closest("li")?.contains(childLink)).toBe(true);
   expect(parentLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sec-cred");
   expect(childLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sub-relay");
-  fireEvent.click(childLink);
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Credentials" }));
+  expect(screen.queryByRole("link", { name: "Connect with the se relay" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Connect with the se relay", { selector: "h4" }));
   expect(state.select).toHaveBeenCalledWith("credentials", "sub-relay");
   expect(state.showInApp).toHaveBeenCalledWith("settings-credentials");
+  expect(await screen.findByRole("link", { name: "Connect with the se relay" })).toBeVisible();
 });
 
 it("waits for destination guide blocks before resolving a cross-guide subsection's parent target", /** Defer parent heading target fallback until the linked guide loads. */ async () => {
