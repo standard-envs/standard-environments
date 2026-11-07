@@ -34,6 +34,8 @@ sources:
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
+  - resource: "scripts/polling_guard/javascript.py"
+  - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
@@ -124,6 +126,12 @@ covers:
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
+  - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/parser/src/worker.mjs"
+  - "scripts/polling_guard/parser/setup.sh"
+  - "scripts/polling_guard/parser/package.json"
+  - "scripts/polling_guard/parser/pnpm-lock.yaml"
+  - "scripts/polling_guard/parser/pnpm-workspace.yaml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -427,6 +435,15 @@ re-reads an unchanged load.
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
 classification, configuration literal rules and matching for masked delimiters. It
 does not scan inputs or enforce the polling rule on its own.
+
+`scripts/polling_guard/javascript.py` sends an explicit batch of JS, JSX, TS, TSX
+or Astro sources to one finite worker. The worker returns lexical masks, owners,
+bindings, references and executable Astro fragments at original Python offsets.
+Comments-only and full-code views serve different configuration readers. Unknown
+Astro script types and dynamic attributes are manual-review ranges; parse errors,
+missing dependencies and unsupported strict native loading fail visibly. The
+package's pinned setup is separate from runtime and does not enable scanning,
+classify polling sites or prove that a source has no polling.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,

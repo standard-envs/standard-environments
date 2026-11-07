@@ -1,0 +1,14 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-parser"
+  at: "2026-11-07T00:34:43Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section against common.py, javascript.py and worker.mjs; other architecture sections were not reverified."
+  details: "Document the parser-backed lexical batch and its manual and error boundaries."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-parser"
+  at: "2026-11-07T00:34:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs for live-events, polling_guard, polling and JavaScript; only source metadata cites live-events. Did not verify the in-app docs implementation."
+  details: "The lexical helper note does not change the in-app documentation contract."
