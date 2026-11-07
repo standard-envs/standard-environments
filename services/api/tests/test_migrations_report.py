@@ -73,6 +73,7 @@ def test_a_database_revision_outside_the_chain_is_an_error(tree: Path) -> None:
 
 
 def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
+    """The migration chain ends at the single head `alembic_head()` reads."""
     from ge_api.db.schema_revision import alembic_head
 
     m = _load()

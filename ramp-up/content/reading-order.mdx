@@ -24,7 +24,7 @@ Each one says what you should see. "Predicted" means derived from the code, not 
 | --- | --- | --- | --- |
 | 1 | Run the web seam tests and trigger the module lint rule (no edits) | [web page, Try it A](/tour/web-data-layer#try-it) | `Test Files 2 passed (2), Tests 51 passed (51)`; then 1 eslint error "Modules must not reach the data layer", exit 1 |
 | 2 | Add a web field end to end and discard it with `git restore` | [web page, Try it B](/tour/web-data-layer#try-it) | (predicted) "maps the wire row to camel case" fails with `+ "shinyNewField": null`; passes after you extend the expectation; `pnpm type-check` clean |
-| 3 | Check your own database's migration state | [API page, Try it](/tour/api-request-path#try-it) | `current` prints the revision in `ALEMBIC_HEAD` with `(head)`, `heads` prints one line, `check` prints `No new upgrade operations detected.` |
+| 3 | Check your own database's migration state | [API page, Try it](/tour/api-request-path#try-it) | `current` prints the revision `python -m ge_api.db.schema_revision` prints, with `(head)`, `heads` prints one line, `check` prints `No new upgrade operations detected.` |
 | 4 | Add `rampup_note` to a job on a branch | [API page, Try it](/tour/api-request-path#try-it) | `export_openapi.py` adds a `rampup_note` property (`anyOf string/null`) to `JobSubmissionRead`; `alembic check` is clean (predicted) |
 | 5 | Make the OKF gate fail, then pass | [Contribution loop, Try it](/tour/contribution-loop#try-it) (POSIX; on Windows only the `impact` step runs) | `FAILED` naming `run-submission.md`; after two `attest` commands, `PASSED` and one new `okf/attestations/*.yaml` with two records |
 | 6 | Watch one row walk through every phase, then crash and resume | [Job lifecycle, Try it](/tour/job-lifecycle#try-it) | phase column `ADMIT, ADMIT, ADMIT, LAUNCH, POLL, TERMINALIZE, DONE`; `job_launch count = 2 \| job_recover_launch = 1`; `attempts = 1` after the orphan restart |
@@ -33,7 +33,7 @@ Each one says what you should see. "Predicted" means derived from the code, not 
 Exercises 5 and 6 need a POSIX machine (or WSL) with `uv`, `make` and a Postgres you own, plus Harbor access for anything that imports `ge_core`. Use only your own `ge_test_<ticket>` database; never the database named in `.env`.
 
 <Callout type="info">
-**Before your first push.** Fast-forward the root `main`, never commit on `main`, run `uv run ruff format .`, keep ruff, mypy, `tsc` and eslint clean, give every function a docstring (comments and docstrings at most 2 lines), write a test that fails before your fix, bump `ALEMBIC_HEAD`, re-export `openapi.json`, attest or edit the OKF notes your diff touches, and run the headless review that produces the receipt. The gate runs once, on the first push.
+**Before your first push.** Fast-forward the root `main`, never commit on `main`, run `uv run ruff format .`, keep ruff, mypy, `tsc` and eslint clean, give every function a docstring (comments and docstrings at most 2 lines), write a test that fails before your fix, re-export `openapi.json`, attest or edit the OKF notes your diff touches, and run the headless review that produces the receipt. The gate runs once, on the first push.
 </Callout>
 
 ## Where the open questions are

@@ -274,9 +274,10 @@ so another actor's push starts no release.
 
 ## Database migrations
 
-Keep exactly one Alembic head. The expected head is `ALEMBIC_HEAD` in
-`services/api/src/ge_api/db/schema_revision.py`, and the worker refuses to start
-when the database is on a different revision.
+Keep exactly one Alembic head. The code expects the single head of
+`services/api/migrations` (`alembic_head()` in `ge_api/db/schema_revision.py` reads
+it from the scripts), and the worker refuses to start when the database is on a
+different revision.
 
 When the owner account merges a migration and Build images on `main` succeeds,
 `migrate-database.yml` upgrades the development database on its own, unless the

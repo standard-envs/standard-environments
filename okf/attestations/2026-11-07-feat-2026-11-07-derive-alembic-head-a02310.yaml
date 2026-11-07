@@ -101,3 +101,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because a dependency changed (run-submission, zero-display-sync, run_plugins.py's locator refactor, or tests that now call alembic_head()); searched each body for ALEMBIC_HEAD, schema_revision and plugins_root and found none; bodies not otherwise re-read."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:42:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read both edited passages against scripts/build_hosted_image.py _stage_app, ge_worker/schema_gate.py and infra/main-vm/require-migration-head.sh."
+  details: "Review fixes: /app now listed as holding services/api/migrations (the worker's schema gate reads the head there); the migration guard compares the versions tree and Zero publication list only."

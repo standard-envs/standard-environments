@@ -245,7 +245,7 @@ def test_a_failed_run_never_counts_as_applied(
 def test_a_failed_newest_run_migrates_even_with_nothing_pending(
     tmp_path: Path, main: Path, event: str
 ) -> None:
-    """last-release.sh schema holds every release after a failed newest run, so a
+    """last-release.sh schema-sha holds every release after a failed newest run, so a
     run with nothing pending must still migrate or releases would wait forever."""
     runs = [(_sha(main, "applied"), "failure"), (_sha(main, "applied"), "success")]
 

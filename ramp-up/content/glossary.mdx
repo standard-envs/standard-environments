@@ -6,7 +6,7 @@ One line per term, in alphabetical order. Terms are the ones this guide uses.
 - **Adapter**: a concrete implementation of a port (for example `local_runner.py`, `gcp_batch_runner.py`); only `adapters/factory.py` imports them.
 - **Admit / claim**: reserving capacity for a pending job; `store.claim` flips the row to `running` and charges one attempt, done by the dispatcher.
 - **Alembic**: the Python migration tool; `services/api/migrations/versions/` holds 204 revision files.
-- **ALEMBIC_HEAD**: the constant in `db/schema_revision.py` naming the revision the code expects; the worker refuses to start on any other database revision.
+- **alembic_head()**: in `db/schema_revision.py`, the single head of `services/api/migrations`, read from the scripts; the worker refuses to start on any other database revision. It replaced the hand-kept `ALEMBIC_HEAD` constant on 2026-11-07.
 - **Attempt**: one claim of a job (`attempts` counts claims, not launches; `max_attempts` defaults to 3). Not the same as an *attempt outcome*.
 - **Attempt outcome / attempt failure**: the per-trial verdict `failed` plus `{phase, code, message, retryable}`, stored in the trial payload as `_ge_attempt_outcome` and `_ge_attempt_failure`.
 - **Attestation**: a stamp in `okf/attestations/*.yaml`, written by `ge-okf attest`, saying you read (or only searched) an OKF note.
