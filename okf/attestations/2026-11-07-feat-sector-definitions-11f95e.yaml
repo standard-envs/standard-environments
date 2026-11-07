@@ -18,3 +18,10 @@
   status: pass
   method: "Read the taxonomy-registry paragraph in the form section against custom-benchmarks-client.fetchTaxonomyRegistry and its TaxonomyAxis type. The rest of the note was not re-read."
   details: "The client keeps each term's definition."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-sector-definitions"
+  at: "2026-11-07T00:23:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Sector composition bullet against board-sectors useDefinitions/SectorName and their uses in SectorMix, SectorGrid, SectorMarks and SectorRanks, plus board-charts.sectorSlices. The rest of the note was not re-read."
+  details: "Every sector name on the Sector tab shows its registry definition through one helper."

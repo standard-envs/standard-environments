@@ -834,14 +834,14 @@ const PIE_HEIGHT = 420;
 export interface SectorSlice { key: string; name: string; tasks: number; low?: number; also?: number; color: string; stripe: string | null; definition?: string }
 
 /** Every sector of one axis as a pie slice, largest first as the table lists them, then the unlabelled tasks in grey.
-    Each takes its registry definition from *definitions*; the pie and its legend both read these. */
+    Each takes its registry definition from *definitions*, keyed `axis|key`; the pie and its legend both read these. */
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
   const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
   // Hue by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06).
   return [
     ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
-      color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null, definition: definitions?.get(t.key) })),
+      color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null, definition: definitions?.get(`${axis.axis}|${t.key}`) })),
     ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
   ];
 }
