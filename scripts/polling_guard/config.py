@@ -13,6 +13,7 @@ import yaml
 
 from scripts.polling_guard.common import CONFIG_NAMES, Site, closing, config_enabled
 from scripts.polling_guard.javascript import (
+    LexicalAnalysis,
     Mode,
     SourceDocument,
     analyze_batch,
@@ -484,8 +485,13 @@ def mask_configuration_strings(source: str) -> str:
     )
 
 
-def configuration_sites(path: str, source: str) -> Counter[Site]:
-    """Count configuration settings, schedules, and decoded deployment commands."""
+def configuration_sites(
+    path: str, source: str, analysis: LexicalAnalysis | None = None
+) -> Counter[Site]:
+    """Count configuration settings, schedules, and decoded deployment commands.
+
+    Pass this file's batched JavaScript analysis to skip a second parse.
+    """
     sites: Counter[Site] = Counter()
     suffix = Path(path).suffix
     name = Path(path).name
@@ -522,7 +528,10 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     elif Path(path).name == "Dockerfile" or Path(path).name.endswith(".Dockerfile"):
         source = re.sub(r"\\\s*\n", " ", source)
     mode = JS_MODES.get(suffix)
-    analysis = analyze_batch([SourceDocument(path, source, mode)])[0] if mode else None
+    if not mode:
+        analysis = None
+    elif analysis is None:
+        analysis = analyze_batch([SourceDocument(path, source, mode)])[0]
     javascript = analysis is not None
     config = (
         analysis.comments_masked

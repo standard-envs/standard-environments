@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -294,6 +295,35 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
     )
 
 
+def _node_executable(expected: str) -> str:
+    """Use PATH Node at the .nvmrc release, else mise's install of that release."""
+    found = shutil.which("node")
+    if found:
+        version = subprocess.run(
+            [found, "-p", "process.versions.node"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if version.stdout.strip() == expected:
+            return found
+    try:
+        # Run outside the checkout: an untrusted worktree mise.toml stops the lookup.
+        where = subprocess.run(
+            ["mise", "where", f"node@{expected}"],
+            capture_output=True,
+            text=True,
+            check=False,
+            cwd=Path.home(),
+        )
+    except FileNotFoundError:
+        return found or "node"
+    candidate = Path(where.stdout.strip()) / "bin" / "node"
+    if where.returncode == 0 and candidate.is_file():
+        return str(candidate)
+    return found or "node"
+
+
 def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis, ...]:
     """Parse a finite source batch with one Node process and no implicit install."""
     for document in documents:
@@ -320,7 +350,7 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
         raise ParserError("Parser batch exceeds 16 MiB")
     try:
         completed = subprocess.run(
-            ["node", str(_WORKER)],
+            [_node_executable(expected_node), str(_WORKER)],
             input=payload,
             capture_output=True,
             timeout=120,

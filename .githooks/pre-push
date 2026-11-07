@@ -52,6 +52,18 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
     exit 1
   fi
 done <"$updates_file"
+# A pushed commit may not add unmarked polling (CLAUDE.md Code rules 10-11).
+polling_policy="$tooling/polling_policy.py"
+if [ -f "$polling_policy" ]; then
+  while read -r _local_ref local_sha remote_ref _remote_sha; do
+    case $remote_ref in refs/heads/*) ;; *) continue ;; esac
+    [ "$local_sha" != "$zero_sha" ] || continue
+    base=$(git merge-base "$local_sha" "refs/remotes/$remote_name/main" 2>/dev/null || true)
+    [ -n "$base" ] || continue
+    uv run --quiet --no-sync --project "$tooling/.." \
+      python "$polling_policy" --check-diff "$base" "$local_sha" || exit 1
+  done <"$updates_file"
+fi
 scope_known=false
 if python3 "$classifier" \
   --collect "$remote_name" "$updates_file" "$test_paths_file"; then
