@@ -96,6 +96,7 @@ it("uses real AuthKit PKCE callback and refresh without an administrative key", 
   const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
   const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "synthetic-key", alg: "RS256", use: "sig" }] };
   const jwksRequests: string[] = [];
+  // Serves the synthetic JWKS that AuthKit fetches for the client, recording each request path.
   const server = createServer((request, response) => {
     jwksRequests.push(request.url ?? "");
     response.setHeader("content-type", "application/json");
