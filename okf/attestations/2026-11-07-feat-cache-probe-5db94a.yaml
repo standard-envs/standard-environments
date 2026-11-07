@@ -40,3 +40,10 @@
   status: pass
   method: "Read the Cost paragraph against catalog_token_rates and _call_cost in scripts/cache_probe.py, and against the two new tests. The classes and pin sections were not re-read. No live probe was run."
   details: "A catalog rate is stored only when both token prices are present. A response with no reported cost and no token counts stops the probe instead of counting as free."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:22:18Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against catalog_token_rates and _next_call_estimate in scripts/cache_probe.py. The classes and pin sections were not re-read. No live probe was run."
+  details: "The pre-send bound uses the higher of the input rate and the cache-write rate."

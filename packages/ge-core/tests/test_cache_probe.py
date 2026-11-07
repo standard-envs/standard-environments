@@ -663,6 +663,154 @@ def test_a_catalog_rate_needs_both_token_prices() -> None:
     assert "alpha/a" not in rates
 
 
+def test_a_cache_write_rate_raises_the_next_call_bound() -> None:
+    """A write rate above the input rate keeps a marked call under the budget."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record a call the write-rate bound must refuse."""
+        seen.append(url)
+        return 200, {"usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0}}
+
+    out = _scratch("write-bound")
+    try:
+        probe.run_probe(
+            upstream="openrouter",
+            models=["alpha/a"],
+            key="k",
+            budget=0.01,
+            gap_seconds=0,
+            out=out,
+            rates={"alpha/a": (0.000000001, 0.000000001, 0.001)},
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert seen == []
+
+
+def test_catalog_rates_keep_a_cache_write_rate() -> None:
+    """Both catalogs keep a cache-write rate beside the input and output rates."""
+    openrouter = probe.catalog_token_rates(
+        {
+            "data": [
+                {
+                    "id": "alpha/a",
+                    "pricing": {
+                        "prompt": "0.000001",
+                        "completion": "0.000002",
+                        "input_cache_write": "0.000010",
+                    },
+                }
+            ]
+        },
+        "openrouter",
+    )
+    cheaper = probe.catalog_token_rates(
+        {
+            "data": [
+                {
+                    "id": "haiku-5.5",
+                    "pricing": {
+                        "input_per_million": "1",
+                        "output_per_million": "2",
+                        "cache_write_input_per_million": "10",
+                    },
+                }
+            ]
+        },
+        "cheaperinference",
+    )
+    assert openrouter["alpha/a"][2] == pytest.approx(0.000010)
+    assert cheaper["haiku-5.5"][2] == pytest.approx(0.000010)
+
+
+def test_a_nan_write_price_is_not_a_price() -> None:
+    """NaN is not a write price, and the report comparison does not raise."""
+    assert probe._decimal_text("NaN") is None
+    assert probe._write_priced([{"catalog": {"write": "NaN"}}]) is False
+
+
+def test_a_non_finite_gap_does_not_start_the_probe() -> None:
+    """NaN and inf are not a pause between the two calls of a pair."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record a call a non-finite gap must not allow."""
+        seen.append(url)
+        return 200, {"usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0}}
+
+    for gap in (float("nan"), float("inf")):
+        out = _scratch("bad-gap")
+        try:
+            with pytest.raises(ValueError, match="gap"):
+                probe.run_probe(
+                    upstream="cheaperinference",
+                    models=["qwen3.7-flash"],
+                    key="k",
+                    budget=5,
+                    gap_seconds=gap,
+                    out=out,
+                    transport=transport,
+                )
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+    assert seen == []
+
+
+def test_a_usage_field_that_echoes_the_key_is_not_stored() -> None:
+    """A usage count is stored only when it is a finite number."""
+    key = "sk-live-secret"
+    record = probe._shape_record(
+        200,
+        {"usage": {"prompt_tokens": key, "completion_tokens": 1, "cost": 0}},
+        "openrouter",
+        "alpha/a",
+        "unmarked",
+        2,
+        0,
+        "nonce",
+        None,
+        key,
+        None,
+    )
+    assert key not in json.dumps(record)
+    assert record["completion"] == 1
+
+
+def test_an_anthropic_vendor_is_not_a_pasteable_marker_row() -> None:
+    """A CheaperInference Anthropic id outside claude-* is already marked."""
+    records = []
+    for mode, cached in (("unmarked", 0), ("system", 900)):
+        for rep in (0, 1):
+            nonce = f"{mode}-{rep}"
+            for call in (1, 2):
+                records.append(
+                    {
+                        "status": 200,
+                        "prompt": 1000,
+                        "cached": 0 if call == 1 else cached,
+                        "write": 0,
+                        "provider": "Anthropic",
+                        "model": "haiku-5.5",
+                        "upstream": "cheaperinference",
+                        "mode": mode,
+                        "placement": "unmarked" if mode == "unmarked" else "system",
+                        "call": call,
+                        "nonce": nonce,
+                        "catalog": {
+                            "rep": rep,
+                            "pin": "pinned",
+                            "write": None,
+                            "vendor": "Anthropic",
+                        },
+                        "usage_raw": {},
+                    }
+                )
+    text = probe.report(records, pinned=False)
+    assert "haiku-5.5" not in text.split("override rows:", 1)[1]
+
+
 def test_an_existing_probe_directory_is_refused() -> None:
     """A directory that already holds results is not appended to."""
 

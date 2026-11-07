@@ -285,20 +285,40 @@ def openrouter_marker_gaps(catalog_rows: Sequence[Mapping[str, Any]]) -> list[st
         model_id = str(row.get("id") or "")
         if price is None or not model_id:
             continue
-        if marker_points(model_id, price, upstream="openrouter") is None:
+        if (
+            marker_points(
+                model_id,
+                price,
+                upstream="openrouter",
+                vendor=_row_vendor(row),
+            )
+            is None
+        ):
             gaps.append(model_id)
     return gaps
 
 
+def _row_vendor(row: Mapping[str, Any]) -> str | None:
+    """The catalog provider name, which CheaperInference uses as the vendor."""
+    vendor = row.get("provider")
+    return vendor if isinstance(vendor, str) and vendor.strip() else None
+
+
 def marker_points(
-    model_id: str, write_price: Decimal | None, *, upstream: str
+    model_id: str,
+    write_price: Decimal | None,
+    *,
+    upstream: str,
+    vendor: str | None = None,
 ) -> list[dict[str, object]] | None:
-    """The live marker predicate for one model, passing a write price when it can."""
+    """The live marker predicate for one model, including its catalog vendor."""
     provider = PROVIDER_UPSTREAMS[_UPSTREAMS[upstream]]
     method = provider.cache_control_points
     kwargs: dict[str, Any] = {}
     if "cache_write_price" in signature(method).parameters:
         kwargs["cache_write_price"] = write_price
+    if vendor and "vendor" in signature(method).parameters:
+        kwargs["vendor"] = vendor
     return method(model_id, **kwargs)
 
 
@@ -338,7 +358,8 @@ def run_probe(
     via_litellm: str | None = None,
     gateway_key: str | None = None,
     writes: Mapping[str, str | None] | None = None,
-    rates: Mapping[str, tuple[float, float]] | None = None,
+    rates: Mapping[str, tuple[float, ...]] | None = None,
+    vendors: Mapping[str, str] | None = None,
     transport: _Transport | None = None,
 ) -> ProbeRun:
     """Probe models into an empty directory and stop before the next call's bound."""
@@ -346,6 +367,8 @@ def run_probe(
         raise ValueError("repeat minimum is 2")
     if not math.isfinite(budget) or budget <= 0:
         raise ValueError("budget must be a finite amount above zero")
+    if not math.isfinite(gap_seconds) or gap_seconds < 0:
+        raise ValueError("gap must be a finite amount of zero or more")
     directory = refuse_output_dir(out)
     directory.mkdir(parents=True, exist_ok=True)
     if (directory / "results.jsonl").exists() or (directory / "index.json").exists():
@@ -373,6 +396,10 @@ def run_probe(
     def capture(record: dict[str, Any], cost: float | None) -> bool:
         """Append one record and stop when another call would meet the budget."""
         nonlocal spent, last_cost, stopped
+        catalog = record.get("catalog")
+        vendor = (vendors or {}).get(str(record.get("model") or ""))
+        if isinstance(catalog, dict) and vendor:
+            catalog["vendor"] = vendor
         written.append(record)
         _append_jsonl(directory / "results.jsonl", record)
         if cost is None:
@@ -461,10 +488,10 @@ def run_probe(
 
 def catalog_token_rates(
     payload: Mapping[str, Any], upstream: str
-) -> dict[str, tuple[float, float]]:
-    """Both per-token rates from one catalog body. One price leaves the model out."""
+) -> dict[str, tuple[float, float, float]]:
+    """Input, output, and cache-write rates. A missing token price leaves it out."""
     rows = payload.get("data")
-    found: dict[str, tuple[float, float]] = {}
+    found: dict[str, tuple[float, float, float]] = {}
     if not isinstance(rows, list):
         return found
     for row in rows:
@@ -474,11 +501,30 @@ def catalog_token_rates(
         if upstream == "openrouter":
             incoming = _positive(pricing.get("prompt")) or 0.0
             outgoing = _positive(pricing.get("completion")) or 0.0
+            write = _positive(pricing.get("input_cache_write")) or 0.0
         else:
             incoming = (_positive(pricing.get("input_per_million")) or 0.0) / 1_000_000
             outgoing = (_positive(pricing.get("output_per_million")) or 0.0) / 1_000_000
+            write = (
+                _positive(pricing.get("cache_write_input_per_million")) or 0.0
+            ) / 1_000_000
         if incoming and outgoing:
-            found[str(row["id"])] = (incoming, outgoing)
+            found[str(row["id"])] = (incoming, outgoing, write)
+    return found
+
+
+def catalog_vendors(payload: Mapping[str, Any]) -> dict[str, str]:
+    """Catalog vendor names keyed by model id. A blank provider is omitted."""
+    rows = payload.get("data")
+    found: dict[str, str] = {}
+    if not isinstance(rows, list):
+        return found
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        vendor = _row_vendor(row)
+        if vendor is not None:
+            found[str(row["id"])] = vendor
     return found
 
 
@@ -570,7 +616,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = refuse_output_dir(Path(args.out))
     key = env_value(_KEYS[args.upstream])
     writes: dict[str, str | None] | None = None
-    rates: dict[str, tuple[float, float]] | None = None
+    rates: dict[str, tuple[float, float, float]] | None = None
     status, payload = default_transport(
         "GET", _base(args.upstream) + "/models", None, _headers(key)
     )
@@ -583,6 +629,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         models = select_models(payload, args.from_catalog, args.upstream)
     writes = catalog_write_prices(payload, args.upstream)
     rates = catalog_token_rates(payload, args.upstream)
+    vendors = catalog_vendors(payload)
     if args.via_litellm:
         _gateway_base(args.via_litellm)
     gateway_key = env_value("LITELLM_MASTER_KEY") if args.via_litellm else None
@@ -599,6 +646,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         gateway_key=gateway_key,
         writes=writes,
         rates=rates,
+        vendors=vendors,
     )
     pin_required = bool(args.pin_provider) and args.upstream == "openrouter"
     print(
@@ -857,7 +905,9 @@ def _rows_for(
     ]
     upstream = _record_upstream(model_records)
     price = _record_write_price(model_records)
-    points = marker_points(item.model, price, upstream=upstream)
+    points = marker_points(
+        item.model, price, upstream=upstream, vendor=_record_vendor(model_records)
+    )
     marked = points is not None
     evidence = (
         f"class {item.cls}; write_priced={str(item.write_priced).lower()}; "
@@ -929,7 +979,12 @@ def _catalog_gap_rows(
             continue
         upstream = _record_upstream([record])
         seen.add(model)
-        if marker_points(model, price, upstream=upstream) is not None:
+        if (
+            marker_points(
+                model, price, upstream=upstream, vendor=_record_vendor([record])
+            )
+            is not None
+        ):
             continue
         rows.append(
             OverrideRow(upstream, "cache_marker_models", model, evidence, probed_on)
@@ -1157,18 +1212,17 @@ def _shape_record(
     )
     extra = {"provider": {"order": [tag], "allow_fallbacks": False}} if tag else None
     error = None if status == 200 else _redact(json.dumps(payload), key)[:400]
+    cached = _finite_count(details.get("cached_tokens"))
+    if cached is None:
+        cached = _finite_count(usage.get("cached_tokens"))
     return {
         "status": status,
         "secs": 0,
-        "prompt": usage.get("prompt_tokens"),
-        "completion": usage.get("completion_tokens"),
-        "cached": (
-            details.get("cached_tokens")
-            if details.get("cached_tokens") is not None
-            else usage.get("cached_tokens")
-        ),
-        "write": details.get("cache_write_tokens"),
-        "cost": usage.get("cost"),
+        "prompt": _finite_count(usage.get("prompt_tokens")),
+        "completion": _finite_count(usage.get("completion_tokens")),
+        "cached": cached,
+        "write": _finite_count(details.get("cache_write_tokens")),
+        "cost": _finite_count(usage.get("cost")),
         "provider": _redact(payload["provider"], key)
         if isinstance(payload.get("provider"), str)
         else None,
@@ -1371,31 +1425,52 @@ def _catalog_write_price(row: Mapping[str, Any]) -> Decimal | None:
     """OpenRouter's cache-write price, absent when the catalog leaves it blank."""
     pricing = row.get("pricing")
     raw = pricing.get("input_cache_write") if isinstance(pricing, dict) else None
-    if not isinstance(raw, str) or not raw:
+    text = _decimal_text(raw)
+    if text is None:
         return None
-    return Decimal(raw)
+    return Decimal(text)
 
 
 def _decimal_text(raw: object) -> str | None:
-    """A decimal string, or None when the value is blank or not a number."""
+    """A finite decimal string, or None when the value is blank or not one."""
     if not isinstance(raw, str) or not raw.strip():
         return None
     try:
-        Decimal(raw)
+        number = Decimal(raw)
     except InvalidOperation:
+        return None
+    if not number.is_finite():
         return None
     return raw
 
 
 def _kept_usage(usage: Mapping[str, Any]) -> dict[str, Any]:
-    """Numeric usage fields the probe reads. Other keys are dropped."""
-    kept = {name: usage[name] for name in _USAGE_FIELDS if name in usage}
+    """Finite usage counts the probe reads. Other keys and strings are dropped."""
+    kept = {
+        name: number
+        for name in _USAGE_FIELDS
+        if (number := _finite_count(usage.get(name))) is not None
+    }
     details = usage.get("prompt_tokens_details")
     if isinstance(details, dict):
-        nested = {name: details[name] for name in _DETAIL_FIELDS if name in details}
+        nested = {
+            name: number
+            for name in _DETAIL_FIELDS
+            if (number := _finite_count(details.get(name))) is not None
+        }
         if nested:
             kept["prompt_tokens_details"] = nested
     return kept
+
+
+def _record_vendor(records: Sequence[Mapping[str, Any]]) -> str | None:
+    """The catalog vendor stored on a probe record, if it has one."""
+    for record in records:
+        catalog = record.get("catalog")
+        vendor = catalog.get("vendor") if isinstance(catalog, dict) else None
+        if isinstance(vendor, str) and vendor.strip():
+            return vendor
+    return None
 
 
 def _record_write_price(records: Sequence[Mapping[str, Any]]) -> Decimal | None:
@@ -1523,6 +1598,13 @@ def _author(row: Mapping[str, Any], upstream: str, model_id: str) -> str:
     return str(row.get("provider") or row.get("owned_by") or "?").lower()
 
 
+def _finite_count(value: object) -> int | float | None:
+    """A finite usage count, or None when the field is missing or not one."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value if math.isfinite(float(value)) else None
+
+
 def _positive(value: object) -> float | None:
     """A positive float, or None when the catalog value is blank or not numeric."""
     if isinstance(value, bool) or value is None:
@@ -1539,11 +1621,14 @@ def _positive(value: object) -> float | None:
     return number if number > 0 else None
 
 
-def _next_call_estimate(rate: tuple[float, float] | None) -> float | None:
-    """A price bound for one call from catalog rates, before the response arrives."""
+def _next_call_estimate(rate: tuple[float, ...] | None) -> float | None:
+    """A pre-send bound using the higher of the input and cache-write rates."""
     if rate is None:
         return None
-    return CALL_INPUT_BOUND * rate[0] + CALL_OUTPUT_BOUND * rate[1]
+    incoming = rate[0]
+    if len(rate) > 2:
+        incoming = max(incoming, rate[2])
+    return CALL_INPUT_BOUND * incoming + CALL_OUTPUT_BOUND * rate[1]
 
 
 def _call_cost(
