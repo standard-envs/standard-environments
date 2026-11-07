@@ -1,0 +1,38 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA SSE paragraph and connection-status sentence in task-qa.md, and the Browser backoff paragraph and the Other tracked owners Task QA bullet in live-events.md, against routers/task_qa_sessions.py (stream, frames), services/task_qa_wakes.py, services/task_qa_commands.py (CommandWakes, command_frames), web/src/lib/stream-backoff.ts and web/src/data/task-qa-client.ts. Checked on a worktree API against a throwaway database (idle stream scans of task_qa_events, users and task_qa_sessions did not move over a minute; baseline moved; a committed event, a role change and a deactivation each behaved as written) and by the new tests, red then green. The rest of both notes was not re-read."
+  details: "Task QA transcript stream: no timer, wakes on ge_task_qa_events notices and ge_task_qa_commands authorization hints, 503 and close on LISTEN loss; qaStream shares the live provider's refusal backoff (2026-11-07)."
+- note: "okf/architectures/live-events.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Task QA SSE paragraph and connection-status sentence in task-qa.md, and the Browser backoff paragraph and the Other tracked owners Task QA bullet in live-events.md, against routers/task_qa_sessions.py (stream, frames), services/task_qa_wakes.py, services/task_qa_commands.py (CommandWakes, command_frames), web/src/lib/stream-backoff.ts and web/src/data/task-qa-client.ts. Checked on a worktree API against a throwaway database (idle stream scans of task_qa_events, users and task_qa_sessions did not move over a minute; baseline moved; a committed event, a role change and a deactivation each behaved as written) and by the new tests, red then green. The rest of both notes was not re-read."
+  details: "Task QA transcript stream: no timer, wakes on ge_task_qa_events notices and ge_task_qa_commands authorization hints, 503 and close on LISTEN loss; qaStream shares the live provider's refusal backoff (2026-11-07)."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because task-qa.md, live-events.md or test_polling_policy.py changed. Searched each note for task_qa_wakes, command_wakes, auth_only, qaStream, stream-backoff, live_changes, task_qa_sessions, polling-allowed, test_polling_policy and the 15 s and 60 s timers: pre-push-reviews.md only lists test_polling_policy.py and the marker format, neither changed; the others have no hit about the transcript stream. The rest of each note was not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because task-qa.md, live-events.md or test_polling_policy.py changed. Searched each note for task_qa_wakes, command_wakes, auth_only, qaStream, stream-backoff, live_changes, task_qa_sessions, polling-allowed, test_polling_policy and the 15 s and 60 s timers: pre-push-reviews.md only lists test_polling_policy.py and the marker format, neither changed; the others have no hit about the transcript stream. The rest of each note was not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because task-qa.md, live-events.md or test_polling_policy.py changed. Searched each note for task_qa_wakes, command_wakes, auth_only, qaStream, stream-backoff, live_changes, task_qa_sessions, polling-allowed, test_polling_policy and the 15 s and 60 s timers: pre-push-reviews.md only lists test_polling_policy.py and the marker format, neither changed; the others have no hit about the transcript stream. The rest of each note was not read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/polling-rt-taskqa"
+  at: "2026-11-07T07:03:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because task-qa.md, live-events.md or test_polling_policy.py changed. Searched each note for task_qa_wakes, command_wakes, auth_only, qaStream, stream-backoff, live_changes, task_qa_sessions, polling-allowed, test_polling_policy and the 15 s and 60 s timers: pre-push-reviews.md only lists test_polling_policy.py and the marker format, neither changed; the others have no hit about the transcript stream. The rest of each note was not read."
