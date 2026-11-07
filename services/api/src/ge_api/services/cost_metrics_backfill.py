@@ -128,6 +128,7 @@ async def backfill_cache_write_tokens(
         await session.commit()
         if len(rows) < batch_size:
             break
+        # polling-allowed: blocking backfill_cache_write_tokens paces committed batches
         await asyncio.sleep(sleep_seconds)
     return report
 
