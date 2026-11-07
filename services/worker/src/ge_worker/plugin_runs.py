@@ -497,7 +497,9 @@ class PluginRunActivities:
         # so one that has not read it yet exits with no sign-in; matching executions by
         # label would add a reconcile path for that rare case.
         execution = await deps.jobs.run(
-            {ORDER_ENV: order.model_dump_json()},
+            # A direct run leaves the gateway field out, so an image older than it
+            # (which forbids unknown fields) still reads the order during a rollout.
+            {ORDER_ENV: order.model_dump_json(exclude=_unset_gateway(order))},
             timeout_seconds=timeout,
             record=cloud_run_recorder(
                 deps.sessions,
@@ -928,6 +930,11 @@ def _refusal(exc: Exception) -> bool:
     if isinstance(exc, CorruptObject):
         return False
     return isinstance(exc, PluginRunUnavailable | ValueError)
+
+
+def _unset_gateway(order: PluginOrder) -> set[str] | None:
+    """The order fields to leave out: the gateway address when the run is direct."""
+    return {"gateway_base_url"} if order.gateway_base_url is None else None
 
 
 class PluginRunUnavailable(RuntimeError):

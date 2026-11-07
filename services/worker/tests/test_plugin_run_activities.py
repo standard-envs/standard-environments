@@ -2403,6 +2403,22 @@ async def test_a_route_frozen_before_a_gateway_cutover_mints_on_the_new_gateway(
     )
 
 
+async def test_a_direct_runs_order_leaves_the_gateway_field_out(
+    sessions, store, tmp_path
+) -> None:
+    """A run with no gateway route sends no `gateway_base_url`, so a job image older
+    than that field, which forbids unknown fields, still reads it during a rollout."""
+    analysis_id = await _seed(sessions, store)
+    jobs = FakeJobs()
+
+    await PluginRunActivities(
+        _deps(sessions, store, tmp_path, jobs, FakeSecrets())
+    ).launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs")
+
+    ((env, _),) = jobs.runs
+    assert "gateway_base_url" not in json.loads(env[ORDER_ENV])
+
+
 async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
     sessions, store, tmp_path
 ) -> None:
