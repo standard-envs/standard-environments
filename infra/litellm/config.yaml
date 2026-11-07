@@ -34,7 +34,9 @@ general_settings:
   forward_client_headers_to_llm_api: true
 
 litellm_settings:
-  callbacks: ["strip_provider_headers.handler"]
+  callbacks:
+    - strip_provider_headers.handler
+    - ge_callbacks.proxy_handler_instance
   telemetry: false
   # Drop unsupported harness knobs; the OpenRouter entry preserves reasoning effort.
   drop_params: true

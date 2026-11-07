@@ -5,7 +5,7 @@ locals {
   name          = "ge-litellm-${var.environment_name}"
   config        = file("${path.module}/../config.yaml")
   header_filter = file("${path.module}/../strip_provider_headers.py")
-  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
+  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks"]
 }
 
 resource "google_project_service" "apis" {
@@ -64,6 +64,12 @@ resource "google_secret_manager_secret_version" "cheaperinference_api_key" {
 resource "google_secret_manager_secret_version" "config" {
   secret      = google_secret_manager_secret.gateway["config"].id
   secret_data = local.config
+}
+
+# A separate secret: Cloud Run rejects a mount nested under /config.
+resource "google_secret_manager_secret_version" "callbacks" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_callbacks.py")
 }
 
 # Same secret as the yaml so both files mount in /config. A second volume would
@@ -208,6 +214,16 @@ resource "google_cloud_run_v2_service" "gateway" {
         instances = [google_sql_database_instance.litellm.connection_name]
       }
     }
+    volumes {
+      name = "callbacks"
+      secret {
+        secret = google_secret_manager_secret.gateway["callbacks"].secret_id
+        items {
+          version = google_secret_manager_secret_version.callbacks.version
+          path    = "ge_callbacks.py"
+        }
+      }
+    }
 
     containers {
       image = var.litellm_image
@@ -227,6 +243,10 @@ resource "google_cloud_run_v2_service" "gateway" {
       volume_mounts {
         name       = "cloudsql"
         mount_path = "/cloudsql"
+      }
+      volume_mounts {
+        name       = "callbacks"
+        mount_path = "/callbacks"
       }
       dynamic "env" {
         for_each = {
@@ -250,6 +270,10 @@ resource "google_cloud_run_v2_service" "gateway" {
         name  = "LITELLM_LOG"
         value = "INFO"
       }
+      env {
+        name  = "PYTHONPATH"
+        value = "/callbacks"
+      }
       startup_probe {
         initial_delay_seconds = 10
         period_seconds        = 10
@@ -268,6 +292,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.openrouter_api_key,
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
+    google_secret_manager_secret_version.callbacks,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
     google_sql_user.litellm,

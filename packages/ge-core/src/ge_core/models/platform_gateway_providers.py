@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from types import MappingProxyType
 
 from ge_core.models.credential import CredentialProvider
@@ -71,10 +72,18 @@ class PlatformGatewayProvider:
         return self.upstream.catalog_path
 
     def cache_control_points(
-        self, provider_model_id: str
+        self,
+        provider_model_id: str,
+        *,
+        cache_write_price: Decimal | None = None,
+        vendor: str | None = None,
     ) -> list[dict[str, object]] | None:
-        """The upstream's LiteLLM injection points for this model, if it needs any."""
-        return self.upstream.cache_control_points(provider_model_id)
+        """The upstream's injection points for this model, if it needs any."""
+        return self.upstream.cache_control_points(
+            provider_model_id,
+            cache_write_price=cache_write_price,
+            vendor=vendor,
+        )
 
     def model_name(self, provider_model_id: str) -> str:
         if (
