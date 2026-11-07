@@ -9,6 +9,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
 from ge_api.db.clock import database_now
@@ -19,15 +20,18 @@ from ge_api.db.tables import (
     RunGroup,
     ScoreRefreshQueue,
     Trial,
+    TrialOutcome,
 )
 from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
+    follow_carried,
     open_cell,
     recompute_cells,
     recount_campaigns,
 )
 from ge_api.services.dataset_groups import publish_campaign_group
+from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -61,19 +65,66 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
 
 
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
-    """Reopen every old claim with no group, an ended campaign's too; a purged group's
-    cell lands here as well, since its key is cleared with it."""
+    """Reopen every old claim with no group, an ended campaign's too, and a purged
+    group's cell or carried tile, whose key the purge cleared."""
     freed = await session.scalars(
         sa.update(CampaignTask)
         .where(
             CampaignTask.group_id.is_(None),
             CampaignTask.state != "open",
-            CampaignTask.claimed_at < now - ABANDONED_AFTER,
+            sa.or_(
+                CampaignTask.claimed_at < now - ABANDONED_AFTER,
+                sa.and_(carried_tile(), CampaignTask.trial_id.is_(None)),
+            ),
         )
         .values(**open_cell(now))
         .returning(CampaignTask.campaign_id)
     )
     return set(freed)
+
+
+async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
+    """Follow each carried tile whose trial stops counting or reading for everyone, as
+    the regrade event would: a purge or a visibility change never reaches that event."""
+    held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
+    counted = sa.exists().where(
+        TrialOutcome.trial_id == CampaignTask.trial_id,
+        TrialOutcome.authoritative,
+        TrialOutcome.eligible,
+        TrialOutcome.score_reward.is_not(None),
+    )
+    rows = (
+        await session.execute(
+            sa.select(
+                CampaignTask.campaign_id,
+                CampaignTask.task_id,
+                graded.trial_id.label("graded_trial"),
+                graded.job_id.label("graded_job"),
+                graded.eligible.label("graded_eligible"),
+                graded.score_reward.label("graded_reward"),
+                graded.finished_at.label("graded_at"),
+                graded.evaluation_config_digest.label("graded_digest"),
+                held.evaluation_config_digest.label("held_digest"),
+                signed_in_trial_clause().label("graded_readable"),
+            )
+            .outerjoin(held, held.trial_id == CampaignTask.trial_id)
+            .outerjoin(
+                graded,
+                sa.and_(
+                    graded.root_trial_id == held.root_trial_id, graded.authoritative
+                ),
+            )
+            .outerjoin(Trial, Trial.trial_id == graded.trial_id)
+            # `Trial` is the graded outcome's trial: the held one whenever `counted`.
+            .where(
+                carried_tile(),
+                CampaignTask.trial_id.is_not(None),
+                ~sa.and_(counted, signed_in_trial_clause()),
+            )
+            .with_for_update(of=CampaignTask, skip_locked=True)
+        )
+    ).all()
+    return await follow_carried(session, rows, now) if rows else set()
 
 
 async def _publish(session: AsyncSession, now: datetime) -> int:
@@ -157,7 +208,11 @@ async def _publish(session: AsyncSession, now: datetime) -> int:
 async def reconcile_campaigns(session: AsyncSession) -> int:
     """The `campaign-reconcile` pass; returns how many campaigns it published."""
     now = await database_now(session)
-    touched = await _repair_cells(session) | await _free_abandoned(session, now)
+    touched = (
+        await _repair_cells(session)
+        | await _free_abandoned(session, now)
+        | await _refollow_carried(session, now)
+    )
     await session.execute(
         sa.delete(Campaign).where(
             Campaign.status == "starting",

@@ -69,6 +69,7 @@ from ge_api.retry_spend import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.credentials.usage import UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -1143,9 +1144,6 @@ class RunGroupLaunchRequest(BaseModel):
     #: A user-set cap on concurrent trials for a run riding a subscription
     #: CLI's own rate limiter (429); every lane honours it.
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
-    #: The most each run of this launch may spend through the gateway; None
-    #: takes the submitter's Settings number, which may itself be no limit.
-    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     #: Skill folders every agent runs with in place of the task image's own.
@@ -1280,6 +1278,44 @@ class CampaignRangeRequest(BaseModel):
         return nonblank_idempotency_key(value)
 
 
+class CampaignDatasetRound(BaseModel):
+    """A Library round to convert, named as its leaderboard panel names it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["dataset"]
+    config_digest: str = Field(min_length=1, max_length=128)
+    incomplete_offset: int = Field(default=0, ge=0)
+
+
+class CampaignStandardRound(BaseModel):
+    """A Community benchmark Standard row's round to convert, as its panel names it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["standard"]
+    configuration_id: str = Field(min_length=1, max_length=256)
+    round_number: int = Field(ge=1)
+    group_id: UUID | None = None
+    partition_id: str | None = Field(default=None, max_length=256)
+
+
+class CampaignModelGroupRound(BaseModel):
+    """A Community benchmark model group's round to convert, as its panel names it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    kind: Literal["model_group"]
+    model_group_id: UUID
+    round_number: int = Field(ge=1)
+
+
+CampaignRound = Annotated[
+    CampaignDatasetRound | CampaignStandardRound | CampaignModelGroupRound,
+    Field(discriminator="kind"),
+]
+
+
 class CampaignStartRequest(CampaignRangeRequest):
     """Start a campaign on a dataset or a published custom benchmark, exactly one, and
     launch the starter's own range."""
@@ -1288,11 +1324,24 @@ class CampaignStartRequest(CampaignRangeRequest):
     custom_benchmark_id: UUID | None = None
     #: Fire at start: every pledge runs as it is sent instead of waiting to fill.
     run_immediately: bool = False
+    #: The most tasks the starter's range claims, so a converter can leave some open.
+    max_tasks: int | None = Field(default=None, ge=1)
+    #: Convert this incomplete round: its scored tasks start finished, credited to
+    #: whoever ran them, and the campaign takes the round's setup.
+    round: CampaignRound | None = None
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
-        """Refuses a request naming both sources or neither."""
+        """Refuses a request naming both sources or neither, or a round whose kind
+        does not match its source."""
         require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        if self.round is not None and (self.round.kind == "dataset") != (
+            self.dataset_id is not None
+        ):
+            raise ValueError(
+                "a Library round converts on its dataset, and a Standard row's or model"
+                " group's round on its Community benchmark"
+            )
         return self
 
 
@@ -3433,10 +3482,33 @@ class UserCredentialRead(ORMModel):
     default_max_concurrency: int | None = None
 
 
-class SpendLimitRead(BaseModel):
-    """461: the caller's own cap on one run's gateway spend; null is no cap."""
+class UsageWindowRead(BaseModel):
+    """One plan window. `used_percent` is consumed; `remaining_percent` is left."""
 
-    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    label: str
+    used_percent: float
+    remaining_percent: float
+    resets_at: datetime | None = None
+
+
+class UsageBalanceRead(BaseModel):
+    """Money still available on the credential, as a decimal string."""
+
+    amount: str
+    currency: str
+    label: str
+
+
+class CredentialUsageRead(BaseModel):
+    """One credential's allowance. No field is a secret, token, or auth file."""
+
+    credential_id: UUID
+    status: UsageStatus
+    detail: str
+    windows: list[UsageWindowRead] = Field(default_factory=list)
+    balance: UsageBalanceRead | None = None
+    spent: UsageBalanceRead | None = None
+    checked_at: datetime
 
 
 class UserCredentialUpdate(BaseModel):
@@ -4374,6 +4446,11 @@ class RoundCompletionRead(BaseModel):
     )
     harness_version: str | None = Field(
         default=None, description="The CLI version the requests pin."
+    )
+    campaign_id: UUID | None = Field(
+        default=None,
+        description="A live campaign holding some of the round's missing tasks, which"
+        " these requests leave out.",
     )
 
     @model_validator(mode="after")

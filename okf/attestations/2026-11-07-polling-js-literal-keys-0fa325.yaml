@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-js-literal-keys"
+  at: "2026-11-07T00:59:04Z"
+  kind: reread
+  status: pass
+  method: "Read the polling helper section against common.py, the JavaScript request and worker, and the common tests; other live-event owners were not reverified."
+  details: "Document the shared lexical keys and their distinct query disabling semantics."

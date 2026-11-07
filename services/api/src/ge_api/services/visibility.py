@@ -27,6 +27,7 @@ from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.task_access import (
     public_benchmark,
+    public_member,
     shared_task,
 )
 from ge_api.services.task_access import (
@@ -217,14 +218,27 @@ def campaign_readable() -> sa.ColumnElement[bool]:
     )
 
 
+def carried_tile() -> sa.ColumnElement[bool]:
+    """A tile a converted round carried in: finished on the round's trial and never
+    claimed, so no pledge or run group of the campaign holds it."""
+    return sa.and_(CampaignTask.state == "finished", CampaignTask.claimed_at.is_(None))
+
+
 def campaign_job(
     job_id: UUID | sa.ColumnExpressionArgument[UUID | None],
 ) -> sa.ColumnElement[bool]:
-    """A job a readable campaign's board links to, open to every signed-in user."""
+    """A job a readable campaign's board links to, open to every signed-in user; a
+    carried tile's job only while its trial, maybe an older version, reads for all."""
     return sa.exists().where(
         CampaignTask.job_id == job_id,
         Campaign.campaign_id == CampaignTask.campaign_id,
         campaign_readable(),
+        sa.or_(
+            ~carried_tile(),
+            sa.exists().where(
+                Trial.trial_id == CampaignTask.trial_id, signed_in_trial_clause()
+            ),
+        ),
     )
 
 
@@ -237,6 +251,18 @@ def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
 def public_task_trial_clause() -> sa.ColumnElement[bool]:
     """THE public-task set (benchmark, or listed+accepted) for Trial rows;
     shared so trials/traces/runs cannot drift apart again (PR 102)."""
+    return _trial_on(public_task_clause())
+
+
+def signed_in_trial_clause() -> sa.ColumnElement[bool]:
+    """A Trial every signed-in user may read: on a public task or a published
+    benchmark's member (`public_member`), with the same evidence and review checks."""
+    return _trial_on(sa.or_(public_task_clause(), public_member(Task.task_id)))
+
+
+def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
+    """A Trial on a task meeting *task_clause*, with no private evidence, no draft run
+    and no version awaiting security review."""
     return sa.exists().where(
         sa.and_(
             Task.task_id == Trial.task_id,
@@ -251,7 +277,7 @@ def public_task_trial_clause() -> sa.ColumnElement[bool]:
                 Skill2EnvTaskOrigin.security_approved_at.is_(None),
             )
             .correlate(Trial),
-            public_task_clause(),
+            task_clause,
         )
     )
 

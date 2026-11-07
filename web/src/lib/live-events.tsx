@@ -25,8 +25,11 @@ export class LiveEvents {
   private readonly gates = new Map<string, () => void>();
   private stopCache: (() => void) | undefined;
   private dropped = false;
-  private scheduled = false;
   private hidden = false;
+  private held = new Set<string>();
+  private heldReads = new Set<Subscription>();
+  private heldAll = false;
+  private scheduled = false;
   // Refused reopens since the last ready stream; each one waits twice as long.
   private refusals = 0;
   private retry: ReturnType<typeof setTimeout> | undefined;
@@ -43,10 +46,14 @@ export class LiveEvents {
       else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
     });
     this.subscriptions.add(subscription);
-    if (this.missed(subscription)) this.rerun(() => true, subscription);
+    if (this.missed(subscription)) {
+      if (this.hidden) this.heldReads.add(subscription);
+      else this.rerun(() => true, subscription);
+    }
     this.schedule();
     return () => {
       this.subscriptions.delete(subscription);
+      this.heldReads.delete(subscription);
       this.schedule();
     };
   }
@@ -68,20 +75,39 @@ export class LiveEvents {
     this.gates.clear();
     this.dropped = false;
     this.hidden = false;
+    this.held.clear();
+    this.heldReads.clear();
+    this.heldAll = false;
     this.refusals = 0;
   }
 
-  /** Hold no stream while the tab is hidden; showing it reopens and re-reads everything once. */
+  /** Keep the stream while the tab is hidden and hold its re-reads; showing the tab re-reads, once,
+   *  what changed meanwhile, what a subscriber added while hidden missed, and any read that failed. */
   setHidden(hidden: boolean): void {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
-    if (!hidden) return this.schedule();
-    clearTimeout(this.retry);
-    this.retire();
-    if (this.stream) this.dropped = true;
-    this.stream?.close();
-    this.stream = undefined;
-    this.streamSet = "";
+    // Review note: the stream stays open while hidden. The web bridge ends every live stream at its
+    // access token's expiry and the reopen re-authorizes each subject, so a revoked reader's frames
+    // stop then, hidden or visible (api-transport test "closes an idle authenticated live stream at
+    // its token expiry").
+    if (hidden) return;
+    const [all, held, reads] = [this.heldAll, this.held, this.heldReads];
+    this.heldAll = false;
+    this.held = new Set();
+    this.heldReads = new Set();
+    this.rerun((s) => all || reads.has(s) || [...s.subjects].some((subject) => held.has(subject)) || this.failed(s));
+  }
+
+  /** Re-read the subscriptions hearing these subjects (all of them when none are named),
+   *  or hold the change while the tab is hidden. */
+  private onChange(subjects?: ReadonlySet<string>): void {
+    if (this.hidden) {
+      if (!subjects) this.heldAll = true;
+      else for (const subject of subjects) this.held.add(subject);
+      return;
+    }
+    if (!subjects) this.rerun(() => true);
+    else this.rerun((s) => [...s.subjects].some((subject) => subjects.has(subject)));
   }
 
   /** Reopen once per tick however many queries mounted or left in it. */
@@ -97,7 +123,6 @@ export class LiveEvents {
   /** Open a stream for the current subject set; older ones close once the new one is ready,
    *  so no change falls in a gap between them. */
   private open(): void {
-    if (this.hidden) return;
     const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
     const set = subjects.join("\n");
     if (set === this.streamSet && this.stream) return;
@@ -130,19 +155,21 @@ export class LiveEvents {
       // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
       // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
-      if (this.dropped) this.rerun(() => true);
-      else if (fresh.size > 0) this.rerun((s) => [...s.subjects].some((subject) => fresh.has(subject)));
+      if (this.dropped) this.onChange();
+      else if (fresh.size > 0) this.onChange(fresh);
       this.dropped = false;
     });
-    stream.addEventListener("resync", () => this.rerun(() => true));
+    stream.addEventListener("resync", () => this.onChange());
     // The server's one heartbeat timer retries a failed read, so a change whose re-read
     // failed is not lost; an API refusal (4xx) is final and is not asked again.
-    stream.addEventListener("heartbeat", () => this.rerun((s) => this.failed(s)));
+    stream.addEventListener("heartbeat", () => {
+      if (!this.hidden) this.rerun((s) => this.failed(s));
+    });
     stream.onmessage = (event: MessageEvent<string>) => {
       const changed = new Set<string>(JSON.parse(event.data) as string[]);
       const now = Date.now();
       for (const subject of changed) this.changedAt.set(subject, now);
-      this.rerun((s) => [...s.subjects].some((subject) => changed.has(subject)));
+      this.onChange(changed);
     };
     stream.onerror = () => {
       this.dropped = true;
@@ -221,6 +248,7 @@ export function LiveEventsProvider({ children }: { children: ReactNode }) {
   const client = useQueryClient();
   const [live] = useState(() => new LiveEvents(client));
   useEffect(() => {
+    // A hidden tab keeps its stream; its changes wait until the tab is shown.
     const onVisibility = () => live.setHidden(document.visibilityState === "hidden");
     onVisibility();
     document.addEventListener("visibilitychange", onVisibility);
@@ -351,6 +379,8 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
 /** Subject names, written once so a page never builds one by hand. */
 export const liveSubject = {
   job: (id: string | null | undefined) => (id ? `job:${id}` : null),
+  /** A run's stage, cancel request, error or finish moving, which its row re-reads REST for; any other status move sends nothing. */
+  jobStage: (id: string | null | undefined) => (id ? `job_stage:${id}` : null),
   trial: (id: string | null | undefined) => (id ? `trial:${id}` : null),
   runGroup: (id: string | null | undefined) => (id ? `run_group:${id}` : null),
   analysis: (id: string | null | undefined) => (id ? `analysis:${id}` : null),

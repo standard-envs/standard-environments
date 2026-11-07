@@ -268,8 +268,10 @@ with reason `viewer`, `definition` or `schema`, on Standard's and model setups' 
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
-production then get theirs from one rebuild each. Zero does not carry this table yet, so
-these pages reach the browser over REST.
+production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
+page columns (`leaderboards.datasetPage`), and `/sync/authorize` answers a page's id under the
+same rules: `readable_group`, then `viewer_reads_dataset_page`, then the board's mark. A page
+the replica has not delivered reads over REST (`okf/architectures/zero-display-sync.md`).
 
 A dataset group's board is calculated again when:
 
@@ -1045,6 +1047,25 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
+- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
+  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
+  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
+  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
+  table's shares do (`board-charts.sectorSlices`). Slices run largest first, in the table's
+  order, and take `SECTOR_HUES` by place, the charting skill's eight hues in light and dark,
+  with a stripe from the ninth slice on. The hues pass the palette checker only as
+  neighbours in that order, so a sector's colour follows its place, not the sector, and can
+  differ between boards. Slices of 4% or more carry a label, and
+  every slice is named in the legend (an HTML list under the canvas, which wraps at any
+  width) and on hover. A slice's hover card, and every sector name on the Sector tab (the
+  composition table, the legend, the domain·capability drill, the run group grid, the strong
+  and weak list and the order table), show the term's one-line registry definition
+  (2026-11-06, one `SectorName` helper). The definitions come from the taxonomy endpoint the
+  benchmark form uses (`GET /custom-benchmarks/taxonomy`, `useTaxonomyRegistry`); if that
+  read fails, the names show without them. The table's label columns are named
+  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
+  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
+  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed
@@ -1085,7 +1106,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   trial-set read, which omits such tasks' identities. Its values still count.
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination and
-  correlation, the field's bands and medians and the frontier marks run over the compared set
+  correlation, and the field's bands and medians run over the compared set
   (`compared_set` in `analyze_statistics.py`): the complete run groups when three or more exist;
   otherwise the run groups ordered by tasks covered, taking the leading three or more whose count
   times shared tasks is largest (at least two shared tasks); with no such set, the complete ones as
@@ -1102,9 +1123,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   2026-11-01) RandomBench, where no run group ran all 253 tasks, compares three run groups on 224;
   the eight boards with three or more complete run groups keep exactly that set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card adds that its
-  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards still draw each
-  run group at its mean over every task it ran, with its interval, and say the step is judged on the
-  shared tasks. The set is the leading run groups by coverage, so two wide run groups on disjoint
+  difficulty card plots each task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch difficulty). The frontier cards draw each
+  run group at its mean over every task it ran, with its interval, and rank on those same means
+  (below). The set is the leading run groups by coverage, so two wide run groups on disjoint
   tasks would hide a narrower set that shares more. This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
@@ -1165,6 +1186,19 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   server names in those scripts and leaves `mcp_calls` unknown. A server named
   only in a branch the script did not take still counts as used. A Codex trace that never ran
   `exec` reports neither measure. This holds in every lane.
+- **Only complete run groups (or model groups) are ranked on the cost and time frontiers**
+  (2026-11-06), on the means the chart draws (`FRONTIER` in `analyze_queries.py` ranks the
+  keys the board passes as `:finished`). A group short of every task keeps its hollow dot and its hover card reads "no,
+  covered N/M tasks"; it is on no frontier and knocks no complete group off one. A chart with no
+  complete group in scope has no step and says so under it ("No frontier yet: no complete run group
+  to rank."; 2 of 15 stored boards on 2026-11-06). A ranked group the log axis cannot place, such as
+  a self-hosted group's $0 cost, is listed under "Not on the log axis" beneath the chart, and a note says the frontier includes it,
+  also when no scoped group is on the axis and the chart shows its empty state. Before 2026-11-06, a model
+  board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
+  at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
+  chart names the dashed step when it joins two or more groups (one point draws no line) and,
+  when one is drawn, the hollow dot. The captions say no cheaper (or faster) complete group scores
+  higher, since a hollow dot may sit above the step. This holds in every lane.
 - **A configuration whose cost or time is missing on any task with a reward is on no
   frontier for that measure**, and does not knock a fully measured one off it: an average
   over fewer tasks is not comparable. Its cost and time still show.

@@ -10,9 +10,12 @@ import httpx
 import pytest
 
 from ge_core.credentials.oauth_refresh import (
+    _MAX_REFRESH_BODY_BYTES,
+    _MAX_TOKEN_CHARS,
     CODEX_TOKEN_URL,
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
+    _refresh_body,
     codex_refresh_token,
     jwt_expiry,
     refresh_codex_auth_json,
@@ -156,6 +159,74 @@ async def test_a_sign_in_naming_no_client_is_refused_unsent() -> None:
         with pytest.raises(OAuthRefreshRefused, match="names no OAuth client"):
             await refresh_codex_auth_json(blob, http=http)
     assert posted == []
+
+
+async def test_a_token_longer_than_the_cap_is_not_stored() -> None:
+    """A huge access token is refused before it is written into the blob."""
+    huge = "a" * (_MAX_TOKEN_CHARS + 1)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"access_token": huge, "refresh_token": "rt"})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(OAuthRefreshUnavailable, match="no access token") as raised:
+            await refresh_codex_auth_json(AUTH, http=http)
+    assert huge not in str(raised.value)
+
+
+async def test_a_long_refresh_token_is_not_copied_into_the_blob() -> None:
+    """A replacement refresh token past the cap is not stored."""
+    huge = "r" * (_MAX_TOKEN_CHARS + 1)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"access_token": _jwt(1_800_000_000), "refresh_token": huge},
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(OAuthRefreshUnavailable, match="unusable token") as raised:
+            await refresh_codex_auth_json(AUTH, http=http)
+    assert huge not in str(raised.value)
+
+
+async def test_a_compressed_token_reply_is_not_decoded() -> None:
+    """A gzip token reply is refused before its body is inflated."""
+
+    class _Response:
+        """A compressed token reply the refresh must not read."""
+
+        headers = {"content-encoding": "gzip", "content-length": "8"}
+        status_code = 200
+
+        async def aiter_bytes(self) -> object:
+            """Decoded iteration would expand the gzip chunk first."""
+            raise AssertionError("compressed body was decoded")
+            yield b""
+
+        async def aiter_raw(self) -> object:
+            """The raw gzip bytes must not be inflated either."""
+            raise AssertionError("compressed body was read")
+            yield b""
+
+    assert await _refresh_body(_Response()) is None  # type: ignore[arg-type]
+
+
+async def test_a_declared_token_length_past_the_cap_is_not_read() -> None:
+    """Content-Length over the cap ends the refresh before the body is consumed."""
+
+    class _Response:
+        """A token reply whose length header already exceeds the cap."""
+
+        headers = {"content-length": str(_MAX_REFRESH_BODY_BYTES + 1)}
+        status_code = 200
+
+        async def aiter_bytes(self) -> object:
+            """The body must not be consumed."""
+            raise AssertionError("the body was read")
+            yield b""
+
+    assert await _refresh_body(_Response()) is None  # type: ignore[arg-type]
 
 
 async def test_an_opaque_access_token_refreshes_under_its_id_tokens_audience() -> None:

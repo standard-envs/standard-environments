@@ -18,9 +18,11 @@ from ge_core.credentials.grok_session import (
     grok_trial_session,
 )
 from ge_core.credentials.oauth_refresh import (
+    _MAX_TOKEN_CHARS,
     GROK_TOKEN_URL,
     SUBSCRIPTION_REFRESH,
     OAuthRefreshRefused,
+    OAuthRefreshUnavailable,
     refresh_grok_session,
 )
 from ge_core.models.credential import (
@@ -162,6 +164,27 @@ async def test_a_refresh_rotates_the_session_in_grok_s_own_shape() -> None:
     assert refreshed.expires_at == datetime(2026, 10, 19, 10, 0, tzinfo=UTC)
     # Everything else grok wrote survives the rotation.
     assert entry["team_id"] == "dd267197-2536-41a4-8d27-4850fa70c302"
+
+
+async def test_a_long_grok_refresh_token_is_not_stored() -> None:
+    """A replacement refresh token past the cap is not written into the session."""
+    huge = "r" * (_MAX_TOKEN_CHARS + 1)
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """A token reply whose refresh token is too long to store."""
+        return httpx.Response(
+            200,
+            json={
+                "access_token": "eyJhbGciOiJSUzI1NiJ9.eyJuZXcifQ.sig",
+                "expires_in": 21600,
+                "refresh_token": huge,
+            },
+        )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        with pytest.raises(OAuthRefreshUnavailable, match="unusable token") as raised:
+            await refresh_grok_session(_session(), http=http)
+    assert huge not in str(raised.value)
 
 
 async def test_a_refused_or_spent_session_raises_refused() -> None:

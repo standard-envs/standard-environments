@@ -1,0 +1,42 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ALEMBIC_HEAD, schema_revision, alembic, migration and db/tables/__init__. in-app-docs.md names its own migrations as the head when they landed, not the current head. No note was re-read beyond those searches, and none describes the new table."
+  details: "Attestation only (task metadata documents, 2026-11-06): schema_revision.py moves ALEMBIC_HEAD to c3a71f9d2e58 and tables/__init__.py registers TaskMetadataDocument; test_migrations lists the new table's JSON columns."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ALEMBIC_HEAD, schema_revision, alembic, migration and db/tables/__init__. in-app-docs.md names its own migrations as the head when they landed, not the current head. No note was re-read beyond those searches, and none describes the new table."
+  details: "Attestation only (task metadata documents, 2026-11-06): schema_revision.py moves ALEMBIC_HEAD to c3a71f9d2e58 and tables/__init__.py registers TaskMetadataDocument; test_migrations lists the new table's JSON columns."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ALEMBIC_HEAD, schema_revision, alembic, migration and db/tables/__init__. in-app-docs.md names its own migrations as the head when they landed, not the current head. No note was re-read beyond those searches, and none describes the new table."
+  details: "Attestation only (task metadata documents, 2026-11-06): schema_revision.py moves ALEMBIC_HEAD to c3a71f9d2e58 and tables/__init__.py registers TaskMetadataDocument; test_migrations lists the new table's JSON columns."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ALEMBIC_HEAD, schema_revision, alembic, migration and db/tables/__init__. in-app-docs.md names its own migrations as the head when they landed, not the current head. No note was re-read beyond those searches, and none describes the new table."
+  details: "Attestation only (task metadata documents, 2026-11-06): schema_revision.py moves ALEMBIC_HEAD to c3a71f9d2e58 and tables/__init__.py registers TaskMetadataDocument; test_migrations lists the new table's JSON columns."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for ALEMBIC_HEAD, schema_revision, alembic, migration and db/tables/__init__. in-app-docs.md names its own migrations as the head when they landed, not the current head. No note was re-read beyond those searches, and none describes the new table."
+  details: "Attestation only (task metadata documents, 2026-11-06): schema_revision.py moves ALEMBIC_HEAD to c3a71f9d2e58 and tables/__init__.py registers TaskMetadataDocument; test_migrations lists the new table's JSON columns."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/task-metadata-documents"
+  at: "2026-11-06T16:33:45Z"
+  kind: reread
+  status: pass
+  method: "Read the note against task_metadata.py, the migration, task_metadata_import.py and the task-metadata-import parser and handler in cli.py: columns, FK, resolution order, report keys, flags, chunk size 500 and sample cap 10. Ran test_task_metadata_import.py. Nothing outside those files was read."
+  details: "New note (2026-11-06) for task_metadata_documents and ge-ingest task-metadata-import."

@@ -1131,7 +1131,9 @@ while scores are being stored, when that drain lands (`scores`), including initi
 results. This opt-in listening stops while Tasks is hidden or unmounted; hidden history
 also pauses older-page refresh and continuation reads. Taxonomy, corpus and other
 benchmark queries do not listen. The shared Runs hook listens to the viewer's runs and to
-each listed run still moving, for every caller.
+each listed run still moving, for every caller; since 2026-11-06, while Zero carries the
+listed runs' status, a moving run is heard only when its stage moves (`job_stage:`,
+`okf/architectures/live-events.md`).
 
 Dates on these views are shown in the viewer's own time zone with the zone named
 (`2026-10-06 13:20 EDT`): the graded-runs table's "Date ran", the Runs table's
@@ -1246,8 +1248,7 @@ next controls select among the communal incomplete rounds,
 reset the independent missing-task page, and clamp a stale selection after its
 round completes. The panel's primary (accent) "Complete this round" action sits
 directly under the round's progress line; its confirm takes an "At most N at a time"
-cap, pre-filled with the subscription default when the round rides one, and on a gateway
-round a "Spend at most $N per task" limit, pre-filled from the caller's own source launch.
+cap, pre-filled with the subscription default when the round rides one.
 The confirm (2026-10-08) shows the round's model locked, lists each missing task as a
 re-run or a regrade, and keeps the round's judge or takes another from the launcher's
 judge picker. `GET .../leaderboard/completion` takes that judge as `judge=NAME=value`
@@ -1471,7 +1472,7 @@ within the infrastructure failure boundary, including setup deadlines.
 `TaskImageBuildSetupError` becomes `task_image_build_setup_failed`, retaining the
 agent/verifier phase and marking startup failures or setup timeouts retryable.
 The retry-policy registry maps this reason to `SANDBOX_STARTUP_LOSS` for agent
-and grader jobs, subject to the existing retry count and spend limits.
+and grader jobs, subject to the existing retry count and retry spend ceiling.
 
 Recipe failures and recipe execution timeouts remain `TaskImageBuildError`,
 classified as `task_image_build_failed`, with the agent/verifier stage retained

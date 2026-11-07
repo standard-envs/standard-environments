@@ -432,7 +432,6 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
 ) -> None:
     """A pause has no end and a minted key lasts 16 days, so the hand-back clears the
     route's token; the resumed launch's `prepare` mints a fresh key."""
-    from decimal import Decimal
 
     from test_studio_lane_admission import _GATEWAY_ID
 
@@ -450,7 +449,6 @@ async def test_a_paused_hand_back_drops_the_activated_gateway_key(
         gateway_id=_GATEWAY_ID,
         key_alias=f"ge-job-{job.job_id}",
         model="openai/gpt-4.1",
-        max_budget_usd=Decimal("1.0"),
         secret_ref=f"secret://gateway/{job.job_id}",
         token_id="tok-activated",
     )
@@ -765,7 +763,6 @@ async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
 ) -> None:
     """Codex (PR 433): with the group at its cap, the lane must go to the next
     job on that endpoint instead of both being blocked."""
-    from decimal import Decimal
 
     from test_job_submission import FakeRunner, make_service
     from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
@@ -786,7 +783,6 @@ async def test_a_group_blocked_job_releases_its_studio_lane_to_a_younger_job(
             gateway_id=_GATEWAY_ID,
             key_alias=f"ge-job-{capped.job_id}",
             model=alias,
-            max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{capped.job_id}",
         )
     )
@@ -1014,7 +1010,6 @@ async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
 ) -> None:
     """Codex P1 (PR 433): with more group-blocked jobs than the old fixed 64
     passes, the loop quit early and starved every younger runnable job."""
-    from decimal import Decimal
 
     from test_job_submission import FakeRunner, make_service
     from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
@@ -1038,7 +1033,6 @@ async def test_more_capped_jobs_than_the_old_pass_cap_still_free_the_lane(
                 gateway_id=_GATEWAY_ID,
                 key_alias=f"ge-job-{job.job_id}",
                 model=alias,
-                max_budget_usd=Decimal("1.0"),
                 secret_ref=f"secret://gateway/{job.job_id}",
             )
         )
@@ -1064,7 +1058,6 @@ async def test_a_group_blocked_job_never_starts_a_studio_load(
 ) -> None:
     """423 meets 433: Studio admission starts model loads, and joint admission
     calls it once per pass, so a job its group will block must not load."""
-    from decimal import Decimal
 
     from test_job_submission import FakeRunner, make_service
     from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
@@ -1111,7 +1104,6 @@ async def test_a_group_blocked_job_never_starts_a_studio_load(
             gateway_id=_GATEWAY_ID,
             key_alias=f"ge-job-{capped.job_id}",
             model=capped_alias,
-            max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{capped.job_id}",
         )
     )
@@ -1137,7 +1129,6 @@ async def test_jobs_whose_cap_is_already_full_cost_no_extra_admission_passes(
 ) -> None:
     """Codex P1 (PR 433): one pass per blocked job is quadratic under the claim
     lock. A cap filled by RUNNING trials is known up front, so skip those first."""
-    from decimal import Decimal
 
     from test_job_submission import FakeRunner, make_service
     from test_studio_lane_admission import _GATEWAY_ID, _endpoint, _job
@@ -1162,7 +1153,6 @@ async def test_jobs_whose_cap_is_already_full_cost_no_extra_admission_passes(
                 gateway_id=_GATEWAY_ID,
                 key_alias=f"ge-job-{job.job_id}",
                 model=alias,
-                max_budget_usd=Decimal("1.0"),
                 secret_ref=f"secret://gateway/{job.job_id}",
             )
         )

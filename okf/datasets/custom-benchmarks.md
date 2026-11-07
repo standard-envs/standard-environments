@@ -450,7 +450,8 @@ rather than dropped, and so is a tag past 128 characters. The name stops at the
 API's 200 characters and the description at its 4,000. Every length is counted in
 code points, as the API's `max_length` counts them, not UTF-16 units. The taxonomy registry goes stale after ten minutes, so a
 form reopened after a deploy reads the new one. A failed registry refetch keeps
-the cached taxonomy controls, with the error and a Retry above them.
+the cached taxonomy controls, with the error and a Retry above them. The client keeps each
+term's `definition` (2026-11-06), which the Analyze board's Sector card shows beside sector names.
 
 ## Membership
 
@@ -1124,8 +1125,7 @@ benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is of
 some but not all of its tasks cover it: round 1 for a row with no complete round, else the
 round after its last complete one. Rounds are ordered by coverage, most first. The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
-read from `GET .../round-gap` only when the list opens, and the confirm reads the Settings
-spend limit only when it launches through the gateway, so a panel at rest makes no read.
+read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
 `Complete this round` calls
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
@@ -1164,7 +1164,7 @@ whose model list (`harness_models`) leaves out the round's model is not offered,
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
-keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+keeps the pick. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
 re-plan's answer shows. These are refused with 409
 and the reason, never planned:
@@ -1177,7 +1177,7 @@ and the reason, never planned:
   named with its version;
 - a task no longer in the benchmark;
 - a round that moved, or a CLI version the group does not admit.
-The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`).
+The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`). On a published benchmark a Standard row's round and, since #1585 (2026-11-06), a model group's round also offer Convert to Campaign (`canConvert`: published and launchable, passed to both leaderboards), which carries over only trials of the benchmark's run groups every reader sees (not private, and holding no generated task awaiting review) ([campaigns](../architectures/campaigns.md)).
 The idempotency key adds the owner and row, so equal task sets on two benchmarks never
 share a group. A historical revision's rows and Standard ranked rows past the first page are
 not offered.

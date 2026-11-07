@@ -1,0 +1,126 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:39:59Z"
+  kind: reread
+  status: pass
+  method: "Rewrote the launch-limit section as its removal and re-read the gateway-route paragraph, the round-completion paragraph and the operator-retry bullet against routers/settings.py (no spend-limit routes), schemas.py (no max_spend_per_run_usd), jobs.py route_row, run_group_reruns.py _RETIRED_LAUNCH_FIELDS and migration 5cf673671c48. The rest of the note was not re-read."
+  details: "The per-run spend limit is removed: Settings section, routes, launcher and round-completion fields, and the three columns; Run again drops the retired field from stored launches."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:00Z"
+  kind: reread
+  status: pass
+  method: "Re-read the key-minting sentence and the own-key gateway-only bullet against litellm_route_lifecycle.prepare and litellm_proxy.mint_virtual_key (max_budget_usd=None). The rest of the note was not re-read."
+  details: "Job keys carry no max_budget since the per-run spend limit was removed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the settings-router sentence against routers/settings.py, which no longer serves /settings/spend-limit. The rest of the note was not re-read."
+  details: "The settings router's spend-limit routes are gone."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:02Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Complete-this-round panel paragraphs against web/src/components/round-completion.tsx (no spend field, prefill sets only the cap). The rest of the note was not re-read."
+  details: "The round-completion confirm reads no spend limit and only the cap follows re-plans."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the completion-plan and confirm paragraphs against round_completion.py _replayed_launch (no spend argument) and round-completion.tsx. The rest of the note was not re-read."
+  details: "The completion plan carries no launch spend limit and the confirm has no spend field."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the deactivation-event sentence against db/tables/identity.py, whose users row no longer has max_spend_per_run_usd. The rest of the note was not re-read."
+  details: "The users row no longer holds a spend cap."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:05Z"
+  kind: reread
+  status: pass
+  method: "Re-read the contribution sentence against submit_group: the account ceiling still applies and no per-run limit exists. The rest of the note was not re-read."
+  details: "A contribution is bounded by the account spend ceiling; the per-run spend limit is gone."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:06Z"
+  kind: reread
+  status: pass
+  method: "Re-read the test-setup paragraph against services/api/tests/test_credentials.py, which no longer hosts a spend-limit settings test. The rest of the ADR was not re-read."
+  details: "Dropped the sentence about the removed spend-limit settings test."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read the SANDBOX_STARTUP_LOSS retry sentence: retries are bounded by the retry count and the group's retry_spend_ceiling_usd, not a per-run limit. Searched for trial_analysis.py: the loader paragraph (_load_job) is unaffected by route_row losing its budget argument. The rest of the note was not re-read."
+  details: "Named the retry spend ceiling instead of the removed per-run spend limit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched both for spend, limit, max_spend and round completion; neither names the spend limit. Not re-read otherwise."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched both for spend, limit, max_spend and round completion; neither names the spend limit. Not re-read otherwise."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because workos-identity-lifecycle.md changed. Searched for spend, max_spend and cap; it names none. Not re-read otherwise."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because docs_seed.json changed (one sentence no longer mentions spend limits). Searched for spend and the docs seed format; the note describes the seed's structure, not that sentence. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trial_analysis.py and test_migrations.py changed. Searched for trial_analysis, route_row, max_budget and spend; it lists trial_analysis.py as a source only. Not re-read otherwise."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_jobs_api.py changed. Searched for spend, settings and test_jobs_api; no claim rests on the removed spend-limit tests. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T01:40:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because settings-sections.ts and settings-surface.tsx changed. Searched for settings sections and spend; it names neither the Spend limit section nor its route. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:38Z"
+  kind: reread
+  status: pass
+  method: "Review round (pre-push): re-read the rerun spend-bounds sentence, the regrade judge-key sentence and the removal section against run_group_retries.py (account ceiling only), jobs.py route_row (no budget) and migration 5cf673671c48. The rest of the note was not re-read."
+  details: "Rerun spend is bounded by the account ceiling only; a regrade judge key has no budget; the removal section names the Migrate-to-Deploy window the owner accepted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion confirm paragraph against web/src/components/round-completion.tsx, which has only the concurrency cap. The rest of the note was not re-read."
+  details: "The round-completion confirm no longer offers a per-task spend limit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the filling, locked-at-start and launcher paragraphs against benchmark-run-launcher.tsx, which no longer sends a spend limit. The rest of the note was not re-read."
+  details: "A pledge carries its owner's credential, judge and concurrency; no spend limit."

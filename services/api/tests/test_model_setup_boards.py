@@ -704,12 +704,8 @@ async def test_an_analyze_read_names_exactly_one_board_source(client, session, u
         assert response.status_code == 422, response.text
 
 
-async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
-    session, users
-):
-    """Model groups that each miss tasks still get the omnibus test and the task and
-    metric fields, over the tasks every group with attempts ran; one without is out."""
-    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+async def _model_board(session, rewards, names):
+    """The stored board of a model setup on *rewards*' benchmark, one group per name."""
     benchmark, tasks, _ = await _scored(session, rewards)
     owner = groups.ModelGroupOwner(
         benchmark.benchmark_id,
@@ -735,13 +731,24 @@ async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
                 LeaderboardModelGroupDefinition(
                     group_id=uuid4(), name=name, model_name=name, **window
                 )
-                for name in ("model-a", "model-b", "model-c", "model-z")
+                for name in names
             ],
         ),
     )
     await drain_score_queue(session)
     stored = await stored_setup(session, context.row)
-    board = await analyze_parts.read_document(session, stored.board_id)
+    return await analyze_parts.read_document(session, stored.board_id)
+
+
+async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
+    session, users
+):
+    """Model groups that each miss tasks still get the omnibus test and the task and
+    metric fields, over the tasks every group with attempts ran; one without is out."""
+    rewards = {**THREE, "model-c": (0.9, 0.1, None)}
+    board = await _model_board(
+        session, rewards, ("model-a", "model-b", "model-c", "model-z")
+    )
     compared = {c["name"]: c["compared"] for c in board["configurations"]}
     assert compared == {
         "model-a": True,
@@ -757,3 +764,31 @@ async def test_a_model_board_compares_every_group_with_attempts_on_shared_tasks(
     assert all(r["n"] == 3 for r in board["task_field"] if r["key"] == "reward")
     [field] = [r for r in board["metric_field"] if r["key"] == "reward"]
     assert field["n"] == 3
+
+
+async def test_a_model_board_ranks_only_complete_groups_on_the_frontier_it_draws(
+    session, users
+):
+    """A partial group shrinks the shared tasks to its own; the frontier still ranks the
+    complete groups on the means the chart draws and never ranks the partial one."""
+    # Equal cost per trial: partial model-c leads on its own mean (0.9), as Opus did on
+    # 91 of RandomBench's 275 tasks; model-a beats model-b on all three, not on two.
+    rewards = {
+        "model-a": (0.4, 0.4, 0.9),
+        "model-b": (0.6, 0.6, 0.1),
+        "model-c": (0.9, 0.9, None),
+    }
+    board = await _model_board(session, rewards, tuple(rewards))
+    name = {c["key"]: c["name"] for c in board["configurations"]}
+    assert board["compared"]["tasks"] == 2
+    rows = {name[f["config"]]: f for f in board["frontier"]}
+    assert {n: r["cost_frontier"] for n, r in rows.items()} == {
+        "model-a": True,
+        "model-b": False,
+        "model-c": False,
+    }
+    assert {n: r["complete"] for n, r in rows.items()} == {
+        "model-a": True,
+        "model-b": True,
+        "model-c": False,
+    }

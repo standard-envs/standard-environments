@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { View } from "./board-charts";
+import type { KeyItem, View } from "./board-charts";
 
 /** A table header cell's classes; a numeric column adds `text-right`. */
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
@@ -21,4 +21,15 @@ export function Table({ head, rows }: { head: ReactNode[]; rows: { key: string; 
     <tbody>{rows.map((r) => <tr key={r.key} className={`border-b border-border-soft ${r.muted ? "text-muted" : ""}`}>
       {r.cells.map((c, i) => <td key={i} className={i ? TD : "px-2 py-1.5"}>{c}</td>)}</tr>)}</tbody>
   </table></div>;
+}
+
+/** The key under a chart, for marks its legend does not name: a dashed line or a hollow dot, each with what it means. */
+export function ChartKey({ items }: { items: KeyItem[] }) {
+  return <ul aria-label="Chart key" className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
+    {items.map((k) => <li key={k.mark} className="inline-flex items-center gap-1.5">
+      {k.mark === "dashed"
+        ? <svg aria-hidden="true" width="22" height="6" className="shrink-0 text-text"><line x1="0" y1="3" x2="22" y2="3" stroke="currentColor" strokeWidth="1.6" strokeDasharray="6 4" /></svg>
+        : <span aria-hidden="true" className="inline-block h-2.5 w-2.5 shrink-0 rounded-full border-[1.5px] border-current" />}
+      {k.text}</li>)}
+  </ul>;
 }

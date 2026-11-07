@@ -10,6 +10,9 @@ import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
+/** A hidden tab keeps its replica, so showing it costs nothing: the largest delay `setTimeout`
+ *  accepts (about 24.8 days), since Zero's timer fires at once on anything larger. */
+export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
@@ -62,7 +65,8 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!current()) return;
-          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem", onUpdateNeeded: () => skewed(created) });
+          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem",
+            hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;
           setConnection({ generation, userId, zero, revokedAt });
         }
@@ -186,14 +190,39 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
 }
 
-/** A replica view's rows, undefined until rows arrive (a cold first "complete" can be empty before
- *  the grant replicates), then a revocation marker once a complete read has none. `open` and `pick` must be stable. */
+/** Whether the replica is connected, and how many times it has connected, so a read from an earlier
+ *  connection is never shown as live; an absent client is never connected. */
+function useZeroConnection(zero: Zero<Schema> | undefined): { connected: boolean; epoch: number } {
+  const [seen, setSeen] = useState<{ zero: Zero<Schema>; connected: boolean; epoch: number }>();
+  useEffect(() => {
+    if (!zero) return undefined;
+    /** Record a state, counting each move into "connected" as a new connection. */
+    const apply = (name: string) => setSeen((previous) => {
+      const same = previous?.zero === zero;
+      const connected = name === "connected";
+      const epoch = same ? previous.epoch : 0;
+      return { zero, connected, epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
+    });
+    apply(zero.connection.state.current.name);
+    return zero.connection.state.subscribe((state) => apply(state.name));
+  }, [zero]);
+  return zero && seen?.zero === zero ? seen : { connected: false, epoch: 0 };
+}
+
+/** Whether the shared replica is connected now; a list read while it is not answers from REST. */
+export function useZeroConnected(): boolean {
+  return useZeroConnection(useContext(ZeroReadContext)).connected;
+}
+
+/** A connected replica's rows (undefined before any arrive or while disconnected, so REST answers), then a
+ *  revocation marker once a complete read has none; `open` and `pick` must be stable. */
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; rows?: Row[]; revokedAt?: number }>();
+  const { connected, epoch } = useZeroConnection(zero);
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; revokedAt?: number }>();
   useEffect(() => {
-    if (!zero || !enabled || !id) return;
+    if (!zero || !enabled || !id || !connected) return;
     let active = true;
     let seen = false;
     const view = open(zero, id);
@@ -201,14 +230,14 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
       if (picked.length) seen = true;
-      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, revokedAt: Date.now() });
-      else setRead({ zero, id, rows: resultType === "complete" && picked.length ? picked : undefined });
+      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, epoch, revokedAt: Date.now() });
+      else setRead({ zero, id, epoch, rows: resultType === "complete" && picked.length ? picked : undefined });
     });
     return () => { active = false; view.destroy(); };
-  }, [zero, enabled, id, open, pick]);
+  }, [zero, enabled, id, open, pick, connected, epoch]);
   if (!enabled || !id) return undefined;
   if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero || read?.zero !== zero || read.id !== id) return undefined;
+  if (!zero || !connected || read?.zero !== zero || read.id !== id || read.epoch !== epoch) return undefined;
   return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.rows;
 }
 
@@ -263,6 +292,33 @@ const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row 
 /** Every tile of a campaign in benchmark order; a campaign always holds one once it starts. */
 export function useZeroCampaignTasks(campaignId: string | undefined, enabled: boolean): ZeroCampaignTask[] | { zeroReadRevokedAt: number } | undefined {
   return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled);
+}
+
+/** One replicated run's status, the field a run list shows that moves most. */
+export type ZeroJob = { jobId: string; status: string; startedAt?: number | null };
+/** The replica view of the runs on screen, keyed by their joined ids. */
+const openJobs = (zero: Zero<Schema>, ids: string) => zero.materialize(queries.jobs.viewport({ jobIds: ids.split(",") }), { ttl: 60 }) as FileView;
+/** A run's status and start time (epoch ms) copied off the live row. */
+const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, status, startedAt: startedAt ?? null });
+
+/** The live status of the runs on screen, up to the query's 100; REST answers while the replica has none. */
+export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJob[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled);
+}
+
+/** One source's stored run group row: its id and the summary REST rebuilds a group from. */
+export type ZeroRunGroupRow = { groupId: string; summary: unknown };
+/** The replica view of one source's stored group rows, keyed by the source's kind and id. */
+const openRunGroupList = (zero: Zero<Schema>, key: string) => {
+  const [kind, id] = JSON.parse(key) as [string, string];
+  return zero.materialize(queries.runGroups.forSource(kind === "dataset" ? { datasetId: id } : { customBenchmarkId: id }), { ttl: 60 }) as FileView;
+};
+/** A stored group row copied off the live row. */
+const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
+
+/** Every stored group row of a source in the REST list's order; REST answers while the replica has none. */
+export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | undefined {
+  return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled);
 }
 
 /** Remove a freshly rejected client from every display lane before attempting new credentials. */

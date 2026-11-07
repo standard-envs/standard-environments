@@ -57,11 +57,24 @@ async def test_wait_reports_phase_and_releases_after_trials_finish(monkeypatch) 
     factory = MagicMock()
     factory.return_value.__aenter__ = AsyncMock(return_value=object())
     factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(control, "worker_wakes", wakes)
+    endpoint_id = uuid4()
     busy = AsyncMock(side_effect=[True, False])
-    monkeypatch.setattr(control, "_endpoint_in_use", busy)
-    monkeypatch.setattr(control, "_SETTINGS_POLL_SECONDS", 0)
+
+    async def read(session, endpoint):
+        """Publish the release during the first snapshot."""
+        result = await busy(session, endpoint)
+        if result:
+            wakes.receive(None, 0, LIVE_CHANNEL, f"studio-in-use:{endpoint_id}")
+        return result
+
+    monkeypatch.setattr(control, "_endpoint_in_use", read)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))
-    await control._wait_for_endpoint(factory, uuid4(), job)
+    await control._wait_for_endpoint(factory, endpoint_id, job)
     assert busy.await_count == 2
     assert job.phase is None
 
@@ -77,6 +90,11 @@ async def test_wait_times_out_without_loading(monkeypatch) -> None:
     factory = MagicMock()
     factory.return_value.__aenter__ = AsyncMock(return_value=object())
     factory.return_value.__aexit__ = AsyncMock(return_value=False)
+    from ge_api.services.worker_wakes import WorkerWakes
+
+    wakes = WorkerWakes()
+    wakes.resync()
+    monkeypatch.setattr(control, "worker_wakes", wakes)
     monkeypatch.setattr(control, "_endpoint_in_use", AsyncMock(return_value=True))
     monkeypatch.setattr(control, "_SETTINGS_WAIT_SECONDS", 0)
     job = control.StudioLoadJob("req", "alias", datetime.now(UTC))

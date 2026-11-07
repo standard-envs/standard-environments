@@ -611,7 +611,6 @@ async def test_another_users_same_judge_gets_its_own_route(
         model="cheaperinference/glm-5.3-flash",
         judge_model="cheaperinference/glm-5.3-flash",
         judge_model_quantization="q8_0",
-        max_budget_usd=1.0,
         secret_ref=f"secret://gateway/{source.job_id}",
         funding_route="platform",
     )

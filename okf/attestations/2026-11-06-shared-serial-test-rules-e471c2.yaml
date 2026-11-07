@@ -1,0 +1,7 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex"
+  at: "2026-11-06T20:02:20Z"
+  kind: reread
+  status: pass
+  method: "source-comparison"
+  details: "Read the shared Tests and Codex rules against pre-push admission and scripts.suite_lock clone_gate/SuiteLock ordering; documented serial direct tests taking the clone gate before SuiteLock so initial hook contract tests are covered."

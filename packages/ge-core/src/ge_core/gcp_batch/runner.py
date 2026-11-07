@@ -21,7 +21,7 @@ import signal
 import subprocess
 import sys
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -30,8 +30,9 @@ from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
-from ge_core.adapters.local_runner import LocalHarborRunner
+from ge_core.adapters.local_runner import LocalHarborRunner, _runner_state_event
 from ge_core.bundle import bundle_path, materialise_bundle, skill_reference_parts
+from ge_core.filesystem_events import _AsyncTreeChanges
 from ge_core.gcp_batch.client import WORK_DIR, read_secret_version
 from ge_core.gcp_batch.manifest import (
     SECRET_ENV_NAME,
@@ -55,6 +56,11 @@ from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEM
 from ge_core.harbor.image_build import cleanup_image_builds
 from ge_core.harbor.local_image_staging import validate_digest_aliases
 from ge_core.harbor.pin import running_harbor_commit
+from ge_core.harbor_runtime import (
+    LAUNCH_INTENT_TIMEOUT_SECONDS,
+    launch_intent_remaining,
+    read_runtime_record,
+)
 from ge_core.layer_manifest import put_run_tree
 from ge_core.live.vm import VmLivePublication
 from ge_core.ports.model_gateway import ModelRoute
@@ -67,6 +73,50 @@ logger = logging.getLogger(__name__)
 
 _MODEL_ROUTE = TypeAdapter(ModelRoute)
 _TERMINAL = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+
+
+async def _phase_change(
+    events: list[asyncio.Event], tasks: list[asyncio.Task[None]]
+) -> None:
+    """Wait for a phase event, group transition, or watcher retry."""
+    waits = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        await asyncio.wait([*waits, *tasks], return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for task in waits:
+            task.cancel()
+        await asyncio.gather(*waits, return_exceptions=True)
+
+
+async def _runtime_group_exit(
+    job_dir: Path,
+    interval: float,
+    timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS,
+) -> None:
+    """Wake on runtime group absence or the existing launch-intent expiry."""
+    try:
+        record = await asyncio.to_thread(read_runtime_record, job_dir / "runtime.json")
+    except (OSError, UnicodeError, ValueError):
+        delay = await asyncio.to_thread(
+            launch_intent_remaining,
+            job_dir / "runtime.json",
+            timeout_seconds=timeout_seconds,
+        )
+        if delay is None:
+            await asyncio.Future()
+        else:
+            await asyncio.sleep(delay)
+        return
+    # Safety sampling checks the whole kernel group, not receipt state; a leader
+    # exit event alone cannot prove that all descendants have exited.
+    while True:
+        try:
+            os.killpg(record.pgid, 0)
+        except ProcessLookupError:
+            return
+        except (PermissionError, OSError):
+            pass
+        await asyncio.sleep(max(interval, 0.05))
 
 
 class PhaseSetupError(RuntimeError):
@@ -338,6 +388,7 @@ async def run_phase(
         else None
     )
     cleanup_error: str | None = None
+    observer_cancelled = False
     measured: PhaseUsage | None = None
     async with token_channel if token_channel is not None else nullcontext() as channel:
         runner = LocalHarborRunner(
@@ -355,14 +406,31 @@ async def run_phase(
             container_cpus=limits.cpus if limits else None,
             container_memory_mib=limits.memory_mib if limits else None,
         )
-        # Watching before Harbor starts, so no early out-of-memory kill goes unseen.
-        if usage is not None:
-            usage.start()
+        exited = asyncio.Event()
+        loop = asyncio.get_running_loop()
+
+        def supervisor_exited(ended_job: UUID) -> None:
+            """Deliver the reaper thread's exit notice to this phase's event loop."""
+            if ended_job == job_id:
+                with suppress(RuntimeError):
+                    loop.call_soon_threadsafe(exited.set)
+
+        runner.on_supervisor_exit = supervisor_exited
+        job_dir = runner.job_dir(job_id)
+        initial_changes = _AsyncTreeChanges(
+            [job_dir], predicate=partial(_runner_state_event, job_dir)
+        )
+        changes: _AsyncTreeChanges | None = initial_changes
         try:
+            # Watching before Harbor starts, so no early out-of-memory kill goes unseen.
+            if usage is not None:
+                usage.start()
             if before_submit is not None:
                 await before_submit()
             handle: RunHandle = await runner.submit(spec)
         except BaseException:
+            runner.on_supervisor_exit = None
+            await initial_changes.close()
             if usage is not None:
                 await usage.stop()
             raise
@@ -382,6 +450,10 @@ async def run_phase(
                 poll_seconds=live_poll_seconds,
             )
             live_task = asyncio.create_task(live.run(live_stop))
+        # Wake sources can coalesce; run_phase owns cancellation, status, and rearming.
+        # _phase_change waits without choosing one reason or owning the monitors.
+        group: asyncio.Task[None] | None = None
+        retry_wait: asyncio.Task[None] | None = None
         try:
             if on_started is not None:
                 try:
@@ -389,49 +461,154 @@ async def run_phase(
                 except BaseException:
                     await runner.cancel(handle)
                     raise
+            cancelled = False
+            exit_seen = False
+            retry = 0.05
             while handle.status not in _TERMINAL:
                 if channel is not None and channel.failed:
                     cleanup_error = "source registry authentication renewal failed"
+                if not cancelled and (
+                    (channel is not None and channel.failed)
+                    or (stop is not None and stop.is_set())
+                    or (changes is not None and changes.error is not None)
+                ):
+                    observer_cancelled = bool(
+                        changes is not None
+                        and changes.error is not None
+                        and not (stop is not None and stop.is_set())
+                        and not (channel is not None and channel.failed)
+                    )
+                    cancelled = True
                     handle = await runner.cancel(handle)
                     if handle.status in _TERMINAL:
                         break
-                if stop is not None and stop.is_set():
-                    handle = await runner.cancel(handle)
+                if changes is not None and changes.error is not None:
+                    with suppress(Exception):
+                        await changes.close()
+                    changes = None
+                    retry_wait = asyncio.create_task(asyncio.sleep(retry))
+                    retry = min(retry * 2, 1.0)
+                if retry_wait is not None and retry_wait.done():
+                    retry_wait = None
+                    try:
+                        changes = _AsyncTreeChanges(
+                            [job_dir], predicate=partial(_runner_state_event, job_dir)
+                        )
+                        changes.changed.set()
+                        retry = 0.05
+                    except (OSError, RuntimeError):
+                        retry_wait = asyncio.create_task(asyncio.sleep(retry))
+                        retry = min(retry * 2, 1.0)
+                changed = changes is not None and changes.changed.is_set()
+                if changes is not None:
+                    changes.changed.clear()
+                group_exited = group is not None and group.done()
+                if exited.is_set() and not exit_seen:
+                    exit_seen = True
+                    changed = True
+                if changed or group_exited:
+                    if group is not None:
+                        group.cancel()
+                        await asyncio.gather(group, return_exceptions=True)
+                        group = None
+                    read_status = (
+                        getattr(runner, "_status_after_supervisor_exit", runner.status)
+                        if exit_seen
+                        else runner.status
+                    )
+                    handle = await read_status(handle)
                     if handle.status in _TERMINAL:
                         break
-                await asyncio.sleep(poll_seconds)
-                handle = await runner.status(handle)
+                    remaining = None
+                    if exit_seen and group_exited:
+                        remaining = await asyncio.to_thread(
+                            launch_intent_remaining,
+                            job_dir / "runtime.json",
+                            timeout_seconds=getattr(
+                                runner,
+                                "_launch_intent_timeout_seconds",
+                                LAUNCH_INTENT_TIMEOUT_SECONDS,
+                            ),
+                        )
+                    if exit_seen and (
+                        not group_exited
+                        or changed
+                        or (remaining is not None and remaining > 0)
+                    ):
+                        group = asyncio.create_task(
+                            _runtime_group_exit(
+                                job_dir,
+                                poll_seconds,
+                                getattr(
+                                    runner,
+                                    "_launch_intent_timeout_seconds",
+                                    LAUNCH_INTENT_TIMEOUT_SECONDS,
+                                ),
+                            )
+                        )
+                events = [changes.changed] if changes is not None else []
+                if not exit_seen:
+                    events.append(exited)
+                if not cancelled:
+                    if stop is not None:
+                        events.append(stop)
+                    if channel is not None:
+                        events.append(channel.failure)
+                await _phase_change(
+                    events, [task for task in (group, retry_wait) if task is not None]
+                )
             if channel is not None and channel.failed:
                 cleanup_error = "source registry authentication renewal failed"
         finally:
+            runner.on_supervisor_exit = None
             try:
-                if live is not None and live_task is not None:
-                    live_stop.set()
-                    try:
+                if group is not None:
+                    group.cancel()
+                    await asyncio.gather(group, return_exceptions=True)
+                if retry_wait is not None:
+                    retry_wait.cancel()
+                    await asyncio.gather(retry_wait, return_exceptions=True)
+                if changes is not None:
+                    with suppress(Exception):
+                        closing = asyncio.create_task(changes.close())
                         try:
-                            await asyncio.shield(live_task)
+                            await asyncio.shield(closing)
                         except asyncio.CancelledError:
-                            await live_task
+                            with suppress(Exception):
+                                await closing
                             raise
-                    finally:
-                        await live.finish()
             finally:
-                # Only the role-credential material goes; the evidence state dir is
-                # part of the receipt and must ship (`discard_secrets` would GC it).
-                disk_used["before_cleanup"] = _disk_gib(work)[0]
-                measured = await usage.stop() if usage is not None else None
                 try:
-                    await cleanup_image_builds(
-                        work / "runner" / ".image-builds" / str(job_id)
-                    )
-                except Exception as exc:
-                    cleanup_error = "; ".join(
-                        filter(
-                            None, (cleanup_error, f"task image cleanup failed: {exc}")
+                    if live is not None and live_task is not None:
+                        live_stop.set()
+                        try:
+                            try:
+                                await asyncio.shield(live_task)
+                            except asyncio.CancelledError:
+                                await live_task
+                                raise
+                        finally:
+                            await live.finish()
+                finally:
+                    # Only the role-credential material goes; the evidence state dir is
+                    # part of the receipt and must ship (`discard_secrets` would GC it).
+                    disk_used["before_cleanup"] = _disk_gib(work)[0]
+                    measured = await usage.stop() if usage is not None else None
+                    try:
+                        await cleanup_image_builds(
+                            work / "runner" / ".image-builds" / str(job_id)
                         )
+                    except Exception as exc:
+                        cleanup_error = "; ".join(
+                            filter(
+                                None,
+                                (cleanup_error, f"task image cleanup failed: {exc}"),
+                            )
+                        )
+                        logger.exception("task image cleanup failed")
+                    shutil.rmtree(
+                        runner.job_dir(job_id) / "secrets", ignore_errors=True
                     )
-                    logger.exception("task image cleanup failed")
-                shutil.rmtree(runner.job_dir(job_id) / "secrets", ignore_errors=True)
 
     job_dir = runner.job_dir(job_id)
     if approvals:
@@ -465,20 +642,34 @@ async def run_phase(
         except Exception:  # noqa: BLE001 -- usage is a measurement, never the result
             logger.warning("usage.json not written", exc_info=True)
     code = _read_exit_code(job_dir / "exit_code")
+    observer_failure = observer_cancelled and handle.status is RunStatus.CANCELLED
     done = PhaseDone(
         job_id=job_id,
         phase=phase,
         status=(
             RunStatus.FAILED
-            if cleanup_error
-            and (
-                handle.status is RunStatus.SUCCEEDED
-                or (token_channel is not None and token_channel.failed)
+            if observer_failure
+            or (
+                cleanup_error
+                and (
+                    handle.status is RunStatus.SUCCEEDED
+                    or (token_channel is not None and token_channel.failed)
+                )
             )
             else handle.status
         ),
         harbor_exit_code=code,
-        error="; ".join(filter(None, (handle.error, cleanup_error))) or None,
+        error="; ".join(
+            filter(
+                None,
+                (
+                    handle.error,
+                    "native runner state watch failed" if observer_failure else None,
+                    cleanup_error,
+                ),
+            )
+        )
+        or None,
         output_digest=stored.digest,
         started_at=started_at,
         finished_at=datetime.now(UTC),

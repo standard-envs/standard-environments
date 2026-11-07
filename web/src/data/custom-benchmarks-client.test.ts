@@ -256,7 +256,7 @@ it("reads the registry and surfaces a validation error's message", async () => {
         axis: "domain",
         maxSelections: 3,
         requiresPrimary: true,
-        terms: [{ key: "finance", label: "Finance" }],
+        terms: [{ key: "finance", label: "Finance", definition: "Money." }],
       },
     ],
   });

@@ -1,14 +1,16 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge } from "@/data/analyze-board";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy, type Model } from "./board-model";
-import { alpha, PALETTE, type Theme } from "./board-theme";
+import { alpha, isDark, PALETTE, SECTOR_HUES, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
+/** One entry of the key under a chart: a mark its legend does not name, and what that mark means. */
+export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A built chart: its height in pixels, its option, and anything left off a log axis. */
 /** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
     `listed` a long list the card opens from a one-line count. */
-export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] } }
+export interface Built { h: number; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string }
 
@@ -441,9 +443,20 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
     why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
+  // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
+  const offAxis = all.some((r) => r[flag] && !rows.includes(r)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
   if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
-    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing };
+    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
   const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
+  // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
+  const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
+  const key: KeyItem[] = [
+    // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
+    ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),
+    ...(rows.some((r) => !v.m.cfg[r.config].complete) ? [{ mark: "hollow" as const, text: "Hollow: covered fewer tasks, so not ranked on the frontier." }] : [])];
+  // Only complete run groups are ranked (2026-11-06): with none in scope there is no step, and the chart says why.
+  const note = offAxis ?? (front.length || all.some((r) => v.m.cfg[r.config].complete) ? undefined
+    : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.");
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
   const series: Option[] = rows.map((r) => ({
@@ -474,7 +487,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     },
   });
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  return { h: 440, skipped, missing, opt: { ...base(v),
+  return { h: 440, skipped, missing, key, note, opt: { ...base(v),
     grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
     xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
@@ -483,7 +496,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
       const cfg = item(p)?.cfg; if (!cfg) return "";
       const r = v.m.frontier(cfg)!, q = rw(cfg);
       return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : "no"]], field === "cost" ? "cost_frontier" : "time_frontier");
+        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }
@@ -821,4 +834,54 @@ export function lengthBias(v: View): Built {
     tooltip: tooltip(v, { formatter: (p: Params) => { const [x, y] = p.data as number[]; return `${p.seriesName ? `<b>${esc(p.seriesName)}</b><br>` : ""}Output tokens ${fmt("tokens", x)} · reward ${fmt("fraction", y)}` + tipNote(v, "length_bias"); } }),
     series: [...byGroup].map(([c, data]) => ({ type: "scatter", name: c ? v.m.label[c] ?? c : "", symbolSize: 6,
       itemStyle: { color: alpha((c && v.colorOf(c)) || "#3fa7d6", 0.6) }, data })) } };
+}
+
+/** One taxonomy axis of a board's sector section. */
+export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
+/** A slice of at least this share is labelled with its name and share; a smaller one is named only in the legend and on hover. */
+const PIE_LABEL_SHARE = 0.04;
+/** The pie's height in pixels; its legend is HTML under the canvas, so it wraps at any card width. */
+const PIE_HEIGHT = 420;
+
+/** One slice of a sector pie: the sector, its primary tasks, its hue, the stripe drawn from the ninth slice on, and its registry definition. */
+export interface SectorSlice { key: string; name: string; tasks: number; low?: number; also?: number; color: string; stripe: string | null; definition?: string }
+
+/** Every sector of one axis as a pie slice, largest first as the table lists them, then the unlabelled tasks in grey.
+    Each takes its registry definition from *definitions*, keyed `axis|key`; the pie and its legend both read these. */
+export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
+  const hues = SECTOR_HUES[isDark(v.T) ? "dark" : "light"];
+  const stripe = alpha(v.T.panel ?? "#ffffff", 0.55);
+  // Hue by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06).
+  return [
+    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks, low: t.low_confidence, also: t.also,
+      color: hues[i % hues.length], stripe: i >= hues.length ? stripe : null, definition: definitions?.get(`${axis.axis}|${t.key}`) })),
+    ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey, stripe: null }] : []),
+  ];
+}
+
+/** A pie of what one axis is made of: each sector is a slice sized by its primary tasks, coloured by `sectorSlices`. */
+export function sectorPie(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): Built {
+  const slices = sectorSlices(v, axis, definitions);
+  const total = slices.reduce((sum, s) => sum + s.tasks, 0);
+  if (!total) return empty(v, "No task on this axis carries a label.");
+  /** *n* tasks as a percentage of the axis's tasks. */
+  const share = (n: number) => fmt("percent", n / total);
+  const data = slices.map((s) => ({ name: s.name, value: s.tasks, low: s.low, also: s.also, definition: s.definition, label: { show: s.tasks / total >= PIE_LABEL_SHARE },
+    itemStyle: { color: s.color, ...(s.stripe ? { decal: { symbol: "rect", symbolSize: 1, dashArrayX: [1, 0], dashArrayY: [3, 5], rotation: Math.PI / 4, color: s.stripe } } : {}) } }));
+  /** A slice's hover card: what the sector means, its tasks and share, then its unsure and also-tagged counts. */
+  const card = (p: Params) => {
+    const d = p.data as (typeof data)[number];
+    const lines: [string, string][] = [["Tasks", String(d.value)], ["Share", share(d.value)]];
+    if (d.low !== undefined) lines.push(["Unsure labels", String(d.low)], ["Also tagged here", String(d.also ?? 0)]);
+    const meaning = d.definition ? `<div style="color:${v.T.muted};margin:-2px 0 6px">${esc(d.definition)}</div>` : "";
+    return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + lines.map(([k, x]) =>
+      `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
+  };
+  return { h: PIE_HEIGHT, opt: { ...base(v),
+    tooltip: tooltip(v, { formatter: card }),
+    series: [{ type: "pie", radius: PIE_HEIGHT * 0.32, center: ["50%", "50%"], startAngle: 90, avoidLabelOverlap: true, data,
+      itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 3 },
+      label: { formatter: (p: { name: string; value: number }) => `${p.name}\n${share(p.value)}`, color: v.T.ink, fontSize: 11, lineHeight: 14, width: 150, overflow: "break" },
+      labelLine: { length: 10, length2: 10, lineStyle: { color: v.T.muted } }, labelLayout: { hideOverlap: true },
+      emphasis: { scale: true, scaleSize: 5 } }] } };
 }

@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   CampaignDuplicateError,
+  CampaignHeldError,
   CampaignRangeError,
   endCampaign,
   fetchCampaign,
@@ -141,6 +142,93 @@ describe("launchCampaignRange", () => {
     const [start, join] = bodies(fetcher);
     expect(start).toMatchObject({ dataset_id: DATASET, run_immediately: true });
     expect(join).not.toHaveProperty("run_immediately");
+  });
+
+  it("converts a round in its start piece alone, posting the round's own run unchanged", /** A join claims by ordinal, outside the round, so a convert sends no join. */ async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+    const wire = { agents: ["codex"], gateway: "litellm", credential_id: "cred-1", max_concurrency: 4 };
+
+    await launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      maxTasks: 600,
+      idempotencyKey: "key",
+      run: { wire },
+      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 1 },
+    });
+
+    const sent = bodies(fetcher);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      dataset_id: DATASET,
+      max_tasks: 600,
+      run: wire,
+      round: { kind: "dataset", config_digest: "sha256:abc", incomplete_offset: 1 },
+    });
+  });
+
+  it("names a Standard row's round by its row, group and partition", /** The identity the round panel sends for a Community row. */ async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "custom", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: {
+        kind: "standard", benchmarkId: DATASET, configurationId: "sha256:abc", roundNumber: 2,
+        groupId: GROUP, partitionId: null,
+      },
+    });
+
+    expect(bodies(fetcher)[0]?.round).toEqual({
+      kind: "standard", configuration_id: "sha256:abc", round_number: 2, group_id: GROUP, partition_id: null,
+    });
+  });
+
+  it("names a Community model group's round by its group and round number", /** The identity the round panel sends for a model group. */ async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "custom", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: {
+        kind: "modelGroup", ownerKind: "custom", ownerId: DATASET, audience: "custom", modelGroupId: GROUP,
+        roundNumber: 3,
+      },
+    });
+
+    expect(bodies(fetcher)[0]?.round).toEqual({ kind: "model_group", model_group_id: GROUP, round_number: 3 });
+  });
+
+  it("names the campaign that holds a round a start would convert", /** A held 409 keeps its reason and the campaign the panel links to. */ async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json(
+      { detail: { reason: "a campaign already holds some of this round's tasks; join it instead", campaign_id: CAMPAIGN } },
+      { status: 409 },
+    )));
+
+    const start = launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: { wire: {} },
+      round: { kind: "dataset", datasetId: DATASET, configDigest: "sha256:abc", incompleteOffset: 0 },
+    });
+
+    await expect(start).rejects.toBeInstanceOf(CampaignHeldError);
+    await expect(start).rejects.toMatchObject({
+      message: "a campaign already holds some of this round's tasks; join it instead",
+      campaignId: CAMPAIGN,
+    });
   });
 
   it("reports how far a range got when the next piece is refused", async () => {

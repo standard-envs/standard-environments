@@ -14,12 +14,14 @@ import { ScoresStatus } from "@/components/scores-status";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 
 /** Rank configurations by fractional mean score over complete benchmark rounds. */
-function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit }: {
+function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, canLaunch = canEdit, canConvert = false }: {
   benchmarkId: string;
   devUserId: string;
   canEdit?: boolean;
   /** Completing a round launches runs: Edit access, or a published benchmark. */
   canLaunch?: boolean;
+  /** A published benchmark this viewer may run, whose rounds may become campaigns. */
+  canConvert?: boolean;
 }) {
   const { sort, setSort } = useLeaderboardSort();
   const { settings, query, groupsQuery, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort });
@@ -120,6 +122,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
           }))}
           runsHref={/** The benchmark's Runs view opened on a launched group. */ (groupId) => `/benchmarks/custom/${benchmarkId}?view=runs&group=${groupId}`}
           canLaunch={canLaunch}
+          convertible={canConvert}
         />
       ) : null}
     </section>
@@ -127,6 +130,6 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
 }
 
 /** Keep Standard behavior intact while offering a separately saved model leaderboard. */
-export function CustomBenchmarkLeaderboard(props: { benchmarkId: string; devUserId: string; canEdit?: boolean; canLaunch?: boolean }) {
-  return <LeaderboardGrouping {...props} standard={<StandardBenchmarkLeaderboard {...props} />} />;
+export function CustomBenchmarkLeaderboard({ canConvert, ...props }: { benchmarkId: string; devUserId: string; canEdit?: boolean; canLaunch?: boolean; canConvert?: boolean }) {
+  return <LeaderboardGrouping {...props} canConvert={canConvert} standard={<StandardBenchmarkLeaderboard {...props} canConvert={canConvert} />} />;
 }

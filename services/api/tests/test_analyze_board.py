@@ -933,7 +933,8 @@ async def test_a_board_without_three_complete_run_groups_compares_its_shared_tas
     session, users
 ):
     """Only model-c ran every task: the three run groups on the three tasks all ran get
-    the omnibus, ranks, field and frontier, and the board names that set."""
+    the omnibus, ranks and field, the board names that set, and only model-c is ranked
+    on the frontier."""
     benchmark, _, _ = await _scored(session, SAMPLED)
     await drain_score_queue(session)
     board = await _rebuilt(session, benchmark)
@@ -946,10 +947,10 @@ async def test_a_board_without_three_complete_run_groups_compares_its_shared_tas
     reward = [r for r in board["task_field"] if r["key"] == "reward"]
     assert len(reward) == 3 and all(r["n"] == 3 for r in reward)
     assert next(r for r in board["metric_field"] if r["key"] == "reward")["n"] == 3
-    # Same cost per trial: on the shared tasks a's reward (0.6) beats c's (0.5), though
-    # c's mean over all four (0.625) would beat it.
+    # Only model-c is complete, so only it is ranked (2026-11-06): a beats it on the
+    # shared tasks (0.6 to 0.5) but is drawn at its own mean, unranked.
     marks = {f["config"]: f["cost_frontier"] for f in board["frontier"]}
-    assert marks == {a: True, b: False, c: False}
+    assert marks == {a: False, b: False, c: True}
 
 
 async def test_a_task_some_compared_run_groups_only_failed_stays_in_their_failure_field(

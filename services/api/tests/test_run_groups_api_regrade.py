@@ -856,7 +856,6 @@ async def test_regrade_is_not_offered_for_a_batch_run_on_a_gateway_route(
         gateway_id="gw",
         key_alias=f"ge-job-{jobs[0].job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         secret_ref="file://secrets/regrade-gw-route",
     )
     await session.flush()

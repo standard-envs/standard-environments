@@ -11,7 +11,7 @@ it("materializes shared task and trial queries with the real browser Zero runtim
   try {
     const task = zero.materialize(queries.tasks.display({ taskId: RESOURCE_ID }), { ttl: 0 });
     const trial = zero.materialize(queries.trials.display({ trialId: RESOURCE_ID, artifactPath: "agent/trajectory.json" }), { ttl: 0 });
-    const preload = zero.preload(queries.trials.get({ trialId: RESOURCE_ID }), { ttl: 0 });
+    const preload = zero.preload(queries.trials.display({ trialId: RESOURCE_ID, artifactPath: "agent/trajectory.json" }), { ttl: 0 });
     expect(task.data).toBeUndefined();
     expect(trial.data).toBeUndefined();
     preload.cleanup();

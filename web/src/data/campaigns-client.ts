@@ -3,7 +3,36 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
+import type { RoundTarget } from "./dataset-client";
 import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
+
+/** A Library round, or a Community Standard row's or model group's round, which a start
+ *  may convert; a Library model group's round is not converted. */
+export type ConvertedRound =
+  | Exclude<RoundTarget, { kind: "modelGroup" }>
+  | (Extract<RoundTarget, { kind: "modelGroup" }> & { readonly ownerKind: "custom" });
+
+/** Whether a start may convert `target`'s round. */
+export function isConvertedRound(target: RoundTarget): target is ConvertedRound {
+  return target.kind !== "modelGroup" || target.ownerKind === "custom";
+}
+
+/** The start request's `round`: the identity the round's panel names it by. */
+function roundField(round: ConvertedRound): Record<string, unknown> {
+  if (round.kind === "dataset") {
+    return { kind: "dataset", config_digest: round.configDigest, incomplete_offset: round.incompleteOffset };
+  }
+  if (round.kind === "modelGroup") {
+    return { kind: "model_group", model_group_id: round.modelGroupId, round_number: round.roundNumber };
+  }
+  return {
+    kind: "standard",
+    configuration_id: round.configurationId,
+    round_number: round.roundNumber,
+    group_id: round.groupId,
+    partition_id: round.partitionId,
+  };
+}
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */
 export const CAMPAIGN_LAUNCH_TASKS = 500;
@@ -112,6 +141,11 @@ const duplicateWireSchema = z.object({
   }),
 });
 
+/** A refusal naming its reason, and the campaign that holds the round when one does. */
+const heldWireSchema = z.object({
+  detail: z.object({ reason: z.string(), campaign_id: z.string().uuid().optional() }),
+});
+
 /** What a campaign locked: every join must resolve to the same. */
 export interface CampaignSetup {
   readonly harness: string;
@@ -217,6 +251,18 @@ export class CampaignDuplicateError extends ApiRequestError {
   }
 }
 
+/** A refused round to convert, naming the campaign that already holds it when one does. */
+export class CampaignHeldError extends ApiRequestError {
+  /** Keep the refusal's reason and the holding campaign the panel links to. */
+  constructor(
+    message: string,
+    readonly campaignId: string | null,
+  ) {
+    super(message, 409);
+    this.name = "CampaignHeldError";
+  }
+}
+
 /** A refusal after earlier pieces of one range already claimed tasks. */
 export class CampaignRangeError extends Error {
   constructor(
@@ -237,6 +283,10 @@ async function campaignReply(response: Response): Promise<unknown> {
   if (duplicate?.success) {
     const { message, campaign_id: id, differences } = duplicate.data.detail;
     throw new CampaignDuplicateError(message, id, differences);
+  }
+  const held = response.status === 409 ? heldWireSchema.safeParse(payload) : null;
+  if (held?.success) {
+    throw new CampaignHeldError(held.data.detail.reason, held.data.detail.campaign_id ?? null);
   }
   throw new ApiRequestError(requestErrorDetail(payload, response.status, "Campaign"), response.status);
 }
@@ -382,12 +432,15 @@ export async function launchCampaignRange(input: {
   readonly target: { readonly campaignId: string } | { readonly source: BenchmarkSource };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
-  /** A join claims at most this many: the count its form showed. */
+  /** A start or join claims at most this many: the count its form showed. */
   readonly maxTasks?: number;
   /** A start that fires at once; later pieces join an open campaign, which runs them. */
   readonly runImmediately?: boolean;
+  /** A start that converts this round, sent alone; its scored tasks start finished. */
+  readonly round?: ConvertedRound;
   readonly idempotencyKey: string;
-  readonly run: SubmitRunGroupInput["run"];
+  /** The run, or a server-built `run` body posted unchanged (a round's own plan). */
+  readonly run: SubmitRunGroupInput["run"] | { readonly wire: Readonly<Record<string, unknown>> };
 }): Promise<CampaignRangeResult> {
   let campaignId = "campaignId" in input.target ? input.target.campaignId : null;
   let fromOrdinal = input.fromOrdinal;
@@ -397,7 +450,7 @@ export async function launchCampaignRange(input: {
       from_ordinal: fromOrdinal,
       to_ordinal: input.toOrdinal,
       idempotency_key: `${input.idempotencyKey}:${piece}`,
-      run: runBody(input.run),
+      run: "wire" in input.run ? input.run.wire : runBody(input.run),
     };
     try {
       const reply =
@@ -406,6 +459,8 @@ export async function launchCampaignRange(input: {
               ...range,
               ...("source" in input.target ? sourceField(input.target.source) : {}),
               ...(input.runImmediately ? { run_immediately: true } : {}),
+              ...(input.round ? { round: roundField(input.round) } : {}),
+              ...(input.maxTasks === undefined ? {} : { max_tasks: input.maxTasks }),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,
@@ -416,6 +471,7 @@ export async function launchCampaignRange(input: {
       // A short piece means the count is met or nothing is left: the server replaces rows
       // it loses to a join. A reloaded form's replay can already cover its smaller count.
       if (
+        input.round !== undefined ||
         reply.claimed < CAMPAIGN_LAUNCH_TASKS ||
         reply.last_ordinal >= input.toOrdinal ||
         (input.maxTasks !== undefined && claimed >= input.maxTasks)

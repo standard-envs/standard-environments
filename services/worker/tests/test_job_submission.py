@@ -2095,7 +2095,6 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
     assert lifecycle.prepared[0].job_id == job.job_id
     assert lifecycle.prepared[0].user_id == "dev-contributor"
     assert lifecycle.prepared[0].model == "openrouter/openai/gpt-4.1"
-    assert lifecycle.prepared[0].max_budget_usd is None  # 461: no platform cap
     assert job.gateway_route.secret_ref == lifecycle.secret_ref(job.job_id)
     assert runner.submissions[0].gateway_runtime is not None
     assert runner.submissions[0].gateway_runtime.key == "sk-runtime-only"
@@ -2213,7 +2212,6 @@ async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
             credential_id=credential.credential_id,
@@ -2285,7 +2283,6 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
             credential_id=credential.credential_id,
@@ -2400,7 +2397,6 @@ async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_th
                 gateway_id=lifecycle.gateway_id,
                 key_alias=f"ge-job-{job_id}",
                 model="cheaperinference/claude-haiku-5.5",
-                max_budget_usd=1.0,
                 secret_ref=lifecycle.secret_ref(job_id),
                 funding_route="byo_api_key",
                 credential_id=credential.credential_id,
@@ -2505,7 +2501,6 @@ async def test_an_own_key_route_registers_on_its_providers_upstream(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
             credential_id=credential.credential_id,
@@ -2555,7 +2550,6 @@ async def test_prepared_cheaperinference_route_rechecks_launch_policy(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model="cheaperinference/gpt-4.1-nano",
-            max_budget_usd=1.0,
             protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
             token_id="retained-token-id",
             secret_ref=lifecycle.secret_ref(job_id),
@@ -2626,7 +2620,6 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
             credential_id=credential.credential_id,
@@ -3943,7 +3936,6 @@ async def test_overlapping_gateway_activation_keeps_one_token_route_pair(
                     gateway_id=lifecycle.gateway_id,
                     key_alias=f"ge-job-{job_id}",
                     model="openrouter/openai/gpt-4.1",
-                    max_budget_usd=1.0,
                     secret_ref=lifecycle.secret_ref(job_id),
                 )
             )
@@ -4053,7 +4045,6 @@ async def test_gateway_token_is_durable_before_runner_submit(
                         gateway_id=lifecycle.gateway_id,
                         key_alias=f"ge-job-{job_id}",
                         model="openrouter/openai/gpt-4.1",
-                        max_budget_usd=1.0,
                         secret_ref=lifecycle.secret_ref(job_id),
                     ),
                 )
@@ -4107,7 +4098,6 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         token_id="orphaned-token-id",
         secret_ref="vault:opaque-run-key",
     )
@@ -4149,7 +4139,6 @@ async def test_route_sweep_leaves_another_deployments_route_alone(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         token_id="another-stacks-token-id",
         secret_ref="vault:opaque-run-key",
     )
@@ -4189,7 +4178,6 @@ async def test_failed_terminal_revoke_is_retained_for_the_next_worker_tick(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         token_id="retry-token-id",
         secret_ref="vault:opaque-run-key",
     )
@@ -4244,7 +4232,6 @@ async def test_unconfigured_worker_does_not_consume_gateway_release_attempts(
             gateway_id="https://gateway.test",
             key_alias=f"ge-job-{job_id}",
             model="openrouter/openai/gpt-4.1",
-            max_budget_usd=1.0,
             token_id="live-token-id",
             secret_ref="file:" + "0" * 32,
         ),
@@ -4294,7 +4281,6 @@ async def test_gateway_release_escalation_does_not_abandon_cleanup(
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         token_id="poisoned-token-id",
         secret_ref=lifecycle.secret_ref(job.job_id),
     )
@@ -4344,7 +4330,6 @@ async def test_permanently_failed_gateway_release_stays_escalated(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model="openrouter/openai/gpt-4.1",
-            max_budget_usd=1.0,
             token_id="unreleasable-token-id",
             secret_ref=lifecycle.secret_ref(job_id),
         ),
@@ -4381,7 +4366,6 @@ def _failed_job_with_route(
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             token_id=f"token-{job_id}",
             secret_ref=lifecycle.secret_ref(job_id),
         ),
@@ -4481,7 +4465,6 @@ async def test_gateway_release_sweep_is_bounded_per_tick(
                     gateway_id=lifecycle.gateway_id,
                     key_alias=f"ge-job-{job_id}",
                     model="openrouter/openai/gpt-4.1",
-                    max_budget_usd=1.0,
                     secret_ref=lifecycle.secret_ref(job_id),
                 ),
             )
@@ -4538,7 +4521,6 @@ async def test_gateway_release_sweep_runs_its_bounded_batch_concurrently(
                     gateway_id=lifecycle.gateway_id,
                     key_alias=f"ge-job-{job_id}",
                     model="openrouter/openai/gpt-4.1",
-                    max_budget_usd=1.0,
                     secret_ref=lifecycle.secret_ref(job_id),
                 ),
             )
@@ -4579,7 +4561,6 @@ async def test_failed_gateway_releases_do_not_starve_newer_orphans(
                     gateway_id=lifecycle.gateway_id,
                     key_alias=f"ge-job-{job_id}",
                     model="openrouter/openai/gpt-4.1",
-                    max_budget_usd=1.0,
                     secret_ref=lifecycle.secret_ref(job_id),
                 ),
             )
@@ -7278,7 +7259,6 @@ def _own_key_job(lifecycle, credential, *, input_cost: float = 0.000000085):
             gateway_id=lifecycle.gateway_id,
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             secret_ref=lifecycle.secret_ref(job_id),
             funding_route="byo_api_key",
             credential_id=credential.credential_id,

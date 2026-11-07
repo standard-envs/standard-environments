@@ -154,7 +154,6 @@ async def test_a_routes_copy_of_the_admitted_reference_moves_with_it(
         gateway_id="gw",
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         secret_ref=route_key,
         credential_secret_ref=ref,
     )
@@ -249,7 +248,6 @@ async def test_a_revoked_credential_or_released_route_does_not_block_the_move(
         gateway_id="gw",
         key_alias=f"ge-job-{job.job_id}",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=1.0,
         secret_ref=route_key,
         credential_secret_ref=live,
         released_at=datetime.now(UTC),

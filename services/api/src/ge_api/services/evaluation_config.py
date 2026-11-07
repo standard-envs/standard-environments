@@ -1324,3 +1324,26 @@ def retained_reasoning_effort(trial_payload: Mapping[str, Any]) -> str | None:
     agent = config.get("agent") if isinstance(config, Mapping) else None
     kwargs = agent.get("kwargs") if isinstance(agent, Mapping) else None
     return public_reasoning_effort(harness=agent_info.get("name"), kwargs=kwargs)
+
+
+def launch_options(run: Mapping[str, Any]) -> dict[str, Any]:
+    """The agent options a launch body records on its trials, continuation included."""
+    options = dict(run.get("agent_options") or {})
+    if run.get("continue_until_budget") is True:
+        options[TASK_CONTINUATION_KEY] = True
+    return options
+
+
+def same_options(
+    harness: str, options: Mapping[str, Any], overlay: str, recorded: Mapping[str, Any]
+) -> bool:
+    """Whether a launch's `options` and `overlay` are the setup `recorded` options name:
+    its user-facing options, continuation and overlay."""
+    # Review 1444: compaction is not compared; production (2026-11-03) has no model
+    # and CLI version scored both with and without `compact_at`, and a false match
+    # only waits for the running completion to end, never pays twice.
+    names = {option.name for option in user_facing_launch_options(harness)}
+    names.add(TASK_CONTINUATION_KEY)
+    return overlay == (recorded.get(SKILL_OVERLAY_OPTION) or "") and {
+        key: value for key, value in options.items() if key in names
+    } == {key: value for key, value in recorded.items() if key in names}

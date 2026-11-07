@@ -4178,6 +4178,35 @@
         "title": "CampaignComparisonRow",
         "type": "object"
       },
+      "CampaignDatasetRound": {
+        "additionalProperties": false,
+        "description": "A Library round to convert, named as its leaderboard panel names it.",
+        "properties": {
+          "config_digest": {
+            "maxLength": 128,
+            "minLength": 1,
+            "title": "Config Digest",
+            "type": "string"
+          },
+          "incomplete_offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Incomplete Offset",
+            "type": "integer"
+          },
+          "kind": {
+            "const": "dataset",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "config_digest"
+        ],
+        "title": "CampaignDatasetRound",
+        "type": "object"
+      },
       "CampaignJoinRead": {
         "description": "What a start or join took: a range bigger than one launch continues past\n`last_ordinal` with a new key.",
         "properties": {
@@ -4252,6 +4281,34 @@
           "run"
         ],
         "title": "CampaignJoinRequest",
+        "type": "object"
+      },
+      "CampaignModelGroupRound": {
+        "additionalProperties": false,
+        "description": "A Community benchmark model group's round to convert, as its panel names it.",
+        "properties": {
+          "kind": {
+            "const": "model_group",
+            "title": "Kind",
+            "type": "string"
+          },
+          "model_group_id": {
+            "format": "uuid",
+            "title": "Model Group Id",
+            "type": "string"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "model_group_id",
+          "round_number"
+        ],
+        "title": "CampaignModelGroupRound",
         "type": "object"
       },
       "CampaignRead": {
@@ -4508,6 +4565,59 @@
         "title": "CampaignRead",
         "type": "object"
       },
+      "CampaignStandardRound": {
+        "additionalProperties": false,
+        "description": "A Community benchmark Standard row's round to convert, as its panel names it.",
+        "properties": {
+          "configuration_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Configuration Id",
+            "type": "string"
+          },
+          "group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Group Id"
+          },
+          "kind": {
+            "const": "standard",
+            "title": "Kind",
+            "type": "string"
+          },
+          "partition_id": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partition Id"
+          },
+          "round_number": {
+            "minimum": 1.0,
+            "title": "Round Number",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "kind",
+          "configuration_id",
+          "round_number"
+        ],
+        "title": "CampaignStandardRound",
+        "type": "object"
+      },
       "CampaignStartRequest": {
         "additionalProperties": false,
         "description": "Start a campaign on a dataset or a published custom benchmark, exactly one, and\nlaunch the starter's own range.",
@@ -4546,6 +4656,47 @@
             "minLength": 1,
             "title": "Idempotency Key",
             "type": "string"
+          },
+          "max_tasks": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Tasks"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "discriminator": {
+                  "mapping": {
+                    "dataset": "#/components/schemas/CampaignDatasetRound",
+                    "model_group": "#/components/schemas/CampaignModelGroupRound",
+                    "standard": "#/components/schemas/CampaignStandardRound"
+                  },
+                  "propertyName": "kind"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/CampaignDatasetRound"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CampaignStandardRound"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CampaignModelGroupRound"
+                  }
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round"
           },
           "run": {
             "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
@@ -7373,6 +7524,63 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "CredentialUsageRead": {
+        "description": "One credential's allowance. No field is a secret, token, or auth file.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "spent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UsageStatus"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/UsageWindowRead"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credential_id",
+          "status",
+          "detail",
+          "checked_at"
+        ],
+        "title": "CredentialUsageRead",
+        "type": "object"
+      },
       "CustomBenchmarkCreate": {
         "additionalProperties": false,
         "description": "A new benchmark's identity, and the caller's own versions it starts with.",
@@ -9395,6 +9603,40 @@
           "order_digest"
         ],
         "title": "DatasetPage",
+        "type": "object"
+      },
+      "DatasetPageSelection": {
+        "additionalProperties": false,
+        "description": "A dataset group's stored page a viewer asks to read; a dataset page always names\nits group, as its REST read does.",
+        "properties": {
+          "datasetId": {
+            "format": "uuid",
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "groupId": {
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "partitionId": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partitionid"
+          }
+        },
+        "required": [
+          "datasetId",
+          "groupId"
+        ],
+        "title": "DatasetPageSelection",
         "type": "object"
       },
       "DatasetPipelineDefinitionRead": {
@@ -13316,6 +13558,38 @@
           "version"
         ],
         "title": "GradingTaskVersionRead",
+        "type": "object"
+      },
+      "GroupListSelection": {
+        "additionalProperties": false,
+        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark.",
+        "properties": {
+          "customBenchmarkId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custombenchmarkid"
+          },
+          "datasetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetid"
+          }
+        },
+        "title": "GroupListSelection",
         "type": "object"
       },
       "GroupWatch": {
@@ -22952,6 +23226,19 @@
       "RoundCompletionRead": {
         "description": "An incomplete round, the run-group requests that re-run its missing tasks\n(post each unchanged), and the tasks that only need grading again.",
         "properties": {
+          "campaign_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A live campaign holding some of the round's missing tasks, which these requests leave out.",
+            "title": "Campaign Id"
+          },
           "harness_version": {
             "anyOf": [
               {
@@ -24329,18 +24616,6 @@
             ],
             "title": "Max Concurrency"
           },
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
-          },
           "model_effort": {
             "anyOf": [
               {
@@ -24560,18 +24835,6 @@
               }
             ],
             "title": "Max Concurrency"
-          },
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
           },
           "model_effort": {
             "anyOf": [
@@ -27737,25 +28000,6 @@
         "title": "SourceTree",
         "type": "object"
       },
-      "SpendLimitRead": {
-        "description": "461: the caller's own cap on one run's gateway spend; null is no cap.",
-        "properties": {
-          "max_spend_per_run_usd": {
-            "anyOf": [
-              {
-                "exclusiveMinimum": 0.0,
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Max Spend Per Run Usd"
-          }
-        },
-        "title": "SpendLimitRead",
-        "type": "object"
-      },
       "StudioLoadOptionsRead": {
         "description": "What the launcher prefills for this model; null off an Unsloth Studio.",
         "properties": {
@@ -28387,11 +28631,22 @@
       "SyncAuthorizationRequest": {
         "description": "A bounded set; empty requests still revalidate the caller's identity.",
         "properties": {
+          "group_lists": {
+            "items": {
+              "$ref": "#/components/schemas/GroupListSelection"
+            },
+            "maxItems": 100,
+            "title": "Group Lists",
+            "type": "array"
+          },
           "pages": {
             "items": {
               "anyOf": [
                 {
                   "$ref": "#/components/schemas/PageSelection"
+                },
+                {
+                  "$ref": "#/components/schemas/DatasetPageSelection"
                 },
                 {
                   "$ref": "#/components/schemas/ModelPageSelection"
@@ -28428,6 +28683,7 @@
               "trial",
               "job",
               "run_group",
+              "run_group_list",
               "analysis",
               "analysis_evidence",
               "analyze_board",
@@ -32500,6 +32756,76 @@
         "title": "UploadTargetRead",
         "type": "object"
       },
+      "UsageBalanceRead": {
+        "description": "Money still available on the credential, as a decimal string.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "label"
+        ],
+        "title": "UsageBalanceRead",
+        "type": "object"
+      },
+      "UsageStatus": {
+        "description": "Whether a click learned an allowance, or why it did not.",
+        "enum": [
+          "ok",
+          "unavailable",
+          "unsupported"
+        ],
+        "title": "UsageStatus",
+        "type": "string"
+      },
+      "UsageWindowRead": {
+        "description": "One plan window. `used_percent` is consumed; `remaining_percent` is left.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "remaining_percent": {
+            "title": "Remaining Percent",
+            "type": "number"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "used_percent": {
+            "title": "Used Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "used_percent",
+          "remaining_percent"
+        ],
+        "title": "UsageWindowRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -36267,7 +36593,7 @@
         ]
       },
       "post": {
-        "description": "A duplicate answers with the campaign to land on and how its setup differs.",
+        "description": "A duplicate answers with the campaign to land on and how its setup differs; a\nround to convert is read first, and a round no longer offered answers 409.",
         "operationId": "startCampaignRoute",
         "requestBody": {
           "content": {
@@ -36290,6 +36616,9 @@
             },
             "description": "Successful Response"
           },
+          "409": {
+            "description": "A live campaign of this setup exists ({message, campaign_id, differences}), or the round to convert is complete, moved, held ({reason, campaign_id}) or refused"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -36299,6 +36628,9 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "description": "Planning hit its deadline or a bundle was unreadable; retry"
           }
         },
         "summary": "Start a campaign and pledge the starter's range",
@@ -37919,7 +38251,7 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
@@ -38351,7 +38683,7 @@
             "description": "No custom benchmark with this id that the caller owns"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "description": "A field names a value the benchmark cannot hold"
@@ -40018,7 +40350,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -40208,7 +40540,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -41406,7 +41738,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -42235,7 +42567,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -42453,7 +42785,7 @@
             "description": "Successful Response"
           },
           "409": {
-            "description": "The round is complete, moved or refused (judge refusal: object)"
+            "description": "The round is complete, moved or refused (object for a judge refusal, or a campaign holding the round: {reason, campaign_id})"
           },
           "422": {
             "content": {
@@ -51192,6 +51524,32 @@
         ]
       }
     },
+    "/settings/credentials/usage": {
+      "post": {
+        "description": "One click for every live credential. Nothing is stored and no secret returns.",
+        "operationId": "checkUserCredentialUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialUsageRead"
+                  },
+                  "title": "Response Checkusercredentialusage",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check allowance on your own live credentials",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
     "/settings/credentials/{credential_id}": {
       "delete": {
         "description": "Destroy the material, keep the row.\n\n`DELETE` returns the revoked row rather than 204, because the row still\nexists -- a `cost_attribution` entry for a past trial has to stay joinable\nto it, or \"how was this trajectory produced?\" stops being answerable a year\nfrom now. Returning it is also how the client learns `revoked_at` without a\nsecond request.",
@@ -52400,67 +52758,6 @@
           }
         },
         "summary": "Replace your own profile",
-        "tags": [
-          "settings"
-        ]
-      }
-    },
-    "/settings/spend-limit": {
-      "get": {
-        "operationId": "readSpendLimit",
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpendLimitRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          }
-        },
-        "summary": "Your own cap on one run's gateway spend",
-        "tags": [
-          "settings"
-        ]
-      },
-      "put": {
-        "description": "461: null clears the cap. The number applies to runs launched from now on.",
-        "operationId": "writeSpendLimit",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SpendLimitRead"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SpendLimitRead"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Set or clear your own cap on one run's gateway spend",
         "tags": [
           "settings"
         ]

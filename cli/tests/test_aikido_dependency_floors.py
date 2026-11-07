@@ -1,5 +1,6 @@
 """Keep Aikido security fixes in every shipped lockfile."""
 
+import json
 import re
 import subprocess
 import tomllib
@@ -295,6 +296,27 @@ def _zero_dependabot_updates() -> list[dict]:
         for u in updates
         if "/services/zero" in u.get("directories", [u.get("directory")])
     ]
+
+
+def test_npm_locks_keep_the_libc_of_each_linux_binding() -> None:
+    """npm 10 writes no `libc` into a lock, and a musl image then installs the glibc
+    binding beside its own (PR 1582); each `-gnu` or `-musl` Linux binding names it."""
+    locks = subprocess.run(
+        ["git", "ls-files", "*package-lock.json"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.split()
+    missing = [
+        f"{lock}: {key}"
+        for lock in locks
+        for key, entry in json.loads((ROOT / lock).read_text())["packages"].items()
+        if re.search(r"-(gnu|musl)$", key)
+        and "linux" in entry.get("os", [])
+        and not entry.get("libc")
+    ]
+    assert locks and not missing, missing
 
 
 def test_dependabot_moves_both_zero_pins_in_one_pull_request() -> None:

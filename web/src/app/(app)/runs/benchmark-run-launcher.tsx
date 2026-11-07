@@ -52,17 +52,9 @@ import {
   judgeConfigurationRefusal,
   judgePickFromEnvironment,
   judgeRouteRefusal,
-  targetsUseGateway,
 } from "@/data/run-setup";
 import type { CampaignSetup } from "@/data/campaigns-client";
-import { useSpendLimit } from "@/data/spend-limit-hooks";
-import {
-  spendLimitBlankHelp,
-  spendLimitPlaceholder,
-  spendLimitRefusal,
-} from "@/lib/spend-limit";
 import { lockedTarget, seedTarget } from "@/lib/campaign-target";
-import { formatUsd } from "@/lib/utils";
 
 import { SkillOverlayStep } from "./skill-overlay-step";
 
@@ -272,10 +264,6 @@ function BenchmarkRunLauncherIntent({
   const [rounds, setRounds] = useState(locked?.nAttempts ?? 1);
   // `null` until the user edits the cap; a cleared field stays uncapped.
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState<string | null>(null);
-  // Blank takes the Settings number, which may itself be no limit.
-  const [maxSpend, setMaxSpend] = useState("");
-  // `undefined` while the Settings number is unread, so the form never claims "no limit".
-  const settingsSpendLimit = useSpendLimit(devUserId).data?.maxSpendPerRunUsd;
   // "" keeps each task's own default; "on"/"off" applies to every task.
   const [continuation, setContinuation] = useState<"" | "on" | "off">(
     !locked || locked.continueUntilBudget === null ? "" : locked.continueUntilBudget ? "on" : "off",
@@ -455,19 +443,6 @@ function BenchmarkRunLauncherIntent({
       : maxConcurrency && comparedRuns > 1 && Number(maxConcurrency) < comparedRuns
         ? `A cap of ${maxConcurrency} cannot be shared across the ${comparedRuns} compared versions; raise it.`
         : null;
-  // Only a gateway run gets a budgeted key, so only those launches show the limit.
-  const gatewayLaunches = siblingRunGroups(targets).filter((group) =>
-    targetsUseGateway(roster, group),
-  ).length;
-  const maxSpendRefusal = gatewayLaunches > 0 ? spendLimitRefusal(maxSpend) : null;
-  // A refused amount shows no total: the launch cannot go out with it.
-  const spendLimitPerTask = maxSpendRefusal
-    ? null
-    : maxSpend
-      ? Number(maxSpend)
-      : (settingsSpendLimit ?? null);
-  // Each gateway launch makes one run, with one budgeted key, per selected task.
-  const gatewayTaskRuns = selectedCount * gatewayLaunches;
   const laneRefusal =
     laneReadiness.error && lanes.length === 0
       ? laneReadiness.error.message
@@ -581,7 +556,7 @@ function BenchmarkRunLauncherIntent({
 
   /** Apply settings and submit each compatible sibling group under one launch key. */
   async function launch() {
-    if (!runLane || laneRefusal || maxConcurrencyRefusal || maxSpendRefusal) return;
+    if (!runLane || laneRefusal || maxConcurrencyRefusal) return;
     // Readiness has no write to wait on, so a launch reads it again; the API refuses an unready lane.
     void laneReadiness.refetch();
     const groups = siblingRunGroups(targets);
@@ -631,9 +606,6 @@ function BenchmarkRunLauncherIntent({
       nAttempts: rounds,
       ...(maxConcurrency
         ? { maxConcurrency: Number(maxConcurrency) }
-        : {}),
-      ...(maxSpend && configured.gateway
-        ? { maxSpendPerRunUsd: Number(maxSpend) }
         : {}),
       ...(continuation ? { continueUntilBudget: continuation === "on" } : {}),
       ...(configured.compaction ? { compaction: configured.compaction } : {}),
@@ -1043,32 +1015,6 @@ function BenchmarkRunLauncherIntent({
               <span>{`The cap is shared across the ${comparedRuns} compared versions.`}</span>
             ) : null}
           </label>
-          {gatewayLaunches > 0 ? (
-            <label className="grid gap-1 font-mono text-[11px] text-faint">
-              Max spend per task (USD)
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                value={maxSpend}
-                placeholder={spendLimitPlaceholder(settingsSpendLimit)}
-                disabled={isSubmitting}
-                className="input w-56"
-                aria-label="Max spend per task"
-                onChange={(event) => changeIntent(() => setMaxSpend(event.target.value))}
-              />
-              {maxSpendRefusal ? <span role="alert">{maxSpendRefusal}</span> : null}
-              <span>
-                {"The most one task's run may spend through the gateway, all rounds included. "}
-                {spendLimitBlankHelp(settingsSpendLimit)}
-              </span>
-              {spendLimitPerTask !== null && gatewayTaskRuns > 0 ? (
-                <span>
-                  {`${gatewayTaskRuns} task ${gatewayTaskRuns === 1 ? "run" : "runs"} × ${formatUsd(spendLimitPerTask)} = up to ${formatUsd(gatewayTaskRuns * spendLimitPerTask)} for this launch, before retries.`}
-                </span>
-              ) : null}
-            </label>
-          ) : null}
           <label hidden={Boolean(campaign)} className="grid gap-1 font-mono text-[11px] text-faint">
             Keep agent working until time budget
             <select
@@ -1187,7 +1133,6 @@ function BenchmarkRunLauncherIntent({
               Boolean(refusal) ||
               Boolean(laneRefusal) ||
               Boolean(maxConcurrencyRefusal) ||
-              Boolean(maxSpendRefusal) ||
               selectedCount === 0
             }
           >
