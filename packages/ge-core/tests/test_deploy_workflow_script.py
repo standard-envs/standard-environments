@@ -438,6 +438,17 @@ def test_a_rollback_is_judged_against_the_database_head() -> None:
     assert "last-release.sh payload > " not in script
 
 
+def test_the_head_read_syncs_with_beasts_own_git_login() -> None:
+    """PR 1598 review: beast's git asks `gh`, which prefers `GH_TOKEN`; the job token
+    cannot read the private harbor-patches pin an uncached sync would fetch."""
+    reads = [
+        line
+        for line in _apply_script().splitlines()
+        if "ge_api.db.schema_revision" in line
+    ]
+    assert reads and all("env -u GH_TOKEN -u GITHUB_TOKEN uv run" in r for r in reads)
+
+
 def test_a_refusal_names_the_database_head() -> None:
     mod = _load()
     refusal = mod.release_refusal(

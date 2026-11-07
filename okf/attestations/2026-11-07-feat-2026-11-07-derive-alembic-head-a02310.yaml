@@ -108,3 +108,17 @@
   status: pass
   method: "Re-read both edited passages against scripts/build_hosted_image.py _stage_app, ge_worker/schema_gate.py and infra/main-vm/require-migration-head.sh."
   details: "Review fixes: /app now listed as holding services/api/migrations (the worker's schema gate reads the head there); the migration guard compares the versions tree and Zero publication list only."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:58:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read both passages against schema_revision.py (_revisions, RevisionMap), deploy.yml's apply step and test_schema_revision.py's parity test."
+  details: "PR 1598 review round 1: alembic_head() reads each script's revision literals and lets Alembic's RevisionMap name the head, running no script; the release check's head read syncs with beast's own git login (GH_TOKEN unset)."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/derive-alembic-head"
+  at: "2026-11-07T06:58:17Z"
+  kind: reread
+  status: pass
+  method: "Re-read both passages against schema_revision.py (_revisions, RevisionMap), deploy.yml's apply step and test_schema_revision.py's parity test."
+  details: "PR 1598 review round 1: alembic_head() reads each script's revision literals and lets Alembic's RevisionMap name the head, running no script; the release check's head read syncs with beast's own git login (GH_TOKEN unset)."

@@ -181,7 +181,8 @@ jobs:
           applied="$(infra/main-vm/last-release.sh schema-sha)"
           mkdir -p "$RUNNER_TEMP/applied"
           git archive "$applied" services/api/migrations | tar -x -C "$RUNNER_TEMP/applied"
-          head="$(uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
+          # Beast's git asks `gh`, which prefers GH_TOKEN; this sync uses beast's own login, as Build does.
+          head="$(env -u GH_TOKEN -u GITHUB_TOKEN uv run python -m ge_api.db.schema_revision "$RUNNER_TEMP/applied/services/api/migrations")"
           jq -n --arg head "$head" '{alembic_head: $head}' > "$RUNNER_TEMP/current.json"
           uv run --no-project python scripts/deploy_decide.py check-head \
             --target "$RUNNER_TEMP/payload.json" --current "$RUNNER_TEMP/current.json"

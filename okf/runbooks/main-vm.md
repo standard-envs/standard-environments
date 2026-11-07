@@ -548,7 +548,8 @@ head being undone, then run `gh workflow run deploy.yml -f release=<sha of an ea
 production release>`; a rollback dispatch runs while paused. It reuses that release's
 recorded digests. Every release, a merge's as well as a rollback, is refused when its
 Alembic head differs from the database's: the head that the newest migration run's commit's
-scripts name (`last-release.sh schema-sha`, then `python -m ge_api.db.schema_revision`), and that run
+scripts name (`last-release.sh schema-sha`, then `python -m ge_api.db.schema_revision`, which
+reads those scripts without running them, with beast's own git login), and that run
 must have succeeded, since a failed run may have committed its upgrade first
 ([approved migrations](approved-database-migrations.md)). The check also stops a
 release when a later merge's migration took the shared queue before it.

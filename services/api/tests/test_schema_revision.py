@@ -49,6 +49,38 @@ def test_two_heads_are_refused(tmp_path: Path) -> None:
         alembic_head(tmp_path)
 
 
+def test_a_script_is_read_never_run(tmp_path: Path) -> None:
+    """PR 1598 review: a release check reads the scripts of the commit the database last
+    migrated to, so reading them must run none of their code."""
+    _revision(tmp_path / "versions", "a1", None)
+    _revision(tmp_path / "versions", "b2", "a1")
+    script = tmp_path / "versions" / "b2.py"
+    script.write_text('raise SystemExit("ran")\n' + script.read_text())
+
+    assert alembic_head(tmp_path) == "b2"
+
+
+def test_the_literals_read_give_alembics_own_map() -> None:
+    """Every real script's revision and parents, read as literals, match what Alembic
+    finds by running them; merge revisions name tuples of parents."""
+    from alembic.util import to_tuple
+
+    from ge_api.db.schema_revision import _revisions
+
+    migrations = REPO / "services/api/migrations"
+
+    def edges(revisions):
+        """Each revision with its sorted parents."""
+        return {
+            (r.revision, tuple(sorted(to_tuple(r.down_revision, ()))))
+            for r in revisions
+        }
+
+    ran = edges(ScriptDirectory(str(migrations)).walk_revisions())
+    assert edges(_revisions(migrations / "versions")) == ran
+    assert any(len(parents) > 1 for _, parents in ran)
+
+
 def test_the_workflows_read_the_head_from_the_module(tmp_path: Path) -> None:
     """deploy.yml and migrate-database.yml run `python -m` over a scripts folder."""
     _revision(tmp_path / "versions", "a1", None)
