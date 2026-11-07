@@ -390,6 +390,10 @@ it("expands a collapsed parent guide when its child guide becomes selected and h
   fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
   expect(state.select).toHaveBeenCalledWith("guide", "plain-sec");
   selection.mockRestore();
+  state.blockId = "plain-sec";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="guide" /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: "Plain section" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Collapse Guide" }));
   state.currentSlug = "child";
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="child" /></QueryClientProvider>);
   expect(await screen.findByRole("link", { name: "Child guide" })).toBeVisible();

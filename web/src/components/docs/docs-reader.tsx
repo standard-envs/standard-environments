@@ -151,7 +151,7 @@ function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelec
   const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
   const hasOutlineHeadings = blocks.some(/** Check whether the active guide has headings. */ (block) => block.type === "heading");
-  const selectionKey = `${selected ?? ""}:${pages.length}`;
+  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}`;
   if (selectionKey !== lastSelectionKey) {
     setLastSelectionKey(selectionKey);
     const expandIds: string[] = []; const seen = new Set<string>();
