@@ -1,7 +1,0 @@
-- note: "okf/runbooks/pre-push-reviews.md"
-  by: "claude/perf-prepush-remainder"
-  at: "2026-11-07T02:19:43Z"
-  kind: reread
-  status: pass
-  method: "Re-read the two paragraphs this branch adds (the clone handoff after the host-lock handoff paragraph, and the resume paragraph in 'Recording the coverage map') against scripts/suite_lock.py (clone_gate, inherited_clone_fds, CloneLease, HeldLocks), scripts/lanes/bounded_suite.py (main, run), scripts/run_touched_tests.py (the bounded invocation) and scripts/coverage_map.py (fingerprint, load_resume, keep_passed, _record_commit); confirmed the descriptor env name, the .turn file name, the restart-order and 'push again' refusal, the resume directory name and the version-2 map. Ran the item suites in the serial lane. Did not re-read the rest of the note."
-  details: "Replaced the sentence saying the clone lock spans the whole gate with the descriptor handoff; added resumable recording and the version-2 map."

@@ -684,13 +684,12 @@ def _review_receipt(
 
 
 def _gate_run(tmp_path: Path, *targets: str) -> str:
-    """The call the hook makes to run *targets*: its own lock, the clone lock it holds
-    and the bounded runner on the gate budget."""
+    """The call the hook makes to run *targets*: its own lock and bounded runner on
+    the gate budget."""
     scripts = (tmp_path / "repo" / "scripts").resolve()
-    clone = (tmp_path / "repo" / ".git").resolve() / "ge-prepush.lock"
     return (
         f"uv <run> <python> <{scripts}/lanes/bounded_suite.py> <gate> <--suite-lock> "
-        f"<--clone-lock> <{clone}> " + " ".join(f"<{t}>" for t in targets)
+        + " ".join(f"<{t}>" for t in targets)
     )
 
 
