@@ -104,8 +104,9 @@ class FakeRow:
 
     @activity.defn(name="job_prepare_wait")
     async def prepare_wait(self, step: JobStep) -> bool:
-        """Expose the timerless preparation step: done in one look."""
-        await self.prepare(step)
+        """Expose the preparation step: done in one look."""
+        self.calls.append("prepare")
+        self.phase = Phase.ADMIT
         return False
 
     @activity.defn(name="job_poll_once")
@@ -114,17 +115,6 @@ class FakeRow:
         self.calls.append("poll_once")
         self.phase = Phase.TERMINALIZE
         return False
-
-    @activity.defn(name="job_prepare")
-    async def prepare(self, step: JobStep) -> None:
-        self.calls.append("prepare")
-        self.phase = Phase.ADMIT
-
-    @activity.defn(name="job_prepare_once")
-    async def prepare_once(self, step: JobStep) -> float | None:
-        """Expose the one-look preparation step to new workflow histories."""
-        await self.prepare(step)
-        return None
 
     @activity.defn(name="job_launch")
     @boundary
@@ -139,11 +129,6 @@ class FakeRow:
         self.calls.append("recover_launch")
         # A dead launch returns the row to the queue.
         self.phase = Phase.ADMIT
-
-    @activity.defn(name="job_poll")
-    async def poll(self, step: JobStep) -> None:
-        self.calls.append("poll")
-        self.phase = Phase.TERMINALIZE
 
     @activity.defn(name="job_terminalize")
     async def terminalize(self, step: JobStep) -> None:
@@ -169,11 +154,8 @@ class FakeRow:
             self.bind,
             self.state,
             self.mark_waiting,
-            self.prepare,
-            self.prepare_once,
             self.launch,
             self.recover_launch,
-            self.poll,
             self.poll_once,
             self.look_later,
             self.prepare_wait,
@@ -829,30 +811,18 @@ async def test_a_look_that_keeps_failing_never_shortens_the_sleep() -> None:
     assert (quiet, fake.passes.count("due")) == (1, 2)
 
 
-async def test_a_recorded_history_still_replays() -> None:
-    """Admission, a failed launch recovered, a poll and a retried terminalize,
-    recorded once: a non-deterministic change to `JobWorkflow` fails here first."""
+async def test_a_timerless_job_history_recorded_before_the_removal_still_replays() -> (
+    None
+):
+    """Admission, a failed launch recovered, a poll and a retried terminalize, recorded
+    from main (c7fc30cee): the workflow without `_legacy_pause` must replay it."""
     from pathlib import Path
 
     from temporalio.client import WorkflowHistory
     from temporalio.worker import Replayer
 
-    recorded = Path(__file__).parent / "data" / "job_workflow_history.json"
-    history = WorkflowHistory.from_json("job-recorded", recorded.read_text())
-
-    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
-
-
-async def test_a_history_recorded_with_timed_waits_still_replays() -> None:
-    """Recorded on main before timerless waits: WAIT, a PREPARE look, the ADMIT
-    fallback and the retry pause each ran a timer, and `job_poll` looped inside."""
-    from pathlib import Path
-
-    from temporalio.client import WorkflowHistory
-    from temporalio.worker import Replayer
-
-    recorded = Path(__file__).parent / "data" / "job_workflow_timed_waits_history.json"
-    history = WorkflowHistory.from_json("job-timed-waits", recorded.read_text())
+    recorded = Path(__file__).parent / "data" / "job_workflow_timerless_history.json"
+    history = WorkflowHistory.from_json("job-timerless", recorded.read_text())
 
     await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
 
@@ -1135,33 +1105,6 @@ async def test_preparation_waits_arm_a_due_time_and_release_activity_slots():
     await Replayer(workflows=[JobWorkflow]).replay_workflow(
         WorkflowHistory.from_json("prepared", text)
     )
-
-
-async def test_old_preparation_activity_history_replays_without_the_new_patch():
-    """A recorded pre-patch PREPARE history retains its old activity command."""
-    from pathlib import Path
-
-    from temporalio.client import WorkflowHistory
-    from temporalio.worker import Replayer
-
-    recorded = Path(__file__).parent / "data" / "runner_preparation_legacy_history.json"
-    history = WorkflowHistory.from_json("old-preparation", recorded.read_text())
-    await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
-
-
-async def test_single_look_activity_returns_delay_without_sleeping():
-    """The activity releases its slot before the next preparation tick."""
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from ge_core.config import TemporalSettings
-    from ge_worker.activities import JobActivities
-
-    service = SimpleNamespace(prepare=AsyncMock(return_value=10.0))
-    activities = JobActivities(service, None, TemporalSettings(), host_queue="local")
-    step = JobStep(job_id=str(uuid4()), run_id="exact")
-    assert await activities.prepare_once(step) == 10.0
-    service.prepare.assert_awaited_once()
 
 
 def test_the_long_step_timeout_outlasts_batchs_longest_job():

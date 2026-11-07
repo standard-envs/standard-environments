@@ -21,17 +21,8 @@ ALLOWED = {
     "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_look": (
         "waits for a wake or the earliest stored `look_at`/`due_at` across all rows"
     ),
-    "workflows/job_workflow.py:JobWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
-    ),
     "workflows/preparation_awaiter.py:PreparationAwaiterWorkflow.run": (
         "one shared build's restart backoff after a failed attempt, not a job's"
-    ),
-    "activities.py:JobActivities.prepare": (
-        "replay only: the `job_prepare` loop of pre-timerless histories"
-    ),
-    "activities.py:JobActivities.poll": (
-        "replay only: the `job_poll` loop of pre-timerless histories"
     ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"

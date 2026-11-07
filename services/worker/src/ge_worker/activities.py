@@ -220,19 +220,6 @@ class JobActivities:
     async def mark_waiting(self, step: JobStep) -> None:
         await self._service.mark_waiting(UUID(step.job_id), step.run_id)
 
-    @activity.defn(name="job_prepare")
-    @boundary
-    async def prepare(self, step: JobStep) -> None:
-        job_id = UUID(step.job_id)
-        while (delay := await self._service.prepare(job_id, step.run_id)) is not None:
-            await asyncio.sleep(delay)
-
-    @activity.defn(name="job_prepare_once")
-    @boundary
-    async def prepare_once(self, step: JobStep) -> float | None:
-        """Release the activity slot after one durable preparation look."""
-        return await self._service.prepare(UUID(step.job_id), step.run_id)
-
     @activity.defn(name="job_prepare_wait")
     @boundary
     async def prepare_wait(self, step: JobStep) -> bool:
@@ -249,13 +236,6 @@ class JobActivities:
     @boundary
     async def recover_launch(self, step: JobStep) -> None:
         await self._service.recover_launch(UUID(step.job_id), step.run_id)
-
-    @activity.defn(name="job_poll")
-    @boundary
-    async def poll(self, step: JobStep) -> None:
-        interval = self._service.poll_interval_seconds
-        while await self._service.poll_once(UUID(step.job_id), step.run_id):
-            await asyncio.sleep(interval)
 
     @activity.defn(name="job_poll_once")
     @boundary
@@ -696,11 +676,8 @@ class JobActivities:
             self.bind,
             self.state,
             self.mark_waiting,
-            self.prepare,
-            self.prepare_once,
             self.launch,
             self.recover_launch,
-            self.poll,
             self.poll_once,
             self.look_later,
             self.prepare_wait,
