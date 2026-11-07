@@ -44,7 +44,10 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
-Seven checked-in guides distill the cited OKF notes and are maintained manually.
+Eight checked-in guides (`getting-started`, `benchmarks`, `starting-runs`, `results`,
+`tasks`, `harnesses`, `task-qa`, and `credentials`) distill the cited OKF notes and are
+maintained manually. `Tasks` and `Harnesses` are separate top-level guides with
+section-level context targets across `Tasks`, `Harnesses`, and `Settings`.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page. Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a

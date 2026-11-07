@@ -1,0 +1,63 @@
+- note: "okf/architectures/harness-library.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/task-orgs.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/repo-sources.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-120 of task-qa.md and ui-lab-consoles.md and searched for data-docs-target; the rest of both notes was not re-read because only documentation target attributes were added."
+  details: "Added data-docs-target and tabIndex={-1} attributes on settings-surface.tsx, tasks/page.tsx, skill-activations.tsx, and task-sections.tsx for in-app documentation navigation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-120 of task-qa.md and ui-lab-consoles.md and searched for data-docs-target; the rest of both notes was not re-read because only documentation target attributes were added."
+  details: "Added data-docs-target and tabIndex={-1} attributes on settings-surface.tsx, tasks/page.tsx, skill-activations.tsx, and task-sections.tsx for in-app documentation navigation."

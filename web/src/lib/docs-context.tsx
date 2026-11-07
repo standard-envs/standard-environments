@@ -226,7 +226,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         if (value !== null) destination.searchParams.set(name, value);
       }
       if (!current.searchParams.has("docsBlock") && current.searchParams.get("docs") === selection.slug && selection.blockId) destination.searchParams.set("docsBlock", selection.blockId);
-      if (!docsTargetHostsPath(key, window.location.pathname)) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
+      const sectionChanged = destination.pathname === current.pathname && destination.searchParams.get("section") !== current.searchParams.get("section");
+      if (!docsTargetHostsPath(key, window.location.pathname) || sectionChanged) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
     }
   }, [router, setOpen, selection.slug, selection.blockId]);
   const selectedSlug = selection.slug || undefined;

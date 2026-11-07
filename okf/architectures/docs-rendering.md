@@ -12,6 +12,10 @@ covers:
   - "web/src/components/docs/docs-blocks.tsx"
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
+  - "web/src/components/docs/docs-reader.tsx"
+  - "web/src/components/docs/docs-default-guide.test.tsx"
+  - "web/src/lib/docs-context.tsx"
+  - "web/src/lib/docs-targets.ts"
   - "web/src/components/account-scoped-shell.tsx"
 ---
 
@@ -82,7 +86,11 @@ own paper palette and receives published live updates.
 ## Following app context
 
 Scroll to selection is opt-in. Registered targets connect controls and guide
-passages in both directions. On opening, a visible contextual control takes precedence
+passages in both directions through the tree and inline links without a separate
+per-target button row at the bottom of the article. When revealing a target on
+the current route whose `href` carries a different query string (such as
+`/settings?section=...`), the provider pushes the target URL before focusing its
+control. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
 With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links

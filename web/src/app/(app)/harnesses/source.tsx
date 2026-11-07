@@ -137,7 +137,7 @@ export function HarnessSource({
     }
   }
   return (
-    <div className="h-full overflow-y-auto">
+    <div data-docs-target="harnesses-source" tabIndex={-1} className="h-full overflow-y-auto">
       <div className="mx-auto max-w-[1500px] space-y-5 p-6">
         <Link href="/harnesses" className="text-sm text-muted">
           ← Harnesses

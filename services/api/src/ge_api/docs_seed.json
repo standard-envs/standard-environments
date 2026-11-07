@@ -5,6 +5,55 @@
     "position": 0,
     "blocks": [
       {
+        "id": "getting-started-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Standard Environments evaluates agent harnesses and models inside reproducible Harbor task containers. Add a model provider credential in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Settings",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", pick a suite in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Benchmarks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or a task in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and launch a trial to inspect its trajectory, verifier logs, and reward.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
         "id": "getting-started-section-0",
         "type": "heading",
         "props": {
@@ -13,7 +62,7 @@
         "content": [
           {
             "type": "text",
-            "text": "A task, a benchmark and a run",
+            "text": "Core concepts",
             "styles": {}
           }
         ],
@@ -26,22 +75,63 @@
         "content": [
           {
             "type": "text",
-            "text": "A task describes work for an agent and how its result is evaluated. A benchmark collects tasks. A run records an execution with its chosen harness, model and settings.",
+            "text": "Evaluations are built from four objects: tasks, harnesses, benchmarks, and runs.",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "getting-started-evaluation-loop",
-        "type": "codeBlock",
+        "id": "getting-started-s0-tasks",
+        "type": "heading",
         "props": {
-          "language": "mermaid"
+          "level": 3
         },
         "content": [
           {
             "type": "text",
-            "text": "flowchart TD\n  accTitle: From task to refinement\n  accDescr: Tasks form a benchmark. Run a benchmark with a harness and model, inspect the results, then refine the task or setup and repeat.\n  A[Tasks] --> B[Benchmark]\n  B --> C[Run with a harness and model]\n  C --> D[Inspect results and transcripts]\n  D --> E[Refine task or setup]\n  E --> C",
+            "text": "Tasks, harnesses, benchmarks, and runs",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s0-tasks-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "A task defines the instructions (instruction.md), container environment, and verifier tests for one unit of work. A harness is the agent program (such as Claude Code, Codex, Terminus-2, OpenCode, or Gemini CLI) that runs inside the container and calls tools to complete the task.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s0-benchmarks",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Benchmarks and runs",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s0-benchmarks-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "A benchmark groups tasks into a repeatable suite. A run records the execution of a task or benchmark under a chosen harness, model, provider credential, and grading configuration.",
             "styles": {}
           }
         ],
@@ -56,7 +146,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Start with an existing benchmark",
+            "text": "Workspace and documentation dock",
             "styles": {}
           }
         ],
@@ -69,7 +159,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Open Benchmarks, find a suite relevant to your work, and inspect its tasks and existing results. Use a task detail page to understand what the agent is asked to do before spending time on a run.",
+            "text": "The documentation dock stays open beside your active workspace so you can read guides while inspecting tasks, runs, or settings.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s1-scroll",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Scroll to selection",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s1-scroll-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Enable Scroll to selection in the documentation header to keep the guide synchronized with the control or section you click in the app. Clicking a bound section in the guide also reveals the corresponding workspace view.",
             "styles": {}
           }
         ],
@@ -84,7 +202,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Choose the setup deliberately",
+            "text": "First-run workflow",
             "styles": {}
           }
         ],
@@ -97,35 +215,63 @@
         "content": [
           {
             "type": "text",
-            "text": "Add your model credential in Settings, then review the agent, grading and execution configuration. Saving a credential does not start a run. Start only after checking the selected tasks and limits.",
+            "text": "Before starting a run, add a model provider credential in Settings and inspect the target task or benchmark.",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "getting-started-section-3",
+        "id": "getting-started-s2-setup",
         "type": "heading",
         "props": {
-          "level": 2
+          "level": 3
         },
         "content": [
           {
             "type": "text",
-            "text": "Keep improving",
+            "text": "Configure and launch",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "getting-started-body-3",
+        "id": "getting-started-s2-setup-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "Inspect transcripts and outputs alongside scores. Use Task QA when you want to understand or refine a task, prompt or skill. Documentation discussions are a place to flag unclear guidance and propose improvements.",
+            "text": "Select a task or benchmark, review the Agent, Grading, and Execution sections in Run setup, and submit the run. Saving a credential in Settings never starts a run automatically.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s2-inspect",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Inspect results and iterate",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "getting-started-s2-inspect-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Open Runs to read trial transcripts, verifier logs, and scores together. Use Task QA when you want to diagnose a failure or refine a task's instructions, skills, or grading rules.",
             "styles": {}
           }
         ],
@@ -134,6 +280,7 @@
     ],
     "targets": [],
     "source_refs": [
+      "okf/architectures/in-app-docs.md",
       "okf/architectures/run-submission.md",
       "okf/architectures/task-qa.md"
     ]
@@ -144,6 +291,38 @@
     "position": 1,
     "blocks": [
       {
+        "id": "benchmarks-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Benchmarks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists published evaluation suites, custom benchmarks curated under your account, and shared ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Campaigns",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " where contributors pool credentials to evaluate a benchmark under one locked configuration.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
         "id": "benchmarks-section-0",
         "type": "heading",
         "props": {
@@ -152,7 +331,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Find the right work",
+            "text": "Find the right benchmark suite",
             "styles": {}
           }
         ],
@@ -165,7 +344,35 @@
         "content": [
           {
             "type": "text",
-            "text": "The benchmark library lets you search and filter published suites. Open a benchmark to inspect its task collection and existing runs. Choose a suite whose work matches the capability you want to examine.",
+            "text": "The benchmark library lists published and community suites. Open a benchmark to inspect its task table and recorded run history before launching new trials.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s0-filter",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Catalog search and task inspection",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s0-filter-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Filter suites by domain, capability tag, or visibility, then open individual tasks to see the exact prompt and verifier checks that the suite measures.",
             "styles": {}
           }
         ],
@@ -180,7 +387,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Read a comparison in context",
+            "text": "Read comparisons in context",
             "styles": {}
           }
         ],
@@ -193,7 +400,35 @@
         "content": [
           {
             "type": "text",
-            "text": "A result depends on the task versions, model, harness and evaluation setup. Compare configurations against equivalent task sets and inspect how much work actually completed before drawing conclusions from their scores.",
+            "text": "Headline scores depend on the task revisions, harness version, model parameters, and grading setup recorded with each run.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s1-coverage",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Task coverage and version equivalence",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s1-coverage-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Compare runs only across equivalent task versions and check how many tasks completed with a valid score versus no-answer or failed attempts.",
             "styles": {}
           }
         ],
@@ -221,7 +456,63 @@
         "content": [
           {
             "type": "text",
-            "text": "A custom benchmark is a saved selection of tasks. Its visibility and membership are managed separately from the public catalog. A private collection does not grant another reader access to its underlying private tasks.",
+            "text": "A custom benchmark is a saved selection of tasks managed under your account.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s2-curate",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Curation and Benchmark Builder",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s2-curate-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Create a suite manually from My tasks or the catalog, or use Build with agent to assemble a custom benchmark from natural-language criteria.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s2-visibility",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Visibility boundaries",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s2-visibility-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Collection visibility is managed separately from task visibility. Sharing a custom benchmark never grants another reader access to private draft tasks inside it.",
             "styles": {}
           }
         ],
@@ -249,7 +540,35 @@
         "content": [
           {
             "type": "text",
-            "text": "A campaign lets several people contribute to a public benchmark using their own credentials. Participants pledge tasks to one shared setup; work begins when every task is pledged. Review the locked setup and your own contribution before joining.",
+            "text": "A campaign coordinates multiple contributors to evaluate a public benchmark under one locked configuration using their own credentials.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s3-pledge",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Pledging tasks and locked setup",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "benchmarks-s3-pledge-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Participants pledge task slices to the campaign's fixed harness, model, and judge setup. Execution begins once every task in the campaign is pledged.",
             "styles": {}
           }
         ],
@@ -268,7 +587,8 @@
     ],
     "source_refs": [
       "okf/datasets/custom-benchmarks.md",
-      "okf/architectures/campaigns.md"
+      "okf/architectures/campaigns.md",
+      "okf/architectures/benchmark-builder.md"
     ]
   },
   {
@@ -276,6 +596,55 @@
     "title": "Starting a run",
     "position": 2,
     "blocks": [
+      {
+        "id": "starting-runs-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Run setup binds three independent configurations before a job enters the queue: the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Agent",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (harness, model, and credential), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Grading",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (deterministic verifier scripts and optional LLM judge), and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Execution",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (sandbox lane, attempt count, and concurrency).",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
       {
         "id": "starting-runs-section-0",
         "type": "heading",
@@ -298,7 +667,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Choose the harness, model and compatible credential. A harness is the program driving the agent; the model supplies its decisions. Review model-specific options such as reasoning effort when the selected configuration offers them.",
+            "text": "Choose the harness, model, and compatible provider credential that will run inside each task container.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s0-pairing",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Harness, model, and reasoning options",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s0-pairing-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "The harness drives the agent loop and tool calls while the selected model makes decisions. When a harness and model pair supports parameters such as reasoning effort, configure them here before launch.",
             "styles": {}
           }
         ],
@@ -326,7 +723,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Review the judge or verifier separately from the agent. Some tasks use automated checks, some use an LLM judge, and others combine methods. When a judge is needed, choose its supported model and credential explicitly.",
+            "text": "Review the task verifier or LLM judge configuration separately from the agent.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s1-judge",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Deterministic checks and LLM judges",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s1-judge-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Tasks may grade results with automated test scripts, an LLM judge rubric, or both. When a task requires a judge model, select a supported judge model and verified credential explicitly.",
             "styles": {}
           }
         ],
@@ -354,7 +779,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Review the available execution lane, attempts, concurrency, retry policy and spend limits. Model-call funding and execution costs are separate concerns; do not treat a model-call limit as a total compute-cost guarantee.",
+            "text": "Select the execution lane (Local Docker, GCP Batch, or Daytona), number of attempts per task, concurrency, and retry policy.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s2-limits",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Execution lanes, attempts, and concurrency",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s2-limits-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Each task attempt runs in an isolated container with the CPU, memory, disk, and network policy declared in task.toml. Increasing attempts per task measures pass@k and reward variance across independent trajectories.",
             "styles": {}
           }
         ],
@@ -382,7 +835,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Check the selected tasks and settings, then submit the run. Open Runs to follow durable progress. Closing the page does not cancel submitted work. Use the run or group cancellation control when you intend to stop it.",
+            "text": "Verify the selected task count and preflight checks, then submit the run.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s3-cancel",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Durable execution and cancellation",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "starting-runs-s3-cancel-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Submitted runs continue in the background if you close the tab. Open Runs to monitor progress or explicitly cancel an active run or run group.",
             "styles": {}
           }
         ],
@@ -414,6 +895,26 @@
     "position": 3,
     "blocks": [
       {
+        "id": "results-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Runs",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " separates job pipeline state from trial outcome classification so you can distinguish a valid zero score from a no-answer trajectory, an agent crash, or a verifier failure.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
         "id": "results-section-0",
         "type": "heading",
         "props": {
@@ -422,7 +923,7 @@
         "content": [
           {
             "type": "text",
-            "text": "A completed job is not always a graded answer",
+            "text": "Execution status versus outcome classification",
             "styles": {}
           }
         ],
@@ -435,7 +936,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Execution status describes whether the pipeline ran. The outcome also records whether the agent produced an answer and whether grading produced a usable score. Read the outcome label and diagnostics together.",
+            "text": "Pipeline execution status tracks whether the job ran, while outcome classification records whether the agent produced an answer and whether grading produced a valid score.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s0-outcomes",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Scored, no-answer, and failed attempts",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s0-outcomes-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "At ingest, each trial is classified as a scored result, a no_answer outcome, a failed attempt (in either the agent or verifier phase), or a voided run. Read the outcome label and failure code together.",
             "styles": {}
           }
         ],
@@ -463,7 +992,35 @@
         "content": [
           {
             "type": "text",
-            "text": "A recorded score of zero is still a score. Missing grades, no-answer outcomes and invalid or failed work have separate meanings. Open the trial to inspect its transcript, grades, logs and retained outputs.",
+            "text": "A recorded score of zero is a valid grade, distinct from an ungraded or failed attempt.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s1-artifacts",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Transcripts, verifier logs, and retained files",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s1-artifacts-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Open a trial to step through the agent trajectory, tool calls, container stdout and stderr logs, rubric criterion breakdowns, and retained workspace outputs.",
             "styles": {}
           }
         ],
@@ -491,7 +1048,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Inspect task coverage, versions and the evaluation configuration before ranking models. Binary pass outcomes and continuous score measures answer different questions; neither should silently replace the other.",
+            "text": "Check task coverage, pinned task revisions, and evaluation settings before ranking models.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s2-analyze",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Pass rates, continuous rewards, and GE analyze",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s2-analyze-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Binary pass outcomes and continuous reward scores measure different properties. Use the analysis board and GE analyze on finished runs to inspect failure patterns across shared task sets.",
             "styles": {}
           }
         ],
@@ -519,7 +1104,35 @@
         "content": [
           {
             "type": "text",
-            "text": "If the agent finished but grading failed, use Retry grading when offered so the completed agent work can be preserved. An environment or agent execution failure may instead require a new attempt. Read the stated reason before retrying.",
+            "text": "Match your recovery action to the phase that failed.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s3-regrade",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Retry grading versus new trial attempts",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s3-regrade-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "When the agent completed its trajectory but the verifier or judge failed, use Retry grading to re-score the preserved output. When the container or agent failed before producing an answer, launch a new attempt.",
             "styles": {}
           }
         ],
@@ -547,7 +1160,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Some work is assessed through human preference on retained outputs. Inspect the artifact and review context before choosing a preference; execution-integrity checks and human preference serve different purposes.",
+            "text": "Some evaluations assess retained trial outputs through human preference in the Review workspace.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s4-preference",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Inspecting artifacts and recording preferences",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "results-s4-preference-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Inspect the rendered artifact and task rubric before recording a judgment. Human preference ratings complement, rather than replace, automated execution-integrity checks.",
             "styles": {}
           }
         ],
@@ -566,16 +1207,151 @@
     ],
     "source_refs": [
       "okf/architectures/run-outcome-classification.md",
-      "okf/architectures/repository-human-review.md"
+      "okf/architectures/repository-human-review.md",
+      "okf/architectures/analyze-board.md",
+      "okf/architectures/run-analysis-plugin.md"
     ]
   },
   {
-    "slug": "tasks-and-harnesses",
-    "title": "Tasks and harnesses",
+    "slug": "tasks",
+    "title": "Tasks",
     "position": 4,
     "blocks": [
       {
-        "id": "tasks-and-harnesses-section-0",
+        "id": "tasks-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "A task (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org/name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") is a versioned Harbor bundle that packages an agent prompt (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "instruction.md",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), runtime and resource configuration (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), a container build context (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "environment/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), grading scripts or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-rewardkit",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " criteria (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "tests/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and a reference oracle solution (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "solution/solve.sh",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Published benchmark tasks live in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Benchmarks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", while ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/tasks",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") holds your private drafts, Skill2Env conversions, custom benchmarks, forks, and contributed task versions.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-section-workspace",
         "type": "heading",
         "props": {
           "level": 2
@@ -583,27 +1359,520 @@
         "content": [
           {
             "type": "text",
-            "text": "Inspect a task",
+            "text": "My tasks",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-body-0",
+        "id": "tasks-workspace-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "A task combines instructions, an environment and grading behavior. Its files help explain what is being evaluated. Browsing a task file is inspection; it does not execute the task or create new trial evidence.",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " is your private authoring workspace. Tasks created, imported, or forked here remain private to your account until they pass the validity gate and you publish them or submit them for catalog review.",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-section-1",
+        "id": "tasks-sub-drafts",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "+ New task and Drafts",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-drafts-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "+ New task",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to open a new draft under an ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (defaulting to your user ID or one of your claimed organizations). Creating a draft under an unused ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " name claims that organization for your account. Open any card in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Drafts",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to edit ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "instruction.md",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", environment files, and verifier criteria in the draft workbench (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/tasks/drafts/<id>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Every draft file save runs the upload credential scanner and rejects embedded secrets. A draft is private authoring state and is never listed as a runnable task version until it passes the validity gate and you publish it.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-skill2env",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Skill2Env",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-skill2env-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Skill2Env",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " converts an external Agent Skill into up to eight private Harbor task candidates using a stored OpenAI Codex OAuth subscription. Select a skill from ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "SkillHub",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", freeze a skill folder at a public ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "GitHub",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " commit URL, or upload a skill archive. To ground the task in a real codebase, expand ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Use a project at a commit",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and supply a public GitHub repository URL, a full 40-character target commit SHA, an optional comparison SHA, and an assignment. The runner acquires the repository snapshot in an isolated tmpfs (capped at 64 MiB and 5,000 entries within the 128 MiB and 10,000-entry task budget), copies the checkout to ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/workspace/project",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " inside the task image, and runs an offline container probe (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "world_identity",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "project_world",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to verify Git objects, tracked file modes, and symlink integrity before minting the task under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "skill2env-<owner-hash>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ".",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-benchmarks",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "My benchmarks and Create custom benchmark",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-benchmarks-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Create custom benchmark",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to group tasks into a private suite listed under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My benchmarks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Set ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Repository",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "None: fill it by forking",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to curate tasks manually from the catalog or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or select an unclaimed eval set (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") from a connected GitHub repository to link the benchmark to that repository and start ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "RepoImportWorkflow",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " automatically. Every finished import with zero failed folders updates the linked benchmark to the newest commit's task versions. Custom benchmarks shared with your account appear under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Shared with me",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "; sharing a benchmark never exposes private draft tasks inside it.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-tables",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Forks and My tasks tables",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-tables-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Forks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists your private forks of canonical ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "benchmark_reference",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " tasks, while the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " table lists task versions with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "contributed",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " provenance that you authored, pushed with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se push",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or imported from a connected repository. Every version added to a fork preserves its ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "forked_from_digest",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lineage, and only the fork's author may version it. Use the table checkboxes to select up to 25 runnable tasks across ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Forks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to launch a batch run or create a custom benchmark from the selection.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-section-workbench",
         "type": "heading",
         "props": {
           "level": 2
@@ -611,27 +1880,611 @@
         "content": [
           {
             "type": "text",
-            "text": "Understand the harness",
+            "text": "Task workbench",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-body-1",
+        "id": "tasks-workbench-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "The harness runs the agent interaction loop and exposes its supported tools and options. Open Harnesses to inspect the original source, available versions and integration details. Original source and the Harbor adapter are distinct views.",
+            "text": "Opening a task (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/tasks/<id>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") shows its prompt, grading rubric, and run launcher at the top, followed by four lazy-loaded inspection sections below the fold.",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-section-2",
+        "id": "tasks-sub-environment",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Environment",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-environment-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Environment",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " displays the runtime profile parsed from ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ": ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Container image",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Network",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " mode, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Compute",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "cpus",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "memory_mb",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Storage",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "storage_mb",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and declared ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Applications",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Expand ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "MCP servers",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to inspect any Model Context Protocol servers configured for the task container (server name, command, arguments, and transport), or click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Download task bundle",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to fetch a fresh presigned URL for the stored bundle archive.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-files",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Files",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-files-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Files",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " renders the bundle manifest (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "GET /tasks/<id>/tree",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") in a read-only source browser with total file count, byte size, POSIX file mode (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "100644",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "100755",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and SHA-256 content digest prefix. Click any path (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "instruction.md",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "environment/Dockerfile",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "tests/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "solution/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to preview syntax-highlighted text, copy the file contents, or download the raw file without starting a container.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-gate",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Gate checks",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-gate-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Gate checks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " displays the recorded validity gate evidence for the task version: ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "NOP",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (a no-op agent must score ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "0.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " so the verifier does not pass empty submissions), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Oracle",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (the reference ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "solution/solve.sh",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " script must score ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "1.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Canary",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (whether the anti-contamination canary GUID is present), and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harbor Analyze",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (the retained LLM quality rubric report listing each criterion outcome as ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "pass",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "fail",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "not applicable",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " with a direct link to the analysis trial).",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-runs",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Runs",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-runs-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Runs",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists every visible trial recorded on the task version with its ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Outcome",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (reward score, pass/fail badge, or human preference rating), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Agent configuration",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (harness, model, step count, and tool calls), classified ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Error",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " chip, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Duration",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Cost",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". From any finished row, launch ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "GE analyze",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harbor analyze",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or follow the arrow link to open the full trial transcript and verifier log.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-section-cli",
         "type": "heading",
         "props": {
           "level": 2
@@ -639,48 +2492,325 @@
         "content": [
           {
             "type": "text",
-            "text": "Versions matter",
+            "text": "se command-line tool for tasks",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-body-2",
+        "id": "tasks-cli-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "Record the task and harness versions when interpreting a result. A changed instruction, environment or verifier can change what the score means, even if the task name stays the same.",
+            "text": "Use the ",
             "styles": {}
-          }
-        ],
-        "children": []
-      },
-      {
-        "id": "tasks-and-harnesses-section-3",
-        "type": "heading",
-        "props": {
-          "level": 2
-        },
-        "content": [
+          },
           {
             "type": "text",
-            "text": "Private authoring",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " CLI (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "cli/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", package ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-cli",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to author, validate, and upload tasks from your terminal:",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "tasks-and-harnesses-body-3",
+        "id": "tasks-cli-commands",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "Keep draft tasks private while developing them. Validate the resulting environment and grading behavior before sharing. Use the task authoring and QA workflows to inspect changes and their supporting evidence.",
+            "text": "1. Scaffold and run locally: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "se task init <org/name>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " creates a Harbor-native task directory (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "instruction.md",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "[ge]",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "solution/solve.sh",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "tests/Dockerfile",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "tests/criteria.py",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se run -t <dir> -a <agent> -m <model>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to test an agent trajectory locally or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se grade <dir>/tests",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to execute ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-rewardkit",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " criteria directly. ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "2. Validate the 5-check gate: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "se task validate <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " runs the no-op check (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "0.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), oracle check (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "1.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), canary GUID check, schema/profile check, and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "harbor check",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " rubric locally (pass ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "--json > gate.json",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to save the gate evidence receipt). ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "3. Upload to My tasks: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "se push <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se push --trust <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to submit your local gate verification) scans for secrets, symlinks, and nested archives (use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "--allow <glob>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " for reviewed test fixtures) and streams the bundle into ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My tasks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se skills push <skills_dir> --label <name>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to upload an Agent Skill overlay.",
             "styles": {}
           }
         ],
@@ -690,24 +2820,1271 @@
     "targets": [
       {
         "key": "tasks",
-        "block_id": "tasks-and-harnesses-section-0"
+        "block_id": "tasks-section-workspace"
       },
       {
+        "key": "tasks-new-draft",
+        "block_id": "tasks-sub-drafts"
+      },
+      {
+        "key": "tasks-skill2env",
+        "block_id": "tasks-sub-skill2env"
+      },
+      {
+        "key": "tasks-custom-benchmarks",
+        "block_id": "tasks-sub-benchmarks"
+      },
+      {
+        "key": "tasks-forks",
+        "block_id": "tasks-sub-tables"
+      },
+      {
+        "key": "tasks-table",
+        "block_id": "tasks-sub-tables"
+      },
+      {
+        "key": "tasks-environment",
+        "block_id": "tasks-sub-environment"
+      },
+      {
+        "key": "tasks-files",
+        "block_id": "tasks-sub-files"
+      },
+      {
+        "key": "tasks-gate",
+        "block_id": "tasks-sub-gate"
+      },
+      {
+        "key": "tasks-runs",
+        "block_id": "tasks-sub-runs"
+      },
+      {
+        "key": "tasks-cli",
+        "block_id": "tasks-section-cli"
+      }
+    ],
+    "source_refs": [
+      "okf/architectures/skill2env-authoring.md",
+      "okf/architectures/prompt-workspaces.md",
+      "okf/architectures/repo-imports.md",
+      "okf/architectures/task-orgs.md",
+      "okf/datasets/custom-benchmarks.md"
+    ]
+  },
+  {
+    "slug": "harnesses",
+    "title": "Harnesses",
+    "position": 5,
+    "blocks": [
+      {
+        "id": "harnesses-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "A harness is the agent runtime that executes inside a task container, calls tools and shell commands, talks to the selected model route, and writes a normalized trajectory for grading. Open ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harnesses",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/harnesses",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to browse the public harness catalog, inspect both upstream agent code and Harbor adapter code at pinned revisions, or save private modified harness versions under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My harnesses",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ".",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-section-library",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Library",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-library-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Library",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists all supported agent harnesses, including Harbor built-in harnesses (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Claude Code",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Codex",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Terminus-2",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "OpenCode",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Gemini CLI",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Cursor CLI",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Grok CLI",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Aider",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Goose",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "OpenHands",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "SWE-agent",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Mini SWE Agent",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Cline",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Continue",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Factory Droid",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Kimi CLI",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Qwen Code",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Pi",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Eve",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and benchmark-native harnesses. Use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Search harnesses",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to filter by name, catalog ID, family, description, or associated benchmark ID. Each row shows whether the harness originates from the pinned ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harbor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " runtime or a benchmark-specific family.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-section-source",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Original source and Harbor adapter",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-source-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click any harness in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Library",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to open its source browser (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/harnesses/<name>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Public harnesses expose two separate source views so an adapter is never mistaken for the upstream agent:",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-source-views",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Original source: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "Displays the upstream agent implementation at its reviewed GitHub commit (or the installed Harbor package source when the implementation lives inside Harbor). Use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Download harness source",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Download installed source",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to download the exact archive, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Upstream ↗",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to open the upstream repository, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Fork",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to fork on GitHub, or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Copy clone command",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to copy ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "git clone <repo>.git",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Refresh upstream",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to preview the latest upstream ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "HEAD",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " commit and get a direct ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Review changes from <sha> ↗",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " GitHub comparison link without mutating saved versions or existing runs. ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harbor adapter: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "Displays the Harbor integration code that installs the agent in the container, wires credentials and model flags, and converts outputs into ATIF trajectories, with its own ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Download adapter source",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " action.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-sub-integration",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Integration steps",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-sub-integration-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Expand ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Integration details",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " at the bottom of any harness page to inspect its catalog metadata: ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Integration status",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Discovered",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Adapting",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Validated",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Blocked",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Catalog identifier",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Family",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Origin",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harbor built-in",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Benchmark-native",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "License",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Reviewed revision",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Blockers",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Source entrypoints",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Harness variants",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Runtime requirements",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Associated benchmarks",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Source and validation evidence",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ".",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-section-mine",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "My harnesses",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-mine-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Switch to ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "My harnesses",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to manage private, immutable harness snapshots (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "harness_versions",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") stored in content-addressed storage under your account. You can create a private version in three ways: click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Upload .tar.gz",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to upload a ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": ".tar.gz",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": ".tgz",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " archive from your browser; choose a ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Connected repository",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (connected in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Settings -> Repositories",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), enter a branch, tag, or commit SHA in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Repository revision",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Import version",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "; or push from your terminal with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness push",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Click any saved version to browse its file tree or click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Download version",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to fetch the archive.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-sub-cli",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "se harness CLI and archive limits",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "harnesses-sub-cli-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "To modify a harness locally with the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " CLI, run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness pull <name>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to clone the upstream repository or download the exact installed Harbor source archive (plus the optional ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": ".ge-adapter",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " directory). Run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness init",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to scaffold a ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "[harness]",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " section in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " declaring ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", optional Python ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "entrypoint",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", exact pinned ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "requirements",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "parent",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness validate",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to check packaging and secret rules locally without importing user code, then run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness push ./my-harness",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to upload a private version. Each account may store up to 10 versions and 1 GiB of compressed archive bytes by default. Each archive accepts regular files only (up to 32 MiB compressed, 128 MiB expanded, and 10,000 files, with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " capped at 64 KiB and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "requirements",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " at 1 MiB) and rejects symlinks, case-folded path collisions, and credential findings. Uploaded versions are stored for source inspection, sharing, and download; custom Python adapter execution in Local Docker and GCP Batch is gated separately because Harbor loads adapter classes in the orchestration process.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      }
+    ],
+    "targets": [
+      {
         "key": "harnesses",
-        "block_id": "tasks-and-harnesses-section-1"
+        "block_id": "harnesses-section-library"
+      },
+      {
+        "key": "harnesses-library",
+        "block_id": "harnesses-section-library"
+      },
+      {
+        "key": "harnesses-source",
+        "block_id": "harnesses-section-source"
+      },
+      {
+        "key": "harnesses-integration",
+        "block_id": "harnesses-sub-integration"
+      },
+      {
+        "key": "harnesses-mine",
+        "block_id": "harnesses-section-mine"
+      },
+      {
+        "key": "harnesses-cli",
+        "block_id": "harnesses-sub-cli"
       }
     ],
     "source_refs": [
       "okf/architectures/harness-library.md",
-      "okf/architectures/skill2env-authoring.md",
-      "okf/datasets/custom-benchmarks.md"
+      "okf/architectures/repo-sources.md"
     ]
   },
   {
     "slug": "task-qa",
     "title": "Task QA and refinement",
-    "position": 5,
+    "position": 6,
     "blocks": [
+      {
+        "id": "task-qa-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Task QA",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " pairs an evidence-grounded diagnostic conversation with file diff review and side-by-side validation runs so you can fix brittle prompts, environment bugs, or rubric gaps without overfitting.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
       {
         "id": "task-qa-section-0",
         "type": "heading",
@@ -730,7 +4107,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Open the task QA workspace for the task you are examining. Describe the behavior you want to understand or improve, and point to the relevant instructions, grading rules or completed-run evidence.",
+            "text": "Open the Task QA workspace on the task or custom benchmark you are examining and describe the behavior you want to investigate.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s0-context",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Framing the diagnostic prompt",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s0-context-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Point the conversation to specific instructions, verifier rules, or completed trial outcomes so the analysis stays anchored to concrete artifacts.",
             "styles": {}
           }
         ],
@@ -758,7 +4163,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Use the conversation and its source references to follow the explanation back to task files and retained artifacts. A plausible explanation is not proof that a change improves the task.",
+            "text": "Follow source references in the conversation back to the underlying task files and retained trial artifacts.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s1-verify",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Separating agent errors from task defects",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s1-verify-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Use linked transcripts and verifier logs to confirm whether an unexpected score comes from agent behavior, ambiguous instructions, missing environment packages, or brittle grading checks.",
             "styles": {}
           }
         ],
@@ -786,7 +4219,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Inspect proposed prompt or skill changes and their differences from the current version. Keep the intended behavior explicit, and check that the change does not merely accommodate one example.",
+            "text": "Inspect proposed prompt, skill overlay, or verifier diffs against the current task version before applying them.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s2-generalize",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Preventing overfitting and rubric leakage",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s2-generalize-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Keep task requirements explicit without leaking hidden test assertions into the prompt or tailoring a change to pass a single transcript.",
             "styles": {}
           }
         ],
@@ -814,7 +4275,35 @@
         "content": [
           {
             "type": "text",
-            "text": "Test a focused change using comparable work and inspect the results. Preserve completed evidence when only grading needs recovery. Keep draft revisions and published task behavior distinct while iterating.",
+            "text": "Validate a focused draft change against the baseline task under an identical harness and model configuration.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s3-promote",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Paired comparisons and draft promotion",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "task-qa-s3-promote-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Preserve completed agent evidence when only grading needs recovery, and keep draft revisions separate from published catalog tasks until validation succeeds.",
             "styles": {}
           }
         ],
@@ -829,14 +4318,183 @@
     ],
     "source_refs": [
       "okf/architectures/task-qa.md",
-      "okf/architectures/task-qa-comparisons.md"
+      "okf/architectures/task-qa-comparisons.md",
+      "okf/architectures/prompt-workspaces.md"
     ]
   },
   {
     "slug": "credentials",
-    "title": "Credentials and account setup",
-    "position": 6,
+    "title": "Settings",
+    "position": 7,
     "blocks": [
+      {
+        "id": "settings-scope",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Settings",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/settings",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") manages your contributor identity (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Profile",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), encrypted model provider secrets and local model tunnels (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Credentials",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), personal tokens for the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " CLI (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "API keys",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), GitHub App repository connections and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " eval imports (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Repositories",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org/name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " publishing namespaces (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Organizations",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and active skill refinements (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Private skill revisions",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ").",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-profile",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Profile",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-profile-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Your contributor profile sets the first and last name shown on runs you launch, tasks you publish, and dataset leaderboards, along with optional GitHub, LinkedIn, and website links and your authenticated sign-in email.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
       {
         "id": "credentials-section-0",
         "type": "heading",
@@ -846,7 +4504,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Add a credential",
+            "text": "Credentials",
             "styles": {}
           }
         ],
@@ -859,7 +4517,242 @@
         "content": [
           {
             "type": "text",
-            "text": "Open Settings and choose Credentials. Select a supported provider, give the credential a recognizable label, and save the required key or supported sign-in. Model calls use the selected credential and its provider account.",
+            "text": "Credentials",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " stores your model provider OAuth subscriptions, BYOK API keys, compute tokens, and self-hosted model servers. Your credential funds model calls while the platform meters container compute.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-add",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Stored credentials",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-add-note",
+        "type": "quote",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Note: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "You can add any OAuth token from any of the harnesses, any API key, and any of the inference providers. If we don't have an inference provider you want, we will onboard it.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-add-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "+ Add credential",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to register an OAuth subscription or API key under a recognizable label. Supported OAuth subscriptions include native harness sign-ins such as Claude Code (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "claude setup-token",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), OpenAI Codex (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "~/.codex/auth.json",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), Antigravity (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "~/.gemini/antigravity-cli/antigravity-oauth-token",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and xAI Grok (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "~/.grok/auth.json",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Supported API keys include inference providers (Anthropic, OpenAI, Google, OpenRouter, DeepSeek, and CheaperInference) as well as Hugging Face compute tokens. On save or edit, the control plane probes the provider live (or validates the OAuth bundle) and sets the row's status badge (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "valid",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "auto-refreshed",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "expiring soon",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "expired",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "revoked",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "unsupported",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "expiry unknown",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Make default",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to preselect a usable credential for its provider, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Edit",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to rename a row or replace its secret in place, or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Revoke",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to retire it immediately.",
             "styles": {}
           }
         ],
@@ -869,25 +4762,73 @@
         "id": "credentials-section-1",
         "type": "heading",
         "props": {
-          "level": 2
+          "level": 3
         },
         "content": [
           {
             "type": "text",
-            "text": "Read the status",
+            "text": "Key vault and write-only custody",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "credentials-body-1",
+        "id": "credentials-section-1-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "A stored credential is not necessarily verified and ready. Check its status and any provider-specific guidance. A temporary verification outage is different from a rejected or revoked credential.",
+            "text": "Secrets are never stored in plaintext in the database. Each row in the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "credentials",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " table stores only non-secret metadata (provider, kind, label, a short prefix/suffix hint, a SHA-256 fingerprint, health state, and default flag) alongside an opaque ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "kms:<hex>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " reference. The secret payload is sealed in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "KmsSecretStore",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " with AES-256-GCM envelope encryption under a fresh per-secret data encryption key (DEK) wrapped by Google Cloud KMS in the dedicated vault bucket. Both the Cloud KMS wrap and the AES-256-GCM cipher bind the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "kms:<hex>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " reference as Additional Authenticated Data (AAD), preventing ciphertext substitution across rows. Custody is strictly write-only: no API endpoint, UI screen, or administrator view ever reads back a stored secret, and the browser clears the form input before the save request completes.",
             "styles": {}
           }
         ],
@@ -897,25 +4838,25 @@
         "id": "credentials-section-2",
         "type": "heading",
         "props": {
-          "level": 2
+          "level": 3
         },
         "content": [
           {
             "type": "text",
-            "text": "Agent and judge may differ",
+            "text": "LLM gateway and virtual keys",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "credentials-body-2",
+        "id": "credentials-section-2-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "Review the credential selected for the agent and the credential selected for grading. A compatible agent key does not necessarily fund the judge. Saving or replacing a key does not silently rebind already submitted work.",
+            "text": "The platform LiteLLM gateway is split into two isolated services: an IAM-protected management plane (reachable only by the API and worker with an audience-bound IAM token and master key) and a public runtime inference facade that holds no database or provider keys and forwards only model inference routes. When a run uses a gateway-backed route, whether platform-funded or funded by your own API key (such as OpenRouter, DeepSeek, CheaperInference, or an own-key upstream route), the worker registers a login-and-model entry on the management plane and mints a job-scoped virtual key for that run. The trial container receives only that short-lived virtual key and the runtime facade URL; your raw provider API key never enters the sandbox container environment, and the virtual key is revoked automatically when the job finishes.",
             "styles": {}
           }
         ],
@@ -925,32 +4866,752 @@
         "id": "credentials-section-3",
         "type": "heading",
         "props": {
-          "level": 2
+          "level": 3
         },
         "content": [
           {
             "type": "text",
-            "text": "Recover deliberately",
+            "text": "Harness OAuth delivery and artifact scrubbing",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "credentials-body-3",
+        "id": "credentials-section-3-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "If a run reports a credential problem, inspect the reason and manage that credential in Settings. Retry eligible work through its explicit recovery action. Another saved credential is not an automatic replacement.",
+            "text": "For harnesses that authenticate directly with a native OAuth session or provider credential, the worker resolves the secret from the vault just in time at launch and clears conflicting inherited environment variables before injecting the credential channel. Where the control plane owns OAuth token rotation (such as xAI Grok sessions), the worker strips the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "refresh_token",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " before writing the session file into the container so the sandbox sees only the short-lived access token; for rotating Codex OAuth tokens, the worker serializes refresh under a per-credential lock and persists the updated bundle as a new KMS secret version. Agent execution and judge/verifier grading bind and resolve their credentials in separate role-isolated scopes (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "job_credentials",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " by role), so an untrusted agent container cannot read a separate grading key. Every credential must be at least 14 characters so the worker's live and terminal artifact scrubber can redact exact secret values, virtual keys, and provider token patterns from trial logs, trajectories, and verifier output before storage.",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "credentials-section-4",
+        "id": "credentials-sub-endpoints",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Self-hosted servers",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-note",
+        "type": "quote",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Recommendation: ",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "We recommend Unsloth Studio for serving and managing local models, but Self-hosted servers works with any local inference provider, including LM Studio, Ollama, vLLM, llama.cpp, a LiteLLM proxy, or any OpenAI-compatible server. If we don't have your local inference provider on there, give us a holler and we will onboard it.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "+ Add server",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to benchmark models running on your own workstation or cluster. When you register a server and click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Refresh models",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", the control plane probes the endpoint, detects the server kind (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "unsloth_studio",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "lm_studio",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ollama",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "vllm",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "litellm",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "llama_cpp",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "openai_compatible",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), records each model's quantization and capabilities, and registers it on the platform LiteLLM gateway under an endpoint-scoped alias (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "sh-<endpoint>-<model>[-<quant>]",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). During a run, agent containers and certified RewardKit judges call the platform LiteLLM gateway with a per-job virtual key, and the gateway forwards requests to your hardware. Model calls are priced at $0 and only sandbox compute is metered.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-relay",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Connect through the relay",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-relay-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "In ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "+ Add server",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", select ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Connect through the relay",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", enter a label and the localhost port your server listens on (presets for LM Studio ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "1234",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", Ollama ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "11434",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", vLLM ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "8000",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", LiteLLM ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "4000",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or Unsloth Studio ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "8888",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), plus an optional server token, and click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Get connector config",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". The platform allocates a dedicated relay slot and displays a one-time bundle: a pinned ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "frpc",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " download link for your OS, a rendered ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "frpc.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " containing your endpoint token, and the relay CA certificate (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-relay-ca.pem",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Save all three files in the same directory and run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "./frpc -c frpc.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " from that folder. Your machine dials outbound over TLS to the platform relay (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "frps",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " on port ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "7000",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), which binds your assigned ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "2xxxx",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " port strictly to ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "127.0.0.1",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " so only the platform gateway can reach it and no inbound port is opened on your network.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-cloudflare",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Public HTTPS URL and Cloudflare Tunnel",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-cloudflare-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "If you prefer to publish your server over HTTPS using Cloudflare Tunnel (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "cloudflared",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") or Unsloth Studio's built-in remote URL, select ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Public HTTPS URL",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "+ Add server",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". For a zero-account quick tunnel, start your local server with authentication enabled, run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "cloudflared tunnel --url http://localhost:<port>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (for example ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "http://localhost:8888",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " for Unsloth Studio or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "http://localhost:1234",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " for LM Studio), and paste the generated ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "https://<random>.trycloudflare.com",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " origin into ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "https:// address",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " along with your server bearer token (or use a named Cloudflare Tunnel on your own domain for a permanent hostname). The server token is sealed write-only in the KMS vault and sent only from the platform gateway to your origin. Public URLs are protected against SSRF and DNS rebinding: private, loopback, link-local, and metadata IP addresses and HTTP redirects are refused on every probe.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-unsloth-tip",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Unsloth Studio setup",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "credentials-sub-endpoints-unsloth-tip-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Unsloth Studio runs two local HTTP servers: the Studio backend (default port ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "8888",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or the URL shown in Studio under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Settings -> Remote & LAN",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") protected by your Studio API token, and a separate dynamically assigned localhost port for the loaded model's keyless ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "llama-server",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " runtime. Always point your tunnel or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Public HTTPS URL",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " at the Studio backend (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "8888",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Remote & LAN",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") with your Studio API token rather than tunneling the raw ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "llama-server",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " port: Studio lists every cached model with its exact quantization (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "quant",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "loaded",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " flag without needing a second tunnel, keeps the port fixed across model reloads, and unlocks remote ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Load / Unload",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Save settings",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (context length, parallel slots, KV cache type, speculative decoding, GPU memory mode, and reasoning switch) directly from Settings and the run launcher. Load your model once before clicking ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Refresh models",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " so ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "/v1/status",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " populates parallel slots, context length, and build facts.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys",
         "type": "heading",
         "props": {
           "level": 2
@@ -958,20 +5619,1450 @@
         "content": [
           {
             "type": "text",
-            "text": "Keep account details complete",
+            "text": "API keys",
             "styles": {}
           }
         ],
         "children": []
       },
       {
-        "id": "credentials-body-4",
+        "id": "settings-api-keys-body",
         "type": "paragraph",
         "props": {},
         "content": [
           {
             "type": "text",
-            "text": "Use Profile in Settings to maintain the identity details required for contributions and paid operations. Sign-out ends your browser session; it does not cancel work that was already submitted.",
+            "text": "API keys",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-sk-<prefix>.<secret>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") are personal bearer tokens that authenticate the ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " command-line tool against the platform API (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "https://<site>/api/ge",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ").",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-cli",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "se command-line tool",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-cli-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "The ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " CLI (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "cli/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", package ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-cli",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", also installed as ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") wraps ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "harbor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " for local task authoring, validation, and platform uploads. Install ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "harbor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "uv tool install harbor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "uv sync",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " from the repository root to install ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "uv run se doctor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to verify that ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "harbor",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-rewardkit",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "docker",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " match the platform pin. Authenticate once by running ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se auth --url https://<site>/api/ge",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and pasting your API key (or passing ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "--key-stdin",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " in CI). ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se auth",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " verifies the token against ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "GET /identity/current",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and writes it with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "0600",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " permissions to ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "~/.config/se/auth.json",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Once signed in, use ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se push <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se push --trust <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") to upload tasks, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se skills push <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to upload skill overlays, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se harness push <dir>",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to upload private harness versions, and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se models refresh",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to re-list models for your stored CLI sign-ins.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-create",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Create a key",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-create-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Enter a key ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Name",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (for example ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "laptop",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and an ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Expires after (days)",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " value between 1 and 365 days (90 days by default), then click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Create key",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Copy the full secret immediately and click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "I have copied it",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "; the plaintext key is shown only once. In the database (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "api_keys",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), the platform stores only the 12-character hex prefix, a random 16-byte salt, and a SHA-256 hash verified in constant time. Creating a key requires a push-capable role (contributor or admin) and a completed profile (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "First name",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Last name",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "LinkedIn",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Each account may hold up to 10 active keys at once and create at most 5 keys per hour.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-revoke",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Your keys",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-api-keys-revoke-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Your keys",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists every active, non-expired key on your account with its visible prefix (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-sk-<prefix>...",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), creation date, last-used timestamp, and expiration date. An API key can upload tasks and run work as you (capped at 2 concurrent streaming uploads per user), but the key-management routes accept only a browser session and reject requests authenticated with an API key (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "403",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") so a leaked CLI token can never mint or revoke keys. Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Revoke",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " next to any key to invalidate it immediately.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Repositories",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Repositories",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " connects GitHub repositories through the platform GitHub App and imports their committed ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " evaluation sets into private task versions and linked custom benchmarks.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories-connect",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Connect GitHub",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories-connect-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Connect GitHub",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to authorize the platform GitHub App and pick up to 200 repositories. The platform reads each connected repository at its default branch using a short-lived installation token scoped to that single repository. Each ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " manifest in the repository declares an eval set whose ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "[generate] output",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " directory names the folder of tasks (when a repository has no ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", the platform reads ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "evals/",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " by default). The table reports each set's manifest status (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml found",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "no se.toml: evals/ is read",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml is invalid",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "App removed on GitHub",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "you no longer have access on GitHub",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and also records your GitHub Organization installation grants for ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Organizations",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Remove",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " on any row to disconnect that repository.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories-import",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Import evals",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-repositories-import-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Import evals",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " next to any eval set to run ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "RepoImportWorkflow",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " against the newest commit on the repository's default branch. The importer lists every folder under the set containing a ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", reads up to 8 folders and 8 files per folder concurrently into content-addressed storage, expands any ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "<name>.cas.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " content-store pointers, and runs the upload credential scanner (honoring ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "[scan] allow",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " globs in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Unchanged folders reuse their existing task version without re-reading GitHub. When a folder includes a gate receipt (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "gate.json",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "[gate] evidence",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "se.toml",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), the importer verifies ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "nop = 0.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "oracle = 1.0",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", schema checks, and image policy via ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "trust_task",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". If the eval set is linked to a custom benchmark, a finished import with no failed folders updates the benchmark to the new versions automatically, and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Make current",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " on an earlier import row rolls the benchmark back to that commit.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Organizations",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Organizations",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " controls who may publish and version tasks under a global ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org/name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " namespace. All organization changes require a contributor or admin role and a signed-in browser session (API keys are refused with ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "403",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ").",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations-create",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Create an org",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations-claim-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Enter an organization ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Name, as tasks write it",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " (up to 128 characters matching ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " without ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "..",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and an optional ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Display name",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", then click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Create org",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ". If you connected a GitHub Organization under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Repositories",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Create org from <login>",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to claim the lowercased login and link it in one step. Publishing your first task or creating your first draft under an unclaimed ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " name also claims it automatically. The ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org_refusal",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " guard prevents non-admins from claiming an organization where another author already owns a non-fork task or draft, prevents claiming another user's account ID, and prevents non-admins from superseding canonical ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "benchmark_reference",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " task versions.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations-members",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Organization members and GitHub organization",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-organizations-members-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Each organization card lists its members, their roles (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "owner",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "member",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "member through GitHub",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), and, for your own row only, your sign-in email. Owners can enter a contributor's sign-in email under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Add a member by email",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " and click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Add member",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", or click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Remove",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to revoke a direct member (the last owner cannot be removed). Owners can also select a connected ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "GitHub organization",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " from the dropdown to link its GitHub App installation ID: anyone with an active installation grant (verified within the last 30 days by connecting GitHub in ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Repositories",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") is recognized as a member through GitHub and may publish under ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "org/name",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ".",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-skill-revisions",
+        "type": "heading",
+        "props": {
+          "level": 2
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Private skill revisions",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-skill-revisions-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Private skill revisions",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " manages the active Agent Skill refinements saved under your account from Task QA or analysis plugins.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-skill-revisions-reset",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Your private skill revisions",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "settings-skill-revisions-reset-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Your private skill revisions",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " lists each active target key (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "target_key",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ") and its 8-character refinement ID prefix (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "refinement_id",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "). Plugin skill revisions apply automatically to your own analysis launches, whereas benchmark skill revisions are selected explicitly in the run launcher. If an upstream plugin updates and marks a saved refinement incompatible (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "plugin updated; shipped skill is in use",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": "), or if you want to discard a private refinement, click ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Reset to shipped skill",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " to compare-and-swap the active pointer back to the default shipped skill.",
             "styles": {}
           }
         ],
@@ -981,12 +7072,108 @@
     "targets": [
       {
         "key": "settings",
+        "block_id": "settings-scope"
+      },
+      {
+        "key": "settings-profile",
+        "block_id": "settings-profile"
+      },
+      {
+        "key": "settings-credentials",
         "block_id": "credentials-section-0"
+      },
+      {
+        "key": "settings-credentials-add",
+        "block_id": "credentials-sub-add"
+      },
+      {
+        "key": "settings-credentials-stored",
+        "block_id": "credentials-section-1"
+      },
+      {
+        "key": "settings-credentials-gateway",
+        "block_id": "credentials-section-2"
+      },
+      {
+        "key": "settings-credentials-runtime",
+        "block_id": "credentials-section-3"
+      },
+      {
+        "key": "settings-credentials-endpoints",
+        "block_id": "credentials-sub-endpoints"
+      },
+      {
+        "key": "settings-credentials-relay",
+        "block_id": "credentials-sub-endpoints-relay"
+      },
+      {
+        "key": "settings-credentials-cloudflare",
+        "block_id": "credentials-sub-endpoints-cloudflare"
+      },
+      {
+        "key": "settings-credentials-unsloth",
+        "block_id": "credentials-sub-endpoints-unsloth-tip"
+      },
+      {
+        "key": "settings-api-keys",
+        "block_id": "settings-api-keys"
+      },
+      {
+        "key": "settings-api-keys-cli",
+        "block_id": "settings-api-keys-cli"
+      },
+      {
+        "key": "settings-api-keys-create",
+        "block_id": "settings-api-keys-create"
+      },
+      {
+        "key": "settings-api-keys-revoke",
+        "block_id": "settings-api-keys-revoke"
+      },
+      {
+        "key": "settings-repositories",
+        "block_id": "settings-repositories"
+      },
+      {
+        "key": "settings-repositories-connect",
+        "block_id": "settings-repositories-connect"
+      },
+      {
+        "key": "settings-repositories-import",
+        "block_id": "settings-repositories-import"
+      },
+      {
+        "key": "settings-organizations",
+        "block_id": "settings-organizations"
+      },
+      {
+        "key": "settings-organizations-create",
+        "block_id": "settings-organizations-create"
+      },
+      {
+        "key": "settings-organizations-members",
+        "block_id": "settings-organizations-members"
+      },
+      {
+        "key": "settings-skill-revisions",
+        "block_id": "settings-skill-revisions"
+      },
+      {
+        "key": "settings-skill-revisions-reset",
+        "block_id": "settings-skill-revisions-reset"
       }
     ],
     "source_refs": [
-      "okf/architectures/auth-byok-user-flows.md",
-      "okf/architectures/auth-byok-run-security-spec.md"
+      "okf/architectures/oidc-byok-vaulting.md",
+      "okf/architectures/platform-gateway.md",
+      "okf/architectures/auth-byok-run-security-spec.md",
+      "okf/architectures/self-hosted-model-relay.md",
+      "okf/runbooks/connect-self-hosted-server.md",
+      "okf/research/relay-and-tunnel-options.md",
+      "okf/research/local-model-server-facts.md",
+      "okf/adrs/adr-0013-self-service-api-keys.md",
+      "okf/architectures/repo-imports.md",
+      "okf/architectures/task-orgs.md"
     ]
   }
 ]

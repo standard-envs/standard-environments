@@ -77,7 +77,7 @@ export function HarnessLibrary() {
     }), "Upload failed");
   }
   return (
-    <div className="h-full overflow-y-auto">
+    <div data-docs-target="harnesses" tabIndex={-1} className="h-full overflow-y-auto">
       <WorkspaceHeader
         title="Harnesses"
         description="Explore the code. Make it your own."
@@ -85,6 +85,7 @@ export function HarnessLibrary() {
       <div className="mx-auto max-w-6xl space-y-6 p-5">
         <div className="flex flex-wrap items-center gap-4 border-b border-border pb-4">
           <button
+            data-docs-target="harnesses-library"
             aria-pressed={!mine}
             onClick={/** Show the public harness catalog. */ () => setMine(false)}
             className={!mine ? "text-accent" : "text-muted"}
@@ -92,6 +93,7 @@ export function HarnessLibrary() {
             Library
           </button>
           <button
+            data-docs-target="harnesses-mine"
             aria-pressed={mine}
             onClick={/** Show the user’s private harness versions. */ () => setMine(true)}
             className={mine ? "text-accent" : "text-muted"}

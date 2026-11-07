@@ -63,10 +63,27 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   activity: () => <Activity />,
 };
 
+/** Map a settings section to its registered documentation target key. */
+function settingsDocsTarget(section: SettingsSection): string | undefined {
+  if (
+    section === "profile" ||
+    section === "credentials" ||
+    section === "spend-limit" ||
+    section === "api-keys" ||
+    section === "repositories" ||
+    section === "organizations" ||
+    section === "skill-revisions"
+  ) {
+    return `settings-${section}`;
+  }
+  return undefined;
+}
+
 export function SettingsSurface({ section }: { section: SettingsSection }) {
   const { identity, capabilities } = useIdentity();
   const current = SETTINGS_SECTIONS.find((each) => each.id === section)!;
   const allowed = sectionVisibleTo(current.audience, capabilities);
+  const activeTarget = settingsDocsTarget(section);
 
   return (
     <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] overflow-hidden">
@@ -88,6 +105,7 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
           <Link
             key={each.id}
             href={settingsSectionHref(each.id)}
+            data-docs-follow-target={settingsDocsTarget(each.id)}
             aria-current={section === each.id ? "page" : undefined}
             className={cn(
               buttonVariants({
@@ -101,7 +119,12 @@ export function SettingsSurface({ section }: { section: SettingsSection }) {
         ))}
       </nav>
 
-      <div className="min-h-0 overflow-y-auto">
+      <div
+        key={section}
+        data-docs-target={activeTarget}
+        tabIndex={activeTarget ? -1 : undefined}
+        className="min-h-0 overflow-y-auto"
+      >
         {allowed ? (
           SECTION_BODY[section]()
         ) : (

@@ -39,7 +39,7 @@ export function SourceIntegration({ harness }: { harness?: AgentCatalogEntry }) 
   ] : [];
   const upstream = harness?.upstreamUrl ? evidenceHref(harness.upstreamUrl) : null;
   return (
-    <details className="text-sm">
+    <details data-docs-target="harnesses-integration" tabIndex={-1} className="text-sm">
       <summary className="cursor-pointer text-muted">Integration details</summary>
       <div className="mt-3 space-y-4 text-muted">
         {harness && <dl className="grid gap-3 break-words">
