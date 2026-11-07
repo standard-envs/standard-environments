@@ -105,6 +105,9 @@ sources:
   - resource: "services/api/src/ge_api/services/blog_reviews.py"
   - resource: "services/api/src/ge_api/services/blog_comments.py"
   - resource: "web/src/app/api/blog/[...path]/route.ts"
+  - resource: "web/src/app/api/workos/webhook/route.ts"
+  - resource: "web/src/lib/request-limits.ts"
+  - resource: "services/api/src/ge_api/routers/workos_webhook.py"
 related:
   - "okf/architectures/oidc-byok-vaulting.md"
 depends_on: []
@@ -278,7 +281,7 @@ upload that sends nothing for 60 seconds, or is still sending after 15 minutes, 
 with 408 so it frees the API's bundle reader. The four-minute wait for response headers
 starts once the body is sent. Once headers arrive, the deadline is cleared so long streams
 remain open; client disconnects still cancel the upstream response.
-Protected signed downloads and provider event handling require their own later reviews.
+Protected signed downloads require their own later review. The one provider event route, the WorkOS webhook relay, is described under "WorkOS webhook relay (2026-11-07)".
 
 ## Verification and release limits
 
@@ -520,3 +523,7 @@ Who may do what with draft reviews and public comments, and the code that enforc
 - **Cross-site writes.** The public-site Worker refuses a POST or DELETE to either handoff (`/blog/drafts/_access`, `/blog/drafts/_review`), a reviewer or author API call, or a POST to `/api/blog-comments` unless `Sec-Fetch-Site` is `same-origin`, or, where the header is absent, `Origin` is the site's own (`fromThisSite` in `landing/worker/reviews.ts`; `same-site` is refused, since the app host shares the site). Comment POSTs fail with 403 before the body is read or the app is called, including `no-cors` requests carrying JSON as `text/plain`, so another site cannot consume a visitor's IP quota through their browser. Nonbrowser comment clients must supply a matching `Origin` if they omit fetch metadata; headerless POSTs are refused. Direct clients can set these headers themselves, so this policy does not authenticate them or replace quotas. Reads pass. Both handoff pages send `Referrer-Policy: same-origin` so their form POST keeps its `Origin` (`landing/tests/comments.test.mjs`).
 - **Exports.** In the CSV export a cell that starts with `=`, `+`, `-`, `@`, a tab, a carriage return or a line feed gains a leading `'`, so a spreadsheet shows reviewer text instead of running it; the JSON export is unchanged (`test_the_csv_export_defuses_spreadsheet_formulas`).
 - **The web bridge.** `/api/blog/*` (`web/src/app/api/blog/[...path]/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts`, because the public site has no app session to carry. It forwards only the `review`, `reviews` and `comments` paths (404 for anything else) and refuses a bearer that is not shaped like a JWT with 401. It sends the caller's bearer through `forwardBearerRequest` without ambient cookies.
+
+## WorkOS webhook relay (2026-11-07)
+
+`/api/workos/webhook` (`web/src/app/api/workos/webhook/route.ts`) is left out of the AuthKit matcher in `web/src/proxy.ts` (the matcher test pins it), because WorkOS calls it with a signature and no session. It accepts POST only, refuses a body over the shared `MAX_BODY_BYTES` (256 KiB, `web/src/lib/request-limits.ts`, also used by `api/zero/authorize`) with 413 before the API sees any of it, and forwards the raw bytes and the `WorkOS-Signature` header, with no cookie or authorization, to the API's `/workos/webhook` (10 s deadline, redirects refused). It holds no secret, parses nothing and returns the API's status with an empty body, or 503 when the API is unreachable. The API verifies the signature, so a signed-in user's call through the bridge to that API route still needs WorkOS's signature to do anything. What the API does with a verified delivery is in [WorkOS identity lifecycle](workos-identity-lifecycle.md).
