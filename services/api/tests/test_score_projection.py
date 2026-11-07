@@ -1320,6 +1320,30 @@ async def test_a_family_with_a_source_job_but_no_rows_still_projects(
     assert {(org, name) for org, name, _job in asked} == {(task.org, task.name)}
 
 
+async def test_a_queue_row_naming_a_job_is_never_skipped(session, users, monkeypatch):
+    """A row naming a job projects even for a family with no trial or Harbor job, as
+    the drain follows that job's campaign cells and comparisons."""
+    _benchmark_row, task, group = await _family(session)
+    job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+    await session.execute(sa.delete(JobOutcome))
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await session.execute(
+        sa.update(JobSubmission)
+        .where(JobSubmission.job_id == job.job_id)
+        .values(kind="trial_analyze")
+    )
+    await session.execute(
+        sa.insert(ScoreRefreshQueue).values(
+            task_org=task.org, task_name=task.name, job_id=job.job_id
+        )
+    )
+    asked = _count_projections(monkeypatch)
+    await _commit(session)
+    assert set(asked) == {(task.org, task.name, job.job_id)}
+
+
 def select_job_outcomes(task):
     """The summed trial counts of the stored job rows of `task`'s family."""
     return (
