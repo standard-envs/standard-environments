@@ -303,16 +303,18 @@ rows are never rewritten.
    the model is resident. On completion it opens a fresh session and calls
    `refresh_endpoint`, the same probe-and-register path as a manual refresh,
    so `loaded`, `parallel_slots`, `context_length`, and quantization update
-   from the server's own `/v1/status`. `GET …/load-progress` combines the
-   process-local job state with the progress stored in the `model_endpoints`
-   columns `studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`
-   and `studio_load_fraction`: Studio has no progress push, so one
-   follower per process (`_follow_loads`) reads every running load's
-   `/v1/load-progress` every 2 s and stores it when it changes, and the
-   `model_endpoints` trigger sends the `endpoints:` event the load form re-reads on
-   (2026-11-03). The load clears the columns with its lease. A load whose job died with its
-   process is adopted by the next progress read and ended by the follower when Studio goes
-   idle or after the lease a load started here gets. `POST …/unload` sends `POST /v1/unload` then
+   from the server's own `/v1/status`. `GET …/load-progress` reports the process-local
+   job's state and wait text, with the numbers (`phase`, bytes, fraction) read from
+   Studio's `/v1/load-progress` at the moment of the request and stored nowhere: Studio has
+   no progress push and samples only when asked, so nothing reads it on a clock, and a
+   request to Studio that fails leaves the job `loading` with no numbers. A load no job
+   here tracks (another process's, or one whose process died) is reported from Studio's own
+   `/v1/load-progress` and `/v1/status` the same way. The page hears a load start and end
+   through the endpoint's `studio_load_expires_at` lease (set by `begin_load`, cleared by
+   the load task with a failure-only backoff) and the `loaded` flag, each sending the
+   `endpoints:` event (2026-11-07). While a load runs and its tab is visible, the load form
+   reads this route again 2 s after each reply (Studio exposes progress only as a snapshot),
+   so the line keeps moving and a load whose API process died is still seen to end. `POST …/unload` sends `POST /v1/unload` then
    refreshes the same way, and cancels a load of that endpoint still waiting
    for running trials, which would otherwise send `/v1/load` once they drain. `EndpointModelRead.load_options` prefills the
    launcher from the model's own probed columns (`training_context_length`,
@@ -536,8 +538,11 @@ endpoint writes; `useVault` implements them against `loadStudioModel` /
 load and unload; because `endpoints.load` returns while Studio is still
 loading, the terminal progress read (`loaded`, `failed`, or `idle`) performs
 the final refresh of `loaded`/`loadOptions`, and the form calls the endpoint
-refresh when progress reads give up after repeated transport failures. The form
-re-reads progress on each `endpoints:` live event, never on a timer.
+refresh when a read a change notice started gives up after repeated transport
+failures; a read the 2 s sample started keeps the load running for up to two minutes
+instead. The form
+re-reads progress on each `endpoints:` live event and, while its tab is visible
+and a load runs, 2 s after each reply.
 
 Two scope notes from the layer-2 build: the agent roster's self-hosted catalog
 (`AgentRosterEntry.selfHostedModels`, `AgentCatalogModel`) carries no

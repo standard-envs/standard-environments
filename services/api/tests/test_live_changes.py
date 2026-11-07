@@ -53,6 +53,11 @@ USER_RUNS_MIGRATION = (
 )
 
 
+DROP_STUDIO_PROGRESS_MIGRATION = (
+    Path(__file__).parents[1] / "migrations/versions/20261107_drop_studio_progress.py"
+)
+
+
 def _registry(migration: Path, name: str) -> Any:
     """A migration's table registry, read from the migration itself."""
     spec = importlib.util.spec_from_file_location(migration.stem, migration)
@@ -63,8 +68,15 @@ def _registry(migration: Path, name: str) -> Any:
 
 
 def _live_tables() -> tuple[tuple[str, str, tuple[str, ...]], ...]:
-    """The live tables and the columns each one's subjects hear."""
-    return _registry(MIGRATION, "LIVE_TABLES")
+    """The live tables and the columns each one's subjects hear, less columns a later
+    migration dropped (it names them, so no test repeats the list)."""
+    dropped = {
+        n for n, _ in _registry(DROP_STUDIO_PROGRESS_MIGRATION, "PROGRESS_COLUMNS")
+    }
+    return tuple(
+        (table, select, tuple(c for c in columns if c not in dropped))
+        for table, select, columns in _registry(MIGRATION, "LIVE_TABLES")
+    )
 
 
 @asynccontextmanager
@@ -654,19 +666,11 @@ async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
         assert await asyncio.wait_for(heard.get(), timeout=5) == "repo_imports:owner"
 
 
-async def test_an_adopted_load_ended_elsewhere_still_wakes_its_page(
-    isolated_engine, monkeypatch
-):
-    """A load another process finished already cleared the row, so the follower's
-    guarded clear changes nothing; dropping the job must still wake the page."""
-    from datetime import UTC, datetime, timedelta
-
+async def _studio_owner_endpoint(factory, *, lease=None):
+    """An owner and a Studio endpoint row they hold; `lease` is its load lease."""
     from ge_api.db.tables import ModelEndpoint
-    from ge_api.services import studio_control
-    from ge_core.adapters.studio_control import StudioLoadProgress
     from ge_core.models.self_hosted import EndpointAccess, EndpointStatus
 
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
         await seed.flush()
@@ -676,30 +680,74 @@ async def test_an_adopted_load_ended_elsewhere_still_wakes_its_page(
             access=EndpointAccess.RELAY,
             connector_secret_ref=f"file:{uuid4().hex}",
             status=EndpointStatus.PENDING,
+            studio_load_expires_at=lease,
         )
         seed.add(endpoint)
         await seed.commit()
-    monkeypatch.setattr(studio_control, "_FOLLOW_SECONDS", 0)
+    return endpoint
 
-    async def idle(*_: object) -> StudioLoadProgress:
-        """Studio has finished the load."""
-        return StudioLoadProgress(None, bytes_loaded=0, bytes_total=0, fraction=0.0)
 
-    monkeypatch.setattr(studio_control, "fetch_load_progress", idle)
-    # The lease the starting process held, which it cleared when the load ended.
-    job = studio_control.StudioLoadJob(
-        load_request_id="adopted",
-        gateway_alias="a",
-        started_at=datetime.now(UTC),
-        lease_until=datetime.now(UTC) + timedelta(minutes=5),
-        follow=(object(), object()),  # type: ignore[arg-type]
-        stored=StudioLoadProgress("loading_weights", 50, 100, 0.5),
+async def test_a_loads_lease_clear_wakes_its_owners_page(isolated_engine):
+    """The end of a load reaches the page by the lease write alone: nothing else sends
+    it, so this write is its own guard."""
+    from datetime import UTC, datetime, timedelta
+
+    from ge_api.services import studio_control
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    lease = datetime.now(UTC) + timedelta(minutes=5)
+    endpoint = await _studio_owner_endpoint(factory, lease=lease)
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        await studio_control._clear_lease(factory, endpoint.endpoint_id, lease)
+        assert await _sent(writer, heard) == ["endpoints:owner"]
+
+
+async def test_a_progress_read_sends_no_endpoints_notice(isolated_engine, monkeypatch):
+    """A read of a load Studio reports as running answers the page and writes nothing,
+    so it can never wake the page that asked and start a read-write-event loop."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+
+    from ge_api.services import studio_control
+    from ge_core.adapters.studio_control import StudioLoadProgress, StudioStatus
+    from ge_core.models.self_hosted import ServerKind
+
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    row = await _studio_owner_endpoint(factory)
+    # The shape Studio writes mid-load (recorded OpenAPI, 2026-10-04): phase "mmap".
+    running = StudioLoadProgress("mmap", bytes_loaded=50, bytes_total=100, fraction=0.5)
+    monkeypatch.setattr(
+        studio_control, "fetch_load_progress", AsyncMock(return_value=running)
     )
-    jobs = {endpoint.endpoint_id: job}
-    async with _heard(isolated_engine) as heard:
-        await asyncio.wait_for(studio_control._follow_loads(jobs, factory), timeout=5)
-        assert jobs == {}
-        assert await asyncio.wait_for(heard.get(), timeout=5) == "endpoints:owner"
+    monkeypatch.setattr(
+        studio_control,
+        "fetch_status",
+        AsyncMock(return_value=StudioStatus(None, None, None, None)),
+    )
+    monkeypatch.setattr(studio_control, "_target", AsyncMock(return_value=object()))
+    endpoint = SimpleNamespace(
+        endpoint_id=row.endpoint_id,
+        revoked_at=None,
+        server_kind=ServerKind.UNSLOTH_STUDIO,
+        studio_load_expires_at=None,
+        models=[SimpleNamespace(gateway_alias="a", disappeared_at=None, model_id="m")],
+    )
+    jobs: dict = {}
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        view = await studio_control.progress(
+            None,  # type: ignore[arg-type]
+            MagicMock(),
+            MagicMock(),
+            None,
+            object(),  # type: ignore[arg-type]
+            endpoint,  # type: ignore[arg-type]
+            "a",
+            jobs=jobs,
+        )
+        assert view.state == "loading"
+        assert view.progress == running
+        assert await _sent(writer, heard) == []
+    assert jobs == {}
 
 
 async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users):
