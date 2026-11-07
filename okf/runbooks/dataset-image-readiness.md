@@ -246,8 +246,9 @@ unknown implementation errors keep their original type. A held job waits only fo
 already aborts on: build host or registry unreachable, a command that timed out or
 could not start) that the activity did not mark non-retryable:
 `_check_image_publish` (`services/worker/src/ge_worker/service.py`) starts the workflow
-again with `start_images`, records "started again" in `last_error` and looks again after
-`IMAGE_PUBLISH_LOOK_SECONDS`. No run id is stored: every look polls the latest run of the
+again with `start_images`, records "started again" in `last_error` and waits for the build's
+release (`AWAIT_RELEASE`; a Temporal outage on the restart looks again after
+`retry_backoff_seconds`). No run id is stored: every look polls the latest run of the
 workflow id, so when another job's restart has already finished, this job launches from it
 and starts nothing. The 45-minute ceiling
 is checked after the poll and a restart never extends it. The cause is scrubbed
@@ -292,7 +293,9 @@ no image is mirrored. A publish records a new row for a pin only on an exact dig
 probes the pin's registry path by tag, and that tag may be another version. Shorthand pins stay in the
 runtime index, so a row that exists still maps one.
 `tasks.runtime_index_revision` records the inspector revision (`RUNTIME_INDEX_REVISION`) a
-task was indexed under; the worker's sweep re-inspects rows stamped with another value.
+task was indexed under. Import stamps it, and no worker sweep re-inspects rows stamped with another
+value (the `task-runtime-index` sweep was retired with the reconcile): a revision bump runs
+`ge-ingest task-runtime-backfill` (`services/api/src/ge_api/cli.py:4113`, which calls `backfill_task_runtime`).
 
 ### Declared limits (revision 2, 2026-10-30)
 
@@ -339,8 +342,8 @@ environment to resolve authored argument values.
 Only executed `.yaml` service images enter the runtime inventory across root and
 step roles. Shared recipe text and matching argument/target analyses are reused
 within one inspection, with no cache carried across task versions or requests.
-A task indexed under an older `RUNTIME_INDEX_REVISION` refreshes the dataset inventory on the
-worker's sweep or `task-runtime-backfill` in pages (`--limit`, `--after`), with no `--force`, while
+A task indexed under an older `RUNTIME_INDEX_REVISION` refreshes the dataset inventory on
+`task-runtime-backfill` in pages (`--limit`, `--after`), with no `--force`, while
 submission reads the stored bundle's current facts.
 Since SN-U2/U3 (2026-10-01) that
 view is a `ManifestTree` held in memory under per-file caps, never a temporary

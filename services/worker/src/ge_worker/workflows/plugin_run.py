@@ -26,8 +26,8 @@ with workflow.unsafe.imports_passed_through():
 # stage that keeps failing retries until its owner cancels the run, which stops it.
 _STAGE_TIMEOUT = timedelta(hours=1)
 _STEP_TIMEOUT = timedelta(minutes=5)
-_LOOK_EVERY = timedelta(seconds=30)
 #: Waits hold no timer: the row's `look_at` and a `wake` signal replace the 30 s looks.
+#: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "plugin-run-timerless-v1"
 #: A look at a long run outlasts a short Cloud Run API outage; half an hour of failed
 #: looks ends it, and finish then stops the execution.
@@ -54,7 +54,7 @@ class PluginRunWorkflow:
         launched: Launched | None = None
         launch_handle: workflow.ActivityHandle[Launched] | None = None
         seen = Seen(state=ExecutionState.FAILED, message="the plugin run did not start")
-        timerless = workflow.patched(TIMERLESS_WAITS)
+        workflow.deprecate_patch(TIMERLESS_WAITS)
         try:
             skill = STAGE_WAIT
             deadline = workflow.now() + _SOURCE_WAIT_LIMIT
@@ -63,9 +63,7 @@ class PluginRunWorkflow:
                 self._woken = False
                 skill = await workflow.execute_activity(
                     "plugin_run_stage",
-                    args=[analysis_id, deadline.isoformat()]
-                    if timerless
-                    else [analysis_id],
+                    args=[analysis_id, deadline.isoformat()],
                     start_to_close_timeout=_STAGE_TIMEOUT,
                     heartbeat_timeout=timedelta(minutes=1),
                     # Review (a stage pending at rollout keeps its old cap, PR 1409):
@@ -85,7 +83,7 @@ class PluginRunWorkflow:
                             ),
                         )
                         return
-                    await self._wait(timerless)
+                    await self._wait()
             if not skill:
                 seen = Seen(state=ExecutionState.CANCELLED)
                 return
@@ -122,7 +120,7 @@ class PluginRunWorkflow:
                 )
                 if seen.state is not ExecutionState.RUNNING:
                     return
-                await self._wait(timerless)
+                await self._wait()
         except ActivityError as exc:
             launched = _started_result(exc) or launched
             if (
@@ -155,16 +153,9 @@ class PluginRunWorkflow:
                 start_to_close_timeout=_STEP_TIMEOUT,
             )
 
-    async def _legacy_pause(self) -> None:
-        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
-        await workflow.sleep(_LOOK_EVERY)
-
-    async def _wait(self, timerless: bool) -> None:
-        """Wait for a `wake` with no timer; unpatched histories take the old pause."""
-        if timerless:
-            await workflow.wait_condition(lambda: self._woken)
-        else:
-            await self._legacy_pause()
+    async def _wait(self) -> None:
+        """Wait for a `wake` with no timer."""
+        await workflow.wait_condition(lambda: self._woken)
 
 
 def _started_result(exc: ActivityError) -> Launched | None:

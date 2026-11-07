@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 from datetime import timedelta
 
 from temporalio import workflow
@@ -24,9 +23,8 @@ _SHORT = timedelta(minutes=10)
 #: step's heartbeat, not its timeout, is what notices a dead worker.
 #: Batch's 14-day run ceiling plus its 2-day queue wait (cloud.google.com/batch/quotas).
 _LONG = timedelta(days=16)
-#: A lost `wake` costs at most this long (histories from before timerless waits).
-_WAKE_FALLBACK = timedelta(seconds=60)
 #: Waits hold no timer: a due time is the row's `due_at`, and the dispatcher wakes it.
+#: Runs that carry this marker replay; none older is open (see `deprecate_patch`).
 TIMERLESS_WAITS = "timerless-waits-v1"
 
 
@@ -59,13 +57,6 @@ class JobWorkflow:
             heartbeat_timeout=self._heartbeat,
             retry_policy=retry,
         )
-
-    async def _legacy_pause(self, delay: timedelta) -> None:
-        """Replay only: the timed wait of histories from before `TIMERLESS_WAITS`."""
-        if delay <= timedelta(0):
-            return
-        with contextlib.suppress(TimeoutError):
-            await workflow.wait_condition(lambda: self._woken, timeout=delay)
 
     async def _wait(self, look: JobLook | None) -> None:
         """Arm the row's next due time, then wait for a `wake` with no timer; a wake
@@ -100,7 +91,7 @@ class JobWorkflow:
         if not bound:
             # Another chain owns the row; this one must not act on it.
             return "stale"
-        timerless = workflow.patched(TIMERLESS_WAITS)
+        workflow.deprecate_patch(TIMERLESS_WAITS)
         while True:
             if workflow.info().is_continue_as_new_suggested():
                 workflow.continue_as_new(
@@ -126,11 +117,8 @@ class JobWorkflow:
                 await self._step("job_finish", step, long=True)
                 return phase.value
             if phase is Phase.WAIT and state.not_before is not None:
-                if timerless:
-                    await self._wait(self._look(step, until_available=True))
-                else:
-                    await self._legacy_pause(state.not_before - workflow.now())
-            elif phase is Phase.PREPARE and timerless:
+                await self._wait(self._look(step, until_available=True))
+            elif phase is Phase.PREPARE:
                 waiting: bool = await workflow.execute_activity(
                     "job_prepare_wait",
                     step,
@@ -142,26 +130,10 @@ class JobWorkflow:
                 if waiting:
                     # Its due time, or its build's awaiter, wakes it.
                     await self._wait(None)
-            elif phase is Phase.PREPARE:
-                if workflow.patched("runner-preparation-single-look-v1"):
-                    delay: float | None = await workflow.execute_activity(
-                        "job_prepare_once",
-                        step,
-                        start_to_close_timeout=_SHORT,
-                        heartbeat_timeout=self._heartbeat,
-                        retry_policy=_STEP_RETRY,
-                    )
-                    if delay is not None:
-                        await self._legacy_pause(timedelta(seconds=delay))
-                else:
-                    await self._step("job_prepare", step, long=True)
             elif phase is Phase.ADMIT:
                 # `job_mark_waiting` clears the row's due time: only a claim moves it.
                 await self._step("job_mark_waiting", step)
-                if timerless:
-                    await self._wait(None)
-                else:
-                    await self._legacy_pause(_WAKE_FALLBACK)
+                await self._wait(None)
             elif phase is Phase.LAUNCH and last is Phase.ADMIT:
                 # Only a reservation this run just saw admitted is launched;
                 # anything else is recovered, never relaunched blind.
@@ -171,7 +143,7 @@ class JobWorkflow:
                     workflow.logger.warning("launch failed; recovering %s", step.job_id)
             elif phase is Phase.LAUNCH:
                 await self._step("job_recover_launch", step)
-            elif phase is Phase.POLL and timerless:
+            elif phase is Phase.POLL:
                 running: bool = await workflow.execute_activity(
                     "job_poll_once",
                     step,
@@ -183,8 +155,6 @@ class JobWorkflow:
                 if running:
                     # `job_poll_once` armed its own next due time, if it has one.
                     await self._wait(None)
-            elif phase is Phase.POLL:
-                await self._step("job_poll", step, long=True)
             elif phase is Phase.TERMINALIZE:
                 await self._step("job_terminalize", step, task_queue=state.finish_queue)
             elif phase is Phase.CANCEL:
@@ -198,14 +168,12 @@ class JobWorkflow:
                     retry_policy=_STEP_RETRY,
                     result_type=JobState,
                 )
-                if after.phase is phase and timerless:
+                if after.phase is phase:
                     # The step left the row where it was (runtime unproven,
                     # cleanup incomplete): try again when the retry falls due.
                     await self._wait(
                         self._look(step, after=retry_pause.total_seconds())
                     )
-                elif after.phase is phase:
-                    await self._legacy_pause(retry_pause)
             last = phase
 
     @staticmethod

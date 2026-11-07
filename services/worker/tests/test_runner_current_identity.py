@@ -17,6 +17,7 @@ from ge_core.runner_contract import worker_runner_contract_digest
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
+from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import select_runner_policy
 from ge_worker.workflows.payloads import Phase
@@ -238,7 +239,7 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
         )
         held_at = row.runner_image_started_at
         assert held_at is not None
-        assert await service._prepare_runner_image(session, row) == 10
+        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
         assert row.attempts == charged_attempt - 1
         assert row.runner_image_started_at == held_at
         if resume == "expire":
@@ -255,7 +256,7 @@ async def test_restarted_initial_worker_launch_keeps_the_rows_digest(
             assert row.runner_image_digest == first
             assert not h.batch.requests
             return
-        assert await service._prepare_runner_image(session, row) == 10
+        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
         # Each look probes the exact image afresh: no verdict outlives the look.
         unavailable = False
         assert await service._prepare_runner_image(session, row) is None

@@ -72,7 +72,6 @@ async def drive(service: JobService, *, concurrent_launches: bool = False) -> in
     touched = await service.sweep_gateway_routes()
     touched += await service.purge_log_contexts()
     touched += await service.refresh_credentials()
-    touched += await service.index_task_runtime()
     touched += await service.recover_image_build_progress()
     owners = await bind_all(service)
     for job_id in await _each(service, owners, Phase.CANCEL):

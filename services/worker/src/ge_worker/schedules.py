@@ -1,4 +1,4 @@
-"""Housekeeping as Temporal Schedules, one row each; startup creates or updates them."""
+"""The housekeeping registry: data rows the deployment's one reconcile loop runs."""
 
 from __future__ import annotations
 
@@ -6,33 +6,31 @@ import logging
 from dataclasses import dataclass
 from datetime import timedelta
 
-from temporalio.client import (
-    Client,
-    Schedule,
-    ScheduleActionStartWorkflow,
-    ScheduleAlreadyRunningError,
-    ScheduleIntervalSpec,
-    ScheduleListActionStartWorkflow,
-    ScheduleOverlapPolicy,
-    SchedulePolicy,
-    ScheduleSpec,
-    ScheduleUpdate,
-    ScheduleUpdateInput,
-)
+from temporalio.client import Client, ScheduleListActionStartWorkflow
+from temporalio.common import WorkflowIDConflictPolicy
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_worker.settings import WorkerSettings
-from ge_worker.workflows.housekeeping import HousekeepingInput
+from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
 
 logger = logging.getLogger(__name__)
 
-_WORKFLOW = "HousekeepingWorkflow"
+_WORKFLOW = "ReconcileWorkflow"
+#: What recurring Schedules used to start (a row each, then a tick); startup deletes
+#: them.
+_RETIRED_ACTIONS = ("HousekeepingWorkflow", _WORKFLOW)
+#: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
+#: most this long.
+DISPATCHER_NUDGE = timedelta(seconds=30)
 
 
 @dataclass(frozen=True)
 class Sweep:
+    """One registry row: an owner adds a line and a method, never a timer."""
+
     schedule_id: str
     every: timedelta
-    #: A `JobService` method, or `reconcile_orphans` on the activities.
+    #: A `JobService` method, or one named in the activities' `_ACTIVITY_SWEEPS`.
     method: str
 
 
@@ -43,7 +41,6 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         Sweep("gateway-route-sweep", timedelta(minutes=5), "sweep_gateway_routes"),
         Sweep("log-context-purge", timedelta(minutes=5), "purge_log_contexts"),
         Sweep("credential-refresh", reconcile, "refresh_credentials"),
-        Sweep("task-runtime-index", timedelta(minutes=5), "index_task_runtime"),
         Sweep("human-review-repair", timedelta(minutes=1), "prepare_human_reviews"),
         Sweep("round-registry", timedelta(minutes=5), "register_completed_rounds"),
         # The one timer over the score queue: a lost drain start waits for it.
@@ -54,6 +51,10 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         ),
         Sweep("automatic-retry-sweep", timedelta(minutes=1), "sweep_automatic_retries"),
         Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
+        # Failure-only retry for a held runner image: no event says a registry is back.
+        Sweep(
+            "held-preparation-retry", timedelta(seconds=30), "retry_held_preparation"
+        ),
         Sweep("orphan-reconcile", timedelta(minutes=5), "reconcile_orphans"),
         # Batch reports stalls and starts as status events with no message (U1), and
         # a run losing its access sends no event at all. Temporal's floor is 1 s.
@@ -80,61 +81,81 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
     return tuple(rows)
 
 
-def schedule_id(sweep: Sweep, deployment: str) -> str:
-    """Each deployment's sweeps are its own Schedules, run on its control queue."""
-    return f"{sweep.schedule_id}.{deployment}"
+def tick(rows: tuple[Sweep, ...]) -> timedelta:
+    """The reconcile's interval: the finest row, never under Temporal's one second."""
+    return max(min(row.every for row in rows), timedelta(seconds=1))
 
 
-def _schedule(
-    sweep: Sweep, task_queue: str, heartbeat_seconds: float, deployment: str
-) -> Schedule:
-    return Schedule(
-        action=ScheduleActionStartWorkflow(
-            _WORKFLOW,
-            HousekeepingInput(method=sweep.method, heartbeat_seconds=heartbeat_seconds),
-            id=f"housekeeping-{schedule_id(sweep, deployment)}",
-            task_queue=task_queue,
-        ),
-        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=sweep.every)]),
-        # A slow sweep is skipped, never stacked behind itself.
-        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+def reconcile_input(
+    rows: tuple[Sweep, ...],
+    deployment: str,
+    heartbeat_seconds: float,
+    dispatcher_id: str = "",
+) -> ReconcileInput:
+    """Each row as a tick count, rounded down so it never runs less often than asked."""
+    seconds = tick(rows).total_seconds()
+    return ReconcileInput(
+        tick_seconds=seconds,
+        deployment=deployment,
+        heartbeat_seconds=heartbeat_seconds,
+        dispatcher_id=dispatcher_id,
+        wake_every_ticks=max(1, int(DISPATCHER_NUDGE.total_seconds() // seconds)),
+        rows=[
+            ReconcileRow(
+                row.schedule_id,
+                max(1, int(row.every.total_seconds() // seconds)),
+                row.method,
+            )
+            for row in rows
+        ],
     )
 
 
-async def ensure_schedules(
-    client: Client, task_queue: str, settings: WorkerSettings, *, deployment: str
+async def ensure_reconcile(
+    client: Client,
+    task_queue: str,
+    settings: WorkerSettings,
+    *,
+    deployment: str,
+    dispatcher_id: str,
 ) -> None:
-    """Create each row's Schedule, bring an existing one to the row, and delete one
-    of this deployment's (or a pre-deployment, unsuffixed one) no row names."""
+    """Delete this deployment's retired recurring Schedules (or a pre-deployment,
+    unsuffixed one), then start its one reconcile loop or hand the running one the
+    current registry."""
     rows = housekeeping(settings)
-    wanted = {schedule_id(sweep, deployment) for sweep in rows}
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
         ours = entry.id.endswith(f".{deployment}") or "." not in entry.id
         if (
             ours
-            and entry.id not in wanted
             and isinstance(action, ScheduleListActionStartWorkflow)
-            and action.workflow == _WORKFLOW
+            and action.workflow in _RETIRED_ACTIONS
         ):
-            await client.get_schedule_handle(entry.id).delete()
+            try:
+                await client.get_schedule_handle(entry.id).delete()
+            except RPCError as error:
+                # Listing lags a delete, so another startup's removal can still show.
+                if error.status != RPCStatusCode.NOT_FOUND:
+                    raise
             logger.info("schedule %s removed", entry.id)
-    for sweep in rows:
-        sid = schedule_id(sweep, deployment)
-        schedule = _schedule(
-            sweep, task_queue, settings.activity_heartbeat_seconds, deployment
-        )
-        try:
-            await client.create_schedule(sid, schedule)
-        except ScheduleAlreadyRunningError:
+    request = reconcile_input(
+        rows, deployment, settings.activity_heartbeat_seconds, dispatcher_id
+    )
+    await client.start_workflow(
+        _WORKFLOW,
+        request,
+        id=f"reconcile.{deployment}",
+        task_queue=task_queue,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="configure",
+        start_signal_args=[request],
+    )
+    logger.info(
+        "reconcile.%s every %ss, %d rows",
+        deployment,
+        request.tick_seconds,
+        len(rows),
+    )
 
-            def _replace(
-                _: ScheduleUpdateInput, schedule: Schedule = schedule
-            ) -> ScheduleUpdate:
-                return ScheduleUpdate(schedule=schedule)
 
-            await client.get_schedule_handle(sid).update(_replace)
-        logger.info("schedule %s every %s", sid, sweep.every)
-
-
-__all__ = ["Sweep", "ensure_schedules", "housekeeping", "schedule_id"]
+__all__ = ["Sweep", "ensure_reconcile", "housekeeping", "reconcile_input", "tick"]

@@ -24,7 +24,6 @@ from types import FrameType
 from typing import Any
 
 from temporalio.client import Client
-from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.worker import Worker
 
 from ge_api.db.session import (
@@ -57,6 +56,7 @@ from ge_worker.activities import (
     JobActivities,
     fail_fast,
     fail_fast_causes,
+    start_dispatcher,
 )
 from ge_worker.analyze_rebuild import AnalyzeRebuildActivities
 from ge_worker.batch_events import build_event_consumer
@@ -70,7 +70,7 @@ from ge_worker.control_lease import (
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
-from ge_worker.schedules import ensure_schedules
+from ge_worker.schedules import ensure_reconcile
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -91,9 +91,9 @@ from ge_worker.workflows.analyze_rebuild import (
 from ge_worker.workflows.dispatcher import JobDispatcherWorkflow
 from ge_worker.workflows.housekeeping import HousekeepingWorkflow
 from ge_worker.workflows.job_workflow import JobWorkflow
-from ge_worker.workflows.payloads import DispatcherInput
 from ge_worker.workflows.plugin_run import PluginRunWorkflow
 from ge_worker.workflows.preparation_awaiter import PreparationAwaiterWorkflow
+from ge_worker.workflows.reconcile import ReconcileWorkflow
 from ge_worker.workflows.repo_import import RepoImportWorkflow
 from ge_worker.workflows.score_drain import ScoreDrainWorkflow
 from ge_worker.workflows.task_qa import TaskQaWorkflow
@@ -251,18 +251,15 @@ async def serve(settings: WorkerSettings) -> None:
             for scope, queue in queues.items()
         ]
         if "control" in queues:
-            await ensure_schedules(
+            await ensure_reconcile(
                 client,
                 temporal.control_task_queue,
                 settings,
                 deployment=get_settings().deployment,
+                dispatcher_id=temporal.dispatcher_workflow_id,
             )
-            await client.start_workflow(
-                JobDispatcherWorkflow.run,
-                DispatcherInput(heartbeat_seconds=settings.activity_heartbeat_seconds),
-                id=temporal.dispatcher_workflow_id,
-                task_queue=temporal.control_task_queue,
-                id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            await start_dispatcher(
+                client, temporal, settings.activity_heartbeat_seconds
             )
     except BaseException:
         # A failed start holds neither the lease nor the flocks it took.
@@ -601,6 +598,7 @@ def _worker(
                 AnalyzeBoardRebuildWorkflow,
                 AnalyzeBoardFollowWorkflow,
                 HousekeepingWorkflow,
+                ReconcileWorkflow,
                 PreparationAwaiterWorkflow,
                 RepoImportWorkflow,
                 PluginRunWorkflow,

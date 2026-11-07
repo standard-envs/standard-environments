@@ -579,13 +579,18 @@ authorization and durable evidence rules.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.
-6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
-   image and image-publication state remains pending; job status and cancellation reads
-   are also repeated by other worker activities. Image-build cancellation now waits on
-   subject events. CLI model listing drains on committed queue notices and reconnect,
-   with actual lease deadlines and failure backoff in place of its former schedule.
-   Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
-   through the durable awaiter; the remaining waiters still need conversion.
+6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
+   pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
+   holds its row with no due time; image publication waits for its build's release
+   (`AWAIT_RELEASE`). The oldest held row of each image identity retries on the
+   `held-preparation-retry` registry row, and a runner policy that commits as changed marks
+   those heads due at once. The one numeric image wait left is the 10 s
+   `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
+   dispatcher's due pass. Job status and cancellation reads are also repeated by other
+   worker activities. Image-build cancellation waits on subject events. CLI model listing
+   drains on committed queue notices and reconnect, with actual lease deadlines and failure
+   backoff in place of its former schedule. `PreparationAwaiterWorkflow` stays as the
+   durable awaiter that releases runner-image waiters.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot, drains each changed transcript and takes a final
    snapshot at completion. Successful publication waits for an event; only failure arms
@@ -619,13 +624,15 @@ authorization and durable evidence rules.
     slices and checks process-group existence during its 5 s grace. The ordering between
     forwarded signals and child exit is a durable boundary; pidfd alone does not replace
     full process-group cleanup.
-14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` use timerless patched paths
-    for new histories. Their `_legacy_pause` branches preserve earlier histories, and
-    `services/worker/src/ge_worker/activities.py` retains the corresponding legacy
-    activity loops. Remove those branches only after all active histories predating
-    `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
-    supported reset/replay windows, have drained. This is replay debt, not a permanent
-    exemption.
+14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` run their timerless paths
+    behind `workflow.deprecate_patch` for `timerless-waits-v1`, `task-qa-timerless-v1` and
+    `plugin-run-timerless-v1`. The `_legacy_pause` branches and the `job_poll`,
+    `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
+    predated those markers, and the dispatcher's three older patches are deprecated the
+    same way. A history recorded before a marker no longer replays. The `deprecate_patch`
+    calls go in a later change once no execution carrying them is open. The dispatcher's
+    pre-`reconcile-wake-v1` wait (`_until_next_pass`) stays until its live run has
+    continued as new.
 15. `services/zero/src/launcher.ts` subscribes before its first publication fingerprint
     and rereads on committed publication notifications and listener reconnect, with no
     periodic publication read. External publication DDL must advance its durable
@@ -659,11 +666,18 @@ authorization and durable evidence rules.
   Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
   watcher timeouts. `mise.toml` forces polling for the development API because its
   macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
-- `services/worker/src/ge_worker/schedules.py` defines 14 unconditional and up to four
-  optional recurring housekeeping schedules. `JobDispatcherWorkflow` also batches due
-  row looks for its deployment. Campaign, orphan, status, credential and repair reads
-  remain separate owners today; only one bounded shared recovery reconcile is allowed
-  per application deployment.
+- `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
+  rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
+  one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
+  registry rows whose period it crossed as `HousekeepingWorkflow` children without
+  awaiting them, and signals the dispatcher every 30 s. The registry
+  holds 14 unconditional rows and four that settings gate (`remote-lane-reconcile`,
+  `secret-gc` and `harness-release-sync` on by default, `usage-close` off). An owner that
+  needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
+  never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
+  `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
+  recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
+  Campaign, orphan, status, credential and repair reads remain registry rows.
 - `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
   `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
   preserve missed work. The CLI follow-up timer in
