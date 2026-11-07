@@ -1,0 +1,34 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-polling-guard-complete"
+  at: "2026-11-07T02:47:25Z"
+  kind: reread
+  status: pass
+  method: "Read the frontmatter and the review-receipt sections through the new Polling check section against .githooks/pre-push and scripts/polling_policy.py; later sections (coverage map, Codex watcher, event hook) were not re-read."
+  details: "Added the Polling check section and the policy, inventory and test sources."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-guard-complete"
+  at: "2026-11-07T02:47:26Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner paragraph of live-events.md, the integration paragraph of polling-shell-guard.md and the CI-site and integration paragraphs of polling-config-guard.md against scripts/polling_guard/{python,shell,config,inventory}.py; other sections were not re-read."
+  details: "Scope lines now point to the composed push check; the ledger plan is removed."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "claude/feat-polling-guard-complete"
+  at: "2026-11-07T02:47:26Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner paragraph of live-events.md, the integration paragraph of polling-shell-guard.md and the CI-site and integration paragraphs of polling-config-guard.md against scripts/polling_guard/{python,shell,config,inventory}.py; other sections were not re-read."
+  details: "Scope lines now point to the composed push check; the ledger plan is removed."
+- note: "okf/architectures/polling-config-guard.md"
+  by: "claude/feat-polling-guard-complete"
+  at: "2026-11-07T02:47:26Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner paragraph of live-events.md, the integration paragraph of polling-shell-guard.md and the CI-site and integration paragraphs of polling-config-guard.md against scripts/polling_guard/{python,shell,config,inventory}.py; other sections were not re-read."
+  details: "Scope lines now point to the composed push check; the ledger plan is removed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/feat-polling-guard-complete"
+  at: "2026-11-07T02:47:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because .githooks/pre-push changed; searched it for pre-push and polling references (sources list and one hook sentence); the note was not re-read."
