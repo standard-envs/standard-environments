@@ -68,3 +68,24 @@
   status: unknown
   method: "Dependency-only: Named only because services/api/openapi.json changed. Searched the openapi.json diff: it adds only main's DatasetPageSelection schema, regenerated from main's code. None of these notes was re-read."
   details: "openapi.json regenerated to include main's DatasetPageSelection schema; no route these notes describe changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:38:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/src/ge_api/routers/settings.py changed. Searched its diff: a ruff-format-only change (one assignment rejoined onto one line), no behavior change. None of these notes was re-read."
+  details: "settings.py formatting only, to clear main's format-check failure from #1540."
