@@ -5,6 +5,7 @@ import errno
 import fcntl
 import os
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -496,6 +497,52 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
         err_fh.close()
 
 
+def test_the_wrapper_strips_xdist_behind_uv_run() -> None:
+    """`uv run pytest -n` still keeps one worker on the one slot."""
+    assert suite_lock._one_worker(["uv", "run", "pytest", "-n", "auto", "t.py"]) == [
+        "uv",
+        "run",
+        "pytest",
+        "t.py",
+    ]
+
+
+def test_sigterm_reaps_the_lock_helpers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SIGTERM to a queued run stops the helpers blocked on its busy slots."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    waiter = _slot_child(locks, 1)
+    helpers: list[int] = []
+    try:
+        assert waiter.stderr is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        listed = subprocess.run(
+            ["pgrep", "-P", str(waiter.pid)],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        helpers = [int(pid) for pid in listed]
+        assert helpers
+        waiter.send_signal(signal.SIGTERM)
+        waiter.wait(timeout=5)
+        for pid in helpers:
+            with pytest.raises(ProcessLookupError):
+                os.kill(pid, 0)
+    finally:
+        if waiter.poll() is None:
+            waiter.kill()
+            waiter.wait()
+        for pid in helpers:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, 9)
+        for slots in held:
+            slots.close()
+
+
 def test_the_wrapper_strips_xdist_and_passes_the_slot(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -851,10 +898,10 @@ def test_linux_wait_arms_inotify_through_libc(
 def test_linux_wait_watches_proc_when_pidfd_is_unavailable(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Without pidfd, a killed holder still wakes the waiter through `/proc`."""
+    """Without pidfd, the inotify descriptor becoming readable wakes the waiter."""
     stamp = tmp_path / "stamp"
     stamp.write_bytes(b"x")
-    notify = os.open(stamp, os.O_RDONLY)
+    notify, poke = os.pipe()
     calls: list[tuple[object, ...]] = []
 
     class Init:
@@ -899,8 +946,21 @@ def test_linux_wait_watches_proc_when_pidfd_is_unavailable(
         assert ("/proc/4321", 0x400) in {
             (os.fsdecode(path), mask) for _fd, path, mask in calls
         }
+        woke = threading.Event()
+
+        def wait() -> None:
+            """Block on the proc watch until its descriptor is readable."""
+            assert watch is not None
+            watch.block()
+            woke.set()
+
+        threading.Thread(target=wait).start()
+        assert not woke.wait(0.2)
+        os.write(poke, b"x")
+        assert woke.wait(2)
     finally:
         if watch is not None:
             watch.close()
         else:
             os.close(notify)
+        os.close(poke)

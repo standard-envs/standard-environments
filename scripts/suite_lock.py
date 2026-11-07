@@ -10,6 +10,7 @@ import pwd
 import re
 import select
 import shlex
+import signal
 import subprocess
 import sys
 from contextlib import suppress
@@ -242,6 +243,11 @@ def _lock_waiter(fd: int) -> subprocess.Popen[bytes]:
         os.close(held)
 
 
+def _stop_for_signal(signum: int, _frame: object) -> None:
+    """Turn SIGTERM into SystemExit so a queued run reaps its lock helpers."""
+    raise SystemExit(128 + signum)
+
+
 def _reap(waiters: dict[int, subprocess.Popen[bytes]], keep: set[int]) -> None:
     """Stop waiters for slots that are no longer dead, and reap exited ones."""
     for fd, proc in list(waiters.items()):
@@ -318,83 +324,88 @@ def acquire_slots(count: int) -> HeldSlots:
     ]
     announced = False
     waiters: dict[int, subprocess.Popen[bytes]] = {}
+    previous_term = signal.getsignal(signal.SIGTERM)
+    signal.signal(signal.SIGTERM, _stop_for_signal)
     try:
-        while True:
-            fcntl.flock(admit, fcntl.LOCK_EX)
-            holding = True
-            watch: _ReleaseWatch | None = None
-            rescan = False
-            try:
-                got: list[int] = []
-                for index, fd in enumerate(slot_fds):
-                    try:
-                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    except BlockingIOError:
-                        continue
-                    got.append(index)
-                    if len(got) == count:
-                        for held in got:
-                            _claim(slot_fds[held])
-                        holding = False
-                        fcntl.flock(admit, fcntl.LOCK_UN)
-                        _reap(waiters, set())
-                        for unused, open_fd in enumerate(slot_fds):
-                            if unused not in got:
-                                os.close(open_fd)
-                        return HeldSlots(
-                            got,
-                            [slot_fds[index] for index in got],
-                            admit,
+        try:
+            while True:
+                fcntl.flock(admit, fcntl.LOCK_EX)
+                holding = True
+                watch: _ReleaseWatch | None = None
+                rescan = False
+                try:
+                    got: list[int] = []
+                    for index, fd in enumerate(slot_fds):
+                        try:
+                            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        except BlockingIOError:
+                            continue
+                        got.append(index)
+                        if len(got) == count:
+                            for held in got:
+                                _claim(slot_fds[held])
+                            holding = False
+                            fcntl.flock(admit, fcntl.LOCK_UN)
+                            _reap(waiters, set())
+                            for unused, open_fd in enumerate(slot_fds):
+                                if unused not in got:
+                                    os.close(open_fd)
+                            return HeldSlots(
+                                got,
+                                [slot_fds[index] for index in got],
+                                admit,
+                                wake,
+                                legacy,
+                            )
+                    for index in got:
+                        fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
+                    busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
+                    live = [pid for pid in _holder_pids(busy) if _alive(pid)]
+                    # A live pid can be recycled, so every busy slot gets a helper.
+                    # That helper is another process, so its exit cannot drop our lock.
+                    _reap(waiters, set(busy))
+                    for fd in busy:
+                        if fd not in waiters:
+                            waiters[fd] = _lock_waiter(fd)
+                    # A helper that already exited took that slot and released it.
+                    # It is not in the exit watch, so scan again.
+                    if any(proc.poll() is not None for proc in waiters.values()):
+                        watch = None
+                        rescan = True
+                    else:
+                        watch = _arm_release(
                             wake,
-                            legacy,
+                            wake_path,
+                            [*live, *(proc.pid for proc in waiters.values())],
                         )
-                for index in got:
-                    fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
-                busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
-                live = [pid for pid in _holder_pids(busy) if _alive(pid)]
-                # A live pid can be a recycled one, so every busy slot gets a helper.
-                # The helper is another process, and its exit cannot drop our lock.
-                _reap(waiters, set(busy))
-                for fd in busy:
-                    if fd not in waiters:
-                        waiters[fd] = _lock_waiter(fd)
-                # A helper that already exited took that slot and released it.
-                # It is not in the exit watch, so scan again.
-                if any(proc.poll() is not None for proc in waiters.values()):
-                    watch = None
-                    rescan = True
-                else:
-                    watch = _arm_release(
-                        wake,
-                        wake_path,
-                        [*live, *(proc.pid for proc in waiters.values())],
+                        rescan = watch is None
+                finally:
+                    if holding:
+                        fcntl.flock(admit, fcntl.LOCK_UN)
+                if rescan:
+                    if watch is not None:
+                        watch.close()
+                    continue
+                if not announced:
+                    print(
+                        f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
+                        file=sys.stderr,
+                        flush=True,
                     )
-                    rescan = watch is None
-            finally:
-                if holding:
-                    fcntl.flock(admit, fcntl.LOCK_UN)
-            if rescan:
-                if watch is not None:
+                    announced = True
+                assert watch is not None
+                try:
+                    watch.block()
+                finally:
                     watch.close()
-                continue
-            if not announced:
-                print(
-                    f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
-                    file=sys.stderr,
-                    flush=True,
-                )
-                announced = True
-            assert watch is not None
-            try:
-                watch.block()
-            finally:
-                watch.close()
-    except BaseException:
-        _reap(waiters, set())
-        for fd in (*slot_fds, admit, wake, legacy):
-            with suppress(OSError):
-                os.close(fd)
-        raise
+        except BaseException:
+            _reap(waiters, set())
+            for fd in (*slot_fds, admit, wake, legacy):
+                with suppress(OSError):
+                    os.close(fd)
+            raise
+    finally:
+        signal.signal(signal.SIGTERM, previous_term)
 
 
 def _open(path: str) -> int:
@@ -603,6 +614,8 @@ def serial_options(options: str) -> str:
 
 def _runs_pytest(argv: list[str]) -> bool:
     """Whether *argv* starts pytest, where `-n` would spawn workers beyond the slot."""
+    if len(argv) >= 2 and Path(argv[0]).name == "uv" and argv[1] == "run":
+        return _runs_pytest(argv[2:])
     if not argv:
         return False
     if Path(argv[0]).name == "pytest":
