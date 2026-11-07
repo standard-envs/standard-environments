@@ -612,15 +612,71 @@ def serial_options(options: str) -> str:
     return shlex.join(kept)
 
 
+# uv run options whose next argument is a value, not the command. `-n` is absent:
+# on uv it means `--no-cache` and takes nothing.
+_UV_VALUED = frozenset(
+    {
+        "--with",
+        "-w",
+        "--with-editable",
+        "--with-requirements",
+        "--project",
+        "--directory",
+        "--python",
+        "-p",
+        "--package",
+        "--env-file",
+        "--extra",
+        "--no-extra",
+        "--group",
+        "--no-group",
+        "--only-group",
+        "--no-editable-package",
+        "--index",
+        "--default-index",
+        "--index-url",
+        "-i",
+        "--extra-index-url",
+        "--find-links",
+        "-f",
+        "--index-strategy",
+        "--keyring-provider",
+        "--upgrade-package",
+        "-P",
+        "--upgrade-group",
+        "--resolution",
+        "--prerelease",
+        "--prerelease-package",
+        "--fork-strategy",
+        "--exclude-newer",
+        "--exclude-newer-package",
+        "--no-sources-package",
+        "--reinstall-package",
+        "--link-mode",
+        "--config-setting",
+        "-C",
+        "--config-settings-package",
+        "--no-build-isolation-package",
+        "--no-build-package",
+        "--no-binary-package",
+        "--cache-dir",
+        "--refresh-package",
+        "--python-platform",
+        "--allow-insecure-host",
+        "--color",
+        "--config-file",
+    }
+)
+
+
 def _command_after_uv(argv: list[str]) -> list[str]:
     """The command after `uv run`, skipping uv's own options."""
     rest = argv[2:]
-    valued = {"--with", "--project", "--directory", "--python", "--package"}
     while rest and rest[0].startswith("-"):
         if rest[0] == "--":
             return rest[1:]
         name, separator, _value = rest[0].partition("=")
-        rest = rest[1:] if separator or name not in valued else rest[2:]
+        rest = rest[1:] if separator or name not in _UV_VALUED else rest[2:]
     return rest
 
 
@@ -643,6 +699,10 @@ def _one_worker(argv: list[str]) -> list[str]:
     """Drop an explicit xdist pool so the one slot stays one worker."""
     if not _runs_pytest(argv):
         return argv
+    if len(argv) >= 2 and Path(argv[0]).name == "uv" and argv[1] == "run":
+        command = _command_after_uv(argv)
+        head = argv[: len(argv) - len(command)]
+        return head + shlex.split(serial_options(shlex.join(command)))
     return shlex.split(serial_options(shlex.join(argv)))
 
 

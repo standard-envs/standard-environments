@@ -538,6 +538,29 @@ def test_the_wrapper_strips_xdist_behind_uv_run() -> None:
             "pytest",
             "t.py",
         ),
+        ("uv", "run", "-p", "3.12", "pytest", "-n", "auto", "t.py"): (
+            "uv",
+            "run",
+            "-p",
+            "3.12",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "--env-file", ".env", "pytest", "-n", "4", "t.py"): (
+            "uv",
+            "run",
+            "--env-file",
+            ".env",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "-n", "pytest", "-n", "auto", "t.py"): (
+            "uv",
+            "run",
+            "-n",
+            "pytest",
+            "t.py",
+        ),
     }
     for given, kept in cases.items():
         assert suite_lock._one_worker(list(given)) == list(kept)
