@@ -46,6 +46,9 @@ DOUBLE_COUNT = 1.5
 MIN_HURTS_REPEATS = 2
 #: Lines in the nonce prefix; 190 lines land between 5,000 and 6,000 tokens.
 PREFIX_LINES = 190
+#: Upper bound for one probe call, used before the response arrives.
+CALL_INPUT_BOUND = 8000
+CALL_OUTPUT_BOUND = 64
 
 _Transport = Callable[
     [str, str, dict[str, Any] | None, dict[str, str]], tuple[int, dict[str, Any]]
@@ -338,13 +341,15 @@ def run_probe(
     rates: Mapping[str, tuple[float, float]] | None = None,
     transport: _Transport | None = None,
 ) -> ProbeRun:
-    """Probe models, append results.jsonl, and stop before the budget."""
+    """Probe models into an empty directory and stop before the next call's bound."""
     if repeat < MIN_HURTS_REPEATS:
         raise ValueError("repeat minimum is 2")
     if not math.isfinite(budget) or budget <= 0:
         raise ValueError("budget must be a finite amount above zero")
     directory = refuse_output_dir(out)
     directory.mkdir(parents=True, exist_ok=True)
+    if (directory / "results.jsonl").exists() or (directory / "index.json").exists():
+        raise ValueError("probe output directory already holds a run")
     if via_litellm and not gateway_key:
         raise ValueError("via-litellm needs its own gateway key")
     send = transport or default_transport
@@ -354,10 +359,15 @@ def run_probe(
     stopped = False
     written: list[dict[str, Any]] = []
 
+    current_model = ""
+
     def allow() -> bool:
-        """False once the next call would meet the budget."""
+        """False once the next call's price bound would meet the budget."""
         if spent >= budget:
             return False
+        estimate = _next_call_estimate((rates or {}).get(current_model))
+        if estimate is not None:
+            return spent + estimate < budget
         return not (last_cost and spent + last_cost >= budget)
 
     def capture(record: dict[str, Any], cost: float | None) -> bool:
@@ -376,6 +386,7 @@ def run_probe(
         return not stopped
 
     for model in models:
+        current_model = model
         if stopped or not allow():
             stopped = True
             break
@@ -1526,6 +1537,13 @@ def _positive(value: object) -> float | None:
     else:
         return None
     return number if number > 0 else None
+
+
+def _next_call_estimate(rate: tuple[float, float] | None) -> float | None:
+    """A price bound for one call from catalog rates, before the response arrives."""
+    if rate is None:
+        return None
+    return CALL_INPUT_BOUND * rate[0] + CALL_OUTPUT_BOUND * rate[1]
 
 
 def _call_cost(

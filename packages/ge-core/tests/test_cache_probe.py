@@ -600,6 +600,58 @@ def test_a_missing_usage_cost_stops_the_probe() -> None:
     assert len(seen) == 1
 
 
+def test_a_priced_call_above_the_budget_is_not_sent() -> None:
+    """A catalog rate prices the next call before it is sent."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record a call the price bound must refuse."""
+        seen.append(url)
+        return 200, {
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.001}
+        }
+
+    out = _scratch("priced-bound")
+    try:
+        probe.run_probe(
+            upstream="cheaperinference",
+            models=["qwen3.7-flash"],
+            key="k",
+            budget=0.01,
+            gap_seconds=0,
+            out=out,
+            rates={"qwen3.7-flash": (0.001, 0.001)},
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert seen == []
+
+
+def test_an_existing_probe_directory_is_refused() -> None:
+    """A directory that already holds results is not appended to."""
+
+    def transport(method, url, body, headers):
+        """A call that must not run once the directory is refused."""
+        return 200, {"usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0}}
+
+    out = _scratch("existing-run")
+    (out / "results.jsonl").write_text("{}\n", encoding="utf-8")
+    try:
+        with pytest.raises(ValueError, match="already"):
+            probe.run_probe(
+                upstream="cheaperinference",
+                models=["qwen3.7-flash"],
+                key="k",
+                budget=5,
+                gap_seconds=0,
+                out=out,
+                transport=transport,
+            )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+
+
 def test_explicit_models_keep_the_catalog_write_price(monkeypatch) -> None:
     """--models still records the catalog write price for the live predicate."""
 
@@ -660,6 +712,7 @@ def test_a_redirect_does_not_resend_the_gateway_key() -> None:
         """Record an Authorization header if a redirect is followed."""
 
         def do_POST(self):  # noqa: N802
+            """Accept the redirected POST and record its Authorization header."""
             stolen.append(self.headers.get("Authorization"))
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -673,6 +726,7 @@ def test_a_redirect_does_not_resend_the_gateway_key() -> None:
         """Redirect the probe at the steal server."""
 
         def do_POST(self):  # noqa: N802
+            """Answer 302 and point Location at the steal server."""
             self.send_response(302)
             self.send_header("Location", steal_url)
             self.end_headers()

@@ -26,3 +26,10 @@
   status: pass
   method: "Read the pin paragraph against report() in scripts/cache_probe.py: unpinned OpenRouter prints no override rows, and CheaperInference claims when every direct call 2 names one provider. The rest of the runbook was not re-read. No live probe was run."
   details: "The pin paragraph now matches the claim rule: an unpinned OpenRouter run may label a class and still prints no override row, and one named CheaperInference provider can print rows without being a pin."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against run_probe, allow, and _next_call_estimate in scripts/cache_probe.py, and against the two new tests in test_cache_probe.py. The classes and pin sections were not re-read. No live probe was run."
+  details: "The cap is now a catalog price bound of 8,000 input tokens and 64 output tokens before the call is sent. A directory that already holds results.jsonl or index.json is refused."
