@@ -75,3 +75,17 @@
   status: unknown
   method: "Dependency-only: hooks.ts changes only a comment on loadProgress. Searched the body of each for loadProgress, load-progress, load progress, polls it, once the poll and hooks.ts: the only hit is run-outcome-classification naming withRecordedVersion, a different hook. Not read otherwise."
   details: "hooks.ts rewords one comment about Studio load progress; nothing these notes describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:10:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form paragraphs against web/src/components/studio-load-form.tsx (readProgress, the sampler effect, the settings-wait read) after review round 1; other sections were read by lane S earlier in this PR."
+  details: "A read the 2 s sample started keeps the load running when it fails after its retries; only a read a change notice started gives up. The relay note no longer says the form never reads on a timer."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:10:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form paragraphs against web/src/components/studio-load-form.tsx (readProgress, the sampler effect, the settings-wait read) after review round 1; other sections were read by lane S earlier in this PR."
+  details: "A read the 2 s sample started keeps the load running when it fails after its retries; only a read a change notice started gives up. The relay note no longer says the form never reads on a timer."

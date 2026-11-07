@@ -538,8 +538,10 @@ endpoint writes; `useVault` implements them against `loadStudioModel` /
 load and unload; because `endpoints.load` returns while Studio is still
 loading, the terminal progress read (`loaded`, `failed`, or `idle`) performs
 the final refresh of `loaded`/`loadOptions`, and the form calls the endpoint
-refresh when progress reads give up after repeated transport failures. The form
-re-reads progress on each `endpoints:` live event, never on a timer.
+refresh when a read a change notice started gives up after repeated transport
+failures; a read the 2 s sample started keeps the load running instead. The form
+re-reads progress on each `endpoints:` live event and, while its tab is visible
+and a load runs, 2 s after each reply.
 
 Two scope notes from the layer-2 build: the agent roster's self-hosted catalog
 (`AgentRosterEntry.selfHostedModels`, `AgentCatalogModel`) carries no
