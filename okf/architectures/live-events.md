@@ -434,7 +434,9 @@ re-reads an unchanged load.
 
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
 classification, configuration literal rules and matching for masked delimiters. It
-does not scan inputs or enforce the polling rule on its own.
+also exposes JavaScript lexical keys, including query intervals whose disabling rules
+differ from configuration settings. It does not scan inputs or enforce the polling
+rule on its own.
 
 `scripts/polling_guard/javascript.py` sends an explicit batch of JS, JSX, TS, TSX
 or Astro sources to one finite worker. The worker returns lexical masks, owners,
