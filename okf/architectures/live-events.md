@@ -46,6 +46,7 @@ covers:
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
+  - "services/api/migrations/versions/20261107_drop_studio_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
@@ -390,6 +391,8 @@ falls between them. `readUntil` and `waitForQuery` serve the two imperative wait
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+`readUntil` can also hand its caller that gate (`onReread`), which the Studio form's
+progress sample uses.
 
 For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
 verified access token's `exp` with one deadline independent of private writes. A fresh
@@ -418,32 +421,44 @@ page's one-click retry of failed sets.
 
 ## Studio load progress
 
-Unsloth Studio has no progress push (`GET /v1/load-progress` is a snapshot; recorded
-OpenAPI probe, 2026-10-04). A process that runs loads runs one follower across all of them
-(`_follow_loads` in `studio_control.py`): every 2 s it reads each running load's snapshot and
-stores it when it changed, one `model_endpoints` column per Studio field
-(`studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`,
-`studio_load_fraction`). The phase is Studio's own text, so `load_progress` in
-`ge_core.adapters.studio_control` scrubs the endpoint's key out of it before anything stores
-or shows it, as Studio errors are. The `model_endpoints` trigger turns that write into an `endpoints:`
-event, the load form re-reads the progress route on it, and the route serves the stored row
-instead of asking Studio. The load task clears the columns with its lease. Load state and
-errors still live in the process-local job registry, as before. A failed write is retried on
-the next tick, and so is the load's final clear of its lease and progress, which is how the
-page hears the load end. A failed Studio read keeps the stored progress rather than storing zeros.
-Each tick follows every load at once, so one slow or unreachable Studio holds back no other
-load's write.
+Unsloth Studio has no progress push. `GET /v1/load-progress` is a snapshot that Studio samples
+when it is asked (its schema says "sampled on demand", and its route text tells a frontend to stop
+polling once `phase` is `ready`). Its 451 routes (OpenAPI recorded 2026-10-04) stream only training,
+generation, export and run events, and GE runs no code beside a user's Studio. There is no producer
+to subscribe to, so nothing in the API reads Studio's progress on a clock.
 
-A load whose job died with its process (a deploy or crash mid-load) is adopted by the next
-progress read that finds Studio loading with no job for that endpoint: the read stores the
-progress, registers a job for the follower, and the follower ends that job when Studio goes
-idle or once it has followed it for the lease a load started here gets, clearing the columns
-so the page hears the end. During a release the old and new API share the port, so another
-process may end the load and clear the row first; the follower's lease-guarded clear then
-changes nothing, and it sends the owner's `endpoints:` subject itself so the page reads again.
-The load form retries a failed
-progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
-re-reads an unchanged load.
+A load's start and end reach the page through GE's own writes. `begin_load` sets the endpoint's
+`studio_load_expires_at` lease, the load task clears it when the load ends or fails, and the
+post-load refresh flips `loaded`. The `model_endpoints` and `endpoint_models` triggers send the
+owner's `endpoints:` event for each. `_wait_for_endpoint` also sends it once when the wait text
+"waiting for running trials before applying settings" is set and once when it clears.
+
+The progress route reads Studio when it is asked and writes nothing. For a load this process
+started it reads through the target the load task resolved and merges the job's wait text. Before
+that target exists, or when Studio does not answer, it reports `loading` with no numbers, not a 502
+and not zeros. A load no job here tracks (another process's, or one whose process died) is
+reported from Studio's own `/v1/load-progress` and `/v1/status`, and nothing adopts it. A stored
+sample would fire the trigger, wake the page and ask for another sample, a loop with no timer in
+it, which is why the read stores none. The four `studio_load_*` progress columns the follower
+filled are dropped (`20261107_drop_studio_progress.py`); the lease column stays watched.
+
+The load form reads the progress route on those events and on a sample: while a load runs and
+the document is visible (Page Visibility API), it reads again `PROGRESS_SAMPLE_MS` (2 s) after
+each reply. Studio exposes progress only as a snapshot, so this is the one sampling wait
+(`polling-allowed: sampling StudioLoadForm`) and it exists only while someone watches a running
+load. It stops when the load ends, when the tab is hidden and on unmount, and resumes when the tab
+is shown. The sample and the events go through one gate (`readUntil`'s `onReread` and the
+follow's `oneAtATime`), a tick is skipped while a read is under way, and a failed read uses the
+form's failure backoff (1, 2 and 4 s), not the period. Because the sample reads Studio and the
+API, not a stored row, an open visible form learns a load ended even when its API process died
+mid-load and nothing wrote the row; a form that is closed or hidden learns it at its next read,
+and the lease expires on its own. A server-side recovery of that notice would be a row for the
+shared bounded reconcile, not a private timer.
+
+The load task clears its lease with a failure-only backoff (1 s, doubling) until the write lands
+or the lease has lapsed, and stays alive meanwhile, so a second load is refused as before. The
+load form retries a failed progress read after 1, 2 and 4 s; that retries a failed request and
+never re-reads an unchanged load.
 
 ## Additional polling identified for conversion
 
@@ -542,6 +557,8 @@ authorization and durable evidence rules.
    and worker receive these subjects; listener loss prevents waiting while still busy,
    while an idle endpoint can proceed. At the one-shot 900 s deadline, a final read
    catches a release committed before a delayed notice.
+   The single timer is that one-shot deadline (guard category `lease-expiry`); a wake
+   costs one read and never a timed re-read.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.
@@ -611,10 +628,6 @@ authorization and durable evidence rules.
   every 15 s, which causes an event-row read; `services/api/src/ge_api/routers/task_qa_sessions.py`
   also reauthorizes a quiet stream every 60 s. A replacement must preserve server-side
   access revocation while moving lost-notice recovery into the shared bounded reconcile.
-- `services/api/src/ge_api/services/studio_control.py::_follow_loads` reads Studio's
-  external progress snapshot every 2 s in one follower per process. Studio exposes a
-  snapshot, not a progress push; keep lease cleanup and final progress clear when this
-  read moves to a producer event or explicit refresh.
 - `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
   GCS Pub/Sub object notifications are the event source to use for those writes.
   Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
