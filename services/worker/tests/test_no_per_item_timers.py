@@ -24,6 +24,9 @@ ALLOWED = {
     "workflows/preparation_awaiter.py:PreparationAwaiterWorkflow.run": (
         "one shared build's restart backoff after a failed attempt, not a job's"
     ),
+    "workflows/analyze_rebuild.py:AnalyzeBoardRebuildWorkflow._wait_out_the_gap": (
+        "one owner's rebuild gap after a pass, so job ends in it share the next pass"
+    ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"
     ),
