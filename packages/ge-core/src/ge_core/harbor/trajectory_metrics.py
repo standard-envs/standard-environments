@@ -258,6 +258,17 @@ def retained_cache_writes(summary: Mapping[str, Any] | None) -> int | None:
     return int(total) if total is not None else None
 
 
+def checked_cache_writes(
+    summary: Mapping[str, Any] | None, *, n_input: int | None, n_cache: int | None
+) -> int | None:
+    """Retained cache-write total, or None when unknown or when reads plus writes
+    exceed the input. The harness writes its trajectory, so a bad count is dropped."""
+    written = retained_cache_writes(summary)
+    if written is not None and (n_cache or 0) + written > (n_input or 0):
+        return None
+    return written
+
+
 def harness_estimate_total(summary: Mapping[str, Any]) -> int | float | None:
     """Identify a complete copied cost total containing explicitly tagged estimates."""
     trajectories = summary.get("trajectories")

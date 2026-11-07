@@ -22,7 +22,7 @@ variable "litellm_image" {
 }
 
 variable "catalog_sync_image" {
-  description = "Digest-pinned image for the CheaperInference catalog Cloud Run Job."
+  description = "Digest-pinned image for the catalog sync Cloud Run jobs."
   type        = string
   default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/catalog-sync@sha256:44f271fb330d3e9bee843a67e8a9e072ba9e160eb6579a130b4e00c0df521e69"
   validation {

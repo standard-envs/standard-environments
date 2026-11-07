@@ -984,8 +984,11 @@ the order of every sortable column), cut in the browser for one sort key and an 
 and show "Calculated <local time>" from its `computed_at` (hidden for a live
 computation). The groups summary is read over REST beside it; the REST page waits on the
 summary only when no group is named. A named revision, a sort of two or more keys, a
-removed row, a disconnect or a viewer who does not see everything the page covers read
-over REST, which computes live behind admission; a two-key or unstored-column sort re-reads
+removed row, a viewer who does not see everything the page covers, or a page while no
+replica will answer read over REST, which computes live behind admission; a disconnect keeps
+the page on screen until Zero reconnects (2026-11-06). A saved group with no stored page yet,
+or one whose definition just changed, answers Building and computes nothing until its build
+lands (2026-11-07, `okf/architectures/analyze-board.md`). A two-key or unstored-column sort re-reads
 it each time the stored row changes; revocation and identity changes drop the
 replica result and require a fresh authorized REST read. Background detail reads still
 authorize editing. Off-page Metrics, CSV exports, analysis history, public catalogs and

@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroTrialDisplay } from "@/lib/zero-reads";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 
@@ -23,7 +24,7 @@ export function usePreparedDisplay(trialId: string | undefined, userId: string |
   }, [zeroRow]);
   const revokedAt = zeroRow && typeof zeroRow === "object" && "zeroReadRevokedAt" in zeroRow
     ? Number(zeroRow.zeroReadRevokedAt) : undefined;
-  const rest = useQuery({ ...preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath), staleTime: revokedAt === undefined ? 30_000 : 0, enabled: enabled && !!trialId && !!userId && !zeroDisplay });
+  const rest = useQuery({ ...preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath), staleTime: revokedAt === undefined ? 30_000 : 0, enabled: enabled && !!trialId && !!userId && !zeroDisplay && zeroRow !== ZERO_PENDING });
   // A pending preparation re-reads when its projection row is written.
   useLiveSubjects([rest.data?.state === "pending" && liveSubject.trial(trialId)],
     preparedDisplayQuery(trialId ?? "", userId ?? "", artifactPath).queryKey);

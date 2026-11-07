@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
@@ -25,6 +25,7 @@ from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
     DeletedAnalysisRun,
+    PluginRunGatewayRoute,
     UserCredential,
 )
 from ge_api.plugin_inputs import (
@@ -46,21 +47,33 @@ from ge_api.services.credentials import (
     publish_rotated_sign_in,
     record_credential_use,
     refresh_subscription_credential_if_due,
+    resolve_gateway_api_key,
 )
 from ge_api.services.deleted_analysis_trees import remember_deleted_analysis_trees
+from ge_api.services.gateway_login_models import ensure_login_model
+from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
-from ge_api.services.plugin_runs import parties_active, queued_run_refusal
+from ge_api.services.plugin_runs import (
+    parties_active,
+    queued_run_refusal,
+    route_price,
+)
 from ge_api.services.skill_refinement import announce_run, collect_run
+from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
     ExecutionState,
     ExecutionView,
     LaunchRecorder,
 )
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind, agent_secret
+from ge_core.models.model_providers import litellm_byok_provider
+from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import (
     ORDER_ENV,
@@ -70,6 +83,12 @@ from ge_core.plugin_exec import (
 )
 from ge_core.plugin_exec import (
     CredentialKind as RunCredential,
+)
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteLifecycle,
+    GatewayRouteRequest,
+    GatewayRuntime,
 )
 from ge_core.ports.secrets import SecretNotFound, SecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -182,6 +201,12 @@ class PluginRunDeps:
     cas_bucket: str
     cas_project: str
     secret_project: str
+    #: Mints and revokes a gateway-routed run's key; None where no gateway is set up.
+    gateway: GatewayRouteLifecycle | None = None
+    #: The operator's switch for user-funded gateway routing, as jobs read it.
+    byok_enabled: bool = False
+    #: Prices a route again when its frozen price is older than admission allows.
+    catalogs: ModelCatalogService | None = None
 
 
 class PluginRunActivities:
@@ -419,6 +444,18 @@ class PluginRunActivities:
             secret_ref = credential.secret_ref
             provider, kind = credential.provider, credential.kind
             credential_id = credential.credential_id
+            route = await session.get(
+                PluginRunGatewayRoute, analysis.analysis_id, with_for_update=True
+            )
+            # Review (PR 1614), shown not to occur: a launch failing after the mint
+            # still reaches `plugin_run_finish` (the workflow's `finally`), which
+            # revokes by alias when no token was saved; a failed revoke is retried.
+            # Minting under this lock, as jobs' `_gateway_runtime` does, stops a twin.
+            runtime = (
+                await activate_gateway(deps, session, route, payer=credential.user_id)
+                if route is not None
+                else None
+            )
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
@@ -430,14 +467,19 @@ class PluginRunActivities:
                 "model": analysis.picked_model or analysis.model or "",
                 "effort": analysis.effort,
                 "credential": _KINDS[credential.kind],
+                "gateway_base_url": runtime.base_url if runtime is not None else None,
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
             await record_credential_use(session, credential_id)
         # The CLI gets what a trial gets: grok's session without its refresh token.
-        stored = await deps.store.get(secret_ref)
-        secret = agent_secret(cli.run, provider, kind, stored)
+        if runtime is not None:
+            # The CLI holds the run's gateway key; the stored key stays at the gateway.
+            secret = runtime.key
+        else:
+            stored = await deps.store.get(secret_ref)
+            secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"{SECRET_PREFIX}{analysis_id}",
             secret.encode(),
@@ -456,7 +498,9 @@ class PluginRunActivities:
         # so one that has not read it yet exits with no sign-in; matching executions by
         # label would add a reconcile path for that rare case.
         execution = await deps.jobs.run(
-            {ORDER_ENV: order.model_dump_json()},
+            # A direct run leaves the gateway field out, so an image older than it
+            # (which forbids unknown fields) still reads the order during a rollout.
+            {ORDER_ENV: order.model_dump_json(exclude=_unset_gateway(order))},
             timeout_seconds=timeout,
             record=cloud_run_recorder(
                 deps.sessions,
@@ -607,6 +651,9 @@ class PluginRunActivities:
                     raise RuntimeError(
                         "plugin execution is still stopping; retry finish"
                     )
+            # The execution has stopped, so its gateway key is done: a rotation or
+            # filing failure below retries finish but never keeps the key alive.
+            await release_gateway(deps, analysis_id)
             # Closed before any delete path below: usage outlives the analysis (R20).
             await close_cloud_run(
                 deps.sessions, deps.jobs, plugin_run_attempt_key(analysis_id), execution
@@ -655,6 +702,154 @@ class PluginRunActivities:
         return [self.start_workflows, self.stage, self.launch, self.poll, self.finish]
 
 
+async def activate_gateway(
+    deps: PluginRunDeps,
+    session: AsyncSession,
+    route: PluginRunGatewayRoute,
+    *,
+    payer: str,
+) -> GatewayRuntime:
+    """Write the payer's login entry if its key or price moved, then mint the run's
+    key, which serves only the CLI's model and revokes the route's previous key."""
+    lifecycle = deps.gateway
+    upstream = provider_upstream(route.provider)
+    if lifecycle is None:
+        raise PluginRunUnavailable("the run's gateway is not reachable from here")
+    if route.gateway_id != lifecycle.gateway_id:
+        if _key_is_live(route):
+            raise PluginRunUnavailable("the run's key is still live on another gateway")
+        # No live key holds the route to its old gateway (a cutover since it was
+        # frozen, or its last key lapsed), so its next key is minted on this one.
+        route.gateway_id = lifecycle.gateway_id
+        route.secret_ref = lifecycle.secret_ref(route.run_id)
+    if upstream is None:
+        raise PluginRunUnavailable("the run's gateway route names no provider")
+    if not deps.byok_enabled:
+        raise PluginRunUnavailable("user-funded gateway routing is not enabled")
+    credential = await session.get(UserCredential, route.credential_id)
+    replaced = credential is not None and (
+        credential.secret_ref != route.credential_secret_ref
+    )
+    # A stale price, or a key replaced since it was priced, is admitted again.
+    if (
+        replaced
+        or route.catalog_observed_at is None
+        or not cheaperinference_price_is_fresh(route.catalog_observed_at)
+    ):
+        await _reprice(deps, session, route)
+    # Review (PR 1614), edge case: this locks the credential after the run's row, the
+    # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
+    # aborts cleanly, failing that launch or that revoke for a retry.
+    await ensure_login_model(
+        session,
+        lifecycle,
+        route=route,
+        api_base=upstream.api_base,
+        api_key=await resolve_gateway_api_key(
+            session,
+            deps.store,
+            credential_id=route.credential_id,
+            user_id=payer,
+            admitted_secret_ref=route.credential_secret_ref,
+        ),
+    )
+    activated = await lifecycle.prepare(
+        GatewayRouteRequest(
+            job_id=route.run_id,
+            user_id=payer,
+            model=route.cli_model,
+            deployment_alias=route.deployment_alias,
+        )
+    )
+    try:
+        if (activated.key_alias, activated.secret_ref) != (
+            route.key_alias,
+            route.secret_ref,
+        ):
+            raise RuntimeError("gateway activation disagreed with the run's route")
+        runtime = await lifecycle.runtime(activated)
+    except BaseException:
+        # The row rolls back to the last generation's release, so nothing else would
+        # revoke this key: revoke it here before the failure propagates.
+        await lifecycle.release(activated)
+        raise
+    # Review (PR 1614), shown not to occur: `credentials migrate-store` runs with the
+    # API and worker stopped (main-vm.md cutover steps 2-3), so no activation can
+    # overlap it; a key written during one would be replaced at the next mint.
+    route.token_id, route.released_at, route.ended_at = activated.token_id, None, None
+    route.minted_at = datetime.now(UTC)
+    return runtime
+
+
+async def _reprice(
+    deps: PluginRunDeps, session: AsyncSession, route: PluginRunGatewayRoute
+) -> None:
+    """Price a route whose frozen price expired (a queued run, or a conversation
+    resumed days later) the way launch admission did, so no key bills a stale price."""
+    row = litellm_byok_provider(route.provider)
+    credential = await session.get(UserCredential, route.credential_id)
+    if deps.catalogs is None or row is None or credential is None:
+        raise PluginRunUnavailable("the run's gateway price expired")
+    try:
+        price = await admit_own_key_price(
+            session, deps.catalogs, row, credential, model_id=route.cli_model
+        )
+    except JobSubmissionRefused as exc:
+        raise PluginRunUnavailable(str(exc)) from exc
+    for name, value in route_price(price).items():
+        setattr(route, name, value)
+
+
+def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:
+    """The gateway's view of a plugin run's or conversation's key."""
+    return GatewayRoute(
+        job_id=route.run_id,
+        gateway_id=route.gateway_id,
+        key_alias=route.key_alias,
+        secret_ref=route.secret_ref,
+        token_id=route.token_id,
+    )
+
+
+def _key_is_live(route: PluginRunGatewayRoute) -> bool:
+    """Whether the route's last minted key is unreleased and inside its lifetime."""
+    return (
+        route.minted_at is not None
+        and route.released_at is None
+        and route.minted_at > datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS)
+    )
+
+
+async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
+    """Mark a gateway-routed run ended and revoke its key; a failed revoke is logged
+    and retried by the worker's reconcile, which sweeps ended, unreleased routes."""
+    async with deps.sessions() as session, session.begin():
+        await release_route(deps, session, run_id)
+
+
+async def release_route(
+    deps: PluginRunDeps, session: AsyncSession, run_id: str
+) -> None:
+    """`release_gateway` inside the caller's transaction, so a caller already holding
+    a connection never waits on the pool for a second one."""
+    route = await session.get(PluginRunGatewayRoute, UUID(run_id), with_for_update=True)
+    if route is None or route.released_at is not None:
+        return
+    route.ended_at = datetime.now(UTC)
+    if deps.gateway is None:
+        return
+    try:
+        await deps.gateway.release(plugin_gateway_route(route))
+    except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
+        logger.warning(
+            "gateway key for run %s not revoked: %s",
+            run_id,
+            scrub(f"{type(exc).__name__}: {exc}")[:300],
+        )
+        return
+    route.released_at = datetime.now(UTC)
+
+
 async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:
     """Tell an open page the run started; a lost notice never fails a launch."""
     try:
@@ -693,6 +888,7 @@ async def build_plugin_run_deps(
     services: Any,
     reads: RunReads,
     sessions: async_sessionmaker[AsyncSession],
+    catalogs: ModelCatalogService | None = None,
 ) -> PluginRunDeps | None:
     """The deps from *worker*'s settings; None when no plugin job is configured."""
     settings = services.settings
@@ -732,6 +928,9 @@ async def build_plugin_run_deps(
         cas_bucket=bucket,
         cas_project=cas_project,
         secret_project=project,
+        gateway=services.gateway_route_lifecycle,
+        byok_enabled=settings.cheaperinference_byok_enabled,
+        catalogs=catalogs,
     )
 
 
@@ -747,6 +946,11 @@ def _refusal(exc: Exception) -> bool:
     if isinstance(exc, CorruptObject):
         return False
     return isinstance(exc, PluginRunUnavailable | ValueError)
+
+
+def _unset_gateway(order: PluginOrder) -> set[str] | None:
+    """The order fields to leave out: the gateway address when the run is direct."""
+    return {"gateway_base_url"} if order.gateway_base_url is None else None
 
 
 class PluginRunUnavailable(RuntimeError):

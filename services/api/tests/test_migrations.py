@@ -30,7 +30,7 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT, temporary_migrated_database
 
 
@@ -3102,6 +3102,7 @@ async def test_expected_tables_exist(session) -> None:
         "mcp_intake",
         "ledger_entries",
         "cost_attribution",
+        "job_serving_providers",
         "job_submissions",
         "run_group_attempt_executions",
         "run_group_attempt_current_executions",
@@ -3446,7 +3447,7 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
 
-    assert ScriptDirectory.from_config(config).get_heads() == [ALEMBIC_HEAD]
+    assert ScriptDirectory.from_config(config).get_heads() == [alembic_head()]
 
 
 def test_no_downgrade_commits_part_way() -> None:
@@ -5951,7 +5952,7 @@ def test_additional_grading_downgrade_refuses_while_one_exists(
             )
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == ALEMBIC_HEAD
+                == alembic_head()
             )
     finally:
         command.upgrade(config, "head")

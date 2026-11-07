@@ -595,6 +595,60 @@ async def test_one_held_row_per_contract_retries_and_its_success_wakes_the_rest(
     assert await lane.service.held_preparation_heads() == []
 
 
+class _SignalClient:
+    """A Temporal client that records each workflow it is asked to wake."""
+
+    def __init__(self) -> None:
+        """Nothing woken yet."""
+        self.woken: list[str] = []
+
+    def get_workflow_handle(self, workflow_id: str) -> Any:
+        """A handle whose `signal` records *workflow_id*."""
+        woken = self.woken
+
+        class Handle:
+            """Signals one workflow."""
+
+            async def signal(self, name: str) -> None:
+                """Record the wake."""
+                woken.append(workflow_id)
+
+        return Handle()
+
+    async def start_workflow(self, *args: Any, **kwargs: Any) -> None:
+        """Accept an awaiter start."""
+
+
+async def test_held_runner_image_rows_are_not_retried_by_an_ordinary_dispatcher_pass(
+    lane, sessions
+) -> None:
+    """Every unrelated wake runs `start_awaiters`; a down registry is retried by its own
+    row, so a busy hour no longer probes it at pass rate."""
+    from ge_core.config import TemporalSettings
+    from ge_worker.activities import JobActivities, job_workflow_id
+
+    lane.runner.reasons = ["gcpbatch_probe_failed: ImageResolveError: unavailable"]
+    ids = await _jobs(sessions, 3)
+    for job_id in ids:
+        assert await lane.service.prepare_wait(job_id, "run-1") is True
+    lane.service._settings = SimpleNamespace(activity_heartbeat_seconds=120.0)
+    client = _SignalClient()
+    activities = JobActivities(
+        lane.service,
+        client,  # type: ignore[arg-type]
+        TemporalSettings(),
+        host_queue=None,
+    )
+
+    for _ in range(3):
+        await activities.start_awaiters()
+    assert client.woken == []
+
+    assert await activities.retry_held_preparation() == 1
+    [head] = await lane.service.held_preparation_heads()
+    assert client.woken == [job_workflow_id(head)]
+
+
 async def test_a_released_row_that_proceeds_wakes_no_one(lane, sessions) -> None:
     """Rows the awaiter released are not held: their looks start no cascade."""
     await lane.service.prepare_runner_images()

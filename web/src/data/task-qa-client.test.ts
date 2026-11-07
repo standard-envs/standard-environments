@@ -29,9 +29,11 @@ class FakeEventSource {
 beforeEach(() => {
   instances.length = 0;
   vi.useFakeTimers();
+  vi.spyOn(Math, "random").mockReturnValue(0);
   vi.stubGlobal("EventSource", FakeEventSource);
 });
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -66,5 +68,29 @@ it("stops reconnecting after source revocation or unmount", () => {
   expect(received).toHaveBeenCalledWith(
     expect.objectContaining({ kind: "unavailable" }),
   );
+  cleanup();
+});
+
+it("backs off after repeated HTTP refusals and resets once open", () => {
+  const cleanup = qaStream("session", 3, vi.fn(), vi.fn());
+  /** Leave the source closed, as an HTTP refusal does. */
+  const refuse = (index: number) => {
+    instances[index].readyState = 2;
+    instances[index].onerror?.();
+  };
+  refuse(0);
+  vi.advanceTimersByTime(1999);
+  expect(instances).toHaveLength(1);
+  vi.advanceTimersByTime(1);
+  expect(instances).toHaveLength(2);
+  refuse(1);
+  vi.advanceTimersByTime(3999);
+  expect(instances).toHaveLength(2);
+  vi.advanceTimersByTime(1);
+  expect(instances).toHaveLength(3);
+  instances[2].onopen?.();
+  refuse(2);
+  vi.advanceTimersByTime(2000);
+  expect(instances).toHaveLength(4);
   cleanup();
 });

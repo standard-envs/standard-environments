@@ -1,9 +1,17 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { DocsProvider, useDocs } from "@/lib/docs-context";
 import * as identityStore from "@/lib/identity-store";
 
 import { SettingsSurface } from "./settings-surface";
+
+const routerPush = vi.fn();
+vi.mock("next/navigation", /** Mock Next.js navigation hooks for SettingsSurface. */ () => ({
+  useSearchParams: /** Read the current location query string. */ () => new URLSearchParams(window.location.search),
+  usePathname: /** Return the Settings route pathname. */ () => "/settings",
+  useRouter: /** Return the mocked router push handler. */ () => ({ push: routerPush }),
+}));
 
 const mocks = vi.hoisted(() => ({
   useVault: vi.fn(() => ({
@@ -156,5 +164,54 @@ describe("SettingsSurface", () => {
 
     expect(screen.getByText("People: not available for this identity.")).toBeInTheDocument();
     expect(mocks.people).not.toHaveBeenCalled();
+  });
+
+  it("maps Settings sections to registered docs targets and focuses the real pane when revealed", /** Verify Settings follow targets and cross-section reveal focus. */ async () => {
+    Element.prototype.scrollIntoView = vi.fn();
+    window.history.replaceState(null, "", "/settings?section=profile");
+    routerPush.mockReset();
+
+    /** Render Docs controls for testing SettingsSurface target resolution. */
+    function DocsTrigger() {
+      const docs = useDocs();
+      return (
+        <div>
+          <span data-testid="followed-target">{docs.followedTarget?.key ?? "none"}</span>
+          <button onClick={/** Open the Docs dock. */ () => docs.setOpen(true)}>Open docs</button>
+          <button onClick={/** Enable Docs follow mode. */ () => docs.setFollow(true)}>Enable follow</button>
+          <button onClick={/** Reveal the credentials section in Settings. */ () => docs.showInApp("settings-credentials")}>Reveal credentials</button>
+        </div>
+      );
+    }
+
+    const mounted = render(
+      <DocsProvider>
+        <DocsTrigger />
+        <SettingsSurface section="profile" />
+      </DocsProvider>,
+    );
+    expect(document.querySelector('[data-docs-target="settings-profile"]')).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "API keys" })).toHaveAttribute(
+      "data-docs-follow-target",
+      "settings-api-keys",
+    );
+
+    fireEvent.click(screen.getByText("Open docs"));
+    fireEvent.click(screen.getByText("Enable follow"));
+    fireEvent.click(screen.getByRole("link", { name: "API keys" }));
+    expect(screen.getByTestId("followed-target")).toHaveTextContent("settings-api-keys");
+
+    fireEvent.click(screen.getByText("Reveal credentials"));
+    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining("/settings?section=credentials"));
+    window.history.replaceState(null, "", "/settings?section=credentials");
+    mounted.rerender(
+      <DocsProvider>
+        <DocsTrigger />
+        <SettingsSurface section="credentials" />
+      </DocsProvider>,
+    );
+    await waitFor(/** Wait for the revealed credentials pane to receive focus. */ () => {
+      expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus();
+    });
   });
 });

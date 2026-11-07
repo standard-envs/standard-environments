@@ -70,6 +70,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobEnv,
     JobGatewayRoute,
+    JobModelRoute,
     JobSubmission,
     Model,
     Task,
@@ -239,6 +240,7 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
+    checked_cache_writes,
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
@@ -1011,8 +1013,15 @@ async def _backfill_replayed_usage(
     catalogs: ModelCatalogService | None,
     catalog_cache: dict[str, Any] | None,
 ) -> None:
-    """Backfill derived usage after receipt validation; preserve grades and costs."""
+    """Backfill derived usage after receipt validation; preserve grades and costs.
+    Copy a known write total onto a null row, except a routed gateway snapshot."""
     changed = False
+    has_model_route = (
+        await session.scalar(
+            sa.select(JobModelRoute.job_id).where(JobModelRoute.job_id == job.job_id)
+        )
+        is not None
+    )
     submission = await session.get(JobSubmission, job.job_id)
     pricing_job_id = (
         submission.source_agent_job_id if submission else None
@@ -1040,6 +1049,25 @@ async def _backfill_replayed_usage(
                 candidate.evidence.reasoning_efforts
             )
         trial.harbor_payload = payload
+        attribution = await session.get(CostAttribution, trial.trial_id)
+        preserve_routed_null = (
+            attribution is not None
+            and has_model_route
+            and attribution.cost_measurement_source
+            is CostMeasurementSource.MODEL_GATEWAY_SNAPSHOT
+        )
+        if (
+            attribution is not None
+            and attribution.n_cache_write_tokens is None
+            and not preserve_routed_null
+        ):
+            written = checked_cache_writes(
+                summary,
+                n_input=trial.n_input_tokens,
+                n_cache=trial.n_cache_tokens,
+            )
+            if written is not None:
+                attribution.n_cache_write_tokens = written
         changed = True
     if not changed:
         return
@@ -2526,6 +2554,7 @@ async def ingest_trial_result(
     if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
         previous_trial is not None and previous_trial.ledger_trial_id is not None
     ):
+        written = checked_cache_writes(retained, n_input=n_input, n_cache=n_cache)
         cost_values = {
             "trial_id": trial_id,
             "job_id": job_id,
@@ -2543,6 +2572,8 @@ async def ingest_trial_result(
             # diverge merely because the caller now declares another source.
             "credential_source": persisted_source,
         }
+        if written is not None:
+            cost_values["n_cache_write_tokens"] = written
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
         # requirement is enforced by the database rather than remembered.
         await session.execute(

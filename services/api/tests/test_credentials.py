@@ -6838,3 +6838,51 @@ def test_the_judge_lead_outlives_every_wave_of_attempts() -> None:
     assert waves == 5
     assert _lead_waves(1, (), ["codex"], ["gpt-6.1-terra"]) == 1
     assert _declared_run_seconds(task, waves) == 5 * _declared_run_seconds(task)
+
+
+async def test_the_sweep_keeps_a_live_plugin_runs_gateway_key(
+    session: AsyncSession, users: dict[str, str], secret_store
+) -> None:
+    """A plugin run's minted gateway key is named by its route, so the orphan sweep
+    leaves it while the run holds it (PR 1614 review)."""
+    from datetime import UTC, datetime
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+    from ge_api.services.credentials import collect_orphaned_secrets
+
+    credential = await register_credential(
+        session,
+        secret_store,
+        user_id=users["contributor"],
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="plugin key",
+        secret=FAKE_ANTHROPIC_KEY,
+        salt=SALT,
+    )
+    run_key = await secret_store.put("sk-run-key-for-the-plugin")
+    analysis_id = uuid4()
+    session.add(
+        PluginRunGatewayRoute(
+            run_id=analysis_id,
+            gateway_id="gateway-test",
+            key_alias=f"ge-job-{analysis_id}",
+            model="anthropic/claude-x",
+            cli_model="claude-x",
+            protocol="anthropic_compatible",
+            secret_ref=run_key,
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=CredentialProvider.ANTHROPIC,
+            upstream_model="anthropic/claude-x",
+            deployment_alias="ge-own-test-claude-x",
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    assert await collect_orphaned_secrets(session, secret_store) == []
+    assert await secret_store.get(run_key) == "sk-run-key-for-the-plugin"

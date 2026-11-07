@@ -249,6 +249,28 @@ async def test_public_only_stream_does_not_reauthenticate(
         await frames.aclose()
 
 
+async def test_a_heartbeat_on_a_privileged_stream_reads_no_application_state(
+    isolated_engine, monkeypatch
+) -> None:
+    """The keepalive tick only sends a frame: no credential check, no account lookup."""
+    _factory, wakes, frames = await _stream(isolated_engine, monkeypatch, Role.DEV)
+    assert await anext(frames) == (
+        'event: ready\ndata: ["docs", "docs_drafts", "other_operator"]\n\n'
+    )
+    authenticate = AsyncMock(side_effect=AssertionError("unexpected reauthentication"))
+    monkeypatch.setattr(OidcIdentity, "authenticate_for_stream", authenticate)
+    principal_for = AsyncMock(side_effect=AssertionError("unexpected principal lookup"))
+    monkeypatch.setattr(OidcIdentity, "principal_for", principal_for)
+    try:
+        for _ in range(3):
+            wakes.wake_all()
+            assert await anext(frames) == "event: heartbeat\ndata: {}\n\n"
+        authenticate.assert_not_awaited()
+        principal_for.assert_not_awaited()
+    finally:
+        await frames.aclose()
+
+
 @pytest.mark.parametrize("change", ["demoted", "tombstoned"])
 async def test_reconnect_resync_revalidates_operator_subscriptions(
     isolated_engine, monkeypatch, change

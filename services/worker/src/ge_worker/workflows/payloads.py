@@ -85,9 +85,35 @@ class AwaiterInput:
 
 @dataclass(frozen=True)
 class DispatcherInput:
-    #: Fallback pass interval when no `wake` arrives.
+    #: Fallback pass interval of a run from before `reconcile-wake-v1`.
     pass_seconds: float = 30.0
     heartbeat_seconds: float = 120.0
+
+
+@dataclass(frozen=True)
+class ReconcileRow:
+    """One registry row: its id, how many ticks apart it runs, and its method."""
+
+    row_id: str
+    every_ticks: int
+    method: str
+
+
+@dataclass(frozen=True)
+class ReconcileInput:
+    """What a deployment's one reconcile loop runs on: its tick, registry and state."""
+
+    tick_seconds: float
+    deployment: str
+    rows: list[ReconcileRow]
+    heartbeat_seconds: float = 120.0
+    #: The dispatcher a due tick signals with `wake`, every `wake_every_ticks`.
+    dispatcher_id: str = ""
+    wake_every_ticks: int = 3
+    #: Ticks one run loops before it continues as new, which bounds its history.
+    iterations_per_run: int = 180
+    #: When the last tick ran; carried over a continue-as-new so no period is skipped.
+    last_at: datetime | None = None
 
 
 __all__ = [
@@ -99,4 +125,6 @@ __all__ = [
     "JobState",
     "JobStep",
     "Phase",
+    "ReconcileInput",
+    "ReconcileRow",
 ]

@@ -3151,6 +3151,12 @@
             "title": "Benchmark Id",
             "type": "string"
           },
+          "building": {
+            "default": false,
+            "description": "No stored page yet and its build is asked for; the page arrives over Zero or on the `leaderboard:` live subject.",
+            "title": "Building",
+            "type": "boolean"
+          },
           "computed_at": {
             "anyOf": [
               {
@@ -16403,6 +16409,12 @@
             "format": "uuid",
             "title": "Benchmark Id",
             "type": "string"
+          },
+          "building": {
+            "default": false,
+            "description": "No stored page yet and its build is asked for; the page arrives over Zero or on the `leaderboard:` live subject.",
+            "title": "Building",
+            "type": "boolean"
           },
           "computed_at": {
             "anyOf": [
@@ -52262,7 +52274,7 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Poll an Unsloth Studio load",
+        "summary": "Read an Unsloth Studio load's progress",
         "tags": [
           "settings"
         ]

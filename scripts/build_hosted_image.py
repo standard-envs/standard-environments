@@ -140,14 +140,15 @@ def _plugin_paths() -> list[str]:
 
 
 def _stage_app(context: Path) -> None:
-    """The image's WORKDIR: the committed smoke ledger proves gateway harnesses, and
-    `packages/plugins` holds the in-app plugins the worker publishes and runs."""
+    """WORKDIR: the committed smoke ledger, `packages/plugins` (plugins the worker
+    publishes and runs) and the migrations naming the schema head it expects."""
     app = context / "app"
     app.mkdir()
     _archive(
         app,
         "scripts/temporal-dev.sh",
         "services/api/scripts",
+        "services/api/migrations",
         "okf/research/gateway-smokes.json",
         *_plugin_paths(),
     )

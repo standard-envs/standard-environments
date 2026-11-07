@@ -3,7 +3,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
-import { fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
+import { BUILDING_PAGE, fetchBenchmarkLeaderboard } from "@/data/custom-benchmark-leaderboard";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
@@ -66,6 +67,20 @@ it("shows fractional mean, separate pass@k, settings and contributing evidence",
   expect(screen.queryByText(/in progress/)).not.toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "Trial" })[0]).toHaveAttribute("href", `/trials/${ID}`);
   expect(screen.getAllByRole("link", { name: "Run" })[0]).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
+});
+
+it("shows Building for a group with no stored page, and reads it again once the build's subject fires", async () => {
+  installFakeEventSource();
+  let answer = page({ items: [], total: 0, building: true });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(answer))));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<LiveQueryProvider client={client}><CustomBenchmarkLeaderboard benchmarkId={ID} devUserId="owner" canEdit /></LiveQueryProvider>);
+  await screen.findByText(BUILDING_PAGE);
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
+  answer = page();
+  await act(async () => { emitChange([`leaderboard:${ID}`]); });
+  expect(await screen.findAllByText("0.1400")).toHaveLength(2);
+  expect(screen.queryByText(BUILDING_PAGE)).toBeNull();
 });
 
 it("offers Complete this round for a partly covered round on the current revision only", /** A new run joins the current revision, so a historical one offers no round. */ async () => {

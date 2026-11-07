@@ -2,9 +2,10 @@
 # One public https origin every lane (laptop Docker, GCP Batch VMs) can dial.
 
 locals {
-  name       = "ge-litellm-${var.environment_name}"
-  config     = file("${path.module}/../config.yaml")
-  secret_ids = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config"]
+  name          = "ge-litellm-${var.environment_name}"
+  config        = file("${path.module}/../config.yaml")
+  header_filter = file("${path.module}/../strip_provider_headers.py")
+  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks"]
 }
 
 resource "google_project_service" "apis" {
@@ -63,6 +64,20 @@ resource "google_secret_manager_secret_version" "cheaperinference_api_key" {
 resource "google_secret_manager_secret_version" "config" {
   secret      = google_secret_manager_secret.gateway["config"].id
   secret_data = local.config
+}
+
+# A separate secret: Cloud Run rejects a mount nested under /config.
+resource "google_secret_manager_secret_version" "callbacks" {
+  secret      = google_secret_manager_secret.gateway["callbacks"].id
+  secret_data = file("${path.module}/../callbacks/ge_callbacks.py")
+}
+
+# Same secret as the yaml so both files mount in /config. A second volume would
+# change the order Cloud Run returns, which every plan then shows as a swap.
+resource "google_secret_manager_secret_version" "header_filter" {
+  secret      = google_secret_manager_secret.gateway["config"].id
+  secret_data = local.header_filter
+  depends_on  = [google_secret_manager_secret_version.config]
 }
 
 # -- database -----------------------------------------------------------------
@@ -187,12 +202,26 @@ resource "google_cloud_run_v2_service" "gateway" {
           version = google_secret_manager_secret_version.config.version
           path    = "config.yaml"
         }
+        items {
+          version = google_secret_manager_secret_version.header_filter.version
+          path    = "strip_provider_headers.py"
+        }
       }
     }
     volumes {
       name = "cloudsql"
       cloud_sql_instance {
         instances = [google_sql_database_instance.litellm.connection_name]
+      }
+    }
+    volumes {
+      name = "callbacks"
+      secret {
+        secret = google_secret_manager_secret.gateway["callbacks"].secret_id
+        items {
+          version = google_secret_manager_secret_version.callbacks.version
+          path    = "ge_callbacks.py"
+        }
       }
     }
 
@@ -214,6 +243,10 @@ resource "google_cloud_run_v2_service" "gateway" {
       volume_mounts {
         name       = "cloudsql"
         mount_path = "/cloudsql"
+      }
+      volume_mounts {
+        name       = "callbacks"
+        mount_path = "/callbacks"
       }
       dynamic "env" {
         for_each = {
@@ -237,6 +270,10 @@ resource "google_cloud_run_v2_service" "gateway" {
         name  = "LITELLM_LOG"
         value = "INFO"
       }
+      env {
+        name  = "PYTHONPATH"
+        value = "/callbacks"
+      }
       startup_probe {
         initial_delay_seconds = 10
         period_seconds        = 10
@@ -255,6 +292,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.openrouter_api_key,
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
+    google_secret_manager_secret_version.callbacks,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
     google_sql_user.litellm,
@@ -456,3 +494,60 @@ resource "google_cloud_scheduler_job" "catalog_sync" {
     google_cloud_run_v2_job_iam_member.scheduler_runs_catalog_sync,
   ]
 }
+
+# The pinned image ignores this id, so the job stays manual. 1800s is one
+# unmeasured pass, not a second timer.
+
+resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
+  name                = "${local.name}-openrouter-sync"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      service_account = google_service_account.catalog_sync.email
+      timeout         = "1800s"
+      max_retries     = 1
+
+      containers {
+        image   = var.catalog_sync_image
+        command = ["python", "-m", "ge_core.adapters.provider_sync_cli"]
+        resources {
+          limits = { cpu = "1", memory = "512Mi" }
+        }
+        env {
+          name  = "GE_PROVIDER_SYNC_ID"
+          value = "openrouter"
+        }
+        env {
+          name  = "GE_METER__LITELLM_BASE_URL"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name  = "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name = "GE_METER__LITELLM_MASTER_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gateway["master-key"].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.catalog_invokes_gateway,
+    google_secret_manager_secret_iam_member.catalog_sync_reads,
+    google_secret_manager_secret_version.master_key,
+  ]
+}
+
+

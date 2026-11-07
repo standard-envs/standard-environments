@@ -17,7 +17,10 @@ sources:
   - "infra/litellm/gcp/main.tf"
   - "infra/litellm/gcp/README.md"
   - "infra/litellm/config.yaml"
+  - "infra/litellm/callbacks/ge_callbacks.py"
   - "infra/litellm/sync_cheaperinference.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
+  - "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
   - "infra/litellm/gcp/tests/security.tftest.hcl"
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
@@ -39,7 +42,7 @@ depends_on:
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: an IAM-only Cloud Run
 management service `ge-litellm-<env>`, a public inference-only facade
 `ge-litellm-<env>-runtime`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, five Secret Manager secrets, and a scheduled catalog
+`ge-litellm-<env>-pg`, six Secret Manager secrets, and a scheduled catalog
 sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
@@ -59,7 +62,11 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
-LiteLLM loads the changed configuration at startup. Before the response checks in
+LiteLLM loads the changed configuration at startup. The callbacks secret is
+`ge_callbacks.py`, mounted at `/callbacks` (Cloud Run cannot nest it under
+`/config`) with `PYTHONPATH=/callbacks`. A new version of that secret is pinned
+on the template, so editing the callback rolls a revision the same way a config
+edit does. Before the response checks in
 section 3, inspect the serving revision and its mounted secret version:
 
 ```bash
@@ -120,6 +127,22 @@ OpenRouter or self-hosted registrations. An empty usable provider catalog fails
 before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
 POC.
+
+The OpenRouter exact-row job uses the same image and service account. Its
+command is `python -m ge_core.adapters.provider_sync_cli` with
+`GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the
+CheaperInference CLI and does not read that variable. It has no scheduler:
+the CheaperInference job above is the one reconcile, and changing that job's
+command now would stop the live sync until `catalog_sync_image` moves. The
+OpenRouter task timeout is 1800 seconds, one unmeasured pass for sequential
+model writes. The container has the master key and not the OpenRouter key:
+the catalog is public, and the CLI skips the key when the provider row is
+`catalog_public`. An empty or invalid catalog fails before any gateway write.
+A few dropped rows are kept and not retired; a row that left the catalog is
+retired. The sync touches only rows tagged `ge_platform_provider=openrouter`
+and leaves the static wildcard rows in `config.yaml`. A code change reaches
+the job only when `catalog_sync_image` moves. Trigger it with the
+`openrouter_catalog_sync_job` output the same way as `catalog_sync_job`.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
 failures met on the first deploy, and one recurring plan diff, each with its fix

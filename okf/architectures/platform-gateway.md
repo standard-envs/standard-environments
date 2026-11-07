@@ -20,6 +20,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/provider_sync.py"
   - resource: "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/model_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/credential.py"
@@ -34,6 +36,11 @@ sources:
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
+  - resource: "infra/litellm/config.yaml"
+  - resource: "infra/litellm/callbacks/ge_callbacks.py"
+  - resource: "services/api/src/ge_api/services/job_serving_providers.py"
+  - resource: "services/api/src/ge_api/db/tables/ledger.py"
+  - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -86,6 +93,7 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/litellm*.py"
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
   - "packages/ge-core/src/ge_core/models/model_*.py"
   - "infra/litellm/gcp/**"
 ---
@@ -242,7 +250,11 @@ its wildcard route, with an `openrouter/anthropic/*` entry ahead of it that adds
 cache markers (see Prompt caching). CheaperInference is represented by exact LiteLLM database
 rows named `cheaperinference/<model>` whose upstream is `openai/<model>` at
 `https://api.cheaperinference.com/v1`. The rows store
-`os.environ/CI_API_KEY`, never the credential value. Every per-token price is
+`os.environ/CI_API_KEY`, never the credential value. OpenRouter's exact rows
+(`sync_openrouter_catalog`) are named `openrouter/<id>` with upstream
+`openrouter/<id>` and `os.environ/OPENROUTER_API_KEY`. The static
+`openrouter/anthropic/*` and `openrouter/*` wildcards stay as the fallback for
+a model the sync has not registered yet. Every per-token price is
 bounded to the route columns' scale (`PRICE_FRACTIONAL_DIGITS`, 18, in
 `ports/model_gateway.py`): the provider began padding prices to 24 fractional
 digits on 2026-09-23, which the per-million division pushed to 30 and the
@@ -689,38 +701,91 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
+- **Plugin runs (2026-11-07).** A plugin run on an API key with an upstream row takes the own-key route too, native CLI or not: `freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use while its current key's 16-day lifetime lasts, aged from `minted_at`, which each activation sets, so a conversation's old row with a fresh key still holds its entry. Task QA conversations take the same route, keyed on the session and minted per generation (`okf/architectures/task-qa.md`). Activation honours the user-funded routing switch as job activation does, and prices a route again with `admit_own_key_price` when its frozen price is past the freshness limit or the credential's key was replaced since, rather than refusing it. Finish marks the route `ended_at` before it revokes. The worker's gateway reconcile (`_sweep_ended_plugin_routes`, beside the job-route sweep and under its per-tick cap) retries an ended route whose revoke failed. `PluginRunGatewayRoute` references are in the vault registry the orphan sweep and `migrate_secret_store` read; a route owns material only once `minted_at` is set (`_SECRET_OWNER_WRITTEN`), so an unminted route never blocks a migration. The reconcile revokes ended routes concurrently and on any gateway the lifecycle reaches, within the per-tick budget the job sweep leaves.
 
 ## Prompt caching (2026-10-18)
 
-Each `ProviderUpstream` row lists `cache_marker_models`: the model-id globs whose
-upstream reads its prompt cache only when the request marks it, and the platform table
-reads them from there. Today these are Anthropic `claude-*`, OpenRouter `anthropic/*`
-and CheaperInference `claude-*`; OpenAI and DeepSeek list none.
-`cache_control_points` turns a match into LiteLLM's `cache_control_injection_points`
-(the system message and the last message). Four registrations carry those points:
-- the static `openrouter/anthropic/*` entry in `infra/litellm/config.yaml`;
-- the CheaperInference and provider catalog syncs;
-- own-key login entries (`ByokModelRegistration.cache_markers`), decided from the route
-  provider's upstream row, so an Anthropic key's entry is marked too.
+`ProviderUpstream.cache_control_points` is the one marker rule. A model is marked when
+its id matches `cache_marker_models`, or `marks_on_write_price` is set and the catalog
+lists a cache-write price, or `vendor` matches `cache_marker_vendors` (case-insensitive).
+`cache_marker_points` names per-family injection points as `(glob, points)` rows; the
+first match wins, and every other marked model gets the system message and the last
+message.
+
+OpenRouter sets `marks_on_write_price` and keeps `cache_marker_models=("anthropic/*",)`,
+the same pattern as the static `openrouter/anthropic/*` wildcard. Its only points
+override is `google/*` on the system message. A marker on the last message doubles
+Gemini's prompt tokens and cost (OpenRouter `google/gemini-3.7-flash`, measured
+2026-11-07: about 11,860 tokens and $0.0050 against about 5,930 and $0.00050 with the
+system marker alone, about 10x). Qwen, Claude and GPT keep both points. An unpriced
+Google model is not marked. The same day, `qwen/qwen3.7-flash` and
+`anthropic/claude-haiku-5.5` read the cache only when marked.
+
+CheaperInference marks catalog vendor `Anthropic` in any case, and keeps `claude-*`
+because own-key logins call the rule with no vendor. The catalog sync passes vendor,
+so both paths mark the same Claude ids. It also marks the two Alibaba ids measured
+that day, `qwen3.5-flash` and `qwen3.7-flash`, as exact `cache_marker_models` entries.
+The other Alibaba models stay unmarked; those probes marked the system block only and
+missed the Gemini last-message double-count.
+CheaperInference's `cache_write_input_per_million` defaults to the input price, so
+`marks_on_write_price` stays off. OpenAI and DeepSeek native upstreams list neither
+field and are never marked.
+
+The static wildcard, the CheaperInference sync, the static-priced provider sync,
+own-key login entries and the OpenRouter catalog sync call this rule. The
+CheaperInference sync passes the catalog `provider` as `vendor`
+(`CatalogModel.vendor`); that catalog field used to be dropped, while
+`CatalogModel.provider` stays the platform id. The provider sync passes nothing
+new. An own-key login passes the write price stored on its route and still
+passes no vendor, so a priced OpenRouter model is marked and a vendor-only id
+is not. The login payload uses the rule's points, so a priced Google model
+marks the system message only. The OpenRouter sync passes the catalog's
+cache-write price and writes whatever points the rule returns, including the
+system-only points for `google/*`. A model with no write price and no
+`anthropic/*` match stays unmarked. `sync_openrouter_catalog` registers one
+exact row per priced public-catalog model and retires only rows tagged
+`openrouter` that left the catalog. A parse that drops a few rows still
+upserts the priced ones and keeps those ids, so a variable-priced row such
+as `typesafe/jev-router` is not retired and does not block the refresh. A
+bad body, a duplicate id, or a drop past the existing floor still refuses
+the run before any write. An update that still carries a cache rate the
+payload dropped is not applied, so the row rotates. That check is shared
+with CheaperInference. The roster does not probe that provider, and
+OpenRouter is not a platform-billed judge, so those rows do not change the
+agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
+only scheduled reconcile stays the CheaperInference job, because the pinned
+image entrypoint ignores `GE_PROVIDER_SYNC_ID`. The OpenRouter task timeout
+is one 1800-second pass; that bound is not a measured catalog time.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is
 passed through unchanged. `gateway_login_models.cache_markers` records whether an
 entry holds markers, so an entry written before this change is rewritten on its
-login's next run. After a merge, the two catalog syncs put markers on existing database
-rows.
+login's next run. After a merge, the CheaperInference catalog sync puts the rule's
+markers on existing database rows. The static OpenRouter wildcard is unchanged.
 
 A local LiteLLM 1.100.4 probe on 2026-10-18 sent the same prompt twice per route:
 - OpenRouter and CheaperInference Claude read the cache only when marked. Unmarked
   CheaperInference Claude wrote it on every call.
 - GPT and DeepSeek cached on both providers with no markers, as did Gemini on
-  OpenRouter. Gemini on CheaperInference cached in neither form.
-- Markers on OpenRouter Gemini counted the prompt twice, which is why the rows list
-  only Claude.
+  OpenRouter when the call was implicit. Gemini on CheaperInference cached in neither
+  form.
+- Markers on OpenRouter Gemini counted the prompt twice (both injection points). The
+  2026-11-07 measurement above isolates that double count to a marker on the last
+  message.
 
 OpenRouter keeps a session on the provider holding its cache when the body carries
-`session_id` or `prompt_cache_key`, which Harbor's client sends. LiteLLM drops an
-`X-Session-ID` header, and the runtime facade passes the body through unchanged.
+`session_id` or `prompt_cache_key`, which Harbor's client sends. With
+`forward_client_headers_to_llm_api` LiteLLM forwards a client `x-session-id`
+(probe 2026-11-07: a header-only session stays on one provider, and the client's
+`x-api-key` is not forwarded upstream); when that header is absent the runtime
+facade adds a stable per-job `x-session-id` hashed from the virtual key, and still
+passes the body through unchanged. The same flag would also copy every other
+`x-*` header that reaches LiteLLM, including the facade's
+`x-serverless-authorization` hop token and `x-request-id`, neither of which was
+a provider header before the flag. `strip_provider_headers` drops those two
+before the provider call. The facade allowlist is what reaches LiteLLM, so a
+Cloud Run job cannot add an arbitrary `x-*` header.
 
 Writes are metered apart from reads:
 - Harbor records each call's `cache_write_input_tokens` (harbor-patches PR 36), and the
@@ -729,6 +794,40 @@ Writes are metered apart from reads:
   every trajectory reports one. The direct OpenRouter route prices that total at the
   catalog's write rate.
 - `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
+  Ingest, `sync_cost_attribution` and reconcile write it from `checked_cache_writes`;
+  NULL means unknown, and `backfill-cache-write-tokens` fills only those null rows.
+
+## Serving provider (2026-11-07)
+
+OpenRouter names the provider that served a call in the response's top-level
+`provider`. The OpenAI-shaped route returns it to the client. The Anthropic
+route (`/v1/messages`) drops it before the client sees it, and a harness client
+drops it too, so a client-side read cannot cover every gateway call. LiteLLM's
+success callbacks still see `response_obj.provider` on both routes.
+
+`ServingProviderStamp.async_logging_hook` (`infra/litellm/callbacks/ge_callbacks.py`,
+loaded as `ge_callbacks.proxy_handler_instance`) runs before the spend row is
+written. It sets `spend_logs_metadata.served_by` on both `metadata` and
+`litellm_metadata`. The Anthropic route reads the second; stamping only the
+first does not land. A provider that is not a string, or longer than 100
+characters, is not stamped. The module is mounted at `/callbacks` and named on
+`PYTHONPATH`, because Cloud Run cannot nest it under `/config`. The local
+`mise run litellm` task puts `infra/litellm/callbacks` on `PYTHONPATH` for the
+same reason: LiteLLM only loads a callback from beside the config file otherwise.
+
+`LiteLlmProxyClient.key_usage` groups stamped rows by model and `served_by`
+into `GatewayUsage.providers`: calls, prompt tokens, cache-read tokens and
+cache-write tokens. A row with no `served_by` still counts in the job totals
+and is not given a provider. A cache count is null unless every row in the
+group reports it. `projection()` is unchanged, so the stamp is not copied into
+trial payloads.
+
+When a gateway job settles, the worker upserts one `job_serving_providers` row
+per group, keyed by job, model and provider, in the same transaction as the
+rest of the settle. A replay writes those totals again and does not add them.
+Deleting the job deletes the rows. `cache_share_by_provider` reads the calls,
+tokens and cache-read share. There is no UI, no backfill and no
+`provider.order`. Runs that bypass the gateway are not in this table.
 
 ## Compute usage metering (2026-10-18)
 

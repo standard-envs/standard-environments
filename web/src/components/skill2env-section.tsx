@@ -63,7 +63,7 @@ export function Skill2EnvSection({
   const [opened, setOpened] = useState(false);
   const panelId = useId();
   return (
-    <section aria-label="Skill2Env" className="surface-card mb-4 overflow-hidden">
+    <section data-docs-target="tasks-skill2env" tabIndex={-1} aria-label="Skill2Env" className="surface-card mb-4 overflow-hidden">
       <div className="bg-elev/65">
         <button
           type="button"

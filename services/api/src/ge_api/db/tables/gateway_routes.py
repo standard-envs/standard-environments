@@ -259,3 +259,60 @@ class GatewayLoginModel(Base):
     registered_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     #: Set once the entry is deleted from the gateway after its login was revoked.
     removed_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class PluginRunGatewayRoute(Base):
+    """A plugin run's or Task QA session's own-key gateway route: frozen at launch,
+    its key minted when the worker starts the run and revoked when the run ends."""
+
+    __tablename__ = "plugin_run_gateway_routes"
+    __table_args__ = (
+        sa.CheckConstraint(
+            "protocol IN ('openai_compatible', 'anthropic_compatible')",
+            name="protocol_supported",
+        ),
+        # The reconcile reads only ended, unreleased routes, oldest first.
+        sa.Index(
+            "ix_plugin_run_gateway_routes_pending_release",
+            "ended_at",
+            postgresql_where=sa.text("ended_at IS NOT NULL AND released_at IS NULL"),
+        ),
+    )
+
+    #: The plugin run's analysis id, or a Task QA session's id. No foreign key: a run
+    #: deleted while it executes keeps this row, so its finish still revokes the key.
+    run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    #: The provider-qualified model, as job routes name it (`anthropic/<id>`).
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The name the CLI asks for; the run's key serves only this one.
+    cli_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    protocol: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
+    secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="RESTRICT"),
+        nullable=False,
+    )
+    credential_secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    provider: Mapped[CredentialProvider] = mapped_column(
+        pg_enum(CredentialProvider, "credential_provider"), nullable=False
+    )
+    upstream_model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    deployment_alias: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    input_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    output_cost_per_token: Mapped[float] = mapped_column(sa.Float, nullable=False)
+    cache_read_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    cache_creation_input_token_cost: Mapped[float | None] = mapped_column(sa.Float)
+    catalog_endpoint: Mapped[str | None] = mapped_column(sa.Text)
+    catalog_observed_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When the run holding the key ended; ended but not released is a revoke the
+    #: worker's reconcile retries. A conversation's next generation clears it.
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: When the route's current key was minted; a conversation mints one per
+    #: generation, so the stale-entry sweep ages the key by this, not the row.
+    minted_at: Mapped[datetime | None] = mapped_column(Timestamp)

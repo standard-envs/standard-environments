@@ -35,7 +35,12 @@ export const pageSchema = z.object({
   incomplete: z.array(rowSchema), unresolved_group_ids: z.array(z.string().uuid()),
   scores_updating: z.boolean().optional(), scores_stale: z.boolean().optional(),
   computed_at: z.string().nullable().optional(),
+  // No stored page yet and its build is asked for; the page arrives over Zero or the `leaderboard:` subject.
+  building: z.boolean().default(false),
 });
+
+/** What a page shows while its build runs; the stored page replaces it when the build lands, with no reload. */
+export const BUILDING_PAGE = "Building this leaderboard; it appears here when the build finishes.";
 
 export type BenchmarkLeaderboardRow = z.infer<typeof rowSchema>;
 export type BenchmarkLeaderboardPage = z.infer<typeof pageSchema>;

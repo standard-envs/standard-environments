@@ -921,6 +921,66 @@ async def _litellm_byok_intent(
             model_supports_reasoning=replay_route.model_supports_reasoning,
             model_default_reasoning_effort=replay_route.model_default_reasoning_effort,
         )
+    price = await admit_own_key_price(
+        session, catalogs, row, credential, model_id=model_id
+    )
+    channel = proof.delivery()
+    plan = GatewayRoutePlan(
+        gateway_model=canonical_model,
+        harbor_model=channel.harbor_model(canonical_model),
+        protocol=proof.protocol,
+        channel=channel,
+    )
+    return PlatformGatewayIntent(
+        lifecycle=lifecycle,
+        plan=plan,
+        judge_model=judge_model,
+        judge_model_quantization=judge_model_quantization,
+        judge_model_sampling=judge_sampling(self_hosted, judge_model),
+        judge_model_context_length=self_hosted[judge_model].context_length
+        if judge_model is not None and judge_model in self_hosted
+        else None,
+        credential_id=credential.credential_id,
+        credential_secret_ref=price.credential_secret_ref,
+        provider=credential.provider,
+        upstream_model=upstream_model,
+        deployment_alias=alias,
+        input_cost_per_token=price.input_cost_per_token,
+        output_cost_per_token=price.output_cost_per_token,
+        cache_read_input_token_cost=price.cache_read_input_token_cost,
+        cache_creation_input_token_cost=price.cache_creation_input_token_cost,
+        catalog_endpoint=price.catalog_endpoint,
+        catalog_observed_at=price.catalog_observed_at,
+        model_supports_reasoning=catalog_reasoning(price.model)[0],
+        model_default_reasoning_effort=catalog_reasoning(price.model)[1],
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class OwnKeyPrice:
+    """A model's fresh price on one own-key credential, as admission froze it."""
+
+    credential_secret_ref: str
+    input_cost_per_token: float
+    output_cost_per_token: float
+    cache_read_input_token_cost: float | None
+    cache_creation_input_token_cost: float | None
+    catalog_endpoint: str | None
+    catalog_observed_at: datetime
+    model: CatalogModel
+
+
+async def admit_own_key_price(
+    session: AsyncSession,
+    catalogs: ModelCatalogService,
+    row: ModelProvider,
+    credential: UserCredential,
+    *,
+    model_id: str,
+) -> OwnKeyPrice:
+    """The credential-scoped fresh price for *model_id* on *credential*'s own-key
+    row; refused when the key cannot list it or no fresh price exists."""
+    name = provider_display_name(credential.provider)
     admitted_ref = credential.secret_ref
     catalog = await catalogs.own_key_catalog(
         row.id,
@@ -955,43 +1015,21 @@ async def _litellm_byok_intent(
         raise JobSubmissionRefused(
             f"{name} model requires a fresh credential-scoped price"
         )
-    channel = proof.delivery()
-    plan = GatewayRoutePlan(
-        gateway_model=canonical_model,
-        harbor_model=channel.harbor_model(canonical_model),
-        protocol=proof.protocol,
-        channel=channel,
-    )
-    return PlatformGatewayIntent(
-        lifecycle=lifecycle,
-        plan=plan,
-        judge_model=judge_model,
-        judge_model_quantization=judge_model_quantization,
-        judge_model_sampling=judge_sampling(self_hosted, judge_model),
-        judge_model_context_length=self_hosted[judge_model].context_length
-        if judge_model is not None and judge_model in self_hosted
-        else None,
-        credential_id=credential.credential_id,
+    cache_read = match.price.input_cache_read_usd_per_token
+    cache_write = match.price.input_cache_write_usd_per_token
+    return OwnKeyPrice(
         credential_secret_ref=admitted_ref,
-        provider=credential.provider,
-        upstream_model=upstream_model,
-        deployment_alias=alias,
         input_cost_per_token=float(match.price.input_usd_per_token),
         output_cost_per_token=float(match.price.output_usd_per_token),
-        cache_read_input_token_cost=(
-            float(match.price.input_cache_read_usd_per_token)
-            if match.price.input_cache_read_usd_per_token is not None
-            else None
-        ),
-        cache_creation_input_token_cost=(
-            float(match.price.input_cache_write_usd_per_token)
-            if match.price.input_cache_write_usd_per_token is not None
-            else None
-        ),
+        cache_read_input_token_cost=float(cache_read)
+        if cache_read is not None
+        else None,
+        cache_creation_input_token_cost=float(cache_write)
+        if cache_write is not None
+        else None,
         catalog_endpoint=catalog.endpoint,
         catalog_observed_at=match.price.observed_at,
-        model_supports_reasoning=catalog_reasoning(match)[0],
-        model_default_reasoning_effort=catalog_reasoning(match)[1],
+        model=match,
     )
 
 

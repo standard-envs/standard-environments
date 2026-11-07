@@ -170,9 +170,6 @@ class WorkerSettings(BaseSettings):
             return cls.model_fields[info.field_name].default
         return value
 
-    #: Tasks whose runtime facts are indexed per reconcile pass; 0 disables (166).
-    runtime_index_batch: int = Field(default=64, ge=0, le=1000)
-
     log_level: str = "INFO"
 
 

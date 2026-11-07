@@ -12,32 +12,23 @@ ROOT = Path(ge_worker.__file__).parent
 
 #: `<path>:<enclosing function>` of each sleep or timed wait, with its reason.
 ALLOWED = {
-    "workflows/dispatcher.py:JobDispatcherWorkflow.run": (
-        "the batched pass over every row, before `due-look-pass`"
-    ),
     "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_pass": (
         "the batched pass sleeping to the earliest due row across all of them"
     ),
-    "workflows/job_workflow.py:JobWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
+    "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_look": (
+        "waits for a wake or the earliest stored `look_at`/`due_at` across all rows"
+    ),
+    "workflows/reconcile.py:ReconcileWorkflow.run": (
+        "the one reconcile timer per deployment, shared by every registry row"
     ),
     "workflows/preparation_awaiter.py:PreparationAwaiterWorkflow.run": (
         "one shared build's restart backoff after a failed attempt, not a job's"
     ),
-    "activities.py:JobActivities.prepare": (
-        "replay only: the `job_prepare` loop of pre-timerless histories"
-    ),
-    "activities.py:JobActivities.poll": (
-        "replay only: the `job_poll` loop of pre-timerless histories"
+    "workflows/analyze_rebuild.py:AnalyzeBoardRebuildWorkflow._wait_out_the_gap": (
+        "one owner's rebuild gap after a pass, so job ends in it share the next pass"
     ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"
-    ),
-    "workflows/plugin_run.py:PluginRunWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
-    ),
-    "workflows/task_qa.py:TaskQaWorkflow._legacy_pause": (
-        "replay only: histories started before `TIMERLESS_WAITS`"
     ),
     "watchdog.py:LoopWatchdog._stamp_forever": "the worker process's own liveness tick",
     "activity_heartbeat.py:heartbeating.beat": (

@@ -75,7 +75,7 @@ export function TaskPageSection({ id, label, root, lazy = false, focused = false
     if (focused) ref.current?.scrollIntoView({ block: "start" });
   }, [focused]);
   return (
-    <section ref={ref} id={`task-${id}`} aria-label={label} data-task-section={id} className="border-b border-border-soft">
+    <section ref={ref} id={`task-${id}`} aria-label={label} data-task-section={id} data-docs-target={`tasks-${id}`} tabIndex={-1} className="border-b border-border-soft">
       {near ? children : <TaskSectionPending />}
     </section>
   );

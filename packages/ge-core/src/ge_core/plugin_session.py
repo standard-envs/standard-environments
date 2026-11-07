@@ -42,6 +42,7 @@ from ge_core.plugin_exec import (
     credential_material,
     mask_native,
     plugin_home,
+    routed_env,
     sandboxed,
 )
 from ge_core.ports.storage import ObjectStorage
@@ -73,6 +74,8 @@ class SessionOrder(BaseModel):
     thread_id: str | None = None
     token_totals: dict[str, int] = Field(default_factory=dict)
     idle_seconds: int = Field(default=600, ge=1, le=1800)
+    #: The gateway's runtime address when the API key is the generation's gateway key.
+    gateway_base_url: str | None = None
 
 
 #: A gateway's answers for an API that is away: a deploy measured 49 seconds of them.
@@ -431,6 +434,14 @@ def _session_command(
     """Build the isolated command, exposing API keys only through its private home."""
     assert row.run is not None
     env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+    env.update(
+        routed_env(
+            row.run,
+            credential=order.credential,
+            base_url=order.gateway_base_url,
+            model=order.model,
+        )
+    )
     # Each session command disables built-in tools; only broker tools are registered.
     command = [str(binary), *row.run.session_argv]
     command = credential_command(

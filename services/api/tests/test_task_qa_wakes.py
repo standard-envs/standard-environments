@@ -16,9 +16,9 @@ from test_task_qa_api import qa as qa  # noqa: F401
 from ge_api.db.tables import User
 from ge_api.db.tables.task_qa import TaskQaEvent, TaskQaSession
 from ge_api.routers import task_qa_sessions as router
-from ge_api.services import task_qa_wakes as wakes_module
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import append_event
+from ge_api.services.task_qa_commands import command_wakes
 from ge_api.services.task_qa_wakes import (
     TASK_QA_EVENT_CHANNEL,
     TaskQaWakes,
@@ -91,20 +91,13 @@ async def test_a_malformed_notification_wakes_nothing():
         assert not wake.is_set()
 
 
-async def test_one_timer_wakes_every_stream_and_stops_with_the_last(monkeypatch):
-    """Many open streams share one timer, and no stream means no timer."""
-    monkeypatch.setattr(wakes_module, "WAKE_ALL_SECONDS", 0)
+async def test_a_stream_registration_starts_no_timer():
+    """Waking a stream is the notices' job: registering one adds no background task."""
     wakes = TaskQaWakes()
-    with wakes.subscribe(uuid4()) as first:
-        timer = wakes._timer
-        with wakes.subscribe(uuid4()) as second:
-            assert wakes._timer is timer
-            await asyncio.wait_for(
-                asyncio.gather(first.wait(), second.wait()), timeout=1
-            )
-    await asyncio.sleep(0)
-    assert wakes._timer is None
-    assert timer.cancelled()
+    before = asyncio.all_tasks()
+    with wakes.subscribe(uuid4()), wakes.subscribe(uuid4()):
+        await asyncio.sleep(0)
+        assert asyncio.all_tasks() == before
 
 
 @pytest.fixture
@@ -164,17 +157,53 @@ async def test_an_idle_stream_waits_for_a_wake_instead_of_polling(session, body)
     assert frame.startswith("id: 1\n") and "new evidence" in frame
 
 
-async def test_the_shared_timer_delivers_an_event_whose_notice_was_lost(session, body):
-    """A half-open listener raises nothing, so the batched wake reads anyway."""
+async def test_a_quiet_stream_heartbeats_without_reading(session, body, monkeypatch):
+    """A keepalive tick is a wire frame: it runs no query and no authorization."""
+    monkeypatch.setattr(router, "HEARTBEAT_SECONDS", 0.01, raising=False)
+    authorize = AsyncMock(wraps=router.session_for)
+    monkeypatch.setattr(router, "session_for", authorize)
+    queries = []
+    original = session.scalars
+
+    async def counted(*args, **kwargs):
+        """Count each query the stream sends while it waits."""
+        queries.append(args)
+        return await original(*args, **kwargs)
+
+    monkeypatch.setattr(session, "scalars", counted)
+    assert await anext(body.frames) == ": heartbeat\n\n"
+    settled = (len(queries), authorize.await_count)
+    for _ in range(3):
+        frame = await asyncio.wait_for(anext(body.frames), timeout=1)
+        assert frame == ": heartbeat\n\n"
+    assert (len(queries), authorize.await_count) == settled
+
+
+async def test_a_gap_in_listening_is_recovered_by_one_read_and_one_authorization(
+    session, body, monkeypatch
+):
+    """A listener reconnect reads what a lost notice missed, with no timer to do it."""
+    authorize = AsyncMock(wraps=router.session_for)
+    monkeypatch.setattr(router, "session_for", authorize)
     assert await anext(body.frames) == ": heartbeat\n\n"
     pending = asyncio.ensure_future(anext(body.frames))
     await asyncio.sleep(0)
 
     await _add_event(session, body.session_id)
-    task_qa_wakes.wake_all()
+    command_wakes.resync()
 
     frame = await asyncio.wait_for(pending, timeout=1)
     assert "new evidence" in frame
+    assert authorize.await_count == 2
+
+
+async def test_the_first_pass_authorizes_after_subscribing(body, monkeypatch):
+    """Access lost between the route's check and the subscription is not missed."""
+    monkeypatch.setattr(
+        router, "session_for", AsyncMock(side_effect=HTTPException(404))
+    )
+    frame = await asyncio.wait_for(anext(body.frames), timeout=1)
+    assert frame == "event: unavailable\ndata: {}\n\n"
 
 
 async def test_events_after_an_empty_read_share_one_freshly_checked_batch(
@@ -199,7 +228,7 @@ async def test_events_after_an_empty_read_share_one_freshly_checked_batch(
     await _add_event(session, body.session_id, 1)
     _notify(task_qa_wakes, body.session_id)
     first = await asyncio.wait_for(anext(body.frames), timeout=1)
-    assert first.startswith("id: 1\n") and authorize.await_count == 1 and not held
+    assert first.startswith("id: 1\n") and authorize.await_count == 2 and not held
     assert await anext(body.frames) == ": heartbeat\n\n"
 
     clock[0] = 5.25
@@ -212,7 +241,7 @@ async def test_events_after_an_empty_read_share_one_freshly_checked_batch(
 
     assert (second.split("\n")[0], third.split("\n")[0]) == ("id: 2", "id: 3")
     assert held == [0.75]
-    assert authorize.await_count == 2
+    assert authorize.await_count == 3
 
 
 async def test_a_viewer_revoked_just_after_a_batch_gets_no_more(

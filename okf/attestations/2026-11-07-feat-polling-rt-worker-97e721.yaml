@@ -1,0 +1,81 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Schedules, Waking and timers, queue and rollback passages of temporal-orchestration.md, group 6, item 14 and the schedules.py bullet of live-events.md, the job_prepare, rollback and runtime index passages of worker-loop.md, and the runtime index and image publish passages of dataset-image-readiness.md against schedules.py, workflows/reconcile.py, workflows/dispatcher.py, activities.py, service.py, control_lease.py and ge_api/db/session.py; counted the registry rows from housekeeping() (14 unconditional, 4 settings-gated) and the executions a day from the rows (18,456 before, 32,568 after). The rest of each note was not re-read."
+  details: "Worker recurring timers (2026-11-07): the 16 per-row housekeeping Schedules become one reconcile.<deployment> Schedule whose ReconcileWorkflow tick starts the due registry rows as HousekeepingWorkflow children; the dispatcher waits for a wake or its earliest stored look_at/due_at (reconcile-wake-v1) with dispatcher-wake and held-preparation-retry rows; HOLD_RETRY replaces the numeric image look; plugin-run and Task QA rows wake the dispatcher on commit; the task-runtime-index sweep is retired and a revision bump runs ge-ingest task-runtime-backfill; pre-timerless branches, job_poll/job_prepare/job_prepare_once and the dispatcher's three older patch ladders are deleted behind deprecate_patch."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Schedules, Waking and timers, queue and rollback passages of temporal-orchestration.md, group 6, item 14 and the schedules.py bullet of live-events.md, the job_prepare, rollback and runtime index passages of worker-loop.md, and the runtime index and image publish passages of dataset-image-readiness.md against schedules.py, workflows/reconcile.py, workflows/dispatcher.py, activities.py, service.py, control_lease.py and ge_api/db/session.py; counted the registry rows from housekeeping() (14 unconditional, 4 settings-gated) and the executions a day from the rows (18,456 before, 32,568 after). The rest of each note was not re-read."
+  details: "Worker recurring timers (2026-11-07): the 16 per-row housekeeping Schedules become one reconcile.<deployment> Schedule whose ReconcileWorkflow tick starts the due registry rows as HousekeepingWorkflow children; the dispatcher waits for a wake or its earliest stored look_at/due_at (reconcile-wake-v1) with dispatcher-wake and held-preparation-retry rows; HOLD_RETRY replaces the numeric image look; plugin-run and Task QA rows wake the dispatcher on commit; the task-runtime-index sweep is retired and a revision bump runs ge-ingest task-runtime-backfill; pre-timerless branches, job_poll/job_prepare/job_prepare_once and the dispatcher's three older patch ladders are deleted behind deprecate_patch."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Schedules, Waking and timers, queue and rollback passages of temporal-orchestration.md, group 6, item 14 and the schedules.py bullet of live-events.md, the job_prepare, rollback and runtime index passages of worker-loop.md, and the runtime index and image publish passages of dataset-image-readiness.md against schedules.py, workflows/reconcile.py, workflows/dispatcher.py, activities.py, service.py, control_lease.py and ge_api/db/session.py; counted the registry rows from housekeeping() (14 unconditional, 4 settings-gated) and the executions a day from the rows (18,456 before, 32,568 after). The rest of each note was not re-read."
+  details: "Worker recurring timers (2026-11-07): the 16 per-row housekeeping Schedules become one reconcile.<deployment> Schedule whose ReconcileWorkflow tick starts the due registry rows as HousekeepingWorkflow children; the dispatcher waits for a wake or its earliest stored look_at/due_at (reconcile-wake-v1) with dispatcher-wake and held-preparation-retry rows; HOLD_RETRY replaces the numeric image look; plugin-run and Task QA rows wake the dispatcher on commit; the task-runtime-index sweep is retired and a revision bump runs ge-ingest task-runtime-backfill; pre-timerless branches, job_poll/job_prepare/job_prepare_once and the dispatcher's three older patch ladders are deleted behind deprecate_patch."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:41Z"
+  kind: reread
+  status: pass
+  method: "Read the Schedules, Waking and timers, queue and rollback passages of temporal-orchestration.md, group 6, item 14 and the schedules.py bullet of live-events.md, the job_prepare, rollback and runtime index passages of worker-loop.md, and the runtime index and image publish passages of dataset-image-readiness.md against schedules.py, workflows/reconcile.py, workflows/dispatcher.py, activities.py, service.py, control_lease.py and ge_api/db/session.py; counted the registry rows from housekeeping() (14 unconditional, 4 settings-gated) and the executions a day from the rows (18,456 before, 32,568 after). The rest of each note was not re-read."
+  details: "Worker recurring timers (2026-11-07): the 16 per-row housekeeping Schedules become one reconcile.<deployment> Schedule whose ReconcileWorkflow tick starts the due registry rows as HousekeepingWorkflow children; the dispatcher waits for a wake or its earliest stored look_at/due_at (reconcile-wake-v1) with dispatcher-wake and held-preparation-retry rows; HOLD_RETRY replaces the numeric image look; plugin-run and Task QA rows wake the dispatcher on commit; the task-runtime-index sweep is retired and a revision bump runs ge-ingest task-runtime-backfill; pre-timerless branches, job_poll/job_prepare/job_prepare_once and the dispatcher's three older patch ladders are deleted behind deprecate_patch."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md, temporal-orchestration.md and runner-preparation test files changed. Searched each note for schedule, dispatcher, reconcile, housekeeping, held, wake, timerless, job_poll, job_prepare and IMAGE_PUBLISH_LOOK_SECONDS; the only hits describe an unrelated page wake, the event-loop sharing of the dispatcher and job steps, and the remote-lane reconcile's per-pass look, none of which this change alters. The rest of each note was not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md, temporal-orchestration.md and runner-preparation test files changed. Searched each note for schedule, dispatcher, reconcile, housekeeping, held, wake, timerless, job_poll, job_prepare and IMAGE_PUBLISH_LOOK_SECONDS; the only hits describe an unrelated page wake, the event-loop sharing of the dispatcher and job steps, and the remote-lane reconcile's per-pass look, none of which this change alters. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:20:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because live-events.md, temporal-orchestration.md and runner-preparation test files changed. Searched each note for schedule, dispatcher, reconcile, housekeeping, held, wake, timerless, job_poll, job_prepare and IMAGE_PUBLISH_LOOK_SECONDS; the only hits describe an unrelated page wake, the event-loop sharing of the dispatcher and job steps, and the remote-lane reconcile's per-pass look, none of which this change alters. The rest of each note was not read."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T06:21:23Z"
+  kind: reread
+  status: pass
+  method: "Read the Operating jobs bullets against schedules.py and ensure_schedules. The rest of the runbook was not re-read."
+  details: "The Operating jobs list names the one reconcile.<deployment> Schedule instead of per-row housekeeping Schedules."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/feat-polling-rt-worker"
+  at: "2026-11-07T21:07:29Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the loop rewrite: the Reconcile loop section, Waking and timers and the dispatch_wakes passage of temporal-orchestration.md, group 6 and the schedules.py and dispatcher bullets of live-events.md, and the reconcile, rollback-terminate and orphan passages of worker-loop.md and temporal-server.md, against workflows/reconcile.py (tick alignment, crossed periods, configure signal, 180-iteration continue-as-new, ExternalWorkflowExecutionNotFound revive), schedules.ensure_reconcile, workflows/dispatcher.py (_until_next_look, reconcile-wake-v1, deprecate_patch) and db/session.dispatch_wakes. A live run on a local Temporal 1.32 server confirmed the 10 s tick, the 30 s rows and one wake signal at 30 s with no dispatcher timer. The rest of each note was not re-read."
+  details: "Worker reconcile loop (2026-11-07): the notes describe one long-lived ReconcileWorkflow per deployment, signal-with-started with a configure signal, continuing as new every 180 iterations, signalling the dispatcher itself and starting the wake_dispatcher row only when no dispatcher runs; the rollback terminate query includes ReconcileWorkflow."

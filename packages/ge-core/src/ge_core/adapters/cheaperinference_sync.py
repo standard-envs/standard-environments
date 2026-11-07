@@ -12,7 +12,10 @@ from ge_core.adapters.cheaperinference_catalog import (
     normalize_cheaperinference_catalog,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
+from ge_core.models.platform_gateway_providers import (
+    PLATFORM_GATEWAY_PROVIDERS,
+    PlatformGatewayProvider,
+)
 
 _PROVIDER = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"]
 
@@ -27,6 +30,7 @@ class SyncResult:
 
 
 def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
+    """One CheaperInference row, marked from the model id and its vendor."""
     alias = _PROVIDER.model_name(model.provider_model_id)
     assert model.price is not None
     model_info: dict[str, object] = {
@@ -56,7 +60,9 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
         "api_base": _PROVIDER.api_base,
         "api_key": f"os.environ/{_PROVIDER.api_key_env}",
     }
-    points = _PROVIDER.cache_control_points(model.provider_model_id)
+    points = _PROVIDER.cache_control_points(
+        model.provider_model_id, vendor=model.vendor
+    )
     if points is not None:
         litellm_params["cache_control_injection_points"] = points
     return {
@@ -66,6 +72,37 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
             key: value for key, value in model_info.items() if value is not None
         },
     }
+
+
+async def apply_platform_registrations(
+    proxy: LiteLlmProxyClient,
+    provider: PlatformGatewayProvider,
+    registrations: list[dict[str, object]],
+    *,
+    retain: set[str] | None = None,
+) -> SyncResult:
+    """Upsert these rows and retire this provider's rows that left the catalog.
+    Callers refuse an empty catalog first; retain names dropped aliases to keep."""
+    live = {str(item["model_name"]) for item in registrations}
+    retained = await proxy.platform_model_ids(provider)
+    rotated = 0
+    for registration in registrations:
+        outcome = await proxy.upsert_platform_model(
+            registration,
+            existing_ids=retained.get(str(registration["model_name"]), ()),
+        )
+        rotated += outcome == "rotated"
+    held = retain if retain is not None else set()
+    stale = sorted(set(retained) - live - held)
+    for alias in stale:
+        for row_id in retained[alias]:
+            await proxy.delete_model(row_id)
+    return SyncResult(
+        provider_models=len(registrations),
+        upserted=len(registrations),
+        retired=len(stale),
+        rotated=rotated,
+    )
 
 
 async def sync_cheaperinference_catalog(
@@ -94,25 +131,7 @@ async def sync_cheaperinference_catalog(
         except RecursionError:
             raise ValueError("CheaperInference catalog is invalid") from None
         registrations = [_registration(model, catalog) for model in catalog.models]
-        live = {str(item["model_name"]) for item in registrations}
-        retained = await proxy.platform_model_ids(_PROVIDER)
-        rotated = 0
-        for registration in registrations:
-            outcome = await proxy.upsert_platform_model(
-                registration,
-                existing_ids=retained.get(str(registration["model_name"]), ()),
-            )
-            rotated += outcome == "rotated"
-        stale = sorted(set(retained) - live)
-        for alias in stale:
-            for row_id in retained[alias]:
-                await proxy.delete_model(row_id)
-        return SyncResult(
-            provider_models=len(registrations),
-            upserted=len(registrations),
-            retired=len(stale),
-            rotated=rotated,
-        )
+        return await apply_platform_registrations(proxy, _PROVIDER, registrations)
     except httpx.HTTPError:
         raise ValueError("CheaperInference catalog is unavailable") from None
     finally:

@@ -140,6 +140,7 @@ class FakeRunner:
         self.submissions: list[JobSpec] = []
         self.result = result or job_result([])
         self.status_value = RunStatus.SUCCEEDED
+        self.collect_error: Exception | None = None
 
     runner_image_reference = "registry.test/ge/runner:main"
 
@@ -182,6 +183,9 @@ class FakeRunner:
         return ManifestTree((), {}).root / "grader" / "jobs" / str(handle.job_id)
 
     async def collect(self, handle: RunHandle) -> dict[str, Any]:
+        """Return the canned result, or the error a missing result file raises."""
+        if self.collect_error is not None:
+            raise self.collect_error
         return self.result
 
 
@@ -7932,3 +7936,449 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
 
     assert runner.submissions == []
     assert "no longer available" in (job.last_error or "")
+
+
+async def test_an_unreleased_plugin_route_holds_a_replaced_keys_entry_till_it_lapses(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A plugin run still holding the login's entry keeps it on the gateway; a route
+    whose revoke failed stops holding it once its current key's lifetime has passed."""
+    from datetime import timedelta
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+    from ge_api.services.credentials import replace_credential_secret
+    from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-hold"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    await service._gateway_runtime(session, job)
+    alias = lifecycle.registered[0].alias
+    job.gateway_route.released_at = datetime.now(UTC)
+    analysis_id = uuid4()
+    route = PluginRunGatewayRoute(
+        run_id=analysis_id,
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{analysis_id}",
+        model=job.gateway_route.model,
+        cli_model=job.gateway_route.model.partition("/")[2],
+        protocol=job.gateway_route.protocol,
+        secret_ref=f"plugin-run-key:{analysis_id}",
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        provider=credential.provider,
+        upstream_model=job.gateway_route.upstream_model,
+        deployment_alias=alias,
+        input_cost_per_token=1e-6,
+        output_cost_per_token=5e-6,
+        catalog_observed_at=datetime.now(UTC),
+        minted_at=datetime.now(UTC),
+    )
+    session.add(route)
+    await session.flush()
+    await replace_credential_secret(
+        session,
+        service._services.secrets,
+        credential_id=credential.credential_id,
+        user_id="dev-contributor",
+        secret="ci-plugin-hold-key-Zq7_Lm2Rt5Yp8Wn3Hs6J",
+        salt="ci-plugin-hold-2",
+    )
+
+    assert await sweep_stale_login_models(session, lifecycle) == 0
+    # A conversation's row outlives its keys: a fresh key on an old row still holds.
+    route.created_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
+    await session.flush()
+    assert await sweep_stale_login_models(session, lifecycle) == 0
+
+    route.minted_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
+    await session.flush()
+
+    assert await sweep_stale_login_models(session, lifecycle) == 1
+    assert lifecycle.forgotten == [alias]
+
+
+async def test_the_reconcile_retries_an_ended_plugin_runs_failed_revoke(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A plugin run or conversation whose finish could not revoke its key is revoked
+    by the reconcile after a backoff; a route still running is never touched."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-retry"
+    )
+    routes = []
+    for ended in (True, False):
+        run_id = uuid4()
+        routes.append(
+            PluginRunGatewayRoute(
+                run_id=run_id,
+                gateway_id=lifecycle.gateway_id,
+                key_alias=f"ge-job-{run_id}",
+                model="cheaperinference/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=f"plugin-run-key:{run_id}",
+                token_id=f"token-{run_id}",
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=credential.provider,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-retry",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=5e-6,
+                catalog_observed_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC) if ended else None,
+            )
+        )
+    session.add_all(routes)
+    await session.flush()
+    ended, running = routes
+    lifecycle.failed_releases = 1
+
+    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+    assert ended.released_at is None
+    assert await service._sweep_ended_plugin_routes(session, 5) == 0
+    service._gateway_release_backoff.clear()
+    assert await service._sweep_ended_plugin_routes(session, 0) == 0
+    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+
+    assert ended.released_at is not None and running.released_at is None
+    assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
+
+
+async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """When job routes use the tick's whole release budget, no plugin route is
+    revoked in that tick; it waits for the next one."""
+    from unittest.mock import AsyncMock
+
+    lifecycle, service, _ = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-budget"
+    )
+    budget = service._settings.max_gateway_releases_per_tick
+    monkeypatch.setattr(
+        service, "_sweep_terminal_gateway_routes", AsyncMock(return_value=budget)
+    )
+    plugin = AsyncMock(return_value=0)
+    monkeypatch.setattr(service, "_sweep_ended_plugin_routes", plugin)
+
+    assert await service.sweep_gateway_routes() == budget
+    ((_, limit),) = [call.args for call in plugin.await_args_list]
+    assert limit == 0
+
+
+async def test_the_reconcile_revokes_ended_routes_concurrently_on_any_gateway(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Ended plugin routes are revoked together, as job routes are, and one minted on
+    a since-retired gateway is retried too, since the lifecycle still reaches it."""
+    import asyncio
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-together"
+    )
+    both = asyncio.Barrier(2)
+    recorded = lifecycle.release
+
+    async def release(route):  # noqa: ANN001, ANN202
+        """Finish only once the other route's revoke has started too."""
+        await asyncio.wait_for(both.wait(), timeout=5)
+        await recorded(route)
+
+    lifecycle.release = release
+    routes = []
+    for gateway_id in (lifecycle.gateway_id, "https://retired-gateway.example"):
+        run_id = uuid4()
+        routes.append(
+            PluginRunGatewayRoute(
+                run_id=run_id,
+                gateway_id=gateway_id,
+                key_alias=f"ge-job-{run_id}",
+                model="cheaperinference/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=f"plugin-run-key:{run_id}",
+                token_id=f"token-{run_id}",
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=credential.provider,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-together",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=5e-6,
+                catalog_observed_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            )
+        )
+    session.add_all(routes)
+    await session.flush()
+
+    assert await service._sweep_ended_plugin_routes(session, 5) == 2
+
+    assert all(route.released_at is not None for route in routes)
+
+
+async def test_settle_records_serving_providers_once_across_a_replay(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Settle stores provider totals once; a replay does not add them."""
+    from ge_api.db.tables import JobServingProvider
+    from ge_core.ports.gateway_route import ProviderUsage
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    lifecycle.usage_value = GatewayUsage(
+        requests=2,
+        prompt_tokens=10000,
+        completion_tokens=2,
+        spend_usd=0.0,
+        providers=(
+            ProviderUsage(
+                model="openrouter/deepseek/deepseek-v4-flash",
+                provider="Wafer",
+                calls=2,
+                prompt_tokens=10000,
+                cached_tokens=9600,
+                cache_write_tokens=0,
+            ),
+        ),
+    )
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "serving-provider",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="serving provider judge",
+        secret="sk-serving-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="serving-provider-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+    )
+    await session.commit()
+    await drive(service)
+    runner.status_value = RunStatus.SUCCEEDED
+    await drive(service)
+
+    async def stored():
+        """The serving-provider rows this settle wrote for the job."""
+        return (
+            await session.scalars(
+                sa.select(JobServingProvider)
+                .where(JobServingProvider.job_id == job.job_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+
+    rows = await stored()
+    assert [
+        (
+            row.provider,
+            row.calls,
+            row.prompt_tokens,
+            row.cached_tokens,
+            row.cache_write_tokens,
+        )
+        for row in rows
+    ] == [("Wafer", 2, 10000, 9600, 0)]
+
+    job.status = RunStatus.RUNNING
+    job.finished_at = None
+    await session.commit()
+    await drive(service)
+
+    assert [
+        (
+            row.provider,
+            row.calls,
+            row.prompt_tokens,
+            row.cached_tokens,
+            row.cache_write_tokens,
+        )
+        for row in await stored()
+    ] == [("Wafer", 2, 10000, 9600, 0)]
+
+
+async def test_settle_records_serving_providers_when_no_result_file_is_written(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A failed run with spend rows still stores provider totals without a result."""
+    from ge_api.db.tables import JobServingProvider
+    from ge_core.ports.gateway_route import ProviderUsage
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    lifecycle.usage_value = GatewayUsage(
+        requests=2,
+        prompt_tokens=10000,
+        completion_tokens=2,
+        spend_usd=0.0,
+        providers=(
+            ProviderUsage(
+                model="openrouter/deepseek/deepseek-v4-flash",
+                provider="Wafer",
+                calls=2,
+                prompt_tokens=10000,
+                cached_tokens=9600,
+                cache_write_tokens=0,
+            ),
+        ),
+    )
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "serving-provider-missing",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="missing result judge",
+        secret="sk-missing-result-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="missing-result-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+    )
+    await session.commit()
+    await drive(service)
+    runner.status_value = RunStatus.FAILED
+    runner.collect_error = FileNotFoundError("cancelled before output")
+    await drive(service)
+
+    rows = (
+        await session.scalars(
+            sa.select(JobServingProvider)
+            .where(JobServingProvider.job_id == job.job_id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    assert [
+        (row.provider, row.calls, row.prompt_tokens, row.cached_tokens) for row in rows
+    ] == [("Wafer", 2, 10000, 9600)]
+
+
+async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """A success with no result file keeps provider totals through the retry rollback."""
+    from ge_api.db.tables import JobServingProvider
+    from ge_core.ports.gateway_route import ProviderUsage
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    lifecycle.usage_value = GatewayUsage(
+        requests=2,
+        prompt_tokens=10000,
+        completion_tokens=2,
+        spend_usd=0.0,
+        providers=(
+            ProviderUsage(
+                model="openrouter/deepseek/deepseek-v4-flash",
+                provider="Wafer",
+                calls=2,
+                prompt_tokens=10000,
+                cached_tokens=9600,
+                cache_write_tokens=0,
+            ),
+        ),
+    )
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "serving-provider-success-missing",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="success missing judge",
+        secret="sk-success-missing-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="success-missing-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+    )
+    await session.commit()
+    await drive(service)
+    runner.status_value = RunStatus.SUCCEEDED
+    runner.collect_error = FileNotFoundError("success before output")
+    await drive(service)
+
+    rows = (
+        await session.scalars(
+            sa.select(JobServingProvider)
+            .where(JobServingProvider.job_id == job.job_id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    assert [
+        (row.provider, row.calls, row.prompt_tokens, row.cached_tokens) for row in rows
+    ] == [("Wafer", 2, 10000, 9600)]

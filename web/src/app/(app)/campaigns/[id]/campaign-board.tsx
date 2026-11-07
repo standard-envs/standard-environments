@@ -21,6 +21,7 @@ import { FIRST_RANGE, nextOpenRange, type CampaignRange } from "@/lib/campaign-r
 import { campaignStanding, type CampaignStanding } from "@/lib/campaign-standing";
 import { campaignBenchmarkName, campaignSource } from "@/lib/campaign-target";
 import { useIdentity } from "@/lib/identity";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroCampaign, useZeroCampaignTasks, useZeroReadClient } from "@/lib/zero-reads";
 
 import { CampaignJoin } from "./campaign-join";
@@ -136,7 +137,7 @@ export function CampaignBoard({
   const liveCampaign = useZeroCampaign(campaignId, true);
   const liveTiles = useZeroCampaignTasks(campaignId, true);
   const live = Array.isArray(liveTiles);
-  const revoked = revokedAt(liveCampaign) ?? revokedAt(liveTiles);
+  const revoked = revokedAt(liveCampaign) ?? revokedAt(liveTiles === ZERO_PENDING ? undefined : liveTiles);
   const { refetch: reread } = stored;
   useEffect(() => {
     if (revoked !== undefined) void reread({ cancelRefetch: false });
@@ -144,8 +145,8 @@ export function CampaignBoard({
   // Review finding shown invalid: stored tiles carry no notice while a connected replica warms
   // up, since that view is moments old and the notice would flash on every load. A join claims
   // at most the count the form showed, and a claim skips taken tasks.
-  const paused = !replica || (liveTiles !== undefined && !live);
-  const storedTiles = useCampaignTasks(identity.userId, campaignId, !live);
+  const paused = !replica || (liveTiles !== undefined && liveTiles !== ZERO_PENDING && !live);
+  const storedTiles = useCampaignTasks(identity.userId, campaignId, !live && liveTiles !== ZERO_PENDING);
   const liveStatus = liveCampaign && "status" in liveCampaign ? liveCampaign.status : undefined;
   const storedStatus = stored.data?.status;
   // Who may end it differs once it fires, and that comes from the stored read, so a fire rereads it.

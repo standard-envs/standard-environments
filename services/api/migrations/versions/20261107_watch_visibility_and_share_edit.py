@@ -4,7 +4,7 @@ a task share's edit right changes: both change who may keep reading an open stre
 from alembic import op
 
 revision = "7b2e9c41a5d8"
-down_revision = "5cf673671c48"
+down_revision = "b7e2c95a4d10"
 branch_labels = None
 depends_on = None
 
