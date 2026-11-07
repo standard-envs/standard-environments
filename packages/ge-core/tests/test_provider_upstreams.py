@@ -504,9 +504,7 @@ def _login_route(
 
 
 def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None:
-    """Each existing site returns the rule's verdict for the facts that site has."""
-    import importlib
-
+    """Each registration site returns the rule's verdict for the facts it has."""
     import yaml
 
     from ge_api.services.gateway_login_models import _cache_markers
@@ -514,14 +512,19 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
         normalize_cheaperinference_catalog,
     )
     from ge_core.adapters.cheaperinference_sync import _registration
+    from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_models
+    from ge_core.adapters.openrouter_sync import (
+        _registration as openrouter_registration,
+    )
     from ge_core.adapters.provider_sync import _static_registration
 
-    try:
-        importlib.import_module("ge_core.adapters.openrouter_sync")
-    except ModuleNotFoundError:
-        pass
-    else:
-        raise AssertionError("OpenRouter sync is T4 and is not part of this rule")
+    openrouter_models = {
+        model.provider_model_id: model
+        for model in openrouter_catalog_models(
+            (_FIXTURES / _OR_CATALOG).read_bytes(),
+            observed_at=datetime.now(UTC),
+        )
+    }
 
     config = yaml.safe_load(
         (Path(__file__).parents[3] / "infra/litellm/config.yaml").read_text()
@@ -553,6 +556,13 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
         assert _cache_markers(
             _login_route(CredentialProvider.OPENROUTER, route_model)
         ) is (glob_only is not None)
+        registration = openrouter_registration(openrouter_models[model_id])
+        params = registration["litellm_params"]
+        assert isinstance(params, dict)
+        if rule is None:
+            assert "cache_control_injection_points" not in params
+        else:
+            assert params["cache_control_injection_points"] == rule
 
     document = json.loads((_FIXTURES / _CI_CATALOG).read_text())
     catalog = normalize_cheaperinference_catalog(document, secret="not-in-fixture")

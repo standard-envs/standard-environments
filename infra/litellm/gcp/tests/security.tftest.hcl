@@ -125,6 +125,36 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
     )
     error_message = "The catalog sync job must use the configured digest-pinned image."
   }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].timeout == "1800s" &&
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].service_account == google_service_account.catalog_sync.email &&
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].image == var.catalog_sync_image &&
+      join(" ", google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].command) == "python -m ge_core.adapters.provider_sync_cli" &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_PROVIDER_SYNC_ID"
+      ]) == "openrouter" &&
+      alltrue([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.name != "OPENROUTER_API_KEY"
+      ]) &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_METER__LITELLM_BASE_URL"
+      ]) == google_cloud_run_v2_service.gateway.uri &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+      ]) == google_cloud_run_v2_service.gateway.uri &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value_source[0].secret_key_ref[0].secret if env.name == "GE_METER__LITELLM_MASTER_KEY"
+      ]) == google_secret_manager_secret.gateway["master-key"].secret_id
+    )
+    error_message = "OpenRouter catalog sync must use the shared image, provider_sync_cli, and the gateway master key."
+  }
 }
 
 run "database_transport_and_deletion_protection" {

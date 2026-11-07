@@ -494,3 +494,60 @@ resource "google_cloud_scheduler_job" "catalog_sync" {
     google_cloud_run_v2_job_iam_member.scheduler_runs_catalog_sync,
   ]
 }
+
+# The pinned image ignores this id, so the job stays manual. 1800s is one
+# unmeasured pass, not a second timer.
+
+resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
+  name                = "${local.name}-openrouter-sync"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      service_account = google_service_account.catalog_sync.email
+      timeout         = "1800s"
+      max_retries     = 1
+
+      containers {
+        image   = var.catalog_sync_image
+        command = ["python", "-m", "ge_core.adapters.provider_sync_cli"]
+        resources {
+          limits = { cpu = "1", memory = "512Mi" }
+        }
+        env {
+          name  = "GE_PROVIDER_SYNC_ID"
+          value = "openrouter"
+        }
+        env {
+          name  = "GE_METER__LITELLM_BASE_URL"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name  = "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name = "GE_METER__LITELLM_MASTER_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gateway["master-key"].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.catalog_invokes_gateway,
+    google_secret_manager_secret_iam_member.catalog_sync_reads,
+    google_secret_manager_secret_version.master_key,
+  ]
+}
+
+

@@ -49,6 +49,8 @@ _PRICING_INFO_KEYS = (
     "pricing_version",
     "input_cost_per_token",
     "output_cost_per_token",
+    "cache_read_input_token_cost",
+    "cache_creation_input_token_cost",
 )
 
 
