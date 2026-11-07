@@ -13,10 +13,6 @@ import { ChartKey, chip } from "./board-ui";
 import { EChart, type ChartHub } from "./echart";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 
-/** How long a granted replica read may take before the board is read over REST: APEX's 11.5 MB of
-    parts arrived in 0.5 s cold on loopback (2026-10-28), so this only catches a replica that fails. */
-const ZERO_WAIT_MS = 3_000;
-
 /** The current theme's chart colours, re-read when the app switches theme. */
 function useTheme(): Theme | null {
   const [theme, setTheme] = useState<Theme | null>(null);
@@ -227,15 +223,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     seen.current = { boardId, digest };
     if (landed || (last?.boardId === boardId && last.digest !== digest)) void refetchStatus();
   }, [boardId, digest, landed, refetchStatus]);
-  const [waited, setWaited] = useState<string>();
-  useEffect(() => {
-    if (!ids?.board_id) return;
-    const timer = setTimeout(() => setWaited(ids.board_id), ZERO_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [ids?.board_id]);
-  /** Whether a replica read was taken away (a revocation marker). */
-  const revoked = (read: typeof parts) => !!read && !Array.isArray(read);
-  const viaRest = !!ids && !ids.building && !live && (!replica || !ids.replicated || revoked(parts) || revoked(judgeParts) || waited === ids.board_id);
+  /** Whether a replica read gives REST the board: no replica will answer, or it took the board away. */
+  const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
+  // A replica that will answer is waited for, however large the board (no fixed delay).
+  const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
   const rest = useQuery({
     queryKey: [...board, revision ?? null, ids?.computed_at ?? null],
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),

@@ -1,0 +1,101 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits against stored_leaderboard.py, leaderboard_model_groups.py, live_changes.py, migration 20261107_live_leaderboard_pages, zero-reads.tsx, zero-connection.ts, zero-leaderboard-page.ts and analyze-board.tsx on this branch; the rest of each note was not re-read."
+  details: "Building answer and its open_id leaderboard: subject; live-read reasons; Zero waits while a replica will answer (starting, first attempt, pending) with no fixed delay; rows kept through a reconnect (Q1); held row still ends on disconnect; skew retry backoff; pilot wording removed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits against stored_leaderboard.py, leaderboard_model_groups.py, live_changes.py, migration 20261107_live_leaderboard_pages, zero-reads.tsx, zero-connection.ts, zero-leaderboard-page.ts and analyze-board.tsx on this branch; the rest of each note was not re-read."
+  details: "Building answer and its open_id leaderboard: subject; live-read reasons; Zero waits while a replica will answer (starting, first attempt, pending) with no fixed delay; rows kept through a reconnect (Q1); held row still ends on disconnect; skew retry backoff; pilot wording removed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits against stored_leaderboard.py, leaderboard_model_groups.py, live_changes.py, migration 20261107_live_leaderboard_pages, zero-reads.tsx, zero-connection.ts, zero-leaderboard-page.ts and analyze-board.tsx on this branch; the rest of each note was not re-read."
+  details: "Building answer and its open_id leaderboard: subject; live-read reasons; Zero waits while a replica will answer (starting, first attempt, pending) with no fixed delay; rows kept through a reconnect (Q1); held row still ends on disconnect; skew retry backoff; pilot wording removed."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits against stored_leaderboard.py, leaderboard_model_groups.py, live_changes.py, migration 20261107_live_leaderboard_pages, zero-reads.tsx, zero-connection.ts, zero-leaderboard-page.ts and analyze-board.tsx on this branch; the rest of each note was not re-read."
+  details: "Building answer and its open_id leaderboard: subject; live-read reasons; Zero waits while a replica will answer (starting, first attempt, pending) with no fixed delay; rows kept through a reconnect (Q1); held row still ends on disconnect; skew retry backoff; pilot wording removed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: reread
+  status: pass
+  method: "Re-read every passage this PR edits against stored_leaderboard.py, leaderboard_model_groups.py, live_changes.py, migration 20261107_live_leaderboard_pages, zero-reads.tsx, zero-connection.ts, zero-leaderboard-page.ts and analyze-board.tsx on this branch; the rest of each note was not re-read."
+  details: "Building answer and its open_id leaderboard: subject; live-read reasons; Zero waits while a replica will answer (starting, first attempt, pending) with no fixed delay; rows kept through a reconnect (Q1); held row still ends on disconnect; skew retry backoff; pilot wording removed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-zero-first-reads-pr5"
+  at: "2026-11-07T05:21:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."

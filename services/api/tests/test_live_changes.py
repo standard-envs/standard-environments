@@ -23,8 +23,15 @@ from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, User
+from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    User,
+)
 from ge_api.routers import live as live_router
+from ge_api.schemas import BenchmarkLeaderboardPage
 from ge_api.services import live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -347,6 +354,66 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
             assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
 
 
+async def test_a_stored_leaderboard_page_wakes_a_page_waiting_on_its_build(
+    isolated_engine,
+):
+    """A Building page waits on `leaderboard:<owner>`: a save's placeholder row sends
+    nothing, the build storing its page sends it once; every page table has it."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id="owner",
+            name="leaderboard-live",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.commit()
+    page = BenchmarkLeaderboardPage(
+        items=[],
+        total=0,
+        limit=50,
+        offset=0,
+        benchmark_id=benchmark.benchmark_id,
+        revision="sha256:" + "0" * 64,
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+    ).model_dump(mode="json")
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(
+            AnalyzeGroupStats(
+                benchmark_id=benchmark.benchmark_id,
+                group_id=uuid4(),
+                partition_id="",
+                trial_ids=[],
+                run_group_ids=[],
+            )
+        )
+        assert await _sent(writer, heard) == []
+        await writer.execute(
+            sa.update(AnalyzeGroupStats)
+            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
+            .values(page=page)
+        )
+        assert await _sent(writer, heard) == [f"leaderboard:{benchmark.benchmark_id}"]
+        tables = await writer.scalars(
+            sa.text(
+                "SELECT tgrelid::regclass::text FROM pg_trigger "
+                "WHERE tgname = 'live_leaderboard_page'"
+            )
+        )
+        assert set(tables) == {
+            "analyze_group_stats",
+            "analyze_dataset_stats",
+            "analyze_model_stats",
+            "analyze_dataset_model_stats",
+        }
+
+
 async def test_a_purge_names_its_job_and_owner(isolated_engine):
     """A purge or owned-run delete stamps `purged_at`; open run lists drop that row."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -623,8 +690,10 @@ async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users)
 
 
 async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> None:
-    """Own job, own id and the open kinds pass; another's job, id or junk drop."""
+    """Own job, own id, the open kinds and an `open_id` kind's row id pass; another's
+    job, id, an `open_id` subject with no or a malformed id, or junk drop."""
     mine, theirs = _job(users["contributor"]), _job(users["reviewer"])
+    board = uuid4()
     session.add_all([mine, theirs])
     await session.flush()
     viewer = await DatabasePrincipalRepository.read_principal(
@@ -646,6 +715,9 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
             "scores",
             "pipelines",
             "community",
+            f"leaderboard:{board}",
+            "leaderboard",
+            "leaderboard:not-a-uuid",
             "scores:extra",
             "job:not-a-uuid",
             "campaign:" + str(uuid4()),
@@ -660,6 +732,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
         "scores",
         "pipelines",
         "community",
+        f"leaderboard:{board}",
     }
 
 

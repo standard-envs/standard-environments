@@ -245,7 +245,16 @@ nothing sends nothing.
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` from a trigger on each
+stored-page table (`analyze_group_stats`, `analyze_dataset_stats`, `analyze_model_stats`,
+`analyze_dataset_model_stats`) when a page is stored; a save's empty placeholder sends
+nothing. A leaderboard answered Building waits on it and reads its page once more
+(`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
+admits for any viewer when the key parses as a row id; the subject carries no content, so it
+shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in

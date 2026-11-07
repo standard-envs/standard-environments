@@ -123,7 +123,7 @@ inside the viewer. Viewport loading requests later chunk pages; offscreen transc
 segments unmount while retaining their measured placeholder height. Inactive playback
 queries are bounded by count, bytes and time, and keys include user and revision.
 
-## Optional Zero pilot
+## Zero reads
 
 Zero is disabled unless both deployment configuration and the browser endpoint enable
 it. No database activation is needed: the permission endpoint writes nothing and no
@@ -132,11 +132,14 @@ The browser obtains a dedicated five-minute token through the existing authentic
 API bridge. The token contains identity and expiry, with no provider credential or role.
 Browser replica storage is memory-only and closes on identity changes.
 Task and trial revocation markers persist until fresh replacement rows arrive; a
-stored leaderboard page row that leaves, or a connection that is not `connected`,
-drops the page and sets the same kind of fallback boundary. An invalidated provider
+stored leaderboard page row that leaves drops the page and sets the same kind of fallback
+boundary. A disconnect keeps what Zero was showing until it reconnects and answers
+(2026-11-06), and a read waits while a replica will answer (the provider starting it,
+Zero's first connect attempt, a connected query not yet complete) instead of reading REST
+after a fixed delay (`web/src/lib/zero-connection.ts`). An invalidated provider
 reauthorizes after 30 seconds with a new client, and stale callbacks from the rejected
 client cannot invalidate that replacement.
-A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
+A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded); the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.
@@ -162,5 +165,5 @@ A first Zero task digest matching the REST cache confirms that content without a
 workspace request; a first mismatched digest or later revision refreshes the workspace.
 Task projection removal likewise hides cached instruction and criteria until a fresh
 authorized workspace read succeeds; revocation markers survive replica disconnection.
-The pilot's infrastructure is opt-in; a code change alone does not provision it or
+Zero's infrastructure is opt-in per deployment; a code change alone does not provision it or
 establish a measured latency improvement.

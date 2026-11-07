@@ -10,6 +10,7 @@ import { modelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-mo
 import { AUTH_RECHECK_SECONDS } from "../../../services/zero/src/auth-recheck";
 import { useIdentity } from "@/lib/identity";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
+import { useZeroReadStarting, zeroWillAnswer } from "@/lib/zero-connection";
 
 /** Rows a Zero page shows at once, as the REST route's `limit`. */
 const PAGE_SIZE = 50;
@@ -125,11 +126,13 @@ function usePage(input: ZeroPageInput, enabled: boolean) {
 /** Render only the current viewer's stored page; a cold, revoked or unconnected replica requires fresh REST. */
 function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   const zero = useZeroReadClient();
+  const starting = useZeroReadStarting();
   const { identity } = useIdentity();
   const key = pageScope(input, identity.userId) ?? "";
   const args = useMemo(() => selectionOf(input), [key]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean }>();
+  const [connection, setConnection] = useState<{ zero: typeof zero; connected: boolean; answering: boolean }>();
   const connected = !!zero && (connection?.zero === zero ? connection.connected : zero.connection.state.current.name === "connected");
+  const answering = !!zero && (connection?.zero === zero ? connection.answering : zeroWillAnswer(zero.connection.state.current));
   const [snapshot, setSnapshot] = useState<{ key: string; zero: typeof zero; row?: PageRow; removedAt: number; held?: boolean }>();
   const [fallbackKey, setFallbackKey] = useState("");
   if (!enabled && snapshot?.row) setSnapshot({ ...snapshot, row: undefined });
@@ -145,9 +148,12 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
         return { ...previous, zero, row: undefined, removedAt: needsFreshBoundary ? nextRevocationBoundary(previous.removedAt) : previous.removedAt };
       });
     });
+    // A served row stays through a reconnect (Open questions Q1, 2026-11-06); one already withdrawn and
+    // held for its re-check ends now, as that re-check cannot arrive offline.
     const unsubscribe = zero?.connection.state.subscribe((state) => {
-      setConnection({ zero, connected: state.name === "connected" });
-      if (state.name !== "connected" && wasConnected) setSnapshot((previous) => previous ? { ...previous, row: undefined, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
+      setConnection({ zero, connected: state.name === "connected", answering: zeroWillAnswer(state) });
+      if (state.name !== "connected" && wasConnected) setSnapshot((previous) => previous && (!previous.row || previous.held)
+        ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous);
       wasConnected = state.name === "connected";
     });
     return () => { active = false; unsubscribe?.(); };
@@ -156,10 +162,14 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
     if (!enabled || !zero || !connected || !args) return;
     let active = true;
     const view = materializePage(zero, args);
-    const unsubscribe = (view.addListener as (listener: (value: unknown) => void) => () => void)((value) => {
+    const unsubscribe = (view.addListener as (listener: (value: unknown, resultType?: string) => void) => () => void)((value, resultType) => {
       if (!active) return;
       const row = rowFor(args, value);
+      // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
+      if (!row && resultType === "complete") setFallbackKey(key);
       setSnapshot((previous) => {
+        // A partial answer while the replica re-syncs is not the row going away.
+        if (previous?.key === key && !row && previous.row && resultType !== "complete") return previous;
         // A row that was shown and is gone (revoked, or a rebuild moved its id) stays until the next re-check.
         // Review finding (PR 1525, a revoked row stays for ROW_HOLD_MS) stands as decided: the two cases look
         // alike here, only a row this viewer already rendered stays, and nothing new reaches them (PR rules box).
@@ -177,15 +187,10 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       ? { ...previous, row: undefined, held: false, removedAt: nextRevocationBoundary(previous.removedAt) } : previous), ROW_HOLD_MS);
     return () => clearTimeout(timer);
   }, [held, snapshot?.row]);
-  useEffect(() => {
-    if (!enabled) return;
-    const timer = setTimeout(() => setFallbackKey(key), 750);
-    return () => clearTimeout(timer);
-  }, [enabled, key]);
   // Review finding (PR 1260, stale access while /sync/authorize is down) stands as decided: during an
   // endpoint outage Zero keeps what each viewer was already allowed (PR rules box, approved 2026-10-28);
   // a revocation lands at the first retransform the endpoint answers.
-  const row = enabled && connected && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
+  const row = enabled && snapshot?.key === key && snapshot.zero === zero ? snapshot.row : undefined;
   let freshAfter = 0;
   if (snapshot?.key === key) {
     const clientReplaced = snapshot.zero !== zero;
@@ -194,7 +199,8 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
   }
   return {
     row, updatedAt: row?.computedAt,
-    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || fallbackKey === key || freshAfter > 0),
+    // REST waits while a replica will answer (starting, loading, first attempt, connected and pending).
+    fallbackReady: Number.isFinite(freshAfter) && (!enabled || !process.env.NEXT_PUBLIC_GE_ZERO_URL || (zero ? !answering : !starting) || fallbackKey === key || freshAfter > 0),
     freshAfter: enabled ? freshAfter : 0,
   };
 }

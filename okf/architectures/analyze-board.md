@@ -101,11 +101,11 @@ build stored nothing is left for a change to mark.
 A REST read serves the stored page when the reader may read everything it covers
 (`leaderboard_model_groups.reads_stored_setup`): on a benchmark by Standard's rule
 (`viewer_may_read_stored_page`), on a dataset every covered trial and every covered task
-(`viewer_sees_every_task`). Otherwise, or while a definition mark is on the board, it
-scores live. A read that finds no page asks for the rebuild when the setup was never built
-(marking it, as Standard's read does) or is already marked; one whose build stored nothing
-(no active owner, or a saved task its owner cannot see) reads live and unmarked until a
-change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
+(`viewer_sees_every_task`). Otherwise it scores live. While a definition mark is on the
+board, or when a read finds no page and asks for the rebuild (the setup was never built,
+marking it as Standard's read does, or is already marked), it answers Building and scores
+nothing (2026-11-07). One whose build stored nothing (no active owner, or a saved task its
+owner cannot see) reads live and unmarked until a change marks it. Previews do neither. A reader who cannot see one of the saved tasks gets
 409 before the stored page is consulted.
 
 Zero serves the page through `leaderboards.modelPage` (benchmark) or
@@ -265,10 +265,23 @@ dataset has no run rule because its pool is the same for everyone, and a custom 
 reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
 rule affects public and custom dataset groups on every lane, and it hides nothing, since the
 live read shows that reader what they may see. When a public group's saved task becomes
-private, the live read returns 404 while the old page awaits its rebuild. A definition
-mark, or a page of an older schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
-with reason `viewer`, `definition` or `schema`, on Standard's and model setups' reads too
-(`stored_leaderboard.answer_from_store`, the one path all three share). A data mark keeps
+private, the live read returns 404 while the old page awaits its rebuild. A page of an
+older schema also reads live. Each live read logs `leaderboard_live_read kind= owner= reason=`
+with reason `viewer`, `schema`, `revision`, `preview`, `no_group` or `unstored`, on Standard's
+and model setups' reads too (`stored_leaderboard.answer_from_store`, the one path all three
+share, and `reads_live` beside it).
+
+Building (2026-11-07, KD2 of the zero-first-reads plan): a definition mark, or a saved group
+or model setup with no stored row whose rebuild the read asks for, answers an empty page with
+`building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
+`leaderboard_building kind= owner= reason=definition|missing`). This hides the ranking until
+the build lands, on every lane that reads a stored page: custom benchmark Standard and model
+pages, dataset group pages and dataset model pages. The page says "Building this leaderboard;
+it appears here when the build finishes." and reads its page once more when the owner's
+`leaderboard:<benchmark or dataset id>` live subject fires. A trigger on each stored-page
+table sends it when a page is stored (`20261107_live_leaderboard_pages`; a save's empty
+placeholder sends nothing). It is an `open` kind: it names an id the reader's page already
+holds and carries no content, so it shows only that some page of that owner was rebuilt. A data mark keeps
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
@@ -657,10 +670,12 @@ and the mark appearing or clearing (not its time), also makes the page read the 
 because only the status carries the calculation time, the flags, the regrades and the
 judge pairing's id, and Export keys its trial read by that time; a dataset board has no
 score source version to prompt it. Otherwise, after a
-revocation, or when the replica has not delivered in 3 s, it reads the board over REST,
-again only when the status's `computed_at` moves. A first "complete" with no rows only
-means the board has not replicated yet (seen on a cold start), so the page keeps
-waiting. A later read that is refused (401, 403 or 404, as when the viewer signed out or
+revocation, or when no replica will answer (none is coming, or a connect attempt failed), it
+reads the board over REST, again only when the status's `computed_at` moves. A replica that
+will answer is waited for with no fixed delay, however large the board (2026-11-07: a 3 s
+wait before then sent a 10.9 MB board to REST 8.9 s into a cold load). A first "complete" with
+no rows only means the board has not replicated yet (seen on a cold start), so the page keeps
+waiting (`useZeroBoardParts` treats that empty answer as pending). A later read that is refused (401, 403 or 404, as when the viewer signed out or
 lost access) replaces the board drawn with the refusal; any other
 failed read keeps the board and says the refresh failed.
 

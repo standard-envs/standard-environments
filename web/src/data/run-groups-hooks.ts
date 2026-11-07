@@ -2,6 +2,7 @@ import { hashKey, useQuery, useQueryClient, type QueryKey } from "@tanstack/reac
 import { useEffect, useMemo, useState } from "react";
 
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroRunGroupList, type ZeroRunGroupRow } from "@/lib/zero-reads";
 
 import {
@@ -27,23 +28,27 @@ export function useRunGroups(
   page: { readonly limit: number; readonly offset: number },
 ): { readonly data: RunGroupPage; readonly error: Error | null } | { readonly data: undefined; readonly error: Error | null } {
   const query = runGroupsQuery(devUserId, source, page);
-  const stored = useStoredRunGroupPage(useZeroRunGroupList(source, true), page);
-  const groups = useQuery({ ...query, enabled: stored === undefined });
-  const rest = stored === undefined ? groups.data?.items ?? [] : [];
+  const rows = useZeroRunGroupList(source, true);
+  const stored = useStoredRunGroupPage(rows, page);
+  // REST answers only when the replica will not: a connected one still answering is waited for.
+  const viaRest = stored === undefined && rows !== ZERO_PENDING;
+  const groups = useQuery({ ...query, enabled: viaRest });
+  const rest = viaRest ? groups.data?.items ?? [] : [];
   // The viewer's own groups start and change under `user_runs`; a listed group that is
   // still working changes under its own subject, whoever launched it.
-  useLiveSubjects(stored === undefined ? [
+  useLiveSubjects(viaRest ? [
     liveSubject.userRuns(devUserId),
     ...rest.filter(groupActive).map((group) => liveSubject.runGroup(group.groupId)),
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
-  return stored === undefined ? { data: groups.data, error: groups.error } : { data: stored, error: null };
+  if (stored !== undefined) return { data: stored, error: null };
+  return viaRest ? { data: groups.data, error: groups.error } : { data: undefined, error: null };
 }
 
 /** One page of a source's stored replica rows, in REST's order, with stockouts aged on a clock
  *  that moves once at the soonest mark's expiry; undefined until rows arrive or if one will not parse. */
 function useStoredRunGroupPage(
-  rows: readonly ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | undefined,
+  rows: readonly ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined,
   page: { readonly limit: number; readonly offset: number },
 ): RunGroupPage | undefined {
   const [now, setNow] = useState(() => Date.now());

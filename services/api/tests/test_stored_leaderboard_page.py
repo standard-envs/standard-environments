@@ -164,6 +164,38 @@ async def test_a_revision_or_a_missing_page_reads_live(client, session, users):
     assert response.json()["computed_at"] is None
 
 
+async def test_a_group_with_no_stored_row_answers_building_until_its_pass_runs(
+    client, session, users, monkeypatch
+):
+    """KD2: a saved group with no stored row reads no evidence and answers Building,
+    asking its owner's pass, which builds the board; the next read is stored."""
+    from ge_api.services import stored_leaderboard
+    from ge_api.services.analyze_stats import rebuild_benchmark
+
+    benchmark, group_id, _runs = await _saved(client, session)
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
+    )
+    asked: list[tuple[str, UUID]] = []
+    monkeypatch.setattr(
+        stored_leaderboard,
+        "request_rebuilds",
+        lambda _session, owners: asked.extend(owners),
+        raising=False,
+    )
+    with statement_log(session) as statements:
+        response = await _read(client, benchmark, group_id=group_id)
+    assert response.status_code == 200, response.text
+    assert not [s for s in statements if EVIDENCE in s]
+    assert response.json()["building"] is True
+    assert response.json()["items"] == []
+    assert asked == [("benchmark", benchmark.benchmark_id)]
+    await rebuild_benchmark(worker_sessions(session), benchmark.benchmark_id)
+    built = (await _read(client, benchmark, group_id=group_id)).json()
+    assert built["building"] is False
+    assert built["computed_at"] is not None
+
+
 async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(
     client, session, users
 ):
@@ -696,7 +728,7 @@ async def test_a_group_edit_never_serves_the_old_page_while_its_rebuild_is_pendi
     client, session, users
 ):
     """After an edit the group's old board stays, marked, for Analyze; the leaderboard
-    reads live until the rebuild stores the new page, never the old definition's."""
+    answers Building, calculating nothing, until the rebuild stores the new page."""
     benchmark, group_id, _runs = await _saved(client, session, task_versions="separate")
     stored = await _read(client, benchmark, group_id=group_id)
     assert stored.json()["computed_at"] is not None
@@ -711,13 +743,15 @@ async def test_a_group_edit_never_serves_the_old_page_while_its_rebuild_is_pendi
     held = [r for r in await _rows(session, benchmark) if str(r.group_id) == group_id]
     marks = await marks_of(session, [r.board_id for r in held])
     assert held and {why for _, why in marks.values()} == {"definition"}
-    after = await _read(client, benchmark, group_id=group_id)
+    with statement_log(session) as statements:
+        after = await _read(client, benchmark, group_id=group_id)
     assert after.status_code == 200, after.text
-    assert after.json()["computed_at"] is None
+    assert after.json()["building"] is True and after.json()["items"] == []
+    assert after.json()["group_id"] == group_id
+    assert not [s for s in statements if EVIDENCE in s]
     await rebuild_all_marked(worker_sessions(session))
-    assert (await _read(client, benchmark, group_id=group_id)).json()[
-        "computed_at"
-    ] is not None
+    rebuilt = (await _read(client, benchmark, group_id=group_id)).json()
+    assert rebuilt["building"] is False and rebuilt["computed_at"] is not None
 
 
 async def _make_stranger_a_sharee(session):

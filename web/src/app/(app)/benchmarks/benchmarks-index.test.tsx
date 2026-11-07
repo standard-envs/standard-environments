@@ -211,7 +211,7 @@ describe("BenchmarksPage", () => {
     const readSummary = vi.spyOn(modelGroupsApi, "fetchModelGroupSummary").mockResolvedValue(settings);
     vi.spyOn(modelGroupsApi, "fetchModelGroupSettings").mockResolvedValue(settings);
     vi.spyOn(modelGroupsApi, "fetchModelGroupPage").mockResolvedValue({
-      items: [], total: 0, limit: 50, offset: 0, revision: "tasks", revisions: [], incomplete: [], unresolved_group_ids: [],
+      items: [], total: 0, limit: 50, offset: 0, revision: "tasks", revisions: [], incomplete: [], unresolved_group_ids: [], building: false,
       partitions: [], exclusions: {}, source_unavailable: false, ignore_task_versions: false,
     });
     const save = vi.spyOn(modelGroupsApi, "saveModelGroupSettings").mockResolvedValue(settings);

@@ -33,9 +33,12 @@ BATCH_SECONDS = 1
 
 logger = logging.getLogger(__name__)
 
-#: `sync` and `rest` follow their read rules; `self`, `open`, `operator`, and
-#: `owner` admit the viewer, all viewers, Admin or Dev, and the owner respectively.
-LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner"]] = {
+#: `sync` and `rest` follow their read rules; `self`, `open`, `open_id`, `operator`
+#: and `owner` admit the viewer, all viewers, all viewers to a named row id, Admin or
+#: Dev, and the owner.
+LIVE_KINDS: dict[
+    str, Literal["sync", "rest", "self", "open", "open_id", "operator", "owner"]
+] = {
     "job": "sync",
     "job_stage": "sync",
     "trial": "sync",
@@ -48,6 +51,9 @@ LIVE_KINDS: dict[str, Literal["sync", "rest", "self", "open", "operator", "owner
     "repo_imports": "self",
     "skill2env": "self",
     "scores": "open",
+    # A Building page's wake: the subject names an id the page already holds, never
+    # what changed (`20261107_live_leaderboard_pages`).
+    "leaderboard": "open_id",
     "docs": "open",
     "docs_drafts": "operator",
     "pipelines": "open",
@@ -77,6 +83,15 @@ REST_READS: dict[
 SAME_RULE: dict[str, str] = {"job_stage": "job"}
 
 
+def _names_id(key: str) -> bool:
+    """Whether *key* is a row id, as an `open_id` subject must name."""
+    try:
+        UUID(key)
+    except ValueError:
+        return False
+    return True
+
+
 def _is_resource_kind(kind: str) -> TypeGuard[ResourceKind]:
     """Whether *kind* names a `sync_reads` rule; a `sync` row is checked, not cast."""
     return kind in get_args(ResourceKind)
@@ -96,6 +111,7 @@ async def readable_subjects(
         rule = LIVE_KINDS.get(kind)
         if (
             (rule == "open" and not key)
+            or (rule == "open_id" and _names_id(key))
             or (rule == "self" and key == principal.user_id)
             or (rule == "operator" and not key and principal.is_admin)
             or (rule == "owner" and not key and principal.is_owner)
