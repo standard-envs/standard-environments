@@ -4,8 +4,6 @@ import {zql} from './schema.ts';
 
 const taskId = z.object({taskId: z.uuid()});
 const trialId = z.object({trialId: z.uuid()});
-const taskIds = z.object({taskIds: z.array(z.uuid()).min(1).max(100)});
-const trialIds = z.object({trialIds: z.array(z.uuid()).min(1).max(100)});
 /** The Standard page a leaderboard read names: the benchmark, and a group and partition (the first group and its default partition when null). */
 export const leaderboardPageArgs = z.object({
   benchmarkId: z.uuid(), groupId: z.uuid().nullable().default(null), partitionId: z.string().max(256).nullable().default(null),
@@ -103,30 +101,20 @@ export const queries = defineQueries({
     }),
   },
   tasks: {
-    get: defineQuery(taskId, ({args, ctx}) => zql.tasks.where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
-    viewport: defineQuery(taskIds, ({args, ctx}) => zql.tasks.where('taskId', 'IN', args.taskIds).where('taskId', 'IN', ctx.allowedTasks ?? args.taskIds).limit(100)),
     display: defineQuery(taskId, ({args, ctx}) => zql.taskDisplay.where('state', 'ready').where('projectorVersion', 1).where('taskId', args.taskId).where('taskId', 'IN', ctx.allowedTasks ?? [args.taskId]).one()),
   },
   trials: {
-    get: defineQuery(trialId, ({args, ctx}) => zql.trials.where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).one()),
-    viewport: defineQuery(trialIds, ({args, ctx}) => zql.trials.where('trialId', 'IN', args.trialIds).where('trialId', 'IN', ctx.allowedTrials ?? args.trialIds).limit(100)),
     display: defineQuery(trialId.extend({artifactPath: z.string().max(300).default('agent/trajectory.json')}),
       ({args, ctx}) => zql.trialDisplay.where('state', 'ready').where('projectorVersion', 1).where('scrubVersion', 1).where('trialId', args.trialId).where('trialId', 'IN', ctx.allowedTrials ?? [args.trialId]).where('artifactPath', args.artifactPath)
         .where(({or, cmp, exists}) => or(cmp('scrubOwnerId', 'IS', null), exists('currentScrubOwner'))).one()),
   },
   jobs: {
-    get: defineQuery(z.object({jobId: z.uuid()}), ({args, ctx}) => zql.jobs.where('jobId', args.jobId)
-      .where('jobId', 'IN', ctx.allowedJobs ?? [args.jobId]).one()),
     viewport: defineQuery(z.object({jobIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.jobs.where('jobId', 'IN', args.jobIds)
       .where('jobId', 'IN', ctx.allowedJobs ?? args.jobIds).limit(100)),
   },
   runGroups: {
     reviewEvents: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroupReviewEvents.where('groupId', args.groupId)
       .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
-    get: defineQuery(z.object({groupId: z.uuid()}), ({args, ctx}) => zql.runGroups.where('groupId', args.groupId)
-      .where('groupId', 'IN', ctx.allowedGroups ?? [args.groupId]).one()),
-    viewport: defineQuery(z.object({groupIds: z.array(z.uuid()).min(1).max(100)}), ({args, ctx}) => zql.runGroups.where('groupId', 'IN', args.groupIds)
-      .where('groupId', 'IN', ctx.allowedGroups ?? args.groupIds).limit(100)),
     // A source's stored group rows in the REST list's order; the viewer pages them in the client.
     // Review finding (PR 1567, whole source per page): production's largest source holds 84 groups
     // at about 1.75 KB a summary (detail stays behind REST), about 150 KB, so a cursor buys nothing yet.

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import math
 from dataclasses import replace
 from pathlib import Path
 from uuid import UUID
@@ -46,7 +45,6 @@ def _own_key_request() -> GatewayRouteRequest:
         job_id=JOB_ID,
         user_id="user-a",
         model=REAL_MODEL,
-        max_budget_usd=1.0,
         deployment_alias=LOGIN_ENTRY,
     )
 
@@ -104,7 +102,6 @@ async def test_first_activation_mints_after_absent_alias_cleanup(
                 job_id=JOB_ID,
                 user_id="contributor-7",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=2.5,
             )
         )
 
@@ -137,7 +134,6 @@ async def test_job_route_persists_only_opaque_identity_and_materializes_runtime(
                 job_id=JOB_ID,
                 user_id="contributor-7",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=2.5,
             )
         )
         runtime = await lifecycle.runtime(route)
@@ -192,7 +188,6 @@ async def test_release_revokes_before_destroying_local_material(tmp_path: Path) 
                 job_id=JOB_ID,
                 user_id="contributor-7",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=2.5,
             )
         )
         await lifecycle.release(route)
@@ -243,7 +238,6 @@ async def test_release_retries_secret_deletion_after_key_is_already_absent(
                 job_id=JOB_ID,
                 user_id="contributor-7",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=2.5,
             )
         )
         with pytest.raises(OSError, match="secret store unavailable"):
@@ -295,7 +289,6 @@ async def test_prepare_compensates_when_secret_storage_fails() -> None:
                     job_id=JOB_ID,
                     user_id="contributor-7",
                     model="openrouter/openai/gpt-4.1",
-                    max_budget_usd=2.5,
                 )
             )
 
@@ -322,7 +315,6 @@ async def test_prepare_reuses_the_durable_job_scoped_secret_reference(
         job_id=JOB_ID,
         user_id="contributor-7",
         model="openrouter/openai/gpt-4.1",
-        max_budget_usd=2.5,
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         lifecycle = LiteLlmRouteLifecycle(
@@ -349,17 +341,6 @@ def test_gateway_runtime_requires_complete_typed_inputs() -> None:
         GatewayRuntime(key="", base_url="https://gateway.test")
 
 
-@pytest.mark.parametrize("budget", [0.0, -1.0, math.nan, math.inf])
-def test_gateway_route_request_requires_a_finite_positive_budget(budget: float) -> None:
-    with pytest.raises(ValueError, match="finite and positive"):
-        GatewayRouteRequest(
-            job_id=JOB_ID,
-            user_id="contributor-7",
-            model="openrouter/openai/gpt-4.1",
-            max_budget_usd=budget,
-        )
-
-
 @pytest.mark.parametrize(("field", "value"), [("user_id", ""), ("model", "")])
 def test_gateway_route_request_requires_nonempty_identity(
     field: str, value: str
@@ -375,7 +356,6 @@ def test_gateway_route_request_requires_nonempty_identity(
             job_id=JOB_ID,
             user_id=values["user_id"],
             model=values["model"],
-            max_budget_usd=1.0,
         )
 
 
@@ -654,7 +634,6 @@ async def test_a_shared_key_route_mints_a_key_with_no_mapping(tmp_path: Path) ->
                 job_id=JOB_ID,
                 user_id="contributor-7",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=2.5,
             )
         )
 
@@ -773,7 +752,6 @@ def test_a_route_entry_may_not_be_named_like_the_model() -> None:
             job_id=JOB_ID,
             user_id="user-a",
             model="ge-ci-11111111111111111111111111111111",
-            max_budget_usd=1.0,
             deployment_alias="ge-ci-11111111111111111111111111111111",
         )
 

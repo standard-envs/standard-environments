@@ -361,8 +361,6 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
     if body.run.max_concurrency is None:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
-    if body.run.max_spend_per_run_usd is None:
-        run.pop("max_spend_per_run_usd", None)  # an unset limit keeps older digests
     if not body.run.harness_versions:
         run.pop("harness_versions", None)  # an unpicked version keeps older digests
     if body.run.skill_overlay_id is None:
@@ -1217,7 +1215,6 @@ async def finalize_run_group(
         comparison_fingerprint_digest=fingerprint.digest,
         n_attempts=snapshot.n_attempts,
         max_concurrency=body.run.max_concurrency,
-        max_spend_per_run_usd=body.run.max_spend_per_run_usd,
         comparison_id=comparison_id,
         campaign_id=campaign_id,
         selected_task_count=len(prepared.tasks),

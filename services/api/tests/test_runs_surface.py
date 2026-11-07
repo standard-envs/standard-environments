@@ -1956,7 +1956,6 @@ async def test_a_live_run_reports_its_sandbox_stage(client, session, users) -> N
 async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
     client, session: AsyncSession, users
 ) -> None:
-    from decimal import Decimal
 
     from ge_api.db.tables import JobGatewayRoute
 
@@ -1995,7 +1994,6 @@ async def test_a_self_hosted_run_reports_its_frozen_quant_and_reasoning(
                     else None
                 ),
                 protocol="openai_compatible",
-                max_budget_usd=Decimal("1.0"),
                 secret_ref=f"secret://gateway/{job.job_id}",
             )
         )
@@ -2021,7 +2019,6 @@ async def test_a_catalog_route_reports_the_providers_default_effort(
     client, session: AsyncSession, users
 ) -> None:
     """A platform route freezes only its catalog reasoning, no self-hosted fields."""
-    from decimal import Decimal
 
     from ge_api.db.tables import JobGatewayRoute
 
@@ -2045,7 +2042,6 @@ async def test_a_catalog_route_reports_the_providers_default_effort(
             model_supports_reasoning=True,
             model_default_reasoning_effort="high",
             protocol="openai_compatible",
-            max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{job.job_id}",
         )
     )
@@ -2062,7 +2058,6 @@ async def test_only_a_runs_submitter_reads_its_extra_arguments(
 ) -> None:
     """The arguments are free text off the submitter's own server; anyone else who
     may see the run reads a fingerprint of them."""
-    from decimal import Decimal
 
     from ge_api.db.tables import JobGatewayRoute
     from ge_core.models.load_settings import published_load_settings
@@ -2081,7 +2076,6 @@ async def test_only_a_runs_submitter_reads_its_extra_arguments(
             model_load_settings=load_settings,
             model_parallel_slots=2,
             protocol="openai_compatible",
-            max_budget_usd=Decimal("1.0"),
             secret_ref=f"secret://gateway/{job.job_id}",
         )
     )

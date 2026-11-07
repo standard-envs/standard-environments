@@ -128,7 +128,6 @@ def test_route_request_carries_extra_models_for_the_judge() -> None:
         job_id=uuid4(),
         user_id="dev",
         model=ALIAS,
-        max_budget_usd=1.0,
         extra_models=("sh-deadbeef-judge",),
     )
     assert request.extra_models == ("sh-deadbeef-judge",)
@@ -137,7 +136,6 @@ def test_route_request_carries_extra_models_for_the_judge() -> None:
             job_id=uuid4(),
             user_id="dev",
             model=ALIAS,
-            max_budget_usd=1.0,
             extra_models=("",),
         )
 

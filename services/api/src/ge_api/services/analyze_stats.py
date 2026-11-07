@@ -1585,8 +1585,8 @@ FRONTIER_FIELDS = ("complete",)
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`,
-    a round field `USAGE_ROUND_FIELDS` or a stats field `STATS_FIELDS`; a count."""
+    """Mark each built board, a model setup's too, missing a field `BOARD_SECTIONS`,
+    `USAGE_ROUND_FIELDS`, `STATS_FIELDS` or `FRONTIER_FIELDS` names; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo

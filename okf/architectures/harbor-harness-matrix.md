@@ -196,10 +196,10 @@ Each source is TTL-cached for `MODEL_LIST_REFRESH_SECONDS` (300 s,
 `GE_API_CATALOG_REFRESH_SECONDS`; the OpenRouter list uses the same window since
 2026-09-30; the CLI lists are stored rows, not cached) in
 `ge_core.adapters.provider_http_catalogs`, with a `POST
-/settings/credentials/catalogs/refresh` action to clear the cache early. The same
-router serves `GET`/`PUT /settings/spend-limit`, the caller's own per-run gateway cap
-(461), and since 2026-10-07 the caller's own profile (`GET`/`PUT /settings/profile`);
-neither touches a harness or catalog rule. A
+/settings/credentials/catalogs/refresh` action to clear the cache early. Since
+2026-10-07 the same router serves the caller's own profile (`GET`/`PUT
+/settings/profile`), which touches no harness or catalog rule; its `/settings/spend-limit`
+routes were removed on 2026-11-06. A
 provider with neither a platform key nor a caller credential returns an empty
 catalog with `reason=platform_key_missing` (a supplied-but-unusable credential
 stays `credential_unusable`, as does a provider with no runnable credential in scope;

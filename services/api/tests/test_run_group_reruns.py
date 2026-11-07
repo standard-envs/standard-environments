@@ -6,6 +6,7 @@ import hashlib
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
+import pytest
 import sqlalchemy as sa
 from test_run_groups_custom_source import OWNER, STRANGER, _custom_benchmark, _request
 
@@ -276,6 +277,28 @@ async def test_run_again_refuses_a_stored_launch_the_form_no_longer_takes(
 
     assert refused.status_code == 409, refused.text
     assert "no longer fits the launch form" in refused.json()["detail"]
+
+
+@pytest.mark.parametrize("stored_limit", [None, 25.0])
+async def test_run_again_takes_a_launch_stored_with_the_retired_spend_limit(
+    client, session, users, stored_limit
+) -> None:
+    """Every launch from 2026-10-06 stored `max_spend_per_run_usd` (null unless set);
+    the form dropped it, so Run again reads such a launch without it."""
+    benchmark_id, _ = await _custom_benchmark(session, count=1)
+    first = await _launch(client, benchmark_id, {"mode": "all"}, "rerun-spend-limit")
+    stored = await session.get(RunGroup, UUID(first["group_id"]))
+    assert stored is not None and stored.launch_request is not None
+    stored.launch_request = {
+        **stored.launch_request,
+        "run": {**stored.launch_request["run"], "max_spend_per_run_usd": stored_limit},
+    }
+    await session.commit()
+    await _finish(session, first)
+
+    again = await _rerun(client, first, "rerun-spend-limit-again")
+
+    assert again.status_code == 202, again.text
 
 
 async def test_a_subset_that_held_every_member_stays_a_subset(

@@ -322,7 +322,6 @@ async def test_a_running_self_hosted_completion_holds_its_round_through_its_rout
             gateway_id="https://gateway.test",
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             token_id=f"gateway-token-{job_id}",
             secret_ref=f"secret://gateway/{job_id}",
             funding_route="platform",

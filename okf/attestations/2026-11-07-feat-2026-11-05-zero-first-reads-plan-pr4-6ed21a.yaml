@@ -1,0 +1,82 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:06:53Z"
+  kind: reread
+  status: pass
+  method: "Read the hidden-tab sentences (Hidden tabs bullet and the reconnect paragraph) against web/src/lib/live-events.tsx setHidden/onChange and LiveEventsProvider, and HIDDEN_TAB_DISCONNECT_MS in web/src/lib/zero-reads.tsx; did not re-read the server-side sections."
+  details: "A hidden tab keeps its stream and replica; changes wait and re-read once on show."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:06:54Z"
+  kind: reread
+  status: pass
+  method: "Read the 'optional Zero service synchronizes' paragraph against services/zero/src/schema.ts tables, queries.ts and publication.json after the removal; did not re-read the stored-page or run-group sections."
+  details: "tasks, trials and run_groups unpublished; their get/viewport queries and jobs.get removed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:07:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md changed; searched it for hidden, visibility, stream close and re-read wording and found none; the rest was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:07:50Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed; searched it for tasks/trials/run_groups publication and entity queries and found only its own campaigns tables; the rest was not read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:07:51Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed; a dated measurement note, searched for tasks/trials/run_groups publication and hidden-tab wording and found none; not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:24:19Z"
+  kind: reread
+  status: pass
+  method: "Re-read the 'optional Zero service synchronizes', 'Sync tokens' and query-ingress paragraphs against services/zero/src/schema.ts, queries.ts, publication.json and HIDDEN_TAB_DISCONNECT_MS in web/src/lib/zero-reads.tsx (review findings 1 and 2); did not re-read the stored-page or run-group sections."
+  details: "Hidden tab keeps its replica and its re-check; publication no longer lists tasks, trials or run groups."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:30:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the hidden-tab paragraph against web/src/lib/live-events.tsx add, setHidden, onChange and the heartbeat handler after review round 2; did not re-read the server-side sections."
+  details: "A subscriber added while hidden holds its missed change; showing the tab also retries failed reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:36:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
