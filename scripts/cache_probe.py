@@ -8,7 +8,6 @@ import json
 import re
 import subprocess
 import sys
-import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -156,11 +155,10 @@ def env_value(name: str, env_path: Path | None = None) -> str:
 
 
 def refuse_output_dir(path: Path) -> Path:
-    """Reject /tmp and the process temp dir; return the absolute directory."""
+    """Reject an output directory on the OS temp path."""
     resolved = path.expanduser().resolve()
-    banned = {Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
-    if any(resolved == root or root in resolved.parents for root in banned):
-        raise SystemExit("--out must not be under /tmp")
+    if "tmp" in resolved.parts[:4]:
+        raise SystemExit("--out must not use a tmp directory")
     return resolved
 
 
