@@ -6,6 +6,7 @@ import importlib.util
 import json
 import shutil
 import sys
+import uuid
 from pathlib import Path
 
 import pytest
@@ -43,9 +44,10 @@ def _records(name: str) -> list[dict]:
 
 
 def _scratch(name: str) -> Path:
-    """A probe output directory under the home cache, never /tmp."""
-    path = Path.home() / ".cache" / "ge-cache-probe" / name
-    shutil.rmtree(path, ignore_errors=True)
+    """A unique probe directory under the home cache, never /tmp."""
+    path = (
+        Path.home() / ".cache" / "ge-cache-probe-tests" / f"{name}-{uuid.uuid4().hex}"
+    )
     path.mkdir(parents=True)
     return path
 
@@ -255,13 +257,103 @@ def test_a_marking_hurts_model_is_not_recommended_for_markers() -> None:
     assert probe._catalog_gap_rows(records, "2026-11-07", set()) == []
 
 
-def test_a_cheaperinference_pair_shares_one_cache_session() -> None:
-    """Both calls in a pair send the same session so the second can read the first."""
-    seen: list[str | None] = []
+def test_a_direct_failure_is_an_error_not_a_cache_class() -> None:
+    """A non-200 direct response stays an error instead of a cache class."""
+    records = _pair("unmarked", 0, 1000, 0)
+    records[0]["status"] = 500
+    result = probe.classify(records)
+    assert result.cls == "error"
+    assert result.note == "non-200"
+
+
+def test_a_top_level_cached_token_count_is_kept() -> None:
+    """CheaperInference's usage.cached_tokens counts when the nested field is absent."""
+    record = probe._shape_record(
+        200,
+        {"usage": {"prompt_tokens": 100, "cached_tokens": 80, "cost": 0}},
+        "cheaperinference",
+        "qwen3.7-flash",
+        "unmarked",
+        2,
+        0,
+        "nonce",
+        None,
+        "key",
+        None,
+    )
+    assert record["cached"] == 80
+
+
+def test_non_finite_usage_cost_does_not_count() -> None:
+    """NaN and infinity do not keep the budget guard open."""
+    assert probe._numeric(float("nan")) == 0.0
+    assert probe._numeric(float("inf")) == 0.0
+
+
+def test_select_models_reads_cache_price_and_cheapest_author() -> None:
+    """cache-price lists every priced id; cheapest keeps one id per author."""
+    payload = {
+        "data": [
+            {"id": "alpha/a", "pricing": {"prompt": "0.2", "input_cache_write": "0.1"}},
+            {"id": "alpha/b", "pricing": {"prompt": "0.1", "input_cache_write": "0.1"}},
+            {"id": "beta/c", "pricing": {"prompt": "0.5"}},
+        ]
+    }
+    assert probe.select_models(payload, "cache-price", "openrouter") == [
+        "alpha/a",
+        "alpha/b",
+    ]
+    assert probe.select_models(payload, "cheapest", "openrouter") == ["alpha/b"]
+
+
+def test_an_unroutable_gateway_model_still_reports(tmp_path) -> None:
+    """A model id the gateway refuses does not drop the direct records."""
+    calls: list[str] = []
 
     def transport(method, url, body, headers):
-        """Record the cache-session header and return a tiny usage body."""
+        """Count direct calls and fail if the gateway is asked."""
+        calls.append(url)
+        if "gateway.test" in url:
+            raise AssertionError("unroutable model was sent")
+        return 200, {
+            "provider": "Alibaba",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0},
+        }
+
+    out = _scratch("unroutable")
+    try:
+        result = probe.run_probe(
+            upstream="openrouter",
+            models=["Qwen/Not-A-Route"],
+            key="upstream-key",
+            gateway_key="gateway-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            repeat=2,
+            via_litellm="http://gateway.test/v1",
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert calls
+    assert any(
+        record.get("via") == "litellm" and record.get("status") == 0
+        for record in result.records
+    )
+    text = probe.report(result.records, pinned=False, probed_on="2026-11-07")
+    assert "gateway comparison unavailable" in text
+
+
+def test_a_cheaperinference_pair_shares_one_cache_session() -> None:
+    """Both calls in a pair share a session and are not the same body."""
+    seen: list[str | None] = []
+    users: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record the session and the user text, then return a tiny usage body."""
         seen.append(headers.get("x-ci-prompt-cache-session"))
+        users.append(str(body["messages"][1]["content"]))
         return 200, {
             "usage": {
                 "prompt_tokens": 10,
@@ -271,22 +363,26 @@ def test_a_cheaperinference_pair_shares_one_cache_session() -> None:
             }
         }
 
-    probe._post_chat(
+    probe._run_pair(
         transport,
-        "https://ci.test/chat/completions",
-        "key",
+        "https://ci.test",
         "cheaperinference",
         "qwen3.7-flash",
         "unmarked",
-        2,
         0,
-        "nonce-a",
+        None,
+        "key",
+        0,
         None,
         None,
         None,
+        lambda: True,
+        lambda _record, _cost: True,
     )
 
-    assert seen == ["nonce-a"]
+    assert len(seen) == 2
+    assert seen[0] and seen[0] == seen[1]
+    assert users[0] != users[1]
 
 
 def test_one_unpinable_model_does_not_drop_a_pinned_model() -> None:
@@ -553,9 +649,8 @@ def test_report_says_when_the_gateway_comparison_is_unavailable() -> None:
     assert "gateway comparison unavailable" in text
 
 
-def test_report_names_a_write_priced_model_the_predicate_misses() -> None:
-    """A catalog write price with no marker row is still a row
-    when the measured class is implicit."""
+def test_an_implicit_write_priced_model_is_not_recommended() -> None:
+    """Unmarked cache already hit, so a marker row is not pasted."""
     rows = []
     for mode, cached in (("unmarked", 4000), ("marked", 4000)):
         for call in (1, 2):
@@ -581,7 +676,7 @@ def test_report_names_a_write_priced_model_the_predicate_misses() -> None:
             )
     text = probe.report(rows, pinned=True, probed_on="2026-11-07")
     assert probe.classify(rows).cls == "implicit"
-    assert '"qwen/qwen3.7-flash"' in text.split("override rows:", 1)[1]
+    assert "qwen/qwen3.7-flash" not in text.split("override rows:", 1)[1]
 
 
 def test_probe_records_keep_the_catalog_write_price() -> None:

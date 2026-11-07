@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import sys
@@ -24,7 +25,7 @@ from typing import Any, cast
 
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
+from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS, provider_upstream
 
 #: Unmarked call 2 at or above this share caches on its own.
 IMPLICIT_SHARE = 0.40
@@ -44,8 +45,7 @@ PREFIX_LINES = 190
 _Transport = Callable[
     [str, str, dict[str, Any] | None, dict[str, str]], tuple[int, dict[str, Any]]
 ]
-_OR_BASE = "https://openrouter.ai/api/v1"
-_CI_BASE = "https://api.cheaperinference.com/v1"
+
 _KEYS = {"openrouter": "OPENROUTER_API_KEY", "cheaperinference": "CI_API_KEY"}
 _UPSTREAMS = {
     "openrouter": CredentialProvider.OPENROUTER,
@@ -330,7 +330,7 @@ def run_probe(
     if via_litellm and not gateway_key:
         raise ValueError("via-litellm needs its own gateway key")
     send = transport or default_transport
-    base = _OR_BASE if upstream == "openrouter" else _CI_BASE
+    base = _base(upstream)
     spent = 0.0
     last_cost = 0.0
     stopped = False
@@ -737,8 +737,8 @@ def _rows_for(
     ]
     upstream = _record_upstream(model_records)
     price = _record_write_price(model_records)
-    marked = marker_points(item.model, price, upstream=upstream) is not None
     points = marker_points(item.model, price, upstream=upstream)
+    marked = points is not None
     evidence = (
         f"class {item.cls}; write_priced={str(item.write_priced).lower()}; "
         f"exact_placement={item.exact_placement or 'none'}"
@@ -783,7 +783,7 @@ def _catalog_gap_rows(
     adverse = {
         item.model
         for item in classifications(records)
-        if item.cls in {"marking-hurts", "flaky", "error"}
+        if item.cls in {"marking-hurts", "flaky", "error", "implicit", "usage-inflated"}
     }
     evidence = (
         "catalog lists a cache-write price and cache_control_points returned no row"
@@ -897,9 +897,12 @@ def _post_chat(
     via: str | None,
 ) -> tuple[dict[str, Any], float]:
     """Post one chat body with the key for that URL and shape its record."""
-    body = _chat_body(model, nonce, placement, tag, upstream)
+    body = _chat_body(model, nonce, placement, tag, upstream, call)
     if via:
-        body["model"] = PLATFORM_GATEWAY_PROVIDERS[upstream].model_name(model)
+        try:
+            body["model"] = PLATFORM_GATEWAY_PROVIDERS[upstream].model_name(model)
+        except ValueError:
+            return _gateway_unroutable(model, placement, call, rep, nonce), 0.0
     session = nonce if upstream == "cheaperinference" else None
     status, payload = send("POST", url, body, _headers(key, session=session))
     record = _shape_record(
@@ -948,7 +951,11 @@ def _shape_record(
         "secs": 0,
         "prompt": usage.get("prompt_tokens"),
         "completion": usage.get("completion_tokens"),
-        "cached": details.get("cached_tokens"),
+        "cached": (
+            details.get("cached_tokens")
+            if details.get("cached_tokens") is not None
+            else usage.get("cached_tokens")
+        ),
         "write": details.get("cache_write_tokens"),
         "cost": usage.get("cost"),
         "provider": payload.get("provider")
@@ -968,11 +975,11 @@ def _shape_record(
 
 
 def _chat_body(
-    model: str, nonce: str, placement: str, tag: str | None, upstream: str
+    model: str, nonce: str, placement: str, tag: str | None, upstream: str, call: int
 ) -> dict[str, Any]:
     """One chat body. Marked placements carry an ephemeral cache_control block."""
     text = make_prefix(nonce)
-    user = "Reply with the single word OK."
+    user = f"Reply with the single word OK. Call {call}."
     if placement == "unmarked":
         system: str | list[dict[str, Any]] = text
         user_content: str | list[dict[str, Any]] = user
@@ -1310,10 +1317,11 @@ def _positive(value: object) -> float | None:
 
 
 def _numeric(value: object) -> float:
-    """A finite number, or 0 when the field is missing."""
+    """A finite number, or 0 when the field is missing or not finite."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0.0
-    return float(value)
+    number = float(value)
+    return number if math.isfinite(number) else 0.0
 
 
 def _text(value: object) -> str | None:
@@ -1327,8 +1335,28 @@ def _redact(text: str, key: str) -> str:
 
 
 def _base(upstream: str) -> str:
-    """The catalog and chat origin for one upstream."""
-    return _OR_BASE if upstream == "openrouter" else _CI_BASE
+    """The catalog and chat origin recorded on that provider's upstream row."""
+    row = provider_upstream(CredentialProvider(upstream))
+    if row is None or not row.api_base:
+        raise ValueError(f"{upstream} has no upstream API base")
+    return row.api_base.rstrip("/")
+
+
+def _gateway_unroutable(
+    model: str, placement: str, call: int, rep: int, nonce: str
+) -> dict[str, Any]:
+    """A gateway call that never left, so the paid direct records can still report."""
+    return {
+        "status": 0,
+        "model": model,
+        "placement": placement,
+        "call": call,
+        "rep": rep,
+        "nonce": nonce,
+        "via": "litellm",
+        "error": "model not routable via gateway",
+        "usage_raw": {},
+    }
 
 
 if __name__ == "__main__":
