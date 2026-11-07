@@ -450,7 +450,8 @@ rather than dropped, and so is a tag past 128 characters. The name stops at the
 API's 200 characters and the description at its 4,000. Every length is counted in
 code points, as the API's `max_length` counts them, not UTF-16 units. The taxonomy registry goes stale after ten minutes, so a
 form reopened after a deploy reads the new one. A failed registry refetch keeps
-the cached taxonomy controls, with the error and a Retry above them.
+the cached taxonomy controls, with the error and a Retry above them. The client keeps each
+term's `definition` (2026-11-06), which the Analyze board's Sector card shows beside sector names.
 
 ## Membership
 
@@ -1177,7 +1178,7 @@ and the reason, never planned:
   named with its version;
 - a task no longer in the benchmark;
 - a round that moved, or a CLI version the group does not admit.
-The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`).
+The campaign hold check runs on both sources: a private benchmark has no campaign, and a live campaign on a published one holds the tasks it claimed out of that benchmark's round completion (`TaskSource.campaigns`). On a published benchmark a Standard row's round also offers Convert to Campaign (`canConvert`: published and launchable), which carries over only trials of the benchmark's run groups every reader sees (not private, and holding no generated task awaiting review) ([campaigns](../architectures/campaigns.md)).
 The idempotency key adds the owner and row, so equal task sets on two benchmarks never
 share a group. A historical revision's rows and Standard ranked rows past the first page are
 not offered.

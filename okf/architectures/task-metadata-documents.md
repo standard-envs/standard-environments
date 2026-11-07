@@ -1,0 +1,77 @@
+---
+type: architecture
+title: "Task metadata documents"
+description: "Generated per-task metadata in task_metadata_documents and the ge-ingest task-metadata-import command that loads it."
+resource: "services/api/src/ge_api/services/task_metadata_import.py"
+status: draft
+tags: [architecture, catalog, backfill]
+sources:
+  - resource: "services/api/src/ge_api/db/tables/task_metadata.py"
+  - resource: "services/api/migrations/versions/20261106_task_metadata_documents.py"
+  - resource: "services/api/src/ge_api/cli.py"
+covers:
+  - "services/api/src/ge_api/db/tables/task_metadata.py"
+  - "services/api/src/ge_api/services/task_metadata_import.py"
+  - "services/api/migrations/versions/20261106_task_metadata_documents.py"
+  - "services/api/tests/test_task_metadata_import.py"
+related:
+  - "okf/architectures/prepared-display-reads.md"
+  - "okf/runbooks/controlled-taxonomy-rollout.md"
+---
+
+# Task metadata documents
+
+`task_metadata_documents` holds one generated JSON document per task version.
+Nothing reads it yet: the workspace API, the web app, Zero and search do not touch
+the table, and generated text is never written to `tasks.summary`, which ingest
+copies from `task.toml`.
+
+## Table
+
+- `task_id` is the primary key. `(task_id, digest)` is a foreign key to
+  `tasks (task_id, digest)` with ON DELETE CASCADE, so a document names the exact
+  bytes it describes and goes when its task is deleted.
+- `instruction_sha256` is the hash of the instruction the document was written
+  from (64 lowercase hex, checked).
+- `document` (JSONB) is the plugin record minus `generator`; `generator` (JSONB)
+  is the plugin version, model and prompt hash. Both are replaced whole.
+- New task versions and forks get no document until one is imported.
+
+## Import
+
+`ge-ingest task-metadata-import --input FILE.jsonl` is a dry run; `--apply`
+writes. `--report-json PATH` also saves the report, `--concurrency N` bounds
+bundle reads (default 8), and `--generator JSON` supplies a generator for
+records that carry none. It prints the report as JSON and, like the other
+backfills, exits 1 when any record was refused.
+
+Each line is resolved in this order:
+
+1. `dataset` is matched to `dataset_pipeline_definitions.dataset_root`, then to
+   the current publication (`current_publication_ids()`) by `catalog_dataset_id`.
+   Only active definitions count, so a retired root is no alias for a current
+   dataset. One folder can feed several catalog datasets (`enterpriseops` has
+   four active definitions: the base set and three `plus` sets).
+2. Each such publication's `canonical_dataset_tasks` row with
+   `bundle_path = tasks/<task>` gives a task version, and every one of them gets
+   the document.
+3. The stored bundle's first instruction (`resolve_instruction_path`) is hashed;
+   a mismatch with the record's `instruction_sha256` skips it as
+   `stale_instruction` (regenerate it), and a bundle that cannot be read skips it
+   as `unreadable` (retry it).
+4. A missing row is inserted, a row whose `document`, `generator` or hashes
+   differ is replaced, and an identical row is left alone.
+
+The report counts `written`, `replaced`, `unchanged`, `shared` (a version
+another folder's record already wrote: identical tasks in two benchmarks share
+one row, and the first record that passes its checks wins), `unknown_dataset`, `unknown_task`,
+`stale_instruction`, `unreadable` and `invalid` (bad JSON, bad hash, no
+generator, a NUL or a NaN or Infinity JSONB cannot store, or the same folder task twice in
+the file), with up to 10 sample lines for each failure. Dry-run counts are what `--apply` would do. Apply commits every 500
+records, so an interrupted run keeps what it finished and a re-run reports
+those as `unchanged`.
+
+Run it like the taxonomy rollout: from a merged checkout, dry run first. The
+command reads task bundles from the configured object storage, outside any
+database transaction: each batch's lookup ends before its bundles are read, and
+a dry run commits nothing and leaves nothing open.

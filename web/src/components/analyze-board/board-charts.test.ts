@@ -1188,4 +1188,6 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   // 100 tasks: 4 or more is labelled on the slice.
   expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
   expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
+  // The registry's definition, when the board has it, says what the sector means.
+  expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
 });
