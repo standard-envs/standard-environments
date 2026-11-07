@@ -3102,6 +3102,7 @@ async def test_expected_tables_exist(session) -> None:
         "mcp_intake",
         "ledger_entries",
         "cost_attribution",
+        "job_serving_providers",
         "job_submissions",
         "run_group_attempt_executions",
         "run_group_attempt_current_executions",

@@ -158,10 +158,10 @@ run "database_transport_and_deletion_protection" {
 
   assert {
     condition = (
-      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql"] &&
-      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql"]
+      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql", "callbacks"] &&
+      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql", "callbacks"]
     )
-    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql), or every plan shows them swapping."
+    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql, callbacks), or every plan shows them swapping."
   }
 }
 
@@ -177,7 +177,17 @@ run "config_updates_roll_the_gateway_revision" {
       for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
       one([for item in volume.secret[0].items : item.version if item.path == "strip_provider_headers.py"])
       if volume.name == "config"
-    ]) == google_secret_manager_secret_version.header_filter.version
-    error_message = "The gateway revision must pin its config and header-filter versions so either edit restarts LiteLLM."
+    ]) == google_secret_manager_secret_version.header_filter.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "ge_callbacks.py"])
+      if volume.name == "callbacks"
+    ]) == google_secret_manager_secret_version.callbacks.version && one([
+      for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts :
+      mount.mount_path if mount.name == "callbacks"
+    ]) == "/callbacks" && one([
+      for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env :
+      env.value if env.name == "PYTHONPATH"
+    ]) == "/callbacks" && google_secret_manager_secret_iam_member.gateway_reads["callbacks"].role == "roles/secretmanager.secretAccessor"
+    error_message = "The gateway revision must pin its config, header filter and callbacks, mount the callback module, and put it on PYTHONPATH."
   }
 }

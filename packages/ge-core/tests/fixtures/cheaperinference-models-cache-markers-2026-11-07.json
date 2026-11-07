@@ -1,0 +1,140 @@
+{
+  "object": "list",
+  "pricing_version": "sha256:catalog-2026-11-07",
+  "pricing_checked_at": "2026-11-07T19:00:00Z",
+  "data": [
+    {
+      "id": "claude-haiku-5.5",
+      "object": "model",
+      "owned_by": "Anthropic",
+      "provider": "Anthropic",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.065000",
+        "output_per_million": "0.325000",
+        "cache_read_input_per_million": "0.006501747600",
+        "cache_write_input_per_million": "0.081271845000"
+      }
+    },
+    {
+      "id": "claude-haiku-4.5",
+      "object": "model",
+      "owned_by": "anthropic",
+      "provider": "anthropic",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.065000",
+        "output_per_million": "0.325000",
+        "cache_read_input_per_million": "0.006501747600",
+        "cache_write_input_per_million": "0.081271845000"
+      }
+    },
+    {
+      "id": "claude-sonnet-5.5",
+      "object": "model",
+      "owned_by": "Anthropic",
+      "provider": "Anthropic",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.065000",
+        "output_per_million": "0.325000",
+        "cache_read_input_per_million": "0.006501747600",
+        "cache_write_input_per_million": "0.081271845000"
+      }
+    },
+    {
+      "id": "qwen3.5-flash",
+      "object": "model",
+      "owned_by": "Alibaba",
+      "provider": "Alibaba",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.085000",
+        "output_per_million": "0.340000",
+        "cache_read_input_per_million": "0.008500",
+        "cache_write_input_per_million": "0.085000"
+      }
+    },
+    {
+      "id": "qwen3.7-flash",
+      "object": "model",
+      "owned_by": "Alibaba",
+      "provider": "Alibaba",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.085000",
+        "output_per_million": "0.340000",
+        "cache_read_input_per_million": "0.008500",
+        "cache_write_input_per_million": "0.085000"
+      }
+    },
+    {
+      "id": "qwen3-coder-30b-a3b",
+      "object": "model",
+      "owned_by": "Alibaba",
+      "provider": "Alibaba",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 200000,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.085000",
+        "output_per_million": "0.340000",
+        "cache_read_input_per_million": "0.008500",
+        "cache_write_input_per_million": "0.085000"
+      }
+    },
+    {
+      "id": "gpt-4.1-nano",
+      "object": "model",
+      "owned_by": "OpenAI",
+      "provider": "OpenAI",
+      "type": "text",
+      "endpoint": "/v1/chat/completions",
+      "context_length": 1047576,
+      "capabilities": {
+        "streaming": true
+      },
+      "pricing": {
+        "currency": "USD",
+        "input_per_million": "0.085000",
+        "output_per_million": "0.340000",
+        "cache_read_input_per_million": "0.008500",
+        "cache_write_input_per_million": "0.085000"
+      }
+    }
+  ]
+}

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 from fnmatch import fnmatchcase
 from types import MappingProxyType
 
@@ -27,6 +28,12 @@ __all__ = [
 CACHE_CONTROL_INJECTION_POINTS: tuple[Mapping[str, object], ...] = (
     MappingProxyType({"location": "message", "role": "system"}),
     MappingProxyType({"location": "message", "index": -1}),
+)
+
+#: `google/*` only. A last-message marker doubles Gemini prompt tokens and
+#: cost (OpenRouter google/gemini-3.7-flash, measured 2026-11-07).
+SYSTEM_ONLY_POINTS: tuple[Mapping[str, object], ...] = (
+    MappingProxyType({"location": "message", "role": "system"}),
 )
 
 #: A version written `4-5` or `4.5`, and a trailing `-YYYYMMDD` release date.
@@ -50,9 +57,18 @@ class ProviderUpstream:
     #: Appended to ``api_base`` for the provider's model listing; ``None`` when the
     #: gateway cannot list it (an own-key row then gets no listing adapter).
     catalog_path: str | None = None
-    #: Model-id globs whose upstream reads its prompt cache only when the request
-    #: marks it (probes 2026-10-18 and 2026-10-22); the rest cache on their own.
+    #: Model-id globs that need markers. A write price or a catalog vendor can
+    #: mark a model that matches none of these (probes 2026-10-18, 2026-11-07).
     cache_marker_models: tuple[str, ...] = ()
+    #: True when this catalog's cache-write price is set only on models that
+    #: need markers.
+    marks_on_write_price: bool = False
+    #: Catalog `provider` values, compared case-insensitively, for an upstream
+    #: whose write price is not a signal.
+    cache_marker_vendors: tuple[str, ...] = ()
+    #: Per-family injection points for a marked model, as (glob, points) rows.
+    #: The first match wins; otherwise `CACHE_CONTROL_INJECTION_POINTS`.
+    cache_marker_points: tuple[tuple[str, tuple[Mapping[str, object], ...]], ...] = ()
     #: OpenRouter's author namespace for this provider's models: the last-resort price
     #: source, and an id an OpenRouter key's gateway pick may name (2026-10-22).
     openrouter_namespace: str | None = None
@@ -64,11 +80,26 @@ class ProviderUpstream:
         if self.catalog_path is not None and not self.catalog_path.startswith("/"):
             raise ValueError("a provider upstream catalog path must be absolute")
 
-    def cache_control_points(self, model_id: str) -> list[dict[str, object]] | None:
-        """LiteLLM injection points for a model whose upstream needs cache markers;
-        LiteLLM adds them only to requests that carry none of their own."""
-        if not any(fnmatchcase(model_id, glob) for glob in self.cache_marker_models):
+    def cache_control_points(
+        self,
+        model_id: str,
+        *,
+        cache_write_price: Decimal | None = None,
+        vendor: str | None = None,
+    ) -> list[dict[str, object]] | None:
+        """Injection points for a model that needs markers, else None."""
+        marked = any(
+            fnmatchcase(model_id, glob) for glob in self.cache_marker_models
+        ) or (self.marks_on_write_price and cache_write_price is not None)
+        if not marked and vendor is not None:
+            marked = vendor.lower() in {
+                item.lower() for item in self.cache_marker_vendors
+            }
+        if not marked:
             return None
+        for glob, points in self.cache_marker_points:
+            if fnmatchcase(model_id, glob):
+                return [dict(point) for point in points]
         return [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
 
     def openrouter_match(
@@ -114,13 +145,22 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 api_base="https://openrouter.ai/api/v1",
                 catalog_path="/models",
                 cache_marker_models=("anthropic/*",),
+                marks_on_write_price=True,
+                cache_marker_points=(("google/*", SYSTEM_ONLY_POINTS),),
             ),
             ProviderUpstream(
                 CredentialProvider.CHEAPERINFERENCE,
                 litellm_provider="openai",
                 api_base="https://api.cheaperinference.com/v1",
                 catalog_path="/models",
-                cache_marker_models=("claude-*",),
+                # claude-* stays: own-key logins pass no vendor. Only qwen3.5-flash
+                # and qwen3.7-flash were measured; other Alibaba models stay unmarked.
+                cache_marker_models=(
+                    "claude-*",
+                    "qwen3.5-flash",
+                    "qwen3.7-flash",
+                ),
+                cache_marker_vendors=("Anthropic",),
             ),
             #: 460: the first upstream with a litellm-native provider; its
             #: `/models` path was recorded live on 2026-09-22.
