@@ -67,7 +67,9 @@ def _analysis() -> Analysis:
 
 def _qa_session() -> TaskQaSession:
     """A queued Task QA conversation, as `task_qa.py` inserts it."""
-    return TaskQaSession(owner_id="dev-contributor", plugin="task-qa", plugin_version="1", model="m")
+    return TaskQaSession(
+        owner_id="dev-contributor", plugin="task-qa", plugin_version="1", model="m"
+    )
 
 
 @pytest.mark.parametrize(
