@@ -18,6 +18,55 @@ NO_COST_ID = UUID("66666666-7777-4888-8999-000000000000")
 PRESERVED_TOKENS_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
 
 
+async def test_cache_write_backfill_command_forwards_its_options(
+    monkeypatch, capsys
+) -> None:
+    """The CLI passes its flags through and prints the report fields."""
+    from contextlib import asynccontextmanager
+
+    from ge_api.cli import _main
+    from ge_api.services.cost_metrics_backfill import CacheWriteBackfillReport
+
+    seen: dict[str, object] = {}
+
+    @asynccontextmanager
+    async def scope():
+        """Yield a stand-in session so the command does not open a database."""
+        yield object()
+
+    async def fake_backfill(session, *, batch_size, sleep_seconds, dry_run):
+        """Record the options the command forwarded."""
+        seen["session"] = session
+        seen["batch_size"] = batch_size
+        seen["sleep_seconds"] = sleep_seconds
+        seen["dry_run"] = dry_run
+        return CacheWriteBackfillReport(
+            scanned=3, would_update=2, updated=0, left_unknown=1
+        )
+
+    monkeypatch.setattr("ge_api.cli.session_scope", scope)
+    monkeypatch.setattr("ge_api.cli.backfill_cache_write_tokens", fake_backfill)
+
+    code = await _main(
+        [
+            "backfill-cache-write-tokens",
+            "--batch-size",
+            "10",
+            "--sleep-seconds",
+            "0",
+            "--dry-run",
+        ]
+    )
+    printed = capsys.readouterr().out
+
+    assert code == 0
+    assert seen["batch_size"] == 10
+    assert seen["sleep_seconds"] == 0.0
+    assert seen["dry_run"] is True
+    assert "scanned" in printed and "3" in printed
+    assert "would update" in printed and "left unknown" in printed
+
+
 def test_operator_must_name_the_agent_and_can_preview() -> None:
     args = build_parser().parse_args(
         ["cost-backfill", "--agent", "antigravity-cli", "--dry-run", "--limit", "2"]
@@ -414,6 +463,7 @@ async def test_backfill_cache_write_tokens_keeps_a_count_written_after_the_read(
     stolen = False
 
     async def execute(statement, *args, **kwargs):
+        """After the null-row read, save a newer count before the backfill writes."""
         nonlocal stolen
         result = await original(statement, *args, **kwargs)
         text = str(statement)
