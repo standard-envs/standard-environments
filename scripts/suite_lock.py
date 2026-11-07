@@ -365,15 +365,18 @@ def acquire_slots(count: int) -> HeldSlots:
                 for fd in dead:
                     if fd not in waiters:
                         waiters[fd] = _lock_waiter(fd)
-                watch = _arm_release(
-                    wake,
-                    wake_path,
-                    [
-                        *live,
-                        *(proc.pid for proc in waiters.values() if proc.poll() is None),
-                    ],
-                )
-                rescan = watch is None
+                # A helper that already exited took that slot and released it.
+                # It is not in the exit watch, so scan again.
+                if any(proc.poll() is not None for proc in waiters.values()):
+                    watch = None
+                    rescan = True
+                else:
+                    watch = _arm_release(
+                        wake,
+                        wake_path,
+                        [*live, *(proc.pid for proc in waiters.values())],
+                    )
+                    rescan = watch is None
             finally:
                 if holding:
                     fcntl.flock(admit, fcntl.LOCK_UN)

@@ -8,6 +8,7 @@ import select
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -167,18 +168,43 @@ def _line(stream, seconds: float = 5) -> str:
     return stream.readline()
 
 
+def _signaled(watch: suite_lock._ReleaseWatch, seconds: float) -> bool:
+    """Whether `watch` fires within `seconds`. False means the deadline passed."""
+    if watch.kqueue is not None:
+        while True:
+            try:
+                return bool(watch.kqueue.control(None, 1, seconds))
+            except InterruptedError:
+                continue
+    poller = select.poll()
+    assert watch.inotify is not None
+    poller.register(watch.inotify, select.POLLIN)
+    for fd in watch.pidfds:
+        poller.register(fd, select.POLLIN)
+    while True:
+        try:
+            return bool(poller.poll(seconds * 1000))
+        except InterruptedError:
+            continue
+
+
 def _holder_after(path: Path, old: int, runner: subprocess.Popen[str]) -> int:
-    """Block on writes to `path` until its holder pid is not `old`."""
+    """Block until `path` names a new holder, the runner exits, or 5s pass."""
     fd = os.open(path, os.O_RDWR)
-    watch = suite_lock._arm_release(fd, str(path), [])
+    watch = suite_lock._arm_release(fd, str(path), [runner.pid])
     try:
+        if watch is None:
+            raise AssertionError("runner exited before it recorded the child")
+        deadline = time.monotonic() + 5
         while True:
             raw = os.pread(fd, 64, 0).strip()
             if raw.isdigit() and int(raw) != old:
                 return int(raw)
-            assert runner.poll() is None, "runner exited before it recorded the child"
-            assert watch is not None
-            watch.block()
+            if runner.poll() is not None:
+                raise AssertionError("runner exited before it recorded the child")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not _signaled(watch, remaining):
+                raise AssertionError("runner did not record the child")
     finally:
         if watch is not None:
             watch.close()
@@ -584,6 +610,64 @@ def test_a_taken_slot_stays_locked_when_the_dead_holder_exits(
         _stop(waiter)
         if probe is not None:
             os.close(probe)
+        for slots in held:
+            with contextlib.suppress(OSError):
+                slots.close()
+
+
+def test_an_exited_lock_helper_makes_the_scan_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A helper that already took the slot and exited is scanned again."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    fd = held[0].inherited[0]
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(fd,)
+    )
+    reaped = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead = reaped.pid
+    reaped.wait()
+    suite_lock.note_holder(fd, dead)
+    wanted = held[0].indexes[0]
+    os.close(fd)
+    held[0]._fds.clear()
+    code = (
+        "import os, suite_lock\n"
+        "real = suite_lock._lock_waiter\n"
+        "def already_done(fd):\n"
+        "    os.kill(int(os.environ['RELEASE_PID']), 9)\n"
+        "    proc = real(fd)\n"
+        "    proc.wait(timeout=5)\n"
+        "    return proc\n"
+        "suite_lock._lock_waiter = already_done\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "slots = suite_lock.acquire_slots(1)\n"
+        "print(slots.indexes[0], flush=True)\n"
+        "slots.close()\n"
+    )
+    waiter = subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=Path(suite_lock.__file__).parent,
+        env=os.environ
+        | {
+            "PYTHONPATH": str(Path(suite_lock.__file__).parent),
+            "LOCKS": str(locks),
+            "RELEASE_PID": str(child.pid),
+        },
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert waiter.stdout is not None
+        assert int(_line(waiter.stdout)) == wanted
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        _stop(waiter)
         for slots in held:
             with contextlib.suppress(OSError):
                 slots.close()
