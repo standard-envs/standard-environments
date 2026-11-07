@@ -187,6 +187,93 @@ def test_a_provider_confound_is_not_a_catalog_marker_row() -> None:
     assert "synthetic/confounded" not in text.split("override rows:", 1)[1]
 
 
+def test_a_missing_provider_is_not_a_cheaperinference_marker_claim() -> None:
+    """CheaperInference cannot pin, so a blank provider is not a match."""
+    blank = []
+    named = []
+    for rep in (0, 1):
+        for mode, cached in (("unmarked", 0), ("marked", 900)):
+            part = _pair(mode, rep, 1000, cached)
+            for row in part:
+                row["model"] = "qwen3.7-flash"
+                row["upstream"] = "cheaperinference"
+            blank.extend(row | {"provider": None} for row in part)
+            named.extend(row | {"provider": "Alibaba"} for row in part)
+    assert probe.classify(blank).cls == "provider-confound"
+    blank_rows = probe.report(blank, pinned=True, probed_on="2026-11-07")
+    assert "qwen3.7-flash" not in blank_rows.split("override rows:", 1)[1]
+    named_rows = probe.report(named, pinned=False, probed_on="2026-11-07")
+    assert "qwen3.7-flash" in named_rows.split("override rows:", 1)[1]
+
+
+def test_usage_inflation_is_compared_within_one_repeat() -> None:
+    """Drift across repeats is not inflation when each pair stays within 5%."""
+    rows = []
+    for rep, unmarked, marked in ((0, 1000, 1040), (1, 1080, 1120)):
+        for placement, prompt in (
+            ("unmarked", unmarked),
+            ("system-and-last", marked),
+        ):
+            rows.append(
+                {
+                    "status": 200,
+                    "prompt": prompt,
+                    "cached": 0,
+                    "write": 0,
+                    "provider": "Pinned",
+                    "model": "synthetic/drift",
+                    "placement": placement,
+                    "call": 2,
+                    "nonce": f"{placement}-{rep}",
+                    "catalog": {"rep": rep, "pin": "pinned", "write": None},
+                    "usage_raw": {},
+                }
+            )
+    assert probe.classify(rows).cls != "usage-inflated"
+
+
+def test_marking_hurts_does_not_print_an_unusable_exclude_row() -> None:
+    """An already-marked model stays in the class table, not a fake paste line."""
+    rows = []
+    for rep in (0, 1):
+        rows.extend(_pair("unmarked", rep, 5000, 4000))
+        rows.extend(_pair("marked", rep, 5000, 100))
+    for row in rows:
+        row["model"] = "claude-sonnet-4"
+    assert probe.classify(rows).cls == "marking-hurts"
+    text = probe.report(rows, pinned=True, probed_on="2026-11-07")
+    assert "exclude from markers" not in text
+
+
+def test_a_public_http_gateway_is_refused_before_the_key_is_sent() -> None:
+    """The master key is not sent to a non-loopback http gateway."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Record a call that should not happen."""
+        seen.append(url)
+        return 200, {"usage": {"prompt_tokens": 1, "completion_tokens": 1, "cost": 0}}
+
+    with pytest.raises(ValueError, match="HTTPS"):
+        probe._run_pair(
+            transport,
+            "https://ci.test",
+            "cheaperinference",
+            "qwen3.7-flash",
+            "unmarked",
+            0,
+            None,
+            "key",
+            0,
+            "http://203.0.113.5/v1",
+            "master-key",
+            None,
+            lambda: True,
+            lambda _record, _cost: True,
+        )
+    assert seen == []
+
+
 def test_one_usage_inflated_repeat_is_not_a_pasteable_row() -> None:
     """One finished placement pass is not a marker-table row."""
     one = _records("gemini_placements.jsonl")
@@ -399,7 +486,7 @@ def test_an_unroutable_gateway_model_still_reports(tmp_path) -> None:
             gap_seconds=0,
             out=out,
             repeat=2,
-            via_litellm="http://gateway.test/v1",
+            via_litellm="https://gateway.test/v1",
             transport=transport,
         )
     finally:
@@ -481,14 +568,14 @@ def test_the_gateway_pair_waits_outside_the_direct_gap(monkeypatch) -> None:
         None,
         "key",
         12,
-        "http://gateway.test/v1",
+        "https://gateway.test/v1",
         "gateway-key",
         None,
         lambda: True,
         lambda _record, _cost: True,
     )
     direct = "https://ci.test/chat/completions"
-    gateway = "http://gateway.test/v1/chat/completions"
+    gateway = "https://gateway.test/v1/chat/completions"
     assert order == [direct, direct, gateway, gateway]
     assert pauses == [[direct], [direct, direct, gateway]]
 
@@ -660,7 +747,7 @@ def test_gateway_comparison_uses_its_own_key() -> None:
             gap_seconds=0,
             out=out,
             repeat=2,
-            via_litellm="http://gateway.test/v1",
+            via_litellm="https://gateway.test/v1",
             transport=transport,
         )
     finally:
@@ -706,7 +793,7 @@ def test_budget_guard_does_not_send_the_gateway_call_after_the_cap() -> None:
             gap_seconds=0,
             out=out,
             repeat=2,
-            via_litellm="http://gateway.test/v1",
+            via_litellm="https://gateway.test/v1",
             transport=transport,
         )
     finally:
@@ -748,7 +835,7 @@ def test_report_says_when_the_gateway_comparison_is_unavailable() -> None:
             gap_seconds=0,
             out=out,
             repeat=2,
-            via_litellm="http://gateway.test/v1",
+            via_litellm="https://gateway.test/v1",
             transport=transport,
         )
     finally:

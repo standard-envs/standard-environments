@@ -20,8 +20,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal
 from inspect import signature
+from ipaddress import ip_address
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlsplit
 
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
@@ -204,7 +206,17 @@ def report(
     flagged: list[str] = []
     rows: list[OverrideRow] = []
     for item in classifications(records):
+        model_records = [
+            record for record in records if record.get("model") == item.model
+        ]
         model_claim = _model_pinned(records, item.model) if pin_required else pinned
+        if (
+            not model_claim
+            and not pin_required
+            and _record_upstream(model_records) == "cheaperinference"
+            and _one_named_provider(records, item.model)
+        ):
+            model_claim = True
         label = item.cls
         if not model_claim and item.cls in {
             "explicit-only",
@@ -516,6 +528,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         models = select_models(payload, args.from_catalog, args.upstream)
         writes = catalog_write_prices(payload, args.upstream)
+    if args.via_litellm:
+        _gateway_base(args.via_litellm)
     gateway_key = env_value("LITELLM_MASTER_KEY") if args.via_litellm else None
     result = run_probe(
         upstream=args.upstream,
@@ -534,7 +548,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     print(
         report(
             result.records,
-            pinned=args.upstream != "openrouter",
+            pinned=False,
             pin_required=pin_required,
         )
     )
@@ -578,7 +592,7 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
             _observations(records, "system-and-last"),
         )
         if inflated and any(
-            left.provider != right.provider for left, right in inflated
+            not _same_provider(left, right) for left, right in inflated
         ):
             return Classification(
                 model, "provider-confound", None, "", double, write_priced
@@ -597,7 +611,7 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
         for left, right in pairs
     ]
     note = ""
-    mismatched = any(left.provider != right.provider for left, right in pairs)
+    mismatched = any(not _same_provider(left, right) for left, right in pairs)
     if _flips([item.share for item in unmarked]) or _flips(
         [item.share for item in marked]
     ):
@@ -618,7 +632,7 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
         and marked
         and all(item.share < EXPLICIT_FLOOR for item in unmarked)
         and all(item.share >= EXPLICIT_MARKED_MIN for item in marked)
-        and all(left.provider == right.provider for left, right in pairs)
+        and all(_same_provider(left, right) for left, right in pairs)
     ):
         cls = "explicit-only"
     elif (
@@ -719,12 +733,14 @@ def _flips(shares: Sequence[float]) -> bool:
 
 
 def _usage_inflated(records: Sequence[Mapping[str, Any]]) -> bool:
-    """Gateway default points (system and last message) grew prompt_tokens."""
-    unmarked = _prompts(records, "unmarked")
-    marked = _prompts(records, "system-and-last")
-    if not unmarked or not marked:
-        return False
-    return max(marked) > min(unmarked) * USAGE_INFLATION
+    """One matched repeat's system-and-last prompt grew past unmarked."""
+    return any(
+        _same_provider(left, right) and right.prompt > left.prompt * USAGE_INFLATION
+        for left, right in _pairs(
+            _observations(records, "unmarked"),
+            _observations(records, "system-and-last"),
+        )
+    )
 
 
 def _exact_placement(records: Sequence[Mapping[str, Any]]) -> str | None:
@@ -800,8 +816,6 @@ def _rows_for(
                 _SYSTEM_ONLY,
             )
         )
-    if item.cls == "marking-hurts" and marked:
-        rows.append(OverrideRow(upstream, "exclude", item.model, evidence, probed_on))
     return rows
 
 
@@ -903,6 +917,44 @@ def _placement_pair(
     return call2, True
 
 
+def _same_provider(left: _Obs, right: _Obs) -> bool:
+    """Both observations name the same serving provider."""
+    return bool(left.provider) and left.provider == right.provider
+
+
+def _one_named_provider(records: Sequence[Mapping[str, Any]], model: str) -> bool:
+    """Call 2 of this model names one serving provider."""
+    names = {
+        _text(record.get("provider"))
+        for record in records
+        if record.get("model") == model
+        and record.get("call") == 2
+        and record.get("via") != "litellm"
+    }
+    return len(names) == 1 and None not in names
+
+
+def _loopback(host: str) -> bool:
+    """Localhost and loopback addresses stay on this machine."""
+    if host.casefold() == "localhost":
+        return True
+    try:
+        return ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _gateway_base(url: str) -> str:
+    """HTTPS, or HTTP on loopback, before the master key is sent."""
+    parsed = urlsplit(url)
+    host = parsed.hostname
+    if parsed.scheme == "https" and host:
+        return url.rstrip("/")
+    if parsed.scheme == "http" and host and _loopback(host):
+        return url.rstrip("/")
+    raise ValueError("gateway URL must use HTTPS outside loopback")
+
+
 def _run_pair(
     send: _Transport,
     base: str,
@@ -920,6 +972,8 @@ def _run_pair(
     capture: Callable[[dict[str, Any], float], bool],
 ) -> int | None:
     """The direct pair, then the gateway pair on its own gap."""
+    if via_litellm:
+        via_litellm = _gateway_base(via_litellm)
     nonce = uuid.uuid4().hex[:12]
     call2, finished = _placement_pair(
         send,
