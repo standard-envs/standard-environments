@@ -2,6 +2,7 @@
 
 import fcntl
 import os
+import select
 import subprocess
 import sys
 from pathlib import Path
@@ -108,14 +109,13 @@ def test_two_runs_take_different_slots_and_a_full_pool_waits(
         text=True,
     )
     try:
-        assert waiter.stderr is not None
-        line = waiter.stderr.readline()
+        assert waiter.stderr is not None and waiter.stdout is not None
+        line = _line(waiter.stderr)
         assert "lane-slot: waiting" in line, line
         released = held[0].indexes[0]
         held[0].close()
         assert waiter.wait(timeout=30) == 0
-        assert waiter.stdout is not None
-        assert int(waiter.stdout.readline()) == released
+        assert int(_line(waiter.stdout)) == released
     finally:
         if waiter.poll() is None:
             waiter.kill()
@@ -155,6 +155,12 @@ def _stop(process: subprocess.Popen[str]) -> None:
     process.wait()
 
 
+def _line(stream, seconds: float = 5) -> str:
+    """One line from a child, failing if it stays silent past `seconds`."""
+    assert select.select([stream], [], [], seconds)[0], "child was silent"
+    return stream.readline()
+
+
 def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -166,8 +172,8 @@ def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
     smaller = _slot_child(locks, 1)
     try:
         assert larger.stderr is not None and smaller.stderr is not None
-        assert "lane-slot: waiting" in larger.stderr.readline()
-        assert "lane-slot: waiting" in smaller.stderr.readline()
+        assert "lane-slot: waiting" in _line(larger.stderr)
+        assert "lane-slot: waiting" in _line(smaller.stderr)
         held[0].close()
         assert smaller.wait(timeout=5) == 0
         assert larger.poll() is None
@@ -176,6 +182,49 @@ def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
         _stop(smaller)
         for slots in held[1:]:
             slots.close()
+
+
+def test_a_two_slot_run_starts_only_after_two_slots_are_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A two-slot run stays blocked after one release and takes both ids after two."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    code = (
+        "import os, suite_lock\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "slots = suite_lock.acquire_slots(2)\n"
+        "print(*slots.indexes, flush=True)\n"
+        "slots.close()\n"
+    )
+    waiter = subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=Path(suite_lock.__file__).parent,
+        env=os.environ
+        | {"PYTHONPATH": str(Path(suite_lock.__file__).parent), "LOCKS": str(locks)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    first, second = held[0].indexes[0], held[1].indexes[0]
+    closed: set[int] = set()
+    try:
+        assert waiter.stderr is not None and waiter.stdout is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        held[0].close()
+        closed.add(0)
+        assert not select.select([waiter.stdout], [], [], 1)[0]
+        assert waiter.poll() is None
+        held[1].close()
+        closed.add(1)
+        assert waiter.wait(timeout=5) == 0
+        assert {int(part) for part in _line(waiter.stdout).split()} == {first, second}
+    finally:
+        _stop(waiter)
+        for index, slots in enumerate(held):
+            if index not in closed:
+                slots.close()
 
 
 def test_a_killed_holder_wakes_a_waiting_run(
@@ -205,10 +254,10 @@ def test_a_killed_holder_wakes_a_waiting_run(
     )
     waiter = None
     try:
-        assert holder.stdout is not None and holder.stdout.readline() == "held\n"
+        assert holder.stdout is not None and _line(holder.stdout) == "held\n"
         waiter = _slot_child(locks, 1)
         assert waiter.stderr is not None
-        assert "lane-slot: waiting" in waiter.stderr.readline()
+        assert "lane-slot: waiting" in _line(waiter.stderr)
         holder.kill()
         holder.wait()
         assert waiter.wait(timeout=5) == 0
@@ -230,7 +279,7 @@ def test_an_older_exclusive_suite_lock_blocks_a_new_lane(
     waiter = _slot_child(locks, 1)
     try:
         assert waiter.stderr is not None
-        assert "legacy suite lock" in waiter.stderr.readline()
+        assert "legacy suite lock" in _line(waiter.stderr)
         assert waiter.poll() is None
         fcntl.flock(legacy, fcntl.LOCK_UN)
         assert waiter.wait(timeout=5) == 0

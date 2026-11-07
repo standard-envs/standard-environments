@@ -113,8 +113,7 @@ def test_the_suite_lock_follows_the_account_and_not_home(tmp_path: Path) -> None
 def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The wrapper gives its child a temp folder named for the worktree, under
-    `~/.cache/ge-gate-tmp/`, whatever `TMPDIR` the caller had."""
+    """The wrapper gives its child the worktree temp folder and that slot's `gwN`."""
     suite_lock = _load_suite_lock()
     seen = tmp_path / "seen"
     monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
@@ -123,15 +122,27 @@ def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
         "lock_path",
         lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
     )
-    report = f"import tempfile; open({str(seen)!r}, 'w').write(tempfile.gettempdir())"
+    held = [suite_lock.acquire_slots(1) for _ in range(4)]
+    report = (
+        "import os, tempfile\n"
+        f"open({str(seen)!r}, 'w').write("
+        "tempfile.gettempdir() + '\\n' + os.environ['PYTEST_XDIST_WORKER'])"
+    )
     monkeypatch.setattr(
         suite_lock.sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", report]
     )
 
-    assert suite_lock.main() == 0
+    try:
+        assert suite_lock.main() == 0
+    finally:
+        for slots in held:
+            slots.close()
 
     expected = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
-    assert Path(seen.read_text()) == expected
+    folder, worker = seen.read_text().splitlines()
+    assert Path(folder) == expected
+    taken = {f"gw{index}" for slots in held for index in slots.indexes}
+    assert re.fullmatch(r"gw\d+", worker) and worker not in taken
     assert suite_lock.gate_temp_dir("/work/trees/ticket-123") == str(
         Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
     )
