@@ -19,7 +19,7 @@ from scripts.polling_guard.shell import docker_shell_sites, shell_sites
 
 
 def template_texts(shown: str, hidden: str) -> list[str]:
-    """Recover each template literal's text; only template delimiters differ."""
+    """Recover each template literal's text from where the two views differ."""
     texts: list[str] = []
     # One entry per open template (its text) or open interpolation (None).
     stack: list[list[str] | None] = []
@@ -49,7 +49,7 @@ def template_texts(shown: str, hidden: str) -> list[str]:
 
 
 def template_shell_sites(analysis: LexicalAnalysis) -> Counter[Site]:
-    """Scan JavaScript template literal text as shell; interpolations become `_`."""
+    """Scan JavaScript template literal text as shell, with `${_}` per interpolation."""
     sites: Counter[Site] = Counter()
     for text in template_texts(analysis.comments_masked, analysis.template_masked):
         sites.update(shell_sites(analysis.document.path, text, "<embedded-shell>"))

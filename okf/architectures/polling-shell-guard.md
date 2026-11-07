@@ -42,7 +42,7 @@ JSON exec instructions and custom Docker escape directives require separate
 execution-aware review.
 
 These helpers supply candidates to `scripts/polling_guard/inventory.py`, which composes
-every scanner for the push check in `okf/runbooks/pre-push-reviews.md`; Python string
+every scanner for the push check in `okf/runbooks/pre-push-reviews.md`. Python string
 literals and JavaScript template literals are scanned as embedded shell. A missing candidate does not prove the absence
 of polling; dynamic syntax and unsupported shell grammar require manual review.
 Backtick substitutions, concatenated quoted command words and process substitutions

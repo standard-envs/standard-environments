@@ -80,22 +80,26 @@ first pushes and subsequent pushes retain their existing review exemptions.
 
 After the receipt check, the hook runs `scripts/polling_policy.py --check-diff` from
 each pushed branch's merge base to its head, through the root checkout's environment.
-It scans every changed runtime file at both commits, following renames, with the
-Python, JavaScript, Shell, Docker and configuration scanners. The push is refused when
-a file gains sites of one kind and an owner whose count rose is not marked. A wait that
-Code rule 11 allows is marked anywhere in its file as
-`polling-allowed: <category> <owner> <reason>`, where the category is retry,
-lease-expiry, sampling, event-batch, recovery, security or blocking and the owner is
-written as the refusal prints it (cron and probe text after `[` is left out). Moves
-between runtime paths, owner renames, removals and zero-second sleeps pass; a file moved
-in from a test path is checked whole, and only committed content is read.
-The check is skipped when the push has no merge base with the remote's main.
+It reads every changed runtime file as committed at both ends, following renames, and
+scans it with the Python, JavaScript, Shell, Docker and configuration scanners. Each
+file's sites are counted per owner and kind. The push is refused when a kind has more
+sites than before and an owner of that kind gained sites without a marker.
 
-A push that changes JavaScript, TypeScript or Astro needs the parser package in the
-checkout that owns the hook; the refusal names that `setup.sh` by absolute path. The
-launcher takes `.nvmrc`'s Node from PATH, or from mise when the worker reports another
-release. `--inventory` prints every candidate in the checkout. The scanners catch
-ordinary literal forms; a clean result is not proof that a file has no polling.
+A wait that Code rule 11 allows is marked by a comment anywhere in its file:
+`polling-allowed: <category> <owner> <reason>`. The category is retry, lease-expiry,
+sampling, event-batch, recovery, security or blocking. The owner is written as the
+refusal prints it, without the cron or probe text after `[`.
+
+Moves between runtime paths, owner renames, removals and zero-second sleeps pass. A file
+moved in from a test path is checked whole. The check is skipped when the push has no
+merge base with the remote's main.
+
+A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
+the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts
+for every worktree. The refusal names that `setup.sh` by absolute path. The launcher takes
+`.nvmrc`'s Node from PATH, or from mise when the worker reports another release.
+`--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
+forms; a clean result is not proof that a file has no polling.
 
 
 ## Codex review and verification
