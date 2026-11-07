@@ -578,6 +578,8 @@ async def _document(
         "judge_kinds": sorted(JUDGE_KINDS),
         "graders": list(GRADER_PREFIXES),
         "reward": REWARD_PREFIX,
+        # The frontier ranks only these: complete rows, model groups with a full round.
+        "finished": [m["key"] for m in chosen["meta"] if m["complete"]],
     }
     document: dict[str, Any] = {
         "group": group,
@@ -1577,11 +1579,14 @@ USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
 #: The fields the current build writes into every board's statistics; a board whose
 #: statistics lack one predates the 2026-11-03 tests and is rebuilt once.
 STATS_FIELDS = ("task_corr_marks",)
+#: The fields the current build writes into every frontier row; a board whose rows lack
+#: `complete` predates the 2026-11-06 complete-groups-only rule and is rebuilt once.
+FRONTIER_FIELDS = ("complete",)
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board, a model setup's too, lacking a section `BOARD_SECTIONS`,
-    a round field `USAGE_ROUND_FIELDS` or a stats field `STATS_FIELDS`; a count."""
+    """Mark each built board, a model setup's too, missing a field `BOARD_SECTIONS`,
+    `USAGE_ROUND_FIELDS`, `STATS_FIELDS` or `FRONTIER_FIELDS` names; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -1596,12 +1601,17 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     stale = " || ".join(f"!(exists(@.{field}))" for field in STATS_FIELDS)
     # Read-only on production (2026-11-03): 17 boards with statistics, 50 to 89 ms.
     unstated = sa.cast(f"$.stats ? ({stale})", JSONPATH)
+    # Read-only on production (2026-11-06): 15 of 20 boards, every one with a frontier,
+    # in 48 to 58 ms.
+    unranked = " || ".join(f"!(exists(@.{field}))" for field in FRONTIER_FIELDS)
+    unflagged = sa.cast(f"$.frontier[*] ? ({unranked})", JSONPATH)
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unstated),
+            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unflagged),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

@@ -8,15 +8,15 @@ export const TEST_TAXONOMY: TaxonomyRegistry = {
       maxSelections: 3,
       requiresPrimary: true,
       terms: [
-        { key: "software_computing", label: "Software & Computing" },
-        { key: "finance", label: "Finance" },
+        { key: "software_computing", label: "Software & Computing", definition: "Software systems and computing." },
+        { key: "finance", label: "Finance", definition: "Money, markets and accounting." },
       ],
     },
     {
       axis: "capability",
       maxSelections: 5,
       requiresPrimary: true,
-      terms: [{ key: "coding_software_maintenance", label: "Software maintenance" }],
+      terms: [{ key: "coding_software_maintenance", label: "Software maintenance", definition: "Create, modify, debug, test, or review software." }],
     },
     { axis: "environment", maxSelections: 3, requiresPrimary: false, terms: [] },
   ],

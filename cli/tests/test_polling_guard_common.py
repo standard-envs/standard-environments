@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 
+import scripts.polling_guard.common as common
 from scripts.polling_guard.common import (
     CONFIG_NAMES,
     Site,
@@ -97,6 +98,9 @@ def test_config_literal_rules() -> None:
         assert config_enabled("WATCHFILES_FORCE_POLLING", value)
     for name in CONFIG_NAMES[1:]:
         assert config_enabled(name, "0")
+    assert "refetchInterval" in common.JAVASCRIPT_LITERAL_KEYS
+    assert "refetchInterval" not in CONFIG_NAMES
+    assert set(CONFIG_NAMES) <= set(common.JAVASCRIPT_LITERAL_KEYS)
 
 
 def test_closing_balances_already_masked_delimiters() -> None:

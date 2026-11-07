@@ -10,9 +10,9 @@ import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
-/** How long a hidden tab keeps its replica (Zero's default is 5 min): after it the tab stops paying the
- *  permission re-check, and showing it again costs one handshake. */
-export const HIDDEN_TAB_DISCONNECT_MS = 30_000;
+/** A hidden tab keeps its replica, so showing it costs nothing: the largest delay `setTimeout`
+ *  accepts (about 24.8 days), since Zero's timer fires at once on anything larger. */
+export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});

@@ -565,7 +565,10 @@ running, matched on the campaign's digest once a task scored and on its locked h
 version, effort, provider and model before that (the provider since 2026-11-03), and for a
 pooled row on a version its group admits whose model list, if any, names the model, so nobody pays for one task twice (since
 2026-10-31, on every lane). When those tasks are all that is missing, the plan answers 409
-saying a campaign is running them; a returned task or an ended campaign's task is planned.
+`{reason, campaign_id}` saying a campaign is running them, and the panel links to it. A plan
+that skips only some held tasks names that campaign as `campaign_id`, and its confirm links to it
+too. A returned task or an ended campaign's task is planned. Convert to Campaign beside Complete this round
+turns the round into a campaign with its scored tasks finished ([campaigns](../architectures/campaigns.md)).
 Both views show a round's frozen model values after its model and variant
 (`frozenSuffix`): the recorded parameters, then the load settings as the
 leaderboard publishes them, extra arguments as their fingerprint. Two rounds on one
@@ -590,9 +593,7 @@ to add, on every lane.
 A gateway run's target is rebuilt from its `job_gateway_routes` model through
 `gateway_selection_id`, the id the launcher sends: its Harbor model name is the gateway's
 wrapped one (`openai/openrouter/...`), which `POST /run-groups` refuses, so until
-2026-10-06 the server refused its own plan for every gateway round. The plan carries
-`max_spend_per_run_usd` when the caller launched the source run's group with one;
-another contributor's limit is not copied.
+2026-10-06 the server refused its own plan for every gateway round.
 It refuses with a named reason (409) rather than guessing: a moved round, no replayable
 platform run (CLI imports only), a deployment that cannot pin versions, a version
 `freeze_launch_versions` no longer admits, or a missing credential route. Tasks the
@@ -609,8 +610,6 @@ agent or judge route is a subscription, else blank for every task at once), re-p
 at launch (asking again if the round changed), and posts each request unchanged, or
 with the edited cap, to
 `POST /run-groups`, so admission, spend and the platform-funding rule apply as usual.
-On a gateway round the confirm also shows "Spend at most $N per task", pre-filled from
-the plan and blank for the Settings number; an edited amount is posted the same way.
 Since 2026-11-03 each field the caller has not typed in refreshes from every new plan (a
 judge or version re-plan, or a launch that finds the round changed), and a refusal another
 judge cannot fix drops the judge and version picks, so the next "Complete this round" asks
@@ -634,8 +633,8 @@ and whose `ROUND_COMPLETION_ERRORS` every completion and round-gap route publish
 the response adds `harness_versions` and `harness_version`: an exact round (this route's
 Standard rows) lists its one source version, while a pooled model-group round lists every CLI
 version the group admits for the model, newest first, and `harness_version` is the planned one.
-The panel moved to `web/src/components/round-completion.tsx` unchanged, except that its
-spend-limit setting is read when a gateway confirm opens rather than when the panel shows.
+The panel moved to `web/src/components/round-completion.tsx` unchanged; since 2026-11-06 its
+confirm has no spend-limit field (the per-run spend limit was removed).
 A dataset card's Model groups view (`Yours` and `Public`) offers its groups' rounds the same
 way (`okf/datasets/custom-benchmarks.md`, "Complete this round"). A task the caller's own completion
 is still running is left out only of a round that completion fills (an exact row's CLI, version,

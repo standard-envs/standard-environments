@@ -20,6 +20,10 @@ from ge_api.deps import (
     ImagePublisher,
     ModelCatalogs,
 )
+from ge_api.routers.round_completion_http import (
+    ROUND_COMPLETION_ERRORS,
+    admitted_round_read,
+)
 from ge_api.routers.run_groups import http_refusals, submit_group
 from ge_api.schemas import (
     CampaignComparisonRead,
@@ -42,6 +46,11 @@ from ge_api.services.campaigns import (
     list_campaigns,
     read_campaign,
     start_campaign,
+)
+from ge_api.services.round_completion import (
+    RoundGap,
+    TaskSource,
+    convertible_round,
 )
 from ge_core.ports.identity import Principal
 
@@ -94,6 +103,14 @@ async def list_campaigns_route(
     response_model=CampaignJoinRead,
     status_code=status.HTTP_202_ACCEPTED,
     summary="Start a campaign and pledge the starter's range",
+    responses={
+        **ROUND_COMPLETION_ERRORS,
+        409: {
+            "description": "A live campaign of this setup exists ({message,"
+            " campaign_id, differences}), or the round to convert is complete, moved,"
+            " held ({reason, campaign_id}) or refused"
+        },
+    },
 )
 async def start_campaign_route(
     principal: CurrentUser,
@@ -106,7 +123,20 @@ async def start_campaign_route(
     image_liveness: ImageLivenessDep,
     body: CampaignStartRequest,
 ) -> CampaignJoinRead:
-    """A duplicate answers with the campaign to land on and how its setup differs."""
+    """A duplicate answers with the campaign to land on and how its setup differs; a
+    round to convert is read first, and a round no longer offered answers 409."""
+    converting: RoundGap | None = None
+    # Review finding shown not to hold here: a completion slipping between this read and
+    # the claim needs the caller to launch both at once, a completion's own plan and
+    # launch sit further apart, and a task both run lands in the row's next round.
+    if (round_ref := body.round) is not None:
+        source = TaskSource(body.dataset_id, body.custom_benchmark_id)
+        converting = await admitted_round_read(
+            principal,
+            lambda: convertible_round(
+                session, principal, source, round_ref, page_size=settings.max_page_size
+            ),
+        )
     launch = _launcher(
         principal,
         session,
@@ -125,6 +155,7 @@ async def start_campaign_route(
                 body,
                 harness_versions_enabled=services.settings.harness_versions_enabled,
                 launch=launch,
+                converting=converting,
             )
     except CampaignDuplicate as exc:
         raise HTTPException(

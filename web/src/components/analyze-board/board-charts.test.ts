@@ -160,6 +160,68 @@ it("shows the frontier tooltip's reward interval within 0 to 1, as its whisker i
   expect(tip).not.toContain("-0.39");
 });
 
+it("keys the dashed frontier under the chart, and the hollow dot of a run group short of every task as unranked", () => {
+  const two = patched({ frontier: STEPPED });
+  expect(frontierScatter(two, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).key).toEqual([{ mark: "dashed",
+    text: "Frontier: the complete run groups nothing beats on both cost and reward; each step right costs more and scores higher." }]);
+  expect(frontierScatter(two, "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Time" }).key?.map((k) => k.text)).toEqual([
+    "Frontier: the complete run groups nothing beats on both waiting time and reward; each step right waits longer and scores higher."]);
+  // c1 short of every task, as Opus 5.5 high was at 91 of RandomBench's 275 (2026-11-06): unranked, so c0 alone is the frontier.
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const built = frontierScatter(patched({ configurations: running }), "wall", "time_frontier", { scope: "all", unit: "seconds", xName: "Time" });
+  expect(built.key?.map((k) => k.text)).toEqual(["Hollow: covered fewer tasks, so not ranked on the frontier."]);
+  const c1 = stored.configurations.find((c) => c.key === "c1")!;
+  const tip = (built.opt.tooltip as { formatter: (p: unknown) => string }).formatter({ data: { cfg: "c1" } });
+  expect(tip).toContain(`no, covered ${c1.tasks}/${c1.task_count} tasks`);
+});
+
+/** The fixture's frontier with c1 cheaper and faster, so both complete groups form a two-point step. */
+const STEPPED = stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost: 0.1, wall: 30, cost_frontier: true, time_frontier: true } : r));
+
+it("keys no dashed step when the frontier is one point, which draws no line", () => {
+  // Five stored boards had one complete group on 2026-11-06, so their frontier was a single point.
+  const one = stored.frontier.map((r) => ({ ...r, cost_frontier: r.config === "c0" }));
+  const built = frontierScatter(patched({ frontier: one }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(built.key).toEqual([]);
+  expect(built.note).toBeUndefined();
+});
+
+it("says a $0 run group on the frontier is off the log axis instead of claiming no group is complete", () => {
+  // Self-hosted groups record $0 (Nemotron GGUF, 2026-11-06): one with a full round is ranked but cannot be drawn.
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const frontier = stored.frontier.map((r) => (r.config === "c0" ? { ...r, cost: 0, cost_frontier: true } : { ...r, cost_frontier: false }));
+  const built = frontierScatter(patched({ configurations: running, frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+  expect(built.skipped?.map((s) => s.config)).toEqual(["c0"]);
+});
+
+it("keeps the off-axis frontier note when no scoped run group is on the log axis at all", () => {
+  // A lineup of complete self-hosted groups only: every point is off the axis, so the card is the empty state.
+  const frontier = stored.frontier.map((r) => ({ ...r, cost: 0, cost_frontier: r.config === "c0" }));
+  const built = frontierScatter(patched({ frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(built.empty).toBe("No run group here has a value above zero, which a log axis needs");
+  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+});
+
+it("says under the chart why no frontier is drawn when no drawn run group is complete", () => {
+  const none = stored.configurations.map((c) => ({ ...c, complete: false }));
+  const frontier = stored.frontier.map((r) => ({ ...r, cost_frontier: false, time_frontier: false }));
+  const v = patched({ configurations: none, frontier });
+  expect(frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).note).toBe("No frontier yet: no complete run group to rank.");
+  expect(frontierScatter(v, "cost", "cost_frontier", { scope: "lineup", unit: "usd", xName: "Cost" }).note).toBe("No frontier: no complete run group in the lineup to rank.");
+  expect(frontierScatter(patched({}), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).note).toBeUndefined();
+});
+
+it("captions the frontier without a shared-task caveat, since it ranks the means it draws", () => {
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const v = patched({ configurations: [...running, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
+    compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
+  for (const id of ["c-frontier", "t-frontier"]) expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).not.toContain("judged on");
+  // A hollow point may sit cheaper and higher than the step, so the caption names complete groups only.
+  expect(CARDS.find((c) => c.id === "c-frontier")!.sub(v, "", "0.5")).toContain("where no cheaper complete run group scores higher");
+  expect(CARDS.find((c) => c.id === "t-frontier")!.sub(v, "", "0.5")).toContain("where no faster complete run group scores higher");
+});
+
 it("leaves the coverage curve's thresholds their fractional ticks", () => {
   const card = CARDS.find((c) => c.id === "q-cover")!;
   const axis = card.build!(patched({}), { scope: "all", metric: "", tau: "0.5" }, null).opt.xAxis as { minInterval?: number };
@@ -942,15 +1004,6 @@ it("says By task orders the tasks with no field median by the lineup, only where
   expect(rest(patched({ ...v.m.d, cells: v.m.d.cells.filter((c) => !(c.key === "reward" && c.task === t2)) }))).not.toMatch(/then the tasks/);
 });
 
-it("says a frontier on a partly complete board is judged on the compared set's shared tasks, not the drawn means", () => {
-  const d = threeGroups({ tasks: 2, configs: 3, holm_family: 3, friedman_chi2: 1, friedman_df: 2, friedman_p: 0.6, kendall_w: 0.25, anova_f: 1, anova_df: [2, 2], anova_p: 0.5 }, 0).m.d;
-  const v = patched({ ...d, configurations: d.configurations.map((c) => ({ ...c, complete: false })), compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
-  for (const id of ["c-frontier", "t-frontier"]) {
-    expect(CARDS.find((c) => c.id === id)!.sub(v, "", "0.5")).toMatch(/judged on the 2 tasks the compared run groups share; each point is its run group's mean over every task it ran/);
-    expect(CARDS.find((c) => c.id === id)!.sub(patched({}), "", "0.5")).not.toMatch(/judged on/);
-  }
-});
-
 it("names a model board's compared set as its groups with attempts in the help, and keeps Standard's rule", () => {
   const modelBoard = patched({ group: { ...stored.group, kind: "model" } }).m, standard = patched({}).m;
   for (const key of ["omnibus", "tests", "task_corr"]) {
@@ -1188,4 +1241,6 @@ it("draws every sector of an axis as a slice in the board's order, stripes the n
   // 100 tasks: 4 or more is labelled on the slice.
   expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
   expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
+  // The registry's definition, when the board has it, says what the sector means.
+  expect(tooltipHtml(sectorPie(v, axis, new Map([["domain|s0", "Create or review software."]])).opt)).toContain("Create or review software.");
 });

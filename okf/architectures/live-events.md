@@ -12,6 +12,7 @@ timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
   - resource: "scripts/polling_guard/bindings.py"
+  - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
@@ -34,8 +35,11 @@ sources:
   - resource: "infra/temporal/config.yaml"
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
+  - resource: "scripts/polling_guard/javascript.py"
+  - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
+  - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/tests/test_studio_in_use_events.py"
@@ -124,6 +128,12 @@ covers:
   - "scripts/prod_logs.py"
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
+  - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/parser/src/worker.mjs"
+  - "scripts/polling_guard/parser/setup.sh"
+  - "scripts/polling_guard/parser/package.json"
+  - "scripts/polling_guard/parser/pnpm-lock.yaml"
+  - "scripts/polling_guard/parser/pnpm-workspace.yaml"
   - "scripts/probe_cli_self_update.py"
   - "mise.toml"
   - "services/api/tests/test_benchmark_sharing_authoring_locks.py"
@@ -158,7 +168,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - If a tab's live stream drops, the page re-reads once when it reconnects, then waits again.
   A re-read that fails (a network error or a 5xx answer) is tried again at the stream's next
   heartbeat, every 15 s, until it succeeds; an API refusal (4xx) is not asked again.
-  A hidden tab holds no stream; showing it reopens the stream and re-reads once.
+  A hidden tab keeps its stream and its Zero replica. Changes that arrive while it is hidden
+  wait, and showing the tab re-reads only the subscriptions whose subjects changed, once.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
@@ -379,8 +390,11 @@ development-identity, other API requests and other streams retain their existing
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
-the delay starts over once a stream sends `ready`. While `document.visibilityState` is
-`hidden` the provider closes the stream and keeps its subscriptions.
+the delay starts over once a stream sends `ready`. A hidden tab keeps its stream open and holds
+the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
+subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
+subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.
+Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so the tab keeps its replica too.
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close
 that gap. When a stream sends `ready`, every subscription whose subject that stream newly
@@ -426,7 +440,25 @@ re-reads an unchanged load.
 
 `scripts/polling_guard/common.py` defines shared site identity, runtime input
 classification, configuration literal rules and matching for masked delimiters. It
-does not scan inputs or enforce the polling rule on its own.
+also exposes JavaScript lexical keys, including query intervals whose disabling rules
+differ from configuration settings. It does not scan inputs or enforce the polling
+rule on its own.
+
+`scripts/polling_guard/javascript.py` sends an explicit batch of JS, JSX, TS, TSX
+or Astro sources to one finite worker. The worker returns lexical masks, owners,
+bindings, references and executable Astro fragments at original Python offsets.
+Comments-only and full-code views serve different configuration readers. Unknown
+Astro script types, dynamic attributes and self-closing executable scripts are
+manual-review ranges, as are scripts nested in server expressions. Inline type
+operands and generic arguments are masked in the runtime view, and shadow checks
+use the parser's value-namespace metadata. Explicit .cjs and .cts paths use script
+scope; other paths retain module scope. Astro frontmatter and server expressions are
+parsed as separate fragments, so references between them require manual review;
+the fragment scopes are not a combined Astro module. Parse errors,
+missing dependencies and unsupported strict native loading fail visibly; the worker
+imports a dependency only from the package's own `node_modules`, never a parent copy. The
+package's pinned setup is separate from runtime and does not enable scanning,
+classify polling sites or prove that a source has no polling.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
@@ -439,6 +471,26 @@ Its bounded lexical hints can miss candidates or report false positives; manual 
 is required, and a lack of hints does not prove that polling is absent. Named-expression
 results assigned to an outer target and annotated-assignment annotation effects can
 execute but are outside the helper's hints and require manual review.
+
+`scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
+loops, comprehensions and directly recursive functions, using declaration-based site
+identities. It does not prove a repeated read of application state; dynamic calls,
+star-import resolution, helper-mediated recurrence, recursion through nested class bodies
+and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else
+break paths, unknown module bindings inside compound statements, class-comprehension name
+lookup, later bindings in deferred lambdas, timer aliases passed to immediately invoked
+lambda parameters, cumulative effects across `except*` handlers, exception-match expression effects,
+wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
+enclosing-scope alias effects of comprehension assignment expressions,
+recurrence in immediately consumed generator bodies, and method recursion with aliased
+decorators or fully qualified nested-class calls. Callback scheduling, signal timers,
+literal settings and embedded shell strings are deferred; this partial scanner is not
+repository inventory or enforcement.
+
+Unknown module unpacking retains conservative bare-name candidates; this pass does
+not infer timer values through destructuring.
+Annotation hints model the runtime pinned by `.python-version`; Python 3.14+ default-lazy
+annotation targets require manual review rather than host-version inference.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit

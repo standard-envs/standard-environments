@@ -1,0 +1,7 @@
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/data-task-metadata-records"
+  at: "2026-11-07T01:01:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the note against services/api/src/ge_api/services/task_metadata_import.py and cli.py at d34dffa30, and against catalog/task-metadata/README.md and the plugin's export command; did not re-read the migration."
+  details: "Import now names catalog/task-metadata/<benchmark>.jsonl.gz as the records' home, written by task-metadata export."

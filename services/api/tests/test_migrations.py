@@ -3273,6 +3273,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("skill_refinements", "target"),
         # Task content is derived and read as a document; SQL uses relational identity.
         ("task_display_projections", "document"),
+        # A generated document and its provenance are replaced whole by an import.
+        ("task_metadata_documents", "document"),
+        ("task_metadata_documents", "generator"),
         # QA retains whole request, event, proposal and native-usage documents.
         # Status, lease, ownership and ordering remain relational; SQL reads no JSON.
         ("task_qa_events", "payload"),
@@ -4430,11 +4433,9 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
             connection.execute(
                 sa.text(
                     "INSERT INTO job_gateway_routes "
-                    "(job_id,gateway_id,key_alias,model,protocol,max_budget_usd,"
-                    "secret_ref) "
+                    "(job_id,gateway_id,key_alias,model,protocol,secret_ref) "
                     "VALUES (:j,'litellm-primary','ge-job-' || :j,"
-                    "'openrouter/openai/gpt-4.1','openai_compatible',1.0,"
-                    "'file:opaque')"
+                    "'openrouter/openai/gpt-4.1','openai_compatible','file:opaque')"
                 ),
                 {"j": job_id},
             )
@@ -4455,6 +4456,7 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                 "released_at",
             } <= columns
             assert not {"secret", "key", "runtime_env", "payload"} & columns
+            assert "max_budget_usd" not in columns
 
         with (
             pytest.raises(sa.exc.DBAPIError, match="secret_ref_bounded"),
@@ -4476,33 +4478,6 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
                 {"j": job_id},
             )
 
-        for invalid_budget in (float("nan"), float("inf"), 0.0, -1.0):
-            with (
-                pytest.raises(sa.exc.DBAPIError, match="max_budget_finite_positive"),
-                engine.begin() as connection,
-            ):
-                connection.execute(
-                    sa.text(
-                        "UPDATE job_gateway_routes SET max_budget_usd=:budget "
-                        "WHERE job_id=:j"
-                    ),
-                    {"budget": invalid_budget, "j": job_id},
-                )
-
-        # 461: a key minted with no cap is a NULL budget, and the user's own
-        # cap lives on their row.
-        with engine.begin() as connection:
-            connection.execute(
-                sa.text(
-                    "UPDATE job_gateway_routes SET max_budget_usd=NULL WHERE job_id=:j"
-                ),
-                {"j": job_id},
-            )
-            connection.execute(
-                sa.text("UPDATE users SET max_spend_per_run_usd=10 WHERE user_id=:u"),
-                {"u": user_id},
-            )
-
         with (
             pytest.raises(sa.exc.DBAPIError),
             engine.begin() as connection,
@@ -4521,6 +4496,63 @@ def test_gateway_route_schema_retains_only_opaque_lifecycle_identity(
             connection.execute(
                 sa.text("DELETE FROM users WHERE user_id=:u"), {"u": user_id}
             )
+        engine.dispose()
+
+
+_SPEND_LIMIT_COLUMNS = {
+    ("users", "max_spend_per_run_usd"),
+    ("run_groups", "max_spend_per_run_usd"),
+    ("job_gateway_routes", "max_budget_usd"),
+}
+
+
+def _spend_limit_columns(connection: sa.Connection) -> set[tuple[str, str, str]]:
+    """Each spend-limit column still present, with its nullability."""
+    rows = connection.execute(
+        sa.text(
+            "SELECT table_name, column_name, is_nullable "
+            "FROM information_schema.columns WHERE table_schema = current_schema() "
+            "AND column_name IN ('max_spend_per_run_usd', 'max_budget_usd')"
+        )
+    )
+    return {
+        (table, column, nullable)
+        for table, column, nullable in rows
+        if (table, column) in _SPEND_LIMIT_COLUMNS
+    }
+
+
+def test_spend_limit_columns_are_dropped_and_a_downgrade_restores_them_empty(
+    downgrade_refusal_database: str,
+) -> None:
+    """At head the three spend-limit columns are gone. A downgrade re-adds them
+    nullable and empty, with their finite-positive checks."""
+    config = _alembic_config(downgrade_refusal_database)
+    engine = sa.create_engine(
+        downgrade_refusal_database.replace("+asyncpg", "+psycopg")
+    )
+    try:
+        with engine.connect() as connection:
+            assert _spend_limit_columns(connection) == set()
+
+        command.downgrade(config, "c3a71f9d2e58")
+
+        with engine.connect() as connection:
+            assert _spend_limit_columns(connection) == {
+                (table, column, "YES") for table, column in _SPEND_LIMIT_COLUMNS
+            }
+            checks = set(
+                connection.scalars(
+                    sa.text(
+                        "SELECT conname FROM pg_constraint WHERE conname IN "
+                        "('ck_run_groups_max_spend_per_run_finite_positive', "
+                        "'ck_job_gateway_routes_max_budget_finite_positive')"
+                    )
+                )
+            )
+            assert len(checks) == 2
+    finally:
+        command.upgrade(config, "head")
         engine.dispose()
 
 
@@ -4551,14 +4583,24 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
             connection.execute(
                 sa.text(
                     "INSERT INTO job_gateway_routes "
-                    "(job_id,gateway_id,key_alias,model,protocol,max_budget_usd,"
-                    "secret_ref) VALUES (:j,'litellm-primary','ge-job-' || :j,"
-                    "'anthropic/claude-sonnet-4-6','anthropic_compatible',1.0,"
+                    "(job_id,gateway_id,key_alias,model,protocol,secret_ref) "
+                    "VALUES (:j,'litellm-primary','ge-job-' || :j,"
+                    "'anthropic/claude-sonnet-4-6','anthropic_compatible',"
                     "'file:opaque')"
                 ),
                 {"j": job_id},
             )
 
+        # Below the spend-limit drop the budget column returns empty. 461's downgrade
+        # refuses a route with no budget, so set one first.
+        command.downgrade(config, "c3a71f9d2e58")
+        with engine.begin() as connection:
+            connection.execute(
+                sa.text(
+                    "UPDATE job_gateway_routes SET max_budget_usd=1.0 WHERE job_id=:j"
+                ),
+                {"j": job_id},
+            )
         with pytest.raises(
             sa.exc.DBAPIError,
             match="cannot downgrade: Anthropic-compatible gateway routes exist",
@@ -4577,7 +4619,7 @@ def test_anthropic_gateway_protocol_downgrade_refuses_and_preserves_route(
             )
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == ALEMBIC_HEAD
+                == "c3a71f9d2e58"
             )
     finally:
         command.upgrade(config, "head")

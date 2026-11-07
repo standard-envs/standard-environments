@@ -15,6 +15,7 @@ from ge_api.schemas import JobEnvSelectors, RoundCompletionRead, RoundRegradeRea
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.regrade import RegradeEligibilityUnavailable
 from ge_api.services.round_completion import (
+    CampaignHoldsRound,
     JudgeOverride,
     JudgeRouteRefused,
     RoundCompletion,
@@ -30,7 +31,8 @@ ROUND_COMPLETION_DEADLINE_SECONDS = 30.0
 #: What `admitted_round_read` answers besides success, for each completion route's docs.
 ROUND_COMPLETION_ERRORS: dict[int | str, dict[str, str]] = {
     409: {
-        "description": "The round is complete, moved or refused (judge refusal: object)"
+        "description": "The round is complete, moved or refused (object for a judge"
+        " refusal, or a campaign holding the round: {reason, campaign_id})"
     },
     503: {"description": "Planning hit its deadline or a bundle was unreadable; retry"},
 }
@@ -48,6 +50,12 @@ async def admitted_round_read[ResultT](
         async with asyncio.timeout(ROUND_COMPLETION_DEADLINE_SECONDS):
             async with leaderboard_admission.admission(slot):
                 return await read()
+    except CampaignHoldsRound as exc:
+        # The panel links to the campaign that already fills this round.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"reason": str(exc), "campaign_id": str(exc.campaign_id)},
+        ) from exc
     except JudgeRouteRefused as exc:
         # The page offers another judge for this one; any other refusal stays a string.
         raise HTTPException(
@@ -84,6 +92,7 @@ def completion_read(completion: RoundCompletion) -> RoundCompletionRead:
         ],
         harness_versions=completion.harness_versions,
         harness_version=completion.harness_version,
+        campaign_id=completion.campaign_id,
     )
 
 

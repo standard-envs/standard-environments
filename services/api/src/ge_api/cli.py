@@ -236,6 +236,7 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.storage_sync import sync_storage
+from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.task_taxonomy import set_taxonomy_alias
 from ge_api.services.task_taxonomy_backfill import backfill_task_taxonomy
@@ -712,6 +713,27 @@ def build_parser() -> argparse.ArgumentParser:
         type=int,
         default=8,
         help="Concurrent metadata reads (default: 8).",
+    )
+
+    metadata_import = sub.add_parser(
+        "task-metadata-import",
+        help="Import generated task metadata documents from a JSONL file.",
+    )
+    metadata_import.add_argument("--input", type=Path, required=True)
+    metadata_import.add_argument(
+        "--apply", action="store_true", help="Write; without it, check and report only."
+    )
+    metadata_import.add_argument("--report-json", type=Path, default=None)
+    metadata_import.add_argument(
+        "--concurrency",
+        type=int,
+        default=8,
+        help="Concurrent bundle reads (default: 8).",
+    )
+    metadata_import.add_argument(
+        "--generator",
+        default=None,
+        help="Generator JSON for records that carry none.",
     )
 
     restore_layered = sub.add_parser(
@@ -4105,6 +4127,36 @@ async def _run_task_runtime_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failures else 0
 
 
+async def _run_task_metadata_import(args: argparse.Namespace) -> int:
+    """Import the JSONL at --input and print the report."""
+    if args.concurrency <= 0:
+        print("error: --concurrency must be positive", file=sys.stderr)
+        return 2
+    generator = None
+    if args.generator is not None:
+        try:
+            generator = json.loads(args.generator)
+        except json.JSONDecodeError:
+            generator = None
+        if not isinstance(generator, dict) or not generator:
+            print("error: --generator must be a non-empty JSON object", file=sys.stderr)
+            return 2
+    async with session_scope() as session:
+        report = await import_task_metadata(
+            session,
+            build_object_storage(get_settings()),
+            args.input,
+            apply=args.apply,
+            concurrency=args.concurrency,
+            default_generator=generator,
+        )
+    document = report.as_json()
+    if args.report_json is not None:
+        args.report_json.write_text(json.dumps(document, indent=2), encoding="utf-8")
+    print(json.dumps(document, indent=2))
+    return 1 if report.failed else 0
+
+
 async def _run_restore_layered(args: argparse.Namespace) -> int:
     settings = get_settings()
     async with session_scope() as session:
@@ -5335,6 +5387,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_analysis_findings_backfill()
         if args.command == "task-runtime-backfill":
             return await _run_task_runtime_backfill(args)
+        if args.command == "task-metadata-import":
+            return await _run_task_metadata_import(args)
         if args.command == "restore-layered":
             return await _run_restore_layered(args)
         if args.command == "attempt-outcome-backfill":

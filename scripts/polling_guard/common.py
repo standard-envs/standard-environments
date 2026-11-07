@@ -13,6 +13,9 @@ CONFIG_NAMES = (
     "pollInterval",
 )
 
+# Lexical visibility includes query keys whose disabling rules differ from settings.
+JAVASCRIPT_LITERAL_KEYS = (*CONFIG_NAMES, "refetchInterval")
+
 
 @dataclass(frozen=True, order=True)
 class Site:
