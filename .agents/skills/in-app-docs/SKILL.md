@@ -41,9 +41,10 @@ Run only the checks that exercise the surfaces changed in your diff (from the re
   ```bash
   python3 scripts/suite_lock.py -- bash -c 'cd web && npm exec -- vitest run src/lib/docs-context.test.tsx src/components/docs/docs-reader.test.tsx && npm exec -- tsc --noEmit'
   ```
-- When `services/api/src/ge_api/docs_seed*` or API docs services change:
+- When `services/api/src/ge_api/docs_seed*` or API docs services change (plus the cross-surface `DOCS_TARGETS` registry test when seed `targets` bindings change; `tsc` is not needed for JSON-only edits):
   ```bash
   GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>" python3 scripts/suite_lock.py -- uv run pytest services/api/tests/test_docs_seed.py
+  python3 scripts/suite_lock.py -- bash -c 'cd web && npm exec -- vitest run src/lib/docs-context.test.tsx -t "connects seeded guide targets to registered DOCS_TARGETS"'
   ```
 
 When addressing automated PR reviews, wait for all active review checks on the current HEAD (`Code review/review`, `chatgpt-codex-connector`, and `Greptile Review`) to complete before pushing a combined fix commit so `cancel-in-progress` workflows do not restart mid-run.
