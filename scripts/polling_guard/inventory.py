@@ -19,31 +19,31 @@ from scripts.polling_guard.shell import docker_shell_sites, shell_sites
 
 
 def template_texts(shown: str, hidden: str) -> list[str]:
-    """Recover template literal text; only template delimiters differ between views."""
+    """Recover each template literal's text; only template delimiters differ."""
     texts: list[str] = []
-    current: list[str] = []
-    inside = code = False
+    # One entry per open template (its text) or open interpolation (None).
+    stack: list[list[str] | None] = []
     index = 0
     while index < len(shown):
         char, differs = shown[index], shown[index] != hidden[index]
-        if not inside:
-            inside = differs and char == "`"
-            current = []
-        elif code:
-            # Nested templates inside an interpolation are not recovered.
-            code = not (differs and char == "}")
+        text = stack[-1] if stack else None
+        if text is None:
+            if differs and char == "`":
+                stack.append([])
+            elif differs and char == "}" and stack:
+                stack.pop()
         elif differs and char == "\\":
-            current.append(shown[index : index + 2])
+            text.append(shown[index : index + 2])
             index += 1
         elif differs and char == "`":
-            texts.append("".join(current))
-            inside = False
+            stack.pop()
+            texts.append("".join(text))
         elif differs and shown.startswith("${", index):
-            current.append("${_}")
-            code = True
+            text.append("${_}")
+            stack.append(None)
             index += 1
         else:
-            current.append(char)
+            text.append(char)
         index += 1
     return texts
 

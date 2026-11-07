@@ -14,7 +14,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from scripts.polling_guard.common import runtime_source  # noqa: E402
+from scripts.polling_guard.common import Site, runtime_source  # noqa: E402
 from scripts.polling_guard.inventory import scan_sources  # noqa: E402
 from scripts.polling_guard.javascript import ParserError  # noqa: E402
 
@@ -76,7 +76,8 @@ def changed_pairs(cwd: Path, base: str, head: str) -> list[tuple[str | None, str
             index += 2
         if status.startswith("D") or not runtime_source(new, root=cwd):
             continue
-        pairs.append((None if status.startswith(("A", "C")) else old, new))
+        fresh = status.startswith(("A", "C")) or not runtime_source(old, root=cwd)
+        pairs.append((None if fresh else old, new))
     return pairs
 
 
@@ -88,6 +89,15 @@ def allowed_owners(source: str) -> set[str]:
 def owner_head(symbol: str) -> str:
     """Name an owner by its identity head; cron or probe text after `[` is detail."""
     return symbol.split("[", 1)[0]
+
+
+def owner_counts(sites: Counter[Site], path: str) -> Counter[tuple[str, str]]:
+    """Count one file's sites per owner identity head and kind."""
+    counts: Counter[tuple[str, str]] = Counter()
+    for site, count in sites.items():
+        if site.path == path:
+            counts[owner_head(site.symbol), site.kind] += count
+    return counts
 
 
 def printable(value: str) -> str:
@@ -110,12 +120,7 @@ def check_diff(cwd: Path, base: str, head: str) -> list[str]:
     after = scan_sources(after_sources)
     errors = []
     for path in sorted(after_sources):
-        old = Counter(
-            {(s.symbol, s.kind): n for s, n in before.items() if s.path == path}
-        )
-        new = Counter(
-            {(s.symbol, s.kind): n for s, n in after.items() if s.path == path}
-        )
+        old, new = owner_counts(before, path), owner_counts(after, path)
         grown = {
             kind
             for kind in {kind for _, kind in new}
@@ -123,12 +128,11 @@ def check_diff(cwd: Path, base: str, head: str) -> list[str]:
             > sum(n for (_, k), n in old.items() if k == kind)
         }
         allowed = allowed_owners(after_sources[path])
-        for (symbol, kind), count in sorted(new.items()):
-            head = owner_head(symbol)
-            if kind in grown and count > old[symbol, kind] and head not in allowed:
+        for (head, kind), count in sorted(new.items()):
+            if kind in grown and count > old[head, kind] and head not in allowed:
                 errors.append(
                     f"  {printable(path)}: {printable(head)} [{printable(kind)}] "
-                    f"{old[symbol, kind]} -> {count}"
+                    f"{old[head, kind]} -> {count}"
                 )
     return errors
 

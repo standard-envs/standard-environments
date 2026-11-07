@@ -86,8 +86,9 @@ a file gains sites of one kind and an owner whose count rose is not marked. A wa
 Code rule 11 allows is marked anywhere in its file as
 `polling-allowed: <category> <owner> <reason>`, where the category is retry,
 lease-expiry, sampling, event-batch, recovery, security or blocking and the owner is
-written as the refusal prints it (cron and probe text after `[` is left out). Moves,
-owner renames, removals and zero-second sleeps pass, and only committed content is read.
+written as the refusal prints it (cron and probe text after `[` is left out). Moves
+between runtime paths, owner renames, removals and zero-second sleeps pass; a file moved
+in from a test path is checked whole, and only committed content is read.
 The check is skipped when the push has no merge base with the remote's main.
 
 A push that changes JavaScript, TypeScript or Astro needs the parser package in the

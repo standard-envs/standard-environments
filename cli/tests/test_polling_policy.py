@@ -216,3 +216,45 @@ def test_parser_failure_names_the_setup_script_beside_the_worker(
     with pytest.raises(ParserError) as raised:
         javascript.analyze_batch([document])
     assert str(javascript._WORKER.parents[1] / "setup.sh") in str(raised.value)
+
+
+@pytest.mark.usefixtures("parser_setup")
+def test_nested_templates_keep_the_walk_in_step() -> None:
+    """A template nested in an interpolation keeps later loops and code apart."""
+    from scripts.polling_guard.javascript import SourceDocument, analyze_batch
+
+    source = (
+        'const cmd = `set -e; ${retry ? `until up; do sleep 2; done` : ""} echo ok`;\n'
+        'const label = `a ${flag ? `b ${name}` : ""} c`;\n'
+        "exec(`while true; do sleep 1; done`);\n"
+    )
+    (analysis,) = analyze_batch([SourceDocument("scripts/run.mjs", source, "js")])
+    assert inventory.template_shell_sites(analysis) == Counter(
+        {Site("scripts/run.mjs", "<embedded-shell>", "shell-loop-sleep"): 2}
+    )
+
+
+def test_a_file_moved_out_of_tests_is_checked_whole(repo: Path) -> None:
+    """Waits in a test file moved into runtime source were never vetted."""
+    commit(repo, {"services/worker/tests/test_spin.py": LOOP})
+    start = commit(repo, {"services/worker/README.md": "notes\n"})
+    moved = commit(
+        repo,
+        {"services/worker/tests/test_spin.py": None, "services/worker/spin.py": LOOP},
+    )
+    assert polling_policy.check_diff(repo, start, moved) == [
+        "  services/worker/spin.py: drain [loop-sleep] 0 -> 1"
+    ]
+
+
+def test_owners_sharing_a_head_are_counted_together(repo: Path) -> None:
+    """Two probes in one file report one owner line with the combined count."""
+    compose = COMPOSE + (
+        "  api:\n    image: api\n    healthcheck:\n"
+        '      test: ["CMD", "curl", "-f", "http://127.0.0.1:8001/health"]\n'
+        "      interval: 10s\n"
+    )
+    head = commit(repo, {"infra/zero/compose.yaml": compose})
+    assert polling_policy.check_diff(repo, base_of(repo), head) == [
+        "  infra/zero/compose.yaml: healthcheck [healthcheck] 0 -> 2"
+    ]
