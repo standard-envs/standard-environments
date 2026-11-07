@@ -281,3 +281,196 @@ def test_every_write_priced_openrouter_model_in_the_fixture_gets_a_marker_row() 
             "openai/gpt-6-luna",
             "qwen/qwen3.7-flash",
         }
+
+
+def test_unpinned_report_omits_marker_effect_rows() -> None:
+    """An unpinned explicit-only result is not a pasteable marker row."""
+    text = probe.report(
+        _records("kimi_k2_thinking.jsonl"), pinned=False, probed_on="2026-11-07"
+    )
+    overrides = text.split("override rows:", 1)[1]
+    assert "moonshotai/kimi-k2-thinking" not in overrides
+
+
+def test_gateway_comparison_uses_its_own_key() -> None:
+    """The gateway call sends its own key, not the upstream key."""
+    seen: list[tuple[str, str]] = []
+
+    def transport(method, url, body, headers):
+        """Record which bearer token each chat URL received."""
+        seen.append((url, headers["Authorization"]))
+        return 200, {
+            "provider": "Alibaba",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            },
+        }
+
+    out = _scratch("gateway-key")
+    try:
+        probe.run_probe(
+            upstream="openrouter",
+            models=["qwen/qwen3.7-flash"],
+            key="upstream-key",
+            gateway_key="gateway-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            repeat=2,
+            via_litellm="http://gateway.test/v1",
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    gateway = [auth for url, auth in seen if "gateway.test" in url]
+    assert gateway
+    assert set(gateway) == {"Bearer gateway-key"}
+    assert all(
+        auth == "Bearer upstream-key" for url, auth in seen if "openrouter.ai" in url
+    )
+
+
+def test_budget_guard_does_not_send_the_gateway_call_after_the_cap() -> None:
+    """A direct call that fills the budget is captured before any gateway call."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Cost 0.4 so the next call, gateway or direct, would meet a 0.5 cap."""
+        seen.append(url)
+        return 200, {
+            "provider": "Alibaba",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0.4,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            },
+        }
+
+    out = _scratch("gateway-budget")
+    try:
+        result = probe.run_probe(
+            upstream="openrouter",
+            models=["qwen/qwen3.7-flash"],
+            key="upstream-key",
+            gateway_key="gateway-key",
+            budget=0.5,
+            gap_seconds=0,
+            out=out,
+            repeat=2,
+            via_litellm="http://gateway.test/v1",
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert seen
+    assert all("gateway.test" not in url for url in seen)
+    assert result.spent < 0.5
+    assert result.stopped is True
+
+
+def test_report_says_when_the_gateway_comparison_is_unavailable() -> None:
+    """A non-200 gateway response is named; it is not a silent success."""
+
+    def transport(method, url, body, headers):
+        """Direct calls succeed and the gateway returns 500."""
+        if "gateway.test" in url:
+            return 500, {"error": "no"}
+        return 200, {
+            "provider": "Alibaba",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0,
+                "prompt_tokens_details": {
+                    "cached_tokens": 4000,
+                    "cache_write_tokens": 0,
+                },
+            },
+        }
+
+    out = _scratch("gateway-down")
+    try:
+        result = probe.run_probe(
+            upstream="openrouter",
+            models=["qwen/qwen3.7-flash"],
+            key="upstream-key",
+            gateway_key="gateway-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            repeat=2,
+            via_litellm="http://gateway.test/v1",
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    text = probe.report(result.records, pinned=False, probed_on="2026-11-07")
+    assert "gateway comparison unavailable" in text
+
+
+def test_report_names_a_write_priced_model_the_predicate_misses() -> None:
+    """A catalog write price with no marker row is still a row
+    when the measured class is implicit."""
+    rows = []
+    for mode, cached in (("unmarked", 4000), ("marked", 4000)):
+        for call in (1, 2):
+            rows.append(
+                {
+                    "status": 200,
+                    "prompt": 5000,
+                    "cached": 0 if call == 1 else cached,
+                    "write": 0,
+                    "provider": "Alibaba",
+                    "model": "qwen/qwen3.7-flash",
+                    "mode": mode,
+                    "placement": "unmarked" if mode == "unmarked" else "system",
+                    "call": call,
+                    "nonce": mode,
+                    "upstream": "openrouter",
+                    "catalog": {"rep": 0, "pin": "alibaba", "write": "0.000000038"},
+                    "extra": {
+                        "provider": {"order": ["alibaba"], "allow_fallbacks": False}
+                    },
+                    "usage_raw": {},
+                }
+            )
+    text = probe.report(rows, pinned=True, probed_on="2026-11-07")
+    assert probe.classify(rows).cls == "implicit"
+    assert '"qwen/qwen3.7-flash"' in text.split("override rows:", 1)[1]
+
+
+def test_probe_records_keep_the_catalog_write_price() -> None:
+    """A from-catalog write price is stored on the probe record, not dropped."""
+
+    def transport(method, url, body, headers):
+        """A free successful call so the record can be inspected."""
+        return 200, {
+            "provider": "Alibaba",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            },
+        }
+
+    out = _scratch("write-price")
+    try:
+        result = probe.run_probe(
+            upstream="openrouter",
+            models=["qwen/qwen3.7-flash"],
+            key="upstream-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            repeat=2,
+            writes={"qwen/qwen3.7-flash": "0.000000038"},
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert result.records[0]["catalog"]["write"] == "0.000000038"

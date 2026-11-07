@@ -12,3 +12,10 @@
   status: pass
   method: "Read the new Prompt caching paragraph against scripts/cache_probe.py and okf/runbooks/prompt-cache-probe.md, and the existing glob sentence against ProviderUpstream.cache_marker_models in provider_upstreams.py. The rest of platform-gateway.md was not re-read."
   details: "Prompt caching section links the manual probe and says it prints override rows instead of editing the marker table."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:54:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin, key, and from-catalog sentences against scripts/cache_probe.py (_rows_for pinned gate, LITELLM_MASTER_KEY, catalog_write_prices, capture-before-gateway). The rest of the runbook was already read against the same script. No live probe was run."
+  details: "Runbook now says unpinned runs print no marker-effect rows, gateway comparisons use LITELLM_MASTER_KEY, and from-catalog keeps the write price."

@@ -208,7 +208,8 @@ def report(
         lines.append(" | ".join(row))
         if item.double_counted:
             flagged.append(item.model)
-        rows.extend(_rows_for(item, records, stamped))
+        rows.extend(_rows_for(item, records, stamped, pinned=pinned))
+    rows.extend(_catalog_gap_rows(records, stamped, {row.glob for row in rows}))
     lines.append("")
     if flagged:
         lines.append("double-counted prompt_tokens: " + ", ".join(flagged))
@@ -306,6 +307,8 @@ def run_probe(
     repeat: int = 2,
     pin_provider: bool = False,
     via_litellm: str | None = None,
+    gateway_key: str | None = None,
+    writes: Mapping[str, str | None] | None = None,
     transport: _Transport | None = None,
 ) -> ProbeRun:
     """Probe models, append results.jsonl, and stop before the budget."""
@@ -313,6 +316,8 @@ def run_probe(
         raise ValueError("repeat minimum is 2")
     directory = refuse_output_dir(out)
     directory.mkdir(parents=True, exist_ok=True)
+    if via_litellm and not gateway_key:
+        raise ValueError("via-litellm needs its own gateway key")
     send = transport or default_transport
     base = _OR_BASE if upstream == "openrouter" else _CI_BASE
     spent = 0.0
@@ -367,6 +372,8 @@ def run_probe(
                     key,
                     gap_seconds,
                     via_litellm,
+                    gateway_key,
+                    (writes or {}).get(model),
                     allow,
                     capture,
                 )
@@ -390,6 +397,8 @@ def run_probe(
                     key,
                     gap_seconds,
                     via_litellm,
+                    gateway_key,
+                    (writes or {}).get(model),
                     allow,
                     capture,
                 )
@@ -403,6 +412,24 @@ def run_probe(
         },
     )
     return ProbeRun(spent, stopped, tuple(written))
+
+
+def catalog_write_prices(
+    payload: Mapping[str, Any], upstream: str
+) -> dict[str, str | None]:
+    """OpenRouter write-price strings.
+    A CheaperInference write price is not a signal."""
+    rows = payload.get("data")
+    found: dict[str, str | None] = {}
+    if not isinstance(rows, list) or upstream != "openrouter":
+        return found
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+        raw = pricing.get("input_cache_write")
+        found[str(row["id"])] = raw if isinstance(raw, str) and raw else None
+    return found
 
 
 def select_models(
@@ -466,6 +493,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 2
     out = refuse_output_dir(Path(args.out))
     key = env_value(_KEYS[args.upstream])
+    writes: dict[str, str | None] | None = None
     if args.models:
         models = [item.strip() for item in args.models.split(",") if item.strip()]
     else:
@@ -476,6 +504,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             print(f"catalog request failed: {status}", file=sys.stderr)
             return 1
         models = select_models(payload, args.from_catalog, args.upstream)
+        writes = catalog_write_prices(payload, args.upstream)
+    gateway_key = env_value("LITELLM_MASTER_KEY") if args.via_litellm else None
     result = run_probe(
         upstream=args.upstream,
         models=models,
@@ -486,6 +516,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         repeat=args.repeat,
         pin_provider=args.pin_provider,
         via_litellm=args.via_litellm,
+        gateway_key=gateway_key,
+        writes=writes,
     )
     pinned = args.pin_provider and _requests_were_pinned(result.records)
     print(report(result.records, pinned=pinned))
@@ -673,9 +705,15 @@ def _double_counted(records: Sequence[Mapping[str, Any]]) -> bool:
 
 
 def _rows_for(
-    item: Classification, records: Sequence[Mapping[str, Any]], probed_on: str
+    item: Classification,
+    records: Sequence[Mapping[str, Any]],
+    probed_on: str,
+    *,
+    pinned: bool,
 ) -> list[OverrideRow]:
-    """Override rows where the class disagrees with the live marker predicate."""
+    """Probe-class rows. An unpinned run does not claim a marker effect."""
+    if not pinned:
+        return []
     model_records = [
         dict(record) for record in records if record.get("model") == item.model
     ]
@@ -718,6 +756,34 @@ def _rows_for(
     return rows
 
 
+def _catalog_gap_rows(
+    records: Sequence[Mapping[str, Any]], probed_on: str, already: set[str]
+) -> list[OverrideRow]:
+    """One glob row per write-priced model the live predicate does not mark."""
+    rows: list[OverrideRow] = []
+    seen: set[str] = set()
+    evidence = (
+        "catalog lists a cache-write price and cache_control_points returned no row"
+    )
+    for record in records:
+        if record.get("via") == "litellm":
+            continue
+        model = str(record.get("model") or "")
+        if not model or model in already or model in seen:
+            continue
+        price = _record_write_price([record])
+        if price is None:
+            continue
+        upstream = _record_upstream([record])
+        seen.add(model)
+        if marker_points(model, price, upstream=upstream) is not None:
+            continue
+        rows.append(
+            OverrideRow(upstream, "cache_marker_models", model, evidence, probed_on)
+        )
+    return rows
+
+
 def _render_row(row: OverrideRow) -> str:
     """One comment plus the tuple item a human pastes into the marker table."""
     comment = f"# evidence: {row.evidence}; probed_on: {row.probed_on}"
@@ -742,6 +808,8 @@ def _run_pair(
     key: str,
     gap_seconds: float,
     via_litellm: str | None,
+    gateway_key: str | None,
+    write_price: str | None,
     allow: Callable[[], bool],
     capture: Callable[[dict[str, Any], float], bool],
 ) -> int | None:
@@ -751,9 +819,10 @@ def _run_pair(
     for call in (1, 2):
         if not allow():
             break
-        records, call_prompt = _one_call(
+        record, cost = _post_chat(
             send,
-            base,
+            base + "/chat/completions",
+            key,
             upstream,
             model,
             placement,
@@ -761,18 +830,30 @@ def _run_pair(
             rep,
             nonce,
             tag,
-            key,
-            via_litellm,
+            write_price,
+            None,
         )
-        if call == 2:
-            call2 = call_prompt
-        stopped_pair = False
-        for record, cost in records:
-            if not capture(record, cost):
-                stopped_pair = True
-                break
-        if stopped_pair:
+        if call == 2 and isinstance(record.get("prompt"), int):
+            call2 = record["prompt"]
+        if not capture(record, cost):
             break
+        if via_litellm and allow():
+            via_record, via_cost = _post_chat(
+                send,
+                via_litellm.rstrip("/") + "/chat/completions",
+                gateway_key or "",
+                upstream,
+                model,
+                placement,
+                call,
+                rep,
+                nonce,
+                tag,
+                write_price,
+                "litellm",
+            )
+            if not capture(via_record, via_cost):
+                break
         if call == 1:
             if record.get("status") != 200:
                 break
@@ -780,9 +861,10 @@ def _run_pair(
     return call2
 
 
-def _one_call(
+def _post_chat(
     send: _Transport,
-    base: str,
+    url: str,
+    key: str,
     upstream: str,
     model: str,
     placement: str,
@@ -790,40 +872,29 @@ def _one_call(
     rep: int,
     nonce: str,
     tag: str | None,
-    key: str,
-    via_litellm: str | None,
-) -> tuple[list[tuple[dict[str, Any], float]], int | None]:
-    """Post one chat completion and, when asked, the same body through a gateway."""
+    write_price: str | None,
+    via: str | None,
+) -> tuple[dict[str, Any], float]:
+    """Post one chat body with the key for that URL and shape its record."""
     body = _chat_body(model, nonce, placement, tag, upstream)
-    status, payload = send("POST", base + "/chat/completions", body, _headers(key))
+    status, payload = send("POST", url, body, _headers(key))
     record = _shape_record(
-        status, payload, upstream, model, placement, call, rep, nonce, tag, key
+        status,
+        payload,
+        upstream,
+        model,
+        placement,
+        call,
+        rep,
+        nonce,
+        tag,
+        key,
+        write_price,
     )
+    if via:
+        record["via"] = via
     cost = _numeric((record.get("usage_raw") or {}).get("cost")) or 0.0
-    prompt = record.get("prompt")
-    call2 = prompt if call == 2 and isinstance(prompt, int) else None
-    items = [(record, cost)]
-    if via_litellm:
-        via_status, via_payload = send(
-            "POST", via_litellm.rstrip("/") + "/chat/completions", body, _headers(key)
-        )
-        via_record = _shape_record(
-            via_status,
-            via_payload,
-            upstream,
-            model,
-            placement,
-            call,
-            rep,
-            nonce,
-            tag,
-            key,
-        )
-        via_record["via"] = "litellm"
-        record["via_prompt"] = via_record.get("prompt")
-        via_cost = _numeric((via_record.get("usage_raw") or {}).get("cost")) or 0.0
-        items.append((via_record, via_cost))
-    return items, call2
+    return record, cost
 
 
 def _shape_record(
@@ -837,6 +908,7 @@ def _shape_record(
     nonce: str,
     tag: str | None,
     key: str,
+    write_price: str | None,
 ) -> dict[str, Any]:
     """One results.jsonl object in the 2026-11-07 shape, plus placement."""
     usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
@@ -866,7 +938,7 @@ def _shape_record(
         "call": call,
         "nonce": nonce,
         "upstream": upstream,
-        "catalog": {"rep": rep, "pin": tag, "write": None},
+        "catalog": {"rep": rep, "pin": tag, "write": write_price},
         "extra": extra,
     }
 
@@ -959,15 +1031,37 @@ def _unpinable(model: str, upstream: str) -> dict[str, Any]:
 
 
 def _via_gaps(records: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Gateway prompt_tokens that differ from the direct call by more than 5%."""
+    """Gateway mismatches, and comparisons that did not return prompt tokens."""
+    direct: dict[tuple[object, ...], object] = {}
+    for record in records:
+        if record.get("via") == "litellm":
+            continue
+        key = (
+            record.get("model"),
+            record.get("nonce"),
+            record.get("call"),
+            record.get("placement"),
+        )
+        direct[key] = record.get("prompt")
     gaps: list[str] = []
     for record in records:
-        via = record.get("via_prompt")
-        prompt = record.get("prompt")
-        if not isinstance(via, int) or not isinstance(prompt, int) or prompt <= 0:
+        if record.get("via") != "litellm":
             continue
-        if abs(via - prompt) > prompt * (USAGE_INFLATION - 1):
-            gaps.append(f"{record.get('model')} via-litellm {via} against {prompt}")
+        model = record.get("model")
+        status = int(record.get("status") or 0)
+        prompt = record.get("prompt")
+        if status != 200 or not isinstance(prompt, int):
+            gaps.append(f"{model} gateway comparison unavailable (status {status})")
+            continue
+        base = direct.get(
+            (model, record.get("nonce"), record.get("call"), record.get("placement"))
+        )
+        if (
+            isinstance(base, int)
+            and base > 0
+            and abs(prompt - base) > base * (USAGE_INFLATION - 1)
+        ):
+            gaps.append(f"{model} via-litellm {prompt} against {base}")
     return gaps
 
 

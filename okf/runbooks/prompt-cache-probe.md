@@ -44,11 +44,11 @@ uv run python scripts/cache_probe.py \
   --out <absolute directory>
 ```
 
-`--upstream` is `openrouter` or `cheaperinference`. Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those). `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--via-litellm URL` repeats each call through that gateway and compares prompt tokens.
+`--upstream` is `openrouter` or `cheaperinference`. Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those). `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--from-catalog` keeps each OpenRouter model's cache-write price on the recorded row. `--via-litellm URL` repeats each call through that gateway with `LITELLM_MASTER_KEY`, not the upstream key, and a failed comparison is reported. The direct call is recorded before the gateway call is sent, so a spent budget is not followed by another request.
 
 ## Pin a provider
 
-`--pin-provider` is required for any claim that a marker helped or hurt. On OpenRouter it sets `provider.order` to the first live endpoint tag and `allow_fallbacks` to false. A run that does not pin does not claim `explicit-only`, `marking-hurts`, or `usage-inflated`. CheaperInference has no provider pin.
+`--pin-provider` is required for any claim that a marker helped or hurt. On OpenRouter it sets `provider.order` to the first live endpoint tag and `allow_fallbacks` to false. A run that does not pin does not claim `explicit-only`, `marking-hurts`, or `usage-inflated`, and it does not print those classes as override rows. CheaperInference has no provider pin.
 
 ## Classes
 
