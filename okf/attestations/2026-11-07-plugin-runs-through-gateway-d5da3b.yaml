@@ -79,3 +79,10 @@
   status: pass
   method: "Re-read the plugin-runs bullet against sweep_stale_login_models (gateway_login_models.py) and activate_gateway (worker plugin_runs.py) after minted_at was added. Other sections not re-read."
   details: "The stale-entry sweep ages a plugin route by its current key's minted_at, not the row's created_at."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T19:56:01Z"
+  kind: reread
+  status: pass
+  method: "Re-read the plugin-runs bullet against activate_gateway (re-price on stale price or replaced key), _live_secret_refs and _SECRET_OWNER_WRITTEN (credentials.py), and _sweep_ended_plugin_routes/sweep_gateway_routes (worker service.py). Other sections not re-read."
+  details: "Re-price on a replaced key; unminted plugin routes own no material for migration; the reconcile revokes concurrently, on any gateway, within the shared per-tick budget."
