@@ -281,6 +281,42 @@ async def test_proxy_adds_a_stable_per_job_session_header_when_the_client_sent_n
 
 
 @pytest.mark.asyncio
+async def test_proxy_derives_the_same_session_when_the_bearer_scheme_case_changes() -> (
+    None
+):
+    """A case-insensitive Bearer scheme still hashes only the virtual key."""
+    seen: list[str] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep each forwarded session id and answer as the gateway would."""
+        seen.append(request.headers["x-session-id"])
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        for scheme in ("Bearer", "bearer", "BEARER"):
+            response = await client.post(
+                "/v1/chat/completions",
+                headers={"Authorization": f"{scheme} job-virtual-key"},
+                json={"model": "job-model", "messages": []},
+            )
+            assert response.status_code == 200
+
+    assert seen == [_job_session("job-virtual-key")] * 3
+
+
+@pytest.mark.asyncio
 async def test_proxy_keeps_a_client_supplied_session_header() -> None:
     """A client x-session-id is forwarded as sent and not replaced."""
     seen: httpx.Request | None = None

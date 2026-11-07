@@ -102,8 +102,10 @@ def _forwarded_headers(
 def _session_id(headers: Mapping[str, str]) -> str | None:
     """A stable per-job id from the job's virtual key, never the key itself."""
     bearer = headers.get("authorization", "")
+    # The scheme is case-insensitive. Stripping only "Bearer " would hash a
+    # lowercase scheme into a second session id for the same key.
     key = (
-        bearer.removeprefix("Bearer ").strip()
+        bearer[7:].strip()
         if bearer.lower().startswith("bearer ")
         else headers.get("x-api-key")
     )
