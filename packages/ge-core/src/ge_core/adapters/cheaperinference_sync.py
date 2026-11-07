@@ -56,7 +56,9 @@ def _registration(model, catalog: CheaperInferenceCatalog) -> dict[str, object]:
         "api_base": _PROVIDER.api_base,
         "api_key": f"os.environ/{_PROVIDER.api_key_env}",
     }
-    points = _PROVIDER.cache_control_points(model.provider_model_id)
+    points = _PROVIDER.cache_control_points(
+        model.provider_model_id, vendor=model.vendor
+    )
     if points is not None:
         litellm_params["cache_control_injection_points"] = points
     return {

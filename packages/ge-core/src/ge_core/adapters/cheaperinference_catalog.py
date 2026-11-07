@@ -34,6 +34,8 @@ class _Pricing(_Tolerant):
 
 class _Model(_Tolerant):
     id: Annotated[str, Field(min_length=1, max_length=183)]
+    # Catalog vendor (`Anthropic`, `Alibaba`); not the platform provider id.
+    provider: str | None = None
     type: str
     endpoint: str
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None
@@ -147,6 +149,7 @@ def normalize_cheaperinference_catalog(
                     ),
                     observed_at=observed_at,
                 ),
+                vendor=item.provider,
             )
         )
     if not models:

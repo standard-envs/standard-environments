@@ -6,6 +6,7 @@ import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from fnmatch import fnmatchcase
 from pathlib import Path
 
 import pytest
@@ -301,3 +302,257 @@ async def test_an_own_key_openrouter_route_lists_the_keys_own_account() -> None:
     )
 
     assert catalog.credential_id == key.credential_id
+
+
+_SYSTEM_ONLY = [{"location": "message", "role": "system"}]
+_OR_CATALOG = "openrouter-models-cache-markers-2026-11-07.json"
+_OR_INVENTED = "openrouter-models-cache-markers-invented-2026-11-07.json"
+_CI_CATALOG = "cheaperinference-models-cache-markers-2026-11-07.json"
+
+
+def _default_points() -> list[dict[str, object]]:
+    """The system message and the last message."""
+    return [dict(point) for point in CACHE_CONTROL_INJECTION_POINTS]
+
+
+def _catalog_rows(name: str) -> list[dict[str, object]]:
+    """Rows from a recorded catalog body."""
+    data = json.loads((_FIXTURES / name).read_text())["data"]
+    assert isinstance(data, list)
+    return data
+
+
+def _write_price(row: dict[str, object]) -> Decimal | None:
+    """OpenRouter's cache-write price, absent when its parser would drop it."""
+    pricing = row.get("pricing")
+    raw = pricing.get("input_cache_write") if isinstance(pricing, dict) else None
+    if not isinstance(raw, str) or not raw:
+        return None
+    return Decimal(raw)
+
+
+def _openrouter_row(model_id: str) -> dict[str, object]:
+    """One model from the trimmed 2026-11-07 OpenRouter catalog."""
+    for row in _catalog_rows(_OR_CATALOG):
+        if row["id"] == model_id:
+            return row
+    raise AssertionError(model_id)
+
+
+def _marked(model_id: str, row: dict[str, object]) -> list[dict[str, object]] | None:
+    """The OpenRouter rule for one recorded row, using its write price."""
+    return PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER].cache_control_points(
+        model_id, cache_write_price=_write_price(row)
+    )
+
+
+def test_openrouter_marks_a_model_that_lists_a_cache_write_price() -> None:
+    """A listed write price marks a family the name globs do not name."""
+    row = _openrouter_row("qwen/qwen3.7-flash")
+    assert _write_price(row) is not None
+    assert _marked("qwen/qwen3.7-flash", row) == _default_points()
+
+
+def test_openrouter_does_not_mark_a_model_without_a_write_price() -> None:
+    """No write price and no name glob means no markers."""
+    for model_id in (
+        "deepseek/deepseek-v4-flash",
+        "moonshotai/kimi-k2-thinking",
+        "qwen/qwen3.6-35b-a3b",
+        "openai/gpt-5.4-mini",
+    ):
+        row = _openrouter_row(model_id)
+        assert _write_price(row) is None
+        assert _marked(model_id, row) is None
+
+
+def test_openrouter_marks_google_models_on_the_system_message_only() -> None:
+    """google/gemini-3.7-flash gets the system point and not the last message."""
+    row = _openrouter_row("google/gemini-3.7-flash")
+    assert _write_price(row) is not None
+    assert _marked("google/gemini-3.7-flash", row) == _SYSTEM_ONLY
+
+
+def test_a_points_row_overrides_the_default_points_but_not_the_decision_to_mark() -> (
+    None
+):
+    """An unpriced Google model stays unmarked; the points row does not decide."""
+    row = _openrouter_row("google/gemma-3-27b-it")
+    assert _write_price(row) is None
+    assert _marked("google/gemma-3-27b-it", row) is None
+    priced = _openrouter_row("google/gemini-3.7-flash")
+    assert _marked("google/gemini-3.7-flash", priced) == _SYSTEM_ONLY
+
+
+def test_every_other_marked_model_keeps_the_system_and_last_message_points() -> None:
+    """Qwen, Claude and GPT keep both injection points."""
+    for model_id in (
+        "qwen/qwen3.7-flash",
+        "anthropic/claude-haiku-5.5",
+        "openai/gpt-6-luna",
+    ):
+        row = _openrouter_row(model_id)
+        assert _marked(model_id, row) == _default_points()
+
+
+def test_openrouter_still_marks_anthropic_without_a_price() -> None:
+    """The anthropic/* glob still marks Claude when no write price is passed."""
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER]
+    assert (
+        upstream.cache_control_points(
+            "anthropic/claude-haiku-5.5", cache_write_price=None
+        )
+        == _default_points()
+    )
+
+
+def test_a_new_family_with_a_write_price_is_marked_with_no_code_change() -> None:
+    """An invented family is marked from its write price, not a new glob."""
+    (row,) = _catalog_rows(_OR_INVENTED)
+    model_id = str(row["id"])
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER]
+    assert model_id == "invented/cache-writer-1"
+    assert not any(fnmatchcase(model_id, glob) for glob in upstream.cache_marker_models)
+    assert _write_price(row) is not None
+    assert (
+        upstream.cache_control_points(model_id, cache_write_price=_write_price(row))
+        == _default_points()
+    )
+
+
+def test_cheaperinference_marks_by_catalog_vendor_case_insensitively() -> None:
+    """Vendor Anthropic matches any case, and the retired claude-* glob is gone."""
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
+    assert "claude-*" not in upstream.cache_marker_models
+    for vendor in ("Anthropic", "anthropic"):
+        assert (
+            upstream.cache_control_points("claude-haiku-5.5", vendor=vendor)
+            == _default_points()
+        )
+
+
+def test_cheaperinference_marks_only_the_measured_alibaba_ids() -> None:
+    """Exact globs mark the two measured ids and no other Alibaba model."""
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
+    measured = ("qwen3.5-flash", "qwen3.7-flash")
+    others = ("qwen3-coder-30b-a3b",)
+    for model_id in measured:
+        assert upstream.cache_control_points(model_id) == _default_points()
+        assert [
+            glob for glob in upstream.cache_marker_models if fnmatchcase(model_id, glob)
+        ] == [model_id]
+    for model_id in others:
+        assert upstream.cache_control_points(model_id, vendor="Alibaba") is None
+        assert not any(
+            fnmatchcase(model_id, glob) for glob in upstream.cache_marker_models
+        )
+
+
+def test_cheaperinference_ignores_its_defaulted_write_price() -> None:
+    """A write price equal to input does not mark a non-Anthropic model."""
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
+    assert upstream.marks_on_write_price is False
+    assert (
+        upstream.cache_control_points(
+            "gpt-4.1-nano",
+            cache_write_price=Decimal("0.000000085"),
+            vendor="OpenAI",
+        )
+        is None
+    )
+
+
+def test_openai_and_deepseek_upstreams_are_never_marked() -> None:
+    """Native OpenAI and DeepSeek stay unmarked even with a price or a vendor."""
+    for provider, model_id in (
+        (CredentialProvider.OPENAI, "gpt-5.4-mini"),
+        (CredentialProvider.DEEPSEEK, "deepseek-flash"),
+    ):
+        upstream = PROVIDER_UPSTREAMS[provider]
+        assert (
+            upstream.cache_control_points(
+                model_id,
+                cache_write_price=Decimal("0.0000001"),
+                vendor="Anthropic",
+            )
+            is None
+        )
+
+
+def _login_route(provider: CredentialProvider, model: str):
+    """An own-key route exposing the two fields the marker check reads."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(provider=provider, model=model)
+
+
+def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None:
+    """Each existing site returns the rule's verdict for the facts that site has."""
+    import importlib
+
+    import yaml
+
+    from ge_api.services.gateway_login_models import _cache_markers
+    from ge_core.adapters.cheaperinference_catalog import (
+        normalize_cheaperinference_catalog,
+    )
+    from ge_core.adapters.cheaperinference_sync import _registration
+    from ge_core.adapters.provider_sync import _static_registration
+
+    try:
+        importlib.import_module("ge_core.adapters.openrouter_sync")
+    except ModuleNotFoundError:
+        pass
+    else:
+        raise AssertionError("OpenRouter sync is T4 and is not part of this rule")
+
+    config = yaml.safe_load(
+        (Path(__file__).parents[3] / "infra/litellm/config.yaml").read_text()
+    )
+    static = next(
+        item
+        for item in config["model_list"]
+        if item["model_name"] == "openrouter/anthropic/*"
+    )
+    static_points = static["litellm_params"]["cache_control_injection_points"]
+    openrouter = PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER]
+    for row in _catalog_rows(_OR_CATALOG):
+        model_id = str(row["id"])
+        rule = openrouter.cache_control_points(
+            model_id, cache_write_price=_write_price(row)
+        )
+        glob_only = openrouter.cache_control_points(model_id)
+        if fnmatchcase(model_id, "anthropic/*"):
+            assert static_points == rule == glob_only == _default_points()
+        else:
+            assert glob_only is None
+        route_model = f"openrouter/{model_id}"
+        assert _cache_markers(
+            _login_route(CredentialProvider.OPENROUTER, route_model)
+        ) is (glob_only is not None)
+
+    document = json.loads((_FIXTURES / _CI_CATALOG).read_text())
+    catalog = normalize_cheaperinference_catalog(document, secret="not-in-fixture")
+    cheaper = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
+    for model in catalog.models:
+        assert model.provider == "cheaperinference"
+        registration = _registration(model, catalog)
+        rule = cheaper.cache_control_points(
+            model.provider_model_id, vendor=model.vendor
+        )
+        params = registration["litellm_params"]
+        assert isinstance(params, dict)
+        if rule is None:
+            assert "cache_control_injection_points" not in params
+        else:
+            assert params["cache_control_injection_points"] == rule
+
+    gateway = PLATFORM_GATEWAY_PROVIDERS["deepseek"]
+    provider = MODEL_PROVIDERS["deepseek"]
+    for model_id in provider.static_prices_by_slug:
+        registration = _static_registration(model_id, provider, gateway)
+        assert registration is not None
+        params = registration["litellm_params"]
+        assert isinstance(params, dict)
+        assert "cache_control_injection_points" not in params
+        assert gateway.cache_control_points(model_id) is None

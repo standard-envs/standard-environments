@@ -2,14 +2,21 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from fnmatch import fnmatchcase
+from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
+from ge_core.adapters.cheaperinference_catalog import (
+    cheaperinference_price_is_fresh,
+    normalize_cheaperinference_catalog,
+)
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 
 
 def test_cheaperinference_price_freshness_bounds() -> None:
@@ -518,3 +525,103 @@ async def test_a_claude_model_registers_with_cache_markers() -> None:
         {"location": "message", "role": "system"},
         {"location": "message", "index": -1},
     ]
+
+
+_CI_CATALOG = (
+    Path(__file__).parent
+    / "fixtures/cheaperinference-models-cache-markers-2026-11-07.json"
+)
+_BOTH_POINTS = [
+    {"location": "message", "role": "system"},
+    {"location": "message", "index": -1},
+]
+
+
+def _ci_document() -> dict[str, object]:
+    """The trimmed CheaperInference catalog used by the marker-rule tests."""
+    document = json.loads(_CI_CATALOG.read_text())
+    assert isinstance(document, dict)
+    return document
+
+
+async def _synced_registrations() -> dict[str, dict[str, object]]:
+    """Registrations the sync writes for the trimmed catalog, keyed by model id."""
+    writes: list[httpx.Request] = []
+
+    def provider_response(_request: httpx.Request) -> httpx.Response:
+        """Answer with the trimmed catalog."""
+        return httpx.Response(200, json=_ci_document())
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        """Record gateway writes and answer as a gateway with no rows."""
+        if request.method == "POST":
+            writes.append(request)
+        if request.url.path == "/model/info":
+            return httpx.Response(200, json={"data": []})
+        return httpx.Response(200, json={"ok": True})
+
+    async with (
+        httpx.AsyncClient(transport=httpx.MockTransport(provider_response)) as provider,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        await sync_cheaperinference_catalog(
+            proxy=proxy, api_key="ci-secret", http=provider
+        )
+    registrations: dict[str, dict[str, object]] = {}
+    for request in writes:
+        if request.url.path != "/model/new":
+            continue
+        item = json.loads(request.read())
+        model_id = str(item["model_name"]).removeprefix("cheaperinference/")
+        registrations[model_id] = item
+    return registrations
+
+
+def _injection_points(registration: dict[str, object]) -> object:
+    """The registration's injection points, or None when it carries none."""
+    params = registration["litellm_params"]
+    assert isinstance(params, dict)
+    return params.get("cache_control_injection_points")
+
+
+async def test_registration_marks_by_vendor() -> None:
+    """Anthropic and anthropic both get points, and the platform id stays put."""
+    catalog = normalize_cheaperinference_catalog(_ci_document(), secret="ci-secret")
+    by_vendor = {model.provider_model_id: model.vendor for model in catalog.models}
+    assert by_vendor["claude-haiku-5.5"] == "Anthropic"
+    assert by_vendor["claude-haiku-4.5"] == "anthropic"
+    assert all(model.provider == "cheaperinference" for model in catalog.models)
+    registrations = await _synced_registrations()
+    for model_id, vendor in by_vendor.items():
+        if (vendor or "").lower() == "anthropic":
+            assert _injection_points(registrations[model_id]) == _BOTH_POINTS
+
+
+async def test_registration_keeps_marking_every_claude_model_the_glob_marked() -> None:
+    """Every claude-* id in the fixture still gets points after the glob is dropped."""
+    upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
+    assert "claude-*" not in upstream.cache_marker_models
+    document = _ci_document()
+    data = document["data"]
+    assert isinstance(data, list)
+    claude_ids = [
+        str(row["id"])
+        for row in data
+        if isinstance(row, dict) and fnmatchcase(str(row["id"]), "claude-*")
+    ]
+    assert claude_ids
+    registrations = await _synced_registrations()
+    for model_id in claude_ids:
+        assert _injection_points(registrations[model_id]) == _BOTH_POINTS
+
+
+async def test_registration_marks_only_the_measured_alibaba_ids() -> None:
+    """qwen3.5-flash and qwen3.7-flash are marked; other Alibaba ids are not."""
+    registrations = await _synced_registrations()
+    assert _injection_points(registrations["qwen3.5-flash"]) == _BOTH_POINTS
+    assert _injection_points(registrations["qwen3.7-flash"]) == _BOTH_POINTS
+    assert _injection_points(registrations["qwen3-coder-30b-a3b"]) is None
+    assert _injection_points(registrations["gpt-4.1-nano"]) is None

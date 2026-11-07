@@ -163,6 +163,9 @@ class CatalogModel:
     #: Catalog provider id (`PLATFORM_GATEWAY_PROVIDERS` / `CredentialProvider`);
     #: the picker groups and labels by it, never by parsing `harbor_model_name`.
     provider: str | None = None
+    #: CheaperInference catalog `provider` (the vendor). `provider` above stays
+    #: the platform id; this field is None for catalogs that have no vendor.
+    vendor: str | None = None
 
     def __post_init__(self) -> None:
         if self.default_effort is not None and self.default_effort not in self.efforts:
