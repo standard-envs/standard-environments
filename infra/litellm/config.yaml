@@ -29,6 +29,9 @@ general_settings:
   # falling back to /model/new when missing; rows live in LiteLLM's own DB.
   # CheaperInference catalog rows use the same DB path; literal keys never do.
   store_model_in_db: true
+  # Forward client x-* headers upstream so the facade's x-session-id reaches OpenRouter
+  # (probe 2026-11-07: header-only sessions keep one provider; client x-api-key is not forwarded).
+  forward_client_headers_to_llm_api: true
 
 litellm_settings:
   telemetry: false

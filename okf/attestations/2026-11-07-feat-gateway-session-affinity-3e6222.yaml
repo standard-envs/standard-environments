@@ -1,0 +1,31 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T17:27:40Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching session sentences against _FORWARDED_REQUEST_HEADERS, _session_id and the proxy header assignment in services/gateway-runtime/src/ge_gateway_runtime/main.py, and against general_settings.forward_client_headers_to_llm_api in infra/litellm/config.yaml. Other sections were not reread."
+  details: "A request with no session id gets a stable per-job x-session-id hashed from the virtual key; a client header is kept; LiteLLM is set to forward that header upstream."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T17:27:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/litellm/config.yaml or ge_gateway_runtime/main.py changed. Searched each note for X-Session-ID, x-session-id, forward_client_headers and session-header claims. adr-0007 only says config.yaml is a Secret Manager secret; platform-gateway-cloud-run only says a config edit rolls a revision; relay-operations still says store_model_in_db is true; the route inventory lists routes, not request headers. Those passages were read. The rest of each note was not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T17:27:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/litellm/config.yaml or ge_gateway_runtime/main.py changed. Searched each note for X-Session-ID, x-session-id, forward_client_headers and session-header claims. adr-0007 only says config.yaml is a Secret Manager secret; platform-gateway-cloud-run only says a config edit rolls a revision; relay-operations still says store_model_in_db is true; the route inventory lists routes, not request headers. Those passages were read. The rest of each note was not read."
+- note: "okf/runbooks/relay-operations.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T17:27:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/litellm/config.yaml or ge_gateway_runtime/main.py changed. Searched each note for X-Session-ID, x-session-id, forward_client_headers and session-header claims. adr-0007 only says config.yaml is a Secret Manager secret; platform-gateway-cloud-run only says a config edit rolls a revision; relay-operations still says store_model_in_db is true; the route inventory lists routes, not request headers. Those passages were read. The rest of each note was not read."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T17:27:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because infra/litellm/config.yaml or ge_gateway_runtime/main.py changed. Searched each note for X-Session-ID, x-session-id, forward_client_headers and session-header claims. adr-0007 only says config.yaml is a Secret Manager secret; platform-gateway-cloud-run only says a config edit rolls a revision; relay-operations still says store_model_in_db is true; the route inventory lists routes, not request headers. Those passages were read. The rest of each note was not read."

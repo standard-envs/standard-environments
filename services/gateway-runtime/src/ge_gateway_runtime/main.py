@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
@@ -50,6 +51,7 @@ _FORWARDED_REQUEST_HEADERS = frozenset(
         "user-agent",
         "x-api-key",
         "x-request-id",
+        "x-session-id",
     }
 )
 _FORWARDED_RESPONSE_HEADERS = frozenset(
@@ -95,6 +97,17 @@ def _forwarded_headers(
     source: Mapping[str, str], *, allowed: frozenset[str]
 ) -> dict[str, str]:
     return {name: value for name, value in source.items() if name.lower() in allowed}
+
+
+def _session_id(headers: Mapping[str, str]) -> str | None:
+    """A stable per-job id from the job's virtual key, never the key itself."""
+    bearer = headers.get("authorization", "")
+    key = (
+        bearer.removeprefix("Bearer ").strip()
+        if bearer.lower().startswith("bearer ")
+        else headers.get("x-api-key")
+    )
+    return "ge-" + hashlib.sha256(key.encode()).hexdigest()[:40] if key else None
 
 
 async def _stream_and_close(response: httpx.Response) -> AsyncIterator[bytes]:
@@ -175,6 +188,8 @@ def create_app(
         headers = _forwarded_headers(
             request.headers, allowed=_FORWARDED_REQUEST_HEADERS
         )
+        if "x-session-id" not in headers and (sid := _session_id(request.headers)):
+            headers["x-session-id"] = sid
         try:
             headers["x-serverless-authorization"] = f"Bearer {await identity()}"
             upstream_request = client.build_request(

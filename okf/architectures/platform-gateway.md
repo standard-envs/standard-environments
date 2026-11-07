@@ -719,8 +719,13 @@ A local LiteLLM 1.100.4 probe on 2026-10-18 sent the same prompt twice per route
   only Claude.
 
 OpenRouter keeps a session on the provider holding its cache when the body carries
-`session_id` or `prompt_cache_key`, which Harbor's client sends. LiteLLM drops an
-`X-Session-ID` header, and the runtime facade passes the body through unchanged.
+`session_id` or `prompt_cache_key`, which Harbor's client sends. With
+`forward_client_headers_to_llm_api` LiteLLM forwards a client `x-session-id`
+(probe 2026-11-07: a header-only session stays on one provider, and the client's
+`x-api-key` is not forwarded upstream); when that header is absent the runtime
+facade adds a stable per-job `x-session-id` hashed from the virtual key, and still
+passes the body through unchanged. The facade allowlist is what reaches LiteLLM,
+so a Cloud Run job cannot add an arbitrary `x-*` header.
 
 Writes are metered apart from reads:
 - Harbor records each call's `cache_write_input_tokens` (harbor-patches PR 36), and the
