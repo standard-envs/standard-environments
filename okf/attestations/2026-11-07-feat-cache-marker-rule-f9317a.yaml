@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: impact named this note because cheaperinference_catalog.py is a source. Searched the body for cache, marker, vendor, catalog, provider and read the operator-registry and implementation-status hits. Did not reread the credential-channel or harness-gate sections. CatalogModel.provider stays cheaperinference; the new vendor field is the catalog's own provider string and does not change routing, gates, or dynamic-row key handling."
   details: "CheaperInference catalog keeps its vendor for the cache-marker rule. No claim in this ADR moves."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-cache-marker-rule"
+  at: "2026-11-07T18:43:29Z"
+  kind: reread
+  status: pass
+  method: "Reread the CheaperInference paragraph of Prompt caching against ProviderUpstream cache_marker_models and cache_marker_vendors, gateway_login_models._cache_markers, and cheaperinference_sync._registration. Own-key logins pass no vendor, so claude-* stays. The session-id paragraph was not edited. Other sections were not reread."
+  details: "CheaperInference keeps claude-* because own-key routes have no vendor. The Anthropic vendor row and the two measured Alibaba ids are unchanged."

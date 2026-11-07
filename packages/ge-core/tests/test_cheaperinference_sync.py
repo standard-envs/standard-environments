@@ -15,8 +15,6 @@ from ge_core.adapters.cheaperinference_catalog import (
 )
 from ge_core.adapters.cheaperinference_sync import sync_cheaperinference_catalog
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
-from ge_core.models.credential import CredentialProvider
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 
 
 def test_cheaperinference_price_freshness_bounds() -> None:
@@ -601,9 +599,7 @@ async def test_registration_marks_by_vendor() -> None:
 
 
 async def test_registration_keeps_marking_every_claude_model_the_glob_marked() -> None:
-    """Every claude-* id in the fixture still gets points after the glob is dropped."""
-    upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
-    assert "claude-*" not in upstream.cache_marker_models
+    """Every claude-* id in the fixture still gets points."""
     document = _ci_document()
     data = document["data"]
     assert isinstance(data, list)

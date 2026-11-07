@@ -708,11 +708,12 @@ system marker alone, about 10x). Qwen, Claude and GPT keep both points. An unpri
 Google model is not marked. The same day, `qwen/qwen3.7-flash` and
 `anthropic/claude-haiku-5.5` read the cache only when marked.
 
-CheaperInference marks catalog vendor `Anthropic` in any case. That replaces the
-`claude-*` glob: every Claude id the glob matched is an Anthropic vendor row. It also
-marks the two Alibaba ids measured that day, `qwen3.5-flash` and `qwen3.7-flash`, as
-exact `cache_marker_models` entries. The other Alibaba models stay unmarked; those
-probes marked the system block only and missed the Gemini last-message double-count.
+CheaperInference marks catalog vendor `Anthropic` in any case, and keeps `claude-*`
+because own-key logins call the rule with no vendor. The catalog sync passes vendor,
+so both paths mark the same Claude ids. It also marks the two Alibaba ids measured
+that day, `qwen3.5-flash` and `qwen3.7-flash`, as exact `cache_marker_models` entries.
+The other Alibaba models stay unmarked; those probes marked the system block only and
+missed the Gemini last-message double-count.
 CheaperInference's `cache_write_input_per_million` defaults to the input price, so
 `marks_on_write_price` stays off. OpenAI and DeepSeek native upstreams list neither
 field and are never marked.

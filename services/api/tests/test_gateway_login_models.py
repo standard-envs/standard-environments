@@ -24,8 +24,15 @@ def _route(provider: CredentialProvider, model: str) -> JobGatewayRoute:
 def test_gateway_login_cache_markers_unchanged_for_anthropic_and_openai_routes() -> (
     None
 ):
-    """Anthropic Claude stays marked and OpenAI stays unmarked, with no new facts."""
+    """Anthropic and CheaperInference Claude stay marked; OpenAI does not.
+    Own-key CheaperInference passes no vendor, so the model id still matches."""
     assert _cache_markers(
         _route(CredentialProvider.ANTHROPIC, "anthropic/claude-haiku-5-5")
     )
     assert not _cache_markers(_route(CredentialProvider.OPENAI, "openai/gpt-5.4-mini"))
+    assert _cache_markers(
+        _route(CredentialProvider.CHEAPERINFERENCE, "cheaperinference/claude-haiku-5.5")
+    )
+    assert not _cache_markers(
+        _route(CredentialProvider.CHEAPERINFERENCE, "cheaperinference/gpt-4.1-nano")
+    )

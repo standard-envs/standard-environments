@@ -421,12 +421,11 @@ def test_a_new_family_with_a_write_price_is_marked_with_no_code_change() -> None
 
 
 def test_cheaperinference_marks_by_catalog_vendor_case_insensitively() -> None:
-    """Vendor Anthropic matches any case, and the retired claude-* glob is gone."""
+    """Vendor Anthropic matches any case, including an id the claude-* glob misses."""
     upstream = PROVIDER_UPSTREAMS[CredentialProvider.CHEAPERINFERENCE]
-    assert "claude-*" not in upstream.cache_marker_models
-    for vendor in ("Anthropic", "anthropic"):
+    for vendor in ("Anthropic", "anthropic", "ANTHROPIC"):
         assert (
-            upstream.cache_control_points("claude-haiku-5.5", vendor=vendor)
+            upstream.cache_control_points("haiku-5.5", vendor=vendor)
             == _default_points()
         )
 
@@ -546,6 +545,14 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
             assert "cache_control_injection_points" not in params
         else:
             assert params["cache_control_injection_points"] == rule
+        if fnmatchcase(model.provider_model_id, "claude-*"):
+            assert cheaper.cache_control_points(model.provider_model_id) == rule
+            assert _cache_markers(
+                _login_route(
+                    CredentialProvider.CHEAPERINFERENCE,
+                    f"cheaperinference/{model.provider_model_id}",
+                )
+            )
 
     gateway = PLATFORM_GATEWAY_PROVIDERS["deepseek"]
     provider = MODEL_PROVIDERS["deepseek"]

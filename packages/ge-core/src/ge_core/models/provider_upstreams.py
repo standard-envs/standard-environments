@@ -153,9 +153,13 @@ PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxy
                 litellm_provider="openai",
                 api_base="https://api.cheaperinference.com/v1",
                 catalog_path="/models",
-                # Exact ids measured 2026-11-07. The other Alibaba models stay
-                # unmarked: system-block probes missed Gemini's last-message cost.
-                cache_marker_models=("qwen3.5-flash", "qwen3.7-flash"),
+                # claude-* stays: own-key logins pass no vendor. Only qwen3.5-flash
+                # and qwen3.7-flash were measured; other Alibaba models stay unmarked.
+                cache_marker_models=(
+                    "claude-*",
+                    "qwen3.5-flash",
+                    "qwen3.7-flash",
+                ),
                 cache_marker_vendors=("Anthropic",),
             ),
             #: 460: the first upstream with a litellm-native provider; its
