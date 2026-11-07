@@ -57,6 +57,18 @@ def test_scoped_model_kwargs_adds_nothing_without_the_flag() -> None:
     }
 
 
+@pytest.mark.parametrize("raw", ["[]", "null", '"qwen"'])
+def test_scoped_model_kwargs_rejects_a_cache_flag_that_is_not_an_object(
+    raw: str,
+) -> None:
+    """A JSON array, null, or string is a bad flag, not an unmarked call."""
+    env = _route_env()
+    env[PROMPT_CACHE_MODELS_ENV] = raw
+
+    with pytest.raises(ValueError, match=PROMPT_CACHE_MODELS_ENV):
+        scoped_model_kwargs(_QWEN, env)
+
+
 def test_scoped_model_kwargs_rejects_a_malformed_cache_flag() -> None:
     """A broken cache-model flag fails before the call and names the env var."""
     env = _route_env()

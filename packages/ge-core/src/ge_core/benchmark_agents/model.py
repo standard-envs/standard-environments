@@ -182,7 +182,9 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
         flagged = json.loads(raw or "{}")
     except ValueError as error:
         raise ValueError(f"{PROMPT_CACHE_MODELS_ENV} must be a JSON object") from error
-    if isinstance(flagged, dict) and model_name in flagged:
+    if not isinstance(flagged, dict):
+        raise ValueError(f"{PROMPT_CACHE_MODELS_ENV} must be a JSON object")
+    if model_name in flagged:
         kwargs["cache_control_injection_points"] = flagged[model_name]
     return kwargs
 
