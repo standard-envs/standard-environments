@@ -24,6 +24,7 @@ from scripts.polling_guard.shell import mask_heredocs, mask_shell, shell_sites
 
 def toml_commands(source: str) -> list[str]:
     """Decode task-table and component run commands before scanning shell syntax."""
+    # Windows overrides and custom interpreters/shebangs require manual review.
     try:
         config = tomllib.loads(source)
     except tomllib.TOMLDecodeError:
@@ -86,7 +87,10 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
             args.append(value)
     else:
         args = []
-    if isinstance(entrypoint, yaml.ScalarNode):
+    if (
+        isinstance(entrypoint, yaml.ScalarNode)
+        and entrypoint.tag != "tag:yaml.org,2002:null"
+    ):
         try:
             entry = shlex.split(entrypoint.value, comments=True)
         except ValueError:
@@ -101,12 +105,17 @@ def yaml_command(node: yaml.Node | None, entrypoint: yaml.Node | None) -> str | 
     else:
         entry = []
     args = entry + args
-    if (
-        len(args) >= 3
-        and args[0] in {"sh", "/bin/sh", "bash", "/bin/bash"}
-        and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", args[1] or "")
-    ):
-        return args[2]
+    if not args or args[0] not in {"sh", "/bin/sh", "bash", "/bin/bash"}:
+        return None
+    index = 1
+    if args[0] in {"bash", "/bin/bash"}:
+        options = {"--noprofile", "--norc", "--posix", "--login", "--restricted"}
+        while index < len(args) and args[index] in options:
+            index += 1
+        while index < len(args) and re.fullmatch(r"-[eux]+", args[index]):
+            index += 1
+    if index + 1 < len(args) and re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", args[index]):
+        return args[index + 1]
     return None
 
 
@@ -184,6 +193,48 @@ def yaml_healthcheck(path: str, source: str, node: yaml.Node) -> Counter[Site]:
     return Counter(
         {Site(path, f"healthcheck[{interval}{startup};{test}]", "healthcheck"): 1}
     )
+
+
+def workflow_healthcheck(
+    path: str, job: str, service: str, options: str
+) -> Site | None:
+    """Read literal Docker health flags from a workflow service options string."""
+    if "${{" in options:
+        return None
+    try:
+        args = shlex.split(options)
+    except ValueError:
+        return None
+    names = {"cmd", "interval", "timeout", "retries", "start-period", "start-interval"}
+    found: dict[str, str] = {}
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg == "--no-healthcheck":
+            return None
+        name, equals, value = arg.partition("=")
+        if name.startswith("--health-") and name.removeprefix("--health-") in names:
+            if not equals:
+                index += 1
+                if index >= len(args):
+                    return None
+                value = args[index]
+            found[name.removeprefix("--health-")] = value
+        elif not (arg.startswith("--") and equals):
+            return None
+        index += 1
+    if not found.get("cmd"):
+        return None
+    extra = "".join(
+        f";{name.replace('-', '_')}={found[name]}"
+        for name in ("timeout", "retries", "start-period", "start-interval")
+        if name in found
+    )
+    symbol = (
+        f"service-healthcheck[{job}.{service};{found.get('interval', '30s')};"
+        f"{found['cmd']}{extra}]"
+    )
+    return Site(path, symbol, "healthcheck")
 
 
 def yaml_sites(path: str, source: str) -> Counter[Site]:
@@ -266,9 +317,20 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
         root = yaml_mapping(document)
         if re.fullmatch(r"\.github/workflows/[^/]+\.ya?ml", path):
             jobs = yaml_mapping(root["jobs"]) if "jobs" in root else {}
-            for job in jobs.values():
+            for job_name, job in jobs.items():
                 fields = yaml_mapping(job)
                 steps(fields.get("steps"), default_shell(fields, default_shell(root)))
+                services = (
+                    yaml_mapping(fields["services"]) if "services" in fields else {}
+                )
+                for service_name, service in services.items():
+                    options = yaml_scalar(yaml_mapping(service).get("options"))
+                    if options is not None and (
+                        site := workflow_healthcheck(
+                            path, job_name, service_name, options
+                        )
+                    ):
+                        sites[site] += 1
         elif Path(path).name in {"action.yml", "action.yaml"} and "runs" in root:
             runs = yaml_mapping(root["runs"])
             if yaml_scalar(runs.get("using")) == "composite":
@@ -286,6 +348,7 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
                     hooks = fields.get(name)
                     if isinstance(hooks, yaml.SequenceNode):
                         for hook in hooks.value:
+                            # Compose executes hook argv directly, without a shell.
                             command = yaml_command(
                                 yaml_mapping(hook).get("command"), None
                             )
@@ -416,7 +479,20 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
     sites: Counter[Site] = Counter()
     suffix = Path(path).suffix
     name = Path(path).name
-    if name == ".env" or name.startswith((".env.", "env.")):
+    language_suffixes = JAVASCRIPT_SUFFIXES | {
+        ".py",
+        ".astro",
+        ".toml",
+        ".yaml",
+        ".yml",
+        ".tf",
+        ".timer",
+        ".sh",
+        ".Dockerfile",
+    }
+    if name == ".env" or (
+        name.startswith((".env.", "env.")) and suffix not in language_suffixes
+    ):
         return dotenv_settings(path, source)
     if suffix == ".py":
         return sites
@@ -460,18 +536,28 @@ def configuration_sites(path: str, source: str) -> Counter[Site]:
         config = mask_types(config, code)
         code = mask_types(code, code)
     if Path(path).name == "Dockerfile" or suffix == ".Dockerfile":
-        for match in re.finditer(r"(?im)^[ \t]*HEALTHCHECK[ \t]+([^\n]+)", config):
-            if code[match.start() :].lstrip().startswith("HEALTHCHECK"):
-                probe = match[1].strip()
-                if probe.upper() != "NONE":
-                    cadence = re.search(r"(?:^|\s)--interval=([^\s]+)", probe)
-                    sites[
-                        Site(
-                            path,
-                            f"healthcheck[{cadence[1] if cadence else '30s'};{probe}]",
-                            "healthcheck",
-                        )
-                    ] += 1
+        current: Site | None = None
+        for match in re.finditer(
+            r"(?im)^[ \t]*(FROM|HEALTHCHECK)[ \t]+([^\n]+)", config
+        ):
+            if not code[match.start() :].lstrip().upper().startswith(match[1].upper()):
+                continue
+            if match[1].upper() == "FROM":
+                if current is not None:
+                    sites[current] += 1
+                current = None
+                continue
+            probe = match[2].strip()
+            current = None
+            if probe.upper() != "NONE":
+                cadence = re.search(r"(?:^|\s)--interval=([^\s]+)", probe)
+                current = Site(
+                    path,
+                    f"healthcheck[{cadence[1] if cadence else '30s'};{probe}]",
+                    "healthcheck",
+                )
+        if current is not None:
+            sites[current] += 1
     if Path(path).name == "Makefile":
         for name in CONFIG_NAMES:
             for match in re.finditer(

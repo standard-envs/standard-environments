@@ -97,8 +97,14 @@ expressions are masked, not evaluated. Make exported
 conditional settings and literal environment values are included.
 Literal scalar and list Compose entrypoints are combined with command arguments;
 an entrypoint's own shell script takes precedence over those arguments.
+Null entrypoints use the omitted-entrypoint path; image-provided entrypoints need
+manual review. Literal Bash `--noprofile`, `--norc`, `--posix`, `--login`,
+`--restricted` flags followed by short `-e`, `-u`, `-x` flags before `-c` are
+recognized; other invocation option forms need manual review.
 Literal `post_start`, `pre_stop` and `pre_start` hook commands are scanned
 independently of the service entrypoint; Compose version support varies by hook.
+Compose runs post-start and pre-stop hook argument vectors directly, so a bare
+scalar does not imply a shell; hook image-provided entrypoints need manual review.
 Shell setting candidates require an assignment or export position, including Bash
 declarations with `-x` and combined `-rx`, `-xr`, `-gx` or `-xg`. Other declaration
 option forms require manual review. Literal `env` supports `-i`, `--ignore-environment`,
@@ -107,7 +113,10 @@ manual review. Dotenv settings allow spaces around `=`; JavaScript
 environment settings include literal logical assignments.
 
 Schedule and health-probe identities include their recorded cadence and probe,
-including Compose startup cadence. Literal fixed-date calendar deadlines, including
+including Compose startup cadence. Dockerfile healthchecks use the last declaration
+in each build stage; image-inherited checks need manual review. Literal workflow
+service health flags are recorded; options with unknown separate arguments or dynamic
+expressions need manual review. Literal fixed-date calendar deadlines, including
 named zones, are excluded; other calendar expressions are reviewed as schedules. Systemd timer
 drop-ins and Terraform JSON files require manual review.
 Terraform provisioner commands also require manual review; no tracked `.tf` file
@@ -119,7 +128,9 @@ site and count identities: changing their value without changing that identity i
 not detected and requires manual review. A matching row does not authorize an
 outstanding implementation. Configuration rows do not remove Zero guards.
 
-Dynamic expressions, custom workflow shells, and Terraform schedule values
+TOML task `run_windows`, custom shells and shebang-selected interpreters require
+manual review; decoded `run` strings are currently scanned as shell. Dynamic
+expressions, custom workflow shells, and Terraform schedule values
 computed elsewhere require manual review. A GitHub cron trigger alone does not
 establish polling: review the scheduled job's actual state reads. The inventory
 cannot establish absence of polling through generated code or dependencies.

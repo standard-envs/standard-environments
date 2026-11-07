@@ -1095,3 +1095,125 @@ def test_unknown_env_options_require_manual_review():
     assert not configuration_sites(
         "infra/example.sh", "env --unknown WATCHFILES_FORCE_POLLING=true watch"
     )
+
+
+@pytest.mark.parametrize(
+    "instructions,expected",
+    [
+        (
+            "HEALTHCHECK CMD old\nHEALTHCHECK --interval=5s CMD new\n",
+            ["healthcheck[5s;--interval=5s CMD new]"],
+        ),
+        ("HEALTHCHECK CMD old\nHEALTHCHECK NONE\n", []),
+        (
+            "HEALTHCHECK CMD old\nFROM scratch AS final\nHEALTHCHECK CMD new\n",
+            ["healthcheck[30s;CMD old]", "healthcheck[30s;CMD new]"],
+        ),
+        ("HEALTHCHECK NONE\n", []),
+    ],
+)
+def test_docker_healthcheck_effective_per_stage(instructions, expected):
+    """Only the last healthcheck in each independently targetable stage counts."""
+    path = "images/example/Dockerfile"
+    source = "FROM scratch AS first\n" + instructions
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, identity, "healthcheck"): 1 for identity in expected}
+    )
+
+
+@pytest.mark.parametrize(
+    "command,expected",
+    [
+        ("[bash, --noprofile, -c, 'while :; do sleep 5; done']", 1),
+        ("[bash, --noprofile, --norc, -ec, 'while :; do sleep 5; done']", 1),
+        ("[bash, --noprofile, -eu, -c, 'while :; do sleep 5; done']", 1),
+        ("[bash, -eu, -c, 'while :; do sleep 5; done']", 1),
+        ("[bash, -e, --noprofile, -c, 'while :; do sleep 5; done']", 0),
+        ("[bash, --unknown, -c, 'while :; do sleep 5; done']", 0),
+        ("[echo, --noprofile, -c, 'while :; do sleep 5; done']", 0),
+    ],
+)
+def test_compose_bash_literal_options_before_script(command, expected):
+    """Recognize supported literal Bash invocation flags before -c."""
+    source = f"services:\n  web:\n    command: {command}\n"
+    assert sum(configuration_sites("infra/compose.yaml", source).values()) == expected
+
+
+@pytest.mark.parametrize(
+    "path,source,expected",
+    [
+        ("web/src/env.ts", 'process.env["WATCHFILES_FORCE_POLLING"] = "true";', 1),
+        ("web/src/.env.ts", 'process.env["WATCHFILES_FORCE_POLLING"] = "true";', 1),
+        ("infra/env.yaml", "pollInterval: 10s\n", 1),
+        ("infra/env.toml", '[tasks.poll]\nrun = "while :; do sleep 1; done"\n', 1),
+        ("services/api/migrations/env.py", "WATCHFILES_FORCE_POLLING = True\n", 0),
+        ("infra/.env.example", "WATCHFILES_FORCE_POLLING=false\n", 0),
+        ("infra/env.example", "WATCHFILES_FORCE_POLLING=true\n", 1),
+    ],
+)
+def test_env_named_source_uses_its_language(path, source, expected):
+    """Code and config suffixes take precedence over dotenv-like names."""
+    assert sum(configuration_sites(path, source).values()) == expected
+
+
+@pytest.mark.parametrize("entry", ["null", "~", "NULL", "'null'"])
+def test_compose_null_entrypoint_keeps_command_argv(entry):
+    """YAML null uses the inherited entrypoint; quoted null remains text."""
+    path = "infra/compose.yaml"
+    source = (
+        f"services:\n  web:\n    entrypoint: {entry}\n"
+        "    command: [sh, -c, 'while :; do sleep 5; done']\n"
+    )
+    assert sum(configuration_sites(path, source).values()) == (entry != "'null'")
+
+
+def test_workflow_service_literal_health_options():
+    """Job service health flags retain the service, cadence and probe identity."""
+    path = ".github/workflows/check.yml"
+    source = (
+        "jobs:\n  build:\n    services:\n      db:\n        image: postgres:18\n"
+        '        options: >-\n          --health-cmd "pg_isready -U ge" '
+        "--health-interval 10s\n"
+        "          --health-timeout 5s --health-retries 5\n"
+    )
+    site = Site(
+        path,
+        "service-healthcheck[build.db;10s;pg_isready -U ge;timeout=5s;retries=5]",
+        "healthcheck",
+    )
+    assert configuration_sites(path, source) == Counter({site: 1})
+    assert configuration_sites(path, source.replace("10s", "5s")) != Counter({site: 1})
+    assert not configuration_sites(
+        path, source.replace('--health-cmd "pg_isready -U ge"', "--no-healthcheck")
+    )
+    assert not configuration_sites(path, source.replace("services:", "metadata:"))
+
+
+def test_tracked_ci_workflow_service_health_is_reviewed():
+    """The current CI postgres probe has an exact audited sampling site."""
+    path = ".github/workflows/ci.yml"
+    source = (policy.ROOT / path).read_text()
+    site = Site(
+        path,
+        "service-healthcheck[python-tests.postgres;10s;"
+        "pg_isready -U ge -d ge_test_ci;timeout=5s;retries=5]",
+        "healthcheck",
+    )
+    assert configuration_sites(path, source)[site] == 1
+    assert policy.read_policy(policy.POLICY, language="config")[site] == 1
+
+
+def test_lifecycle_scalar_argv_is_not_an_implicit_shell():
+    """Bare scalar hook words are argv; an explicit shell executes its script."""
+    path = "infra/compose.yaml"
+    source = (
+        "services:\n  web:\n    post_start:\n"
+        "      - command: 'while true; do sleep 5; done'\n"
+    )
+    assert not configuration_sites(path, source)
+    assert configuration_sites(
+        path,
+        source.replace(
+            "'while true; do sleep 5; done'", "sh -c 'while true; do sleep 5; done'"
+        ),
+    ) == Counter({Site(path, "<shell>", "shell-loop-sleep"): 1})

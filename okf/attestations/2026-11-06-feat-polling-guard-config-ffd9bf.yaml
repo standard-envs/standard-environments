@@ -103,3 +103,17 @@
   status: pass
   method: "Read the new CLI fixture sentence against the three CLI fixture builders; isolated JavaScript failure reproduced with missing config.py and the JavaScript, Python and Config cases then passed. Other language sections were not re-read."
   details: "Copy the actual scanner package into all three temporary CLI check repositories."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-07T00:25:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed configuration passage against config.py, the 23-case red/green and 221-case combined results, the matching CI workflow blobs, and Compose 5.6.1 offline argv normalization. Other language sections were not re-read."
+  details: "Record bounded Docker health stages, workflow service health, Bash options, null entrypoints and dotenv suffix dispatch; retain unsupported TOML interpreters for manual review."
+- note: "okf/runbooks/polling-policy.md"
+  by: "codex/polling-guard-config"
+  at: "2026-11-07T00:28:35Z"
+  kind: reread
+  status: pass
+  method: "Re-read the updated Config boundaries against the final scanner, 223-case suite, Bash invocation probe, Compose 5.6.1 argv normalization and matching tracked CI source. Other language sections were not re-read."
+  details: "Document the supported Bash option order and CI healthcheck sampling identity."
