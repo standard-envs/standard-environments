@@ -248,9 +248,9 @@ def _backoff_log(monkeypatch) -> list[float]:
     return delays
 
 
-async def _load_whose_clear_fails(monkeypatch, *, always: bool):
+async def _load_whose_clear_fails(monkeypatch, *, failures: int | None):
     """Start a load that fails before anything is sent, on a session whose clear of the
-    lease fails once (or on every commit when `always`); returns the job and writes."""
+    lease fails `failures` times (every time when None); returns the job and writes."""
     from unittest.mock import AsyncMock, MagicMock
     from uuid import uuid4
 
@@ -289,8 +289,8 @@ async def _load_whose_clear_fails(monkeypatch, *, always: bool):
             clears.append(statement)
 
         async def commit(self) -> None:
-            """Fail the first commit, or every one."""
-            if always or len(clears) == 1:
+            """Fail the first `failures` commits, or every one."""
+            if failures is None or len(clears) <= failures:
                 raise ConnectionError("database went away")
 
     jobs: dict = {}
@@ -319,24 +319,24 @@ async def test_a_failed_final_clear_is_retried_with_doubling_delay_until_it_land
     import asyncio
 
     delays = _backoff_log(monkeypatch)
-    job, clears = await _load_whose_clear_fails(monkeypatch, always=False)
+    job, clears = await _load_whose_clear_fails(monkeypatch, failures=3)
     await asyncio.wait_for(asyncio.gather(job.task, return_exceptions=True), timeout=5)
-    assert delays == [1.0]
+    assert delays == [1.0, 2.0, 4.0]
     assert job.state == "failed"
-    assert len(clears) == 2
+    assert len(clears) == 4
 
 
 async def test_a_final_clear_stops_retrying_when_its_lease_lapses(monkeypatch):
-    """A clear that keeps failing is tried again with doubling delays only until its
-    lease lapses, which frees the endpoint on its own; the task then ends."""
+    """A failing clear is retried only until its lease lapses, which frees the endpoint
+    on its own, and no wait runs past the lease; the task then ends."""
     import asyncio
 
     from ge_api.services import studio_control as control
 
     monkeypatch.setattr(control, "_SETTINGS_LEASE_SECONDS", 0.2)
     delays = _backoff_log(monkeypatch)
-    job, clears = await _load_whose_clear_fails(monkeypatch, always=True)
+    job, clears = await _load_whose_clear_fails(monkeypatch, failures=None)
     await asyncio.wait_for(asyncio.gather(job.task, return_exceptions=True), timeout=5)
-    assert delays[:3] == [1.0, 2.0, 4.0]
+    assert delays and max(delays) <= 0.2
     assert job.task.done()
     assert len(clears) > 3

@@ -156,9 +156,10 @@ async def _clear_lease_with_backoff(
             return
         except Exception:
             logger.warning("clearing the load lease failed for %s", endpoint_id)
-        if datetime.now(UTC) >= lease_until:
+        left = (lease_until - datetime.now(UTC)).total_seconds()
+        if left <= 0:
             return
-        await asyncio.sleep(delay)
+        await asyncio.sleep(min(delay, left))
         delay *= 2
 
 
