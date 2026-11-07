@@ -22,8 +22,8 @@ Never write limits, CLI commands, file paths, or UI labels from memory. Verify e
 ## 2. Single Source of Truth in `DOCS_TARGETS`
 
 1. Register every target key in `web/src/lib/docs-targets.ts` (`DOCS_TARGETS`).
-2. Put capability gates (`audience: "admin" | "write"`) and route boundaries (`hostPaths`, `excludedPaths`) directly on the `DOCS_TARGETS` row so `docsTargetAccessible` and `docsTargetHostsPath` enforce them from one registry -- never in ad-hoc sets in `web/src/components/docs/docs-reader.tsx`.
-3. If a `data-docs-target` element is conditionally unmounted on a sub-route (e.g., `/harnesses/versions/[id]`), add that sub-route to `excludedPaths` on the `DOCS_TARGETS` entry so `docsTargetHostsPath` navigates back to a host route on reveal.
+2. Put capability gates (`audience: "admin" | "write"`) and route boundaries (`hostExactPaths` for exact routes, `hostPaths` for prefix matches, `excludedPaths` for literal prefix exclusions, and `excludedPathPatterns` for regex exclusions on dynamic segments) directly on the `DOCS_TARGETS` row so `docsTargetAccessible` and `docsTargetHostsPath` enforce them from one registry -- never in ad-hoc sets in `web/src/components/docs/docs-reader.tsx`.
+3. If a `data-docs-target` element is conditionally unmounted on a sub-route, exclude its literal prefix via `excludedPaths` (e.g., `"/harnesses/versions"` for `/harnesses/versions/[id]`) or match dynamic segments via `excludedPathPatterns` on the `DOCS_TARGETS` entry so `docsTargetHostsPath` navigates back to a host route on reveal.
 4. Ensure any section container with `data-docs-target` that can be revealed programmatically has `tabIndex={-1}` so `DocsProvider` (`web/src/lib/docs-context.tsx`) can focus it.
 
 ## 3. Seed Format & Migration Invariants
@@ -38,7 +38,7 @@ Never write limits, CLI commands, file paths, or UI labels from memory. Verify e
 Run these targeted checks from the repository root before committing:
 
 ```bash
-(cd web && npx vitest run src/lib/docs-context.test.tsx src/components/docs/docs-reader.test.tsx && npx tsc --noEmit)
+(cd web && npm exec -- vitest run src/lib/docs-context.test.tsx src/components/docs/docs-reader.test.tsx && npm exec -- tsc --noEmit)
 GE_API_TEST_DATABASE_URL="postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>" python3 scripts/suite_lock.py -- uv run pytest services/api/tests/test_docs_seed.py
 ```
 
