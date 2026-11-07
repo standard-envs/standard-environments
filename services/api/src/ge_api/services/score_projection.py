@@ -677,7 +677,7 @@ async def unscored_families(
     session: AsyncSession, queued: Sequence[Any]
 ) -> set[tuple[str, str]]:
     """The families whose queue rows all change a task and nothing else (no job) and
-    that hold no trial and no stored outcome or job row: nothing to score or clear."""
+    that hold no trial, Harbor job or stored outcome row: nothing to score or clear."""
     families = {(row.task_org, row.task_name) for row in queued}
     families -= {(row.task_org, row.task_name) for row in queued if row.job_id}
     if not families:
@@ -693,7 +693,7 @@ async def unscored_families(
     )
     # Review (job-less stored outcome rows) does not hold as a gap: a trial outcome
     # cascades from its trial, so only an imported trial with no `task_id` is found by
-    # the outcome branch alone, and a stored job row is found by the last branch.
+    # the outcome branch alone, and a stored job row and a Harbor job by the last two.
     scored = sa.union(
         sa.select(Task.org, Task.name)
         .join(Trial, Trial.task_id == Task.task_id)
@@ -715,14 +715,20 @@ async def unscored_families(
                 candidates.c.name == JobOutcome.task_name,
             ),
         ),
+        sa.select(Task.org, Task.name)
+        .join(JobSubmission, JobSubmission.task_id == Task.task_id)
+        .join(
+            candidates,
+            sa.and_(candidates.c.org == Task.org, candidates.c.name == Task.name),
+        )
+        .where(JobSubmission.kind == HARBOR_RUN_KIND),
     )
     return families - {(org, name) for org, name in await session.execute(scored)}
 
 
 async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
-    """*queued* without the rows of families that have nothing to score: they are
-    dequeued unprojected and their boards marked once for the whole set, as a task
-    change marks them; a trial landing later queues its own row in its own commit."""
+    """*queued* without the rows of families with nothing to score, dequeued unprojected
+    and their boards marked once; a later trial queues its own row in its own commit."""
     # Imported here because the board reads leaderboards, whose modules import this one.
     from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards

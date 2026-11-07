@@ -1302,6 +1302,24 @@ async def test_a_family_with_stored_rows_but_no_trials_still_projects(session, u
     assert await session.scalar(stored) == 0
 
 
+async def test_a_family_with_a_source_job_but_no_rows_still_projects(
+    session, users, monkeypatch
+):
+    """A repair requeue of a family whose job has no trial and no stored row must
+    project, so the zero-trial job row it lacks gets written."""
+    _benchmark_row, task, group = await _family(session)
+    _job, trial = await _trial(session, group, task, reward=0.5)
+    await _commit(session)
+    await session.execute(sa.delete(Trial).where(Trial.trial_id == trial.trial_id))
+    await session.execute(sa.delete(JobOutcome))
+    await session.execute(sa.delete(ScoreRefreshQueue))
+    await _commit(session)
+    asked = _count_projections(monkeypatch)
+    await score_projection.requeue_families(session, [(task.org, task.name)])
+    await _commit(session)
+    assert {(org, name) for org, name, _job in asked} == {(task.org, task.name)}
+
+
 def select_job_outcomes(task):
     """The summed trial counts of the stored job rows of `task`'s family."""
     return (
