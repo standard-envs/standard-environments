@@ -351,6 +351,7 @@ def _record_commit(commit: str, destination: Path) -> int:
                     environment=environment,
                     workers=slots.indexes,
                     slot_fds=slots.inherited,
+                    holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
                     on_chunk_exit=keep_passed(saved, work, tree, data_dir),
                 )
             finally:

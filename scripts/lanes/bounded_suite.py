@@ -29,6 +29,7 @@ from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
     make_gate_temp_dir,
+    note_holder,
     serial_options,
 )
 
@@ -567,6 +568,7 @@ def run(
     environment: dict[str, str] | None = None,
     workers: list[int] | None = None,
     slot_fds: tuple[int, ...] = (),
+    holders: dict[int, int] | None = None,
     on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes, printing each as it ends and telling
@@ -618,6 +620,8 @@ def run(
                             start_new_session=True,
                             pass_fds=slot_fds,
                         )
+                        if holders and (owner := holders.get(lane)) is not None:
+                            note_holder(owner, process.pid)
                         running[process.pid] = (process, lane, chunk, log)
                         if not exits.add(process.pid):
                             completed.append(process.pid)
@@ -631,6 +635,8 @@ def run(
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
                 process.returncode = code = exit_code(pid, status, over)
+                if holders and (owner := holders.get(lane)) is not None:
+                    note_holder(owner, os.getpid())
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
@@ -710,6 +716,7 @@ def main() -> int:
                 pytest_args,
                 workers=slots.indexes,
                 slot_fds=slots.inherited,
+                holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
             )
         finally:
             slots.close()

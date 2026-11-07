@@ -64,6 +64,7 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
         *,
         workers: list[int],
         slot_fds: tuple[int, ...] = (),
+        holders: dict[int, int] | None = None,
     ) -> int:
         """The scheduler receives the slot's worker id and the descriptors to keep."""
         assert planned == [["test_one.py"]] and budget == GATE and args == []
@@ -367,6 +368,64 @@ def test_the_wrapper_strips_xdist_and_passes_the_slot(
     assert seen["addopts"] == "-x"
     assert seen["worker"] == "gw0"
     assert seen["fds"]
+
+
+def test_a_dead_owner_pid_blocks_instead_of_spinning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A killed runner's child keeps the slot, and the waiter sleeps until it exits."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    slots = held[0]
+    fd = slots.inherited[0]
+    script = (
+        "import os, sys, time, subprocess\n"
+        "fd = int(sys.argv[1])\n"
+        "gone = subprocess.Popen([sys.executable, '-c', 'pass'])\n"
+        "pid = gone.pid\n"
+        "gone.wait()\n"
+        "os.lseek(fd, 0, os.SEEK_SET)\n"
+        "os.ftruncate(fd, 0)\n"
+        "os.write(fd, str(pid).encode())\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    child = subprocess.Popen(
+        [sys.executable, "-c", script, str(fd)],
+        pass_fds=(fd,),
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    waiter = None
+    try:
+        assert child.stdout is not None and _line(child.stdout) == "ready\n"
+        os.close(fd)
+        slots._fds.clear()
+        waiter = _slot_child(locks, 1)
+        assert waiter.stderr is not None and waiter.stdout is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        assert not select.select([waiter.stdout], [], [], 0.8)[0]
+        cpu = subprocess.run(
+            ["ps", "-o", "%cpu=", "-p", str(waiter.pid)],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+        assert float(cpu.strip() or "0") < 30
+        child.kill()
+        child.wait()
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        if waiter is not None:
+            _stop(waiter)
+        for other in held[1:]:
+            other.close()
+        slots._fds.clear()
+        slots.close()
 
 
 def test_linux_wait_arms_inotify_through_libc(

@@ -59,11 +59,16 @@ def _holder_pids(fds: list[int]) -> list[int]:
     return pids
 
 
-def _claim(fd: int) -> None:
-    """Record this process as the slot's holder so a waiter can watch its exit."""
+def _claim(fd: int, pid: int | None = None) -> None:
+    """Record `pid` as the slot's holder so a waiter can watch its exit."""
     os.lseek(fd, 0, os.SEEK_SET)
     os.ftruncate(fd, 0)
-    os.write(fd, str(os.getpid()).encode())
+    os.write(fd, str(os.getpid() if pid is None else pid).encode())
+
+
+def note_holder(fd: int, pid: int) -> None:
+    """Point waiters at `pid` while that process is the one holding the slot."""
+    _claim(fd, pid)
 
 
 def _stamp(wake: int) -> None:
@@ -284,6 +289,7 @@ def acquire_slots(count: int) -> HeldSlots:
             holding = True
             watch: _ReleaseWatch | None = None
             rescan = False
+            block_fd: int | None = None
             try:
                 got: list[int] = []
                 for index, fd in enumerate(slot_fds):
@@ -311,8 +317,10 @@ def acquire_slots(count: int) -> HeldSlots:
                     fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                 busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
                 pids = _holder_pids(busy)
+                # A dead pid with the lock still held is a child that inherited the
+                # descriptor. Rescanning here would spin until that child exits.
                 if any(not _alive(pid) for pid in pids):
-                    rescan = True
+                    block_fd = busy[0]
                 else:
                     watch = _arm_release(wake, wake_path, pids)
                     rescan = watch is None
@@ -322,6 +330,21 @@ def acquire_slots(count: int) -> HeldSlots:
             if rescan:
                 if watch is not None:
                     watch.close()
+                continue
+            if block_fd is not None:
+                if not announced:
+                    print(
+                        f"lane-slot: waiting for {count} free lane(s) of {SLOT_COUNT}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    announced = True
+                while True:
+                    try:
+                        fcntl.flock(block_fd, fcntl.LOCK_EX)
+                        break
+                    except InterruptedError:
+                        continue
                 continue
             if not announced:
                 print(
