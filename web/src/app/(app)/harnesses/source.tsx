@@ -289,7 +289,7 @@ export function HarnessSource({
             />
           </>
         )}
-        <SourceIntegration harness={harness} />
+        {!privateVersion && <SourceIntegration harness={harness} />}
       </div>
     </div>
   );

@@ -368,18 +368,28 @@ it("prefers a mounted target when a section binds multiple targets and reveals e
   }
 });
 
-it("expands a collapsed parent guide when its child guide becomes selected and ignores summary disclosure clicks", /** Keep active child guides visible in the tree and let toggleable headings close cleanly. */ async () => {
+it("expands a collapsed parent guide when its child guide becomes selected and handles article heading clicks", /** Keep active child guides visible in the tree and select plain article headings unless text is highlighted or inside a disclosure summary. */ async () => {
   const child = { ...summary, id: "child", slug: "child", title: "Child guide", parent_id: "page" };
   state.pages.mockResolvedValue({ items: [summary, child], total: 2 });
-  state.page.mockImplementation(/** Return the requested guide with a toggleable heading. */ async (slug: string) => ({
+  state.page.mockImplementation(/** Return the requested guide with a toggleable heading and a plain heading. */ async (slug: string) => ({
     ...(slug === "child" ? child : summary),
-    blocks: [{ id: "toggle-sec", type: "heading", props: { isToggleable: true, level: 2 }, content: [{ type: "text", text: "Toggleable section" }], children: [{ id: "toggle-body", type: "paragraph", content: [{ type: "text", text: "Inside toggle" }] }] }],
+    blocks: [
+      { id: "toggle-sec", type: "heading", props: { isToggleable: true, level: 2 }, content: [{ type: "text", text: "Toggleable section" }], children: [{ id: "toggle-body", type: "paragraph", content: [{ type: "text", text: "Inside toggle" }] }] },
+      { id: "plain-sec", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Plain section" }] },
+    ],
   }));
   const view = mount();
   fireEvent.click(await screen.findByRole("button", { name: "Collapse Guide" }));
   expect(screen.queryByRole("link", { name: "Child guide" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Toggleable section", { selector: "h3" }));
   expect(state.select).not.toHaveBeenCalled();
+  const selection = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false } as Selection);
+  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  expect(state.select).not.toHaveBeenCalled();
+  selection.mockReturnValue({ isCollapsed: true } as Selection);
+  fireEvent.click(screen.getByText("Plain section", { selector: "h3" }));
+  expect(state.select).toHaveBeenCalledWith("guide", "plain-sec");
+  selection.mockRestore();
   state.currentSlug = "child";
   view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="child" /></QueryClientProvider>);
   expect(await screen.findByRole("link", { name: "Child guide" })).toBeVisible();

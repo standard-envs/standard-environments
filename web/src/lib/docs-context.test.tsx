@@ -618,6 +618,8 @@ it("opens a collapsed details disclosure when revealing harnesses-integration an
   expect(docsTargetHostsPath("harnesses-mine", "/harnesses/aider")).toBe(false);
   expect(docsTargetHostsPath("harnesses-source", "/harnesses/versions/v1")).toBe(false);
   expect(docsTargetHostsPath("harnesses-source", "/harnesses/aider")).toBe(true);
+  expect(docsTargetHostsPath("harnesses-integration", "/harnesses/versions/v1")).toBe(false);
+  expect(docsTargetHostsPath("harnesses-integration", "/harnesses/aider")).toBe(true);
 
   navigation.pathname = "/harnesses/aider";
   window.history.replaceState(null, "", "/harnesses/aider");

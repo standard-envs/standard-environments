@@ -20,7 +20,7 @@ export const DOCS_TARGETS = [
   { key: "harnesses", label: "Harnesses", href: "/harnesses", slug: "harnesses" },
   { key: "harnesses-library", label: "Harnesses: Library", href: "/harnesses", hostExactPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open Library to see the public harness catalog." },
   { key: "harnesses-source", label: "Harnesses: Original source and Harbor adapter", href: "/harnesses", hostPaths: ["/harnesses"], excludedPaths: ["/harnesses/versions"], slug: "harnesses", contextNotice: "Choose a community harness to see its source and Harbor adapter." },
-  { key: "harnesses-integration", label: "Harnesses: Integration details", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open a harness source import to see its integration details." },
+  { key: "harnesses-integration", label: "Harnesses: Integration details", href: "/harnesses", hostPaths: ["/harnesses"], excludedPaths: ["/harnesses/versions"], slug: "harnesses", contextNotice: "Open a harness source import to see its integration details." },
   { key: "harnesses-mine", label: "Harnesses: My harnesses", href: "/harnesses", hostExactPaths: ["/harnesses"], hostPaths: ["/harnesses/versions"], slug: "harnesses", contextNotice: "Open My harnesses to see your private harness versions." },
   { key: "runs", label: "Runs and results", href: "/runs", slug: "results" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "benchmarks" },

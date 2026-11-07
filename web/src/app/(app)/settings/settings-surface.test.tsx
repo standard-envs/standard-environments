@@ -7,10 +7,10 @@ import * as identityStore from "@/lib/identity-store";
 import { SettingsSurface } from "./settings-surface";
 
 const routerPush = vi.fn();
-vi.mock("next/navigation", () => ({
-  useSearchParams: () => new URLSearchParams(window.location.search),
-  usePathname: () => "/settings",
-  useRouter: () => ({ push: routerPush }),
+vi.mock("next/navigation", /** Mock Next.js navigation hooks for SettingsSurface. */ () => ({
+  useSearchParams: /** Read the current location query string. */ () => new URLSearchParams(window.location.search),
+  usePathname: /** Return the Settings route pathname. */ () => "/settings",
+  useRouter: /** Return the mocked router push handler. */ () => ({ push: routerPush }),
 }));
 
 const mocks = vi.hoisted(() => ({
@@ -166,7 +166,7 @@ describe("SettingsSurface", () => {
     expect(mocks.people).not.toHaveBeenCalled();
   });
 
-  it("maps Settings sections to registered docs targets and focuses the real pane when revealed", async () => {
+  it("maps Settings sections to registered docs targets and focuses the real pane when revealed", /** Verify Settings follow targets and cross-section reveal focus. */ async () => {
     Element.prototype.scrollIntoView = vi.fn();
     window.history.replaceState(null, "", "/settings?section=profile");
     routerPush.mockReset();
@@ -210,7 +210,7 @@ describe("SettingsSurface", () => {
         <SettingsSurface section="credentials" />
       </DocsProvider>,
     );
-    await waitFor(() => {
+    await waitFor(/** Wait for the revealed credentials pane to receive focus. */ () => {
       expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus();
     });
   });

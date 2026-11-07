@@ -219,6 +219,7 @@ it("makes private raw files downloadable even when preview is refused", /** Chec
   expect(screen.getByRole("link", { name: "Raw / download" })).toHaveAttribute(
     "href", "/api/ge/harnesses/versions/private-id/file?path=data.bin&raw=true",
   );
+  expect(screen.queryByText("Integration details")).not.toBeInTheDocument();
 });
 
 it("opens a deep-linked file on its page at the requested revision", /** Verify deep links select the requested file and revision. */ async () => {

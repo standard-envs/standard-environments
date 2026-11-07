@@ -308,9 +308,9 @@ reason = "make_home: one private vendor CLI home per listing call, removed by it
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/credentials/usage.py"
-names = ["tempfile"]
+names = ["cli_home_root", "tempfile"]
 host = "SCRATCH"
-reason = "_anthropic_sdk_events: one TemporaryDirectory per Claude subscription usage check, removed when the call returns"
+reason = "_anthropic_sdk_events: one TemporaryDirectory under cli_home_root per Claude subscription usage check, removed when the call returns"
 
 [[allow]]
 module = "services/worker/src/ge_worker/service.py"
