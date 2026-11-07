@@ -27,6 +27,7 @@ export class LiveEvents {
   private dropped = false;
   private hidden = false;
   private held = new Set<string>();
+  private heldReads = new Set<Subscription>();
   private heldAll = false;
   private scheduled = false;
   // Refused reopens since the last ready stream; each one waits twice as long.
@@ -45,7 +46,10 @@ export class LiveEvents {
       else if (event.type === "removed") this.fetchedAt.delete(event.query.queryHash);
     });
     this.subscriptions.add(subscription);
-    if (this.missed(subscription)) this.rerun(() => true, subscription);
+    if (this.missed(subscription)) {
+      if (this.hidden) this.heldReads.add(subscription);
+      else this.rerun(() => true, subscription);
+    }
     this.schedule();
     return () => {
       this.subscriptions.delete(subscription);
@@ -71,21 +75,22 @@ export class LiveEvents {
     this.dropped = false;
     this.hidden = false;
     this.held.clear();
+    this.heldReads.clear();
     this.heldAll = false;
     this.refusals = 0;
   }
 
-  /** Keep the stream while the tab is hidden and hold its changes; showing the tab re-reads
-   *  only the subscriptions whose subjects changed meanwhile, once. */
+  /** Keep the stream while the tab is hidden and hold its re-reads; showing the tab re-reads, once,
+   *  what changed meanwhile, what a subscriber added while hidden missed, and any read that failed. */
   setHidden(hidden: boolean): void {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
     if (hidden) return;
-    const [all, held] = [this.heldAll, this.held];
+    const [all, held, reads] = [this.heldAll, this.held, this.heldReads];
     this.heldAll = false;
     this.held = new Set();
-    if (all) this.onChange();
-    else if (held.size > 0) this.onChange(held);
+    this.heldReads = new Set();
+    this.rerun((s) => all || reads.has(s) || [...s.subjects].some((subject) => held.has(subject)) || this.failed(s));
   }
 
   /** Re-read the subscriptions hearing these subjects (all of them when none are named),

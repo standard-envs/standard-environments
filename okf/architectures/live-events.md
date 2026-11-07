@@ -381,8 +381,9 @@ development-identity, other API requests and other streams retain their existing
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
 the delay starts over once a stream sends `ready`. A hidden tab keeps its stream open and holds
-the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them); showing the
-tab re-reads those subscriptions once, and a failed read waits for the next heartbeat after it.
+the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
+subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
+subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.
 Zero's `hiddenTabDisconnectDelay` is the largest delay `setTimeout` accepts, so the tab keeps its replica too.
 
 A page reads a row and then subscribes, so a change can land in between. Two rules close

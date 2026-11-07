@@ -75,6 +75,31 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
   });
 
+  it("retries a read that failed before the tab hid as soon as it is shown, not on a hidden heartbeat", async () => {
+    await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].emit("heartbeat");
+    expect(invalidate).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+  });
+
+  it("holds a missed change for a subscription added while the tab is hidden until it is shown", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:x"], ["job", "x"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
+    const read = vi.fn();
+    live.add(["job:a"], read, 0);
+    expect(read).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
   it("re-reads a subject the server first refused once a later stream accepts it", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);

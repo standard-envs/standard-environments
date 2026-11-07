@@ -37,3 +37,10 @@
   status: pass
   method: "Re-read the 'optional Zero service synchronizes', 'Sync tokens' and query-ingress paragraphs against services/zero/src/schema.ts, queries.ts, publication.json and HIDDEN_TAB_DISCONNECT_MS in web/src/lib/zero-reads.tsx (review findings 1 and 2); did not re-read the stored-page or run-group sections."
   details: "Hidden tab keeps its replica and its re-check; publication no longer lists tasks, trials or run groups."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:30:51Z"
+  kind: reread
+  status: pass
+  method: "Re-read the hidden-tab paragraph against web/src/lib/live-events.tsx add, setHidden, onChange and the heartbeat handler after review round 2; did not re-read the server-side sections."
+  details: "A subscriber added while hidden holds its missed change; showing the tab also retries failed reads."
