@@ -2,6 +2,9 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { spawnSync } from "node:child_process";
+import { createSign, generateKeyPairSync } from "node:crypto";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { createRequire } from "node:module";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -89,53 +92,71 @@ process.stdout.write(JSON.stringify({client: combinedEnv.WORKOS_CLIENT_ID, key: 
 });
 
 it("uses real AuthKit PKCE callback and refresh without an administrative key", async () => {
-  vi.stubEnv("WORKOS_API_KEY", "");
-  vi.stubEnv("WORKOS_CLIENT_ID", "client_synthetic123");
-  vi.stubEnv("WORKOS_COOKIE_PASSWORD", "synthetic-cookie-secret-with-at-least-32-characters");
-  vi.stubEnv("WORKOS_COOKIE_MAX_AGE", "28800");
-  vi.stubEnv("NEXT_PUBLIC_WORKOS_REDIRECT_URI", "http://localhost:3028/auth/callback");
-  vi.stubEnv("WORKOS_CLAIM_TOKEN", "");
-  const token = [
-    Buffer.from(JSON.stringify({ alg: "RS256" })).toString("base64url"),
-    Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", exp: 2000000000 })).toString("base64url"),
-    "synthetic-signature",
-  ].join(".");
-  const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
-    access_token: token,
-    refresh_token: "synthetic-refresh-token",
-    authentication_method: "OAuth",
-    user: {
-      object: "user", id: "user_synthetic", email: "developer@example.test",
-      email_verified: true, first_name: null, last_name: null,
-      profile_picture_url: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
-    },
-  }));
-  vi.stubGlobal("fetch", fetchMock);
-  const authkit = await import("@workos-inc/authkit-nextjs");
-  const url = new URL(await authkit.getSignInUrl({ redirectUri: "http://localhost:3028/auth/callback", returnTo: "/benchmarks" }));
-  expect(url.searchParams.get("code_challenge_method")).toBe("S256");
-  expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
-  const callback = new URL("http://localhost:3028/auth/callback");
-  callback.searchParams.set("code", "synthetic-code");
-  callback.searchParams.set("state", url.searchParams.get("state")!);
-  const request = new NextRequest(callback, {
-    headers: { Cookie: Array.from(cookieJar, ([name, value]) => `${name}=${value}`).join("; ") },
+  // AuthKit 4.5 checks each access token against the client's JWKS, served here on loopback.
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  const jwks = { keys: [{ ...publicKey.export({ format: "jwk" }), kid: "synthetic-key", alg: "RS256", use: "sig" }] };
+  const jwksRequests: string[] = [];
+  const server = createServer((request, response) => {
+    jwksRequests.push(request.url ?? "");
+    response.setHeader("content-type", "application/json");
+    response.end(JSON.stringify(jwks));
   });
-  const response = await authkit.handleAuth({ baseURL: "http://localhost:3028" })(request);
-  expect(response.status).toBe(307);
-  expect(response.headers.get("location")).toBe("http://localhost:3028/benchmarks");
-  expect((await authkit.refreshSession()).user?.id).toBe("user_synthetic");
-  expect(fetchMock).toHaveBeenCalledTimes(2);
-  const payloads = fetchMock.mock.calls.map(([, init]) => {
-    expect(new Headers(init?.headers).has("Authorization")).toBe(false);
-    const body = JSON.parse(String(init?.body));
-    expect(body.client_id).toBe("client_synthetic123");
-    expect(body).not.toHaveProperty("client_secret");
-    return body;
-  });
-  expect(payloads[0]).toMatchObject({ grant_type: "authorization_code", code: "synthetic-code" });
-  expect(payloads[0].code_verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
-  expect(payloads[1]).toMatchObject({ grant_type: "refresh_token", refresh_token: "synthetic-refresh-token" });
-  await expect(authkit.getWorkOS().userManagement.sendInvitation({ email: "invite@example.test" })).rejects.toThrow("API key required");
-  expect(fetchMock).toHaveBeenCalledTimes(2);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    vi.stubEnv("WORKOS_API_HOSTNAME", "127.0.0.1");
+    vi.stubEnv("WORKOS_API_HTTPS", "false");
+    vi.stubEnv("WORKOS_API_PORT", String((server.address() as AddressInfo).port));
+    vi.stubEnv("WORKOS_API_KEY", "");
+    vi.stubEnv("WORKOS_CLIENT_ID", "client_synthetic123");
+    vi.stubEnv("WORKOS_COOKIE_PASSWORD", "synthetic-cookie-secret-with-at-least-32-characters");
+    vi.stubEnv("WORKOS_COOKIE_MAX_AGE", "28800");
+    vi.stubEnv("NEXT_PUBLIC_WORKOS_REDIRECT_URI", "http://localhost:3028/auth/callback");
+    vi.stubEnv("WORKOS_CLAIM_TOKEN", "");
+    const unsigned = [
+      Buffer.from(JSON.stringify({ alg: "RS256", kid: "synthetic-key" })).toString("base64url"),
+      Buffer.from(JSON.stringify({ sub: "user_synthetic", sid: "session_synthetic", exp: 2000000000 })).toString("base64url"),
+    ].join(".");
+    const token = `${unsigned}.${createSign("RSA-SHA256").update(unsigned).sign(privateKey).toString("base64url")}`;
+    const fetchMock = vi.fn<typeof fetch>(async () => Response.json({
+      access_token: token,
+      refresh_token: "synthetic-refresh-token",
+      authentication_method: "OAuth",
+      user: {
+        object: "user", id: "user_synthetic", email: "developer@example.test",
+        email_verified: true, first_name: null, last_name: null,
+        profile_picture_url: null, created_at: "2026-10-01T00:00:00Z", updated_at: "2026-10-01T00:00:00Z",
+      },
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    const authkit = await import("@workos-inc/authkit-nextjs");
+    const url = new URL(await authkit.getSignInUrl({ redirectUri: "http://localhost:3028/auth/callback", returnTo: "/benchmarks" }));
+    expect(url.searchParams.get("code_challenge_method")).toBe("S256");
+    expect(url.searchParams.get("code_challenge")).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const callback = new URL("http://localhost:3028/auth/callback");
+    callback.searchParams.set("code", "synthetic-code");
+    callback.searchParams.set("state", url.searchParams.get("state")!);
+    const request = new NextRequest(callback, {
+      headers: { Cookie: Array.from(cookieJar, ([name, value]) => `${name}=${value}`).join("; ") },
+    });
+    const response = await authkit.handleAuth({ baseURL: "http://localhost:3028" })(request);
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("http://localhost:3028/benchmarks");
+    expect((await authkit.refreshSession()).user?.id).toBe("user_synthetic");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const payloads = fetchMock.mock.calls.map(([, init]) => {
+      expect(new Headers(init?.headers).has("Authorization")).toBe(false);
+      const body = JSON.parse(String(init?.body));
+      expect(body.client_id).toBe("client_synthetic123");
+      expect(body).not.toHaveProperty("client_secret");
+      return body;
+    });
+    expect(payloads[0]).toMatchObject({ grant_type: "authorization_code", code: "synthetic-code" });
+    expect(payloads[0].code_verifier).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+    expect(payloads[1]).toMatchObject({ grant_type: "refresh_token", refresh_token: "synthetic-refresh-token" });
+    await expect(authkit.getWorkOS().userManagement.sendInvitation({ email: "invite@example.test" })).rejects.toThrow("API key required");
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(jwksRequests).toEqual(["/sso/jwks/client_synthetic123"]);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
 });

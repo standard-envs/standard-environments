@@ -61,8 +61,8 @@ test('source mismatch in the final file refuses every package write', verifySour
 async function verifyPackageVersion() {
   const value = await fixture();
   try {
-    await writeFile(join(value.packageRoot, 'package.json'), JSON.stringify({version: '1.11.2'}));
-    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires Zero 1.11.1/);
+    await writeFile(join(value.packageRoot, 'package.json'), JSON.stringify({version: '1.11.3'}));
+    await assert.rejects(applyAuthEventsProofPatch(value.root), /requires Zero 1.11.2/);
   } finally {await value.remove();}
 }
 test('a matching source with a different package version is refused', verifyPackageVersion);

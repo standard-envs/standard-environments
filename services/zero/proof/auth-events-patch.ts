@@ -139,7 +139,7 @@ export async function applyAuthEventsProofPatch(serviceRoot: string): Promise<vo
   const packageRoot = await realpath(join(root, 'node_modules/@rocicorp/zero'));
   if (!packageRoot.startsWith(root + '/')) throw new Error('Authorization proof refuses shared dependencies');
   const metadata = JSON.parse(await readFile(join(packageRoot, 'package.json'), 'utf8')) as {version: string};
-  if (metadata.version !== '1.11.1') throw new Error('Authorization proof requires Zero 1.11.1');
+  if (metadata.version !== '1.11.2') throw new Error('Authorization proof requires Zero 1.11.2');
   const changes: {path: string; source: string}[] = [];
   for (const patch of patches) {
     const path = await realpath(join(packageRoot, 'out', patch.path));

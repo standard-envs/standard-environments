@@ -237,7 +237,9 @@ were `0600`; the web API key was empty and no backend/admin key was supplied.
 The real AuthKit transport regression exercises its sealed PKCE callback and
 refresh with the installed Node SDK, verifies neither request sends
 `client_secret` or an Authorization header, and proves invitation creation is
-rejected before any HTTP request when no API key is available.
+rejected before any HTTP request when no API key is available. Since the move to
+AuthKit 4.5.0 on 2026-11-06, both steps check the access token's signature against
+the client's JWKS, so the regression signs a real RS256 token and serves its key on loopback.
 The Next dotenv regression confirms that a quoted interpolation placeholder
 expands to an empty password and that supported base64/URL-safe passwords
 retain their exact bytes. Setup refuses that placeholder before either env

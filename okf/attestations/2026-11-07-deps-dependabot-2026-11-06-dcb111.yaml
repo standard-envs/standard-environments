@@ -1,0 +1,63 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:23:56Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph, the runtime sentence and the authorization-experiment paragraph against services/zero/package.json (@rocicorp/zero 1.11.2, packageManager npm@10.9.9), services/zero/Dockerfile (zero:1.11.2 index digest a76d2247) and proof/auth-events-patch.ts (1.11.2 guard; all six source hashes match the installed 1.11.2). The measured-latency paragraph (1.11.1, 2026-11-06) is a dated measurement and was left. The rest of the note was not re-read."
+  details: "Zero 1.11.1 to 1.11.2, npm 10.9.8 to 10.9.9 and upstream Node 22.23.1 to 22.23.4, as the Zero 1.11.2 image ships (checked with docker run)."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:23:58Z"
+  kind: reread
+  status: pass
+  method: "Read the two lockfile-regeneration sentences against services/zero/package.json packageManager (npm@10.9.9). The rest of the runbook was not re-read."
+  details: "The services/zero lock is regenerated with npx npm@10.9.9, the npm in Zero 1.11.2's image."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:00Z"
+  kind: reread
+  status: pass
+  method: "Read the AuthKit transport-regression paragraph against web/src/lib/workos-public-client.test.ts and AuthKit 4.5.0's dist/esm/session.js verifyAccessToken (jose jwtVerify on createRemoteJWKSet of getJwksUrl). The rest of the note was not re-read."
+  details: "AuthKit 4.5.0 verifies the access token against the client's JWKS; the regression signs a real RS256 token and serves its key on loopback."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/src/lib/workos-public-client.test.ts changed. Searched the body for public-client, authkit, jwks and the test path; the test appears only as a source, and the JWKS text describes the API's own verifier. Not re-read otherwise."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because landing/package.json and its lock changed. Searched the body for astro, wrangler, linkedom, @astrojs and landing versions; it names none of the bumped versions. Not re-read otherwise."
+- note: "okf/research/aikido-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web and landing lockfiles changed. Searched for next 16.4.x, wrangler 4.15x, Zero, oxfmt, tinypool, sharp, undici and radix: the dated entries (web on 16.4.2 from 2026-11-02, wrangler 4.151.2, Zero 1.11.1 taking oxfmt ^0.65.0) record what was true then; Zero 1.11.2 has the same 48 dependency ranges as 1.11.1, so the tinypool override still applies. Not re-read otherwise."
+- note: "okf/research/aikido-undici-2026-11-03.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web and landing lockfiles changed. Searched for next 16.4.x, wrangler 4.15x, Zero, oxfmt, tinypool, sharp, undici and radix: the dated entries (web on 16.4.2 from 2026-11-02, wrangler 4.151.2, Zero 1.11.1 taking oxfmt ^0.65.0) record what was true then; Zero 1.11.2 has the same 48 dependency ranges as 1.11.1, so the tinypool override still applies. Not re-read otherwise."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because web/package.json changed. Searched for assistant-ui, 0.15, lucide, react-query and next versions; it names the assistant-ui panel but no version or API the 0.15.31 bump changes. Not re-read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for 1.11, npm and Node versions; neither names a Zero, npm or Node version. Not re-read otherwise."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/deps-dependabot-2026-11-06"
+  at: "2026-11-07T01:24:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for 1.11, npm and Node versions; neither names a Zero, npm or Node version. Not re-read otherwise."
