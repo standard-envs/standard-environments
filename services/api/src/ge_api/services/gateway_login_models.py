@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import sqlalchemy as sa
 from pydantic import SecretStr
@@ -40,11 +41,17 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
 
 
 def _cache_markers(route: JobGatewayRoute) -> bool:
-    """Whether the route provider's upstream row says this model needs cache markers."""
+    """Whether this route's model id or its stored write price needs markers."""
     upstream = provider_upstream(route.provider) if route.provider else None
+    if upstream is None:
+        return False
+    raw = route.cache_creation_input_token_cost
+    write = None if raw is None else Decimal(str(raw))
     return (
-        upstream is not None
-        and upstream.cache_control_points(route.model.partition("/")[2]) is not None
+        upstream.cache_control_points(
+            route.model.partition("/")[2], cache_write_price=write
+        )
+        is not None
     )
 
 

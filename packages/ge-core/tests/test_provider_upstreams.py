@@ -478,11 +478,20 @@ def test_openai_and_deepseek_upstreams_are_never_marked() -> None:
         )
 
 
-def _login_route(provider: CredentialProvider, model: str):
-    """An own-key route exposing the two fields the marker check reads."""
+def _login_route(
+    provider: CredentialProvider,
+    model: str,
+    *,
+    cache_write_price: Decimal | None = None,
+):
+    """An own-key route exposing the fields the marker check reads."""
     from types import SimpleNamespace
 
-    return SimpleNamespace(provider=provider, model=model)
+    return SimpleNamespace(
+        provider=provider,
+        model=model,
+        cache_creation_input_token_cost=cache_write_price,
+    )
 
 
 def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None:
@@ -517,15 +526,21 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
     openrouter = PROVIDER_UPSTREAMS[CredentialProvider.OPENROUTER]
     for row in _catalog_rows(_OR_CATALOG):
         model_id = str(row["id"])
-        rule = openrouter.cache_control_points(
-            model_id, cache_write_price=_write_price(row)
-        )
+        write = _write_price(row)
+        rule = openrouter.cache_control_points(model_id, cache_write_price=write)
         glob_only = openrouter.cache_control_points(model_id)
         if fnmatchcase(model_id, "anthropic/*"):
             assert static_points == rule == glob_only == _default_points()
         else:
             assert glob_only is None
         route_model = f"openrouter/{model_id}"
+        assert _cache_markers(
+            _login_route(
+                CredentialProvider.OPENROUTER,
+                route_model,
+                cache_write_price=write,
+            )
+        ) is (rule is not None)
         assert _cache_markers(
             _login_route(CredentialProvider.OPENROUTER, route_model)
         ) is (glob_only is not None)

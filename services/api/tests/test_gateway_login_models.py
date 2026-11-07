@@ -1,4 +1,4 @@
-"""Own-key login entries take markers from the upstream rule and pass nothing new."""
+"""Own-key login entries take markers from the upstream rule."""
 
 from __future__ import annotations
 
@@ -36,3 +36,13 @@ def test_gateway_login_cache_markers_unchanged_for_anthropic_and_openai_routes()
     assert not _cache_markers(
         _route(CredentialProvider.CHEAPERINFERENCE, "cheaperinference/gpt-4.1-nano")
     )
+
+
+def test_own_key_openrouter_passes_its_stored_write_price() -> None:
+    """A priced OpenRouter own-key route is marked; an unpriced one is not."""
+    model = "openrouter/qwen/qwen3.7-flash"
+    priced = _route(CredentialProvider.OPENROUTER, model)
+    priced.cache_creation_input_token_cost = 0.0000001
+
+    assert _cache_markers(priced)
+    assert not _cache_markers(_route(CredentialProvider.OPENROUTER, model))
