@@ -37,6 +37,73 @@ def _open(path: str) -> int:
     return fd
 
 
+#: Where `clone_gate` leaves the clone lock's path and open descriptors for its gate.
+CLONE_LOCK_ENV = "GE_PRE_PUSH_CLONE_LOCK"
+CLONE_FDS_ENV = "GE_PRE_PUSH_CLONE_FDS"
+
+
+def _waiting(turn: int) -> bool:
+    """Whether a run holds *turn*, which a queued run does until it has the lock."""
+    try:
+        fcntl.flock(turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    fcntl.flock(turn, fcntl.LOCK_UN)
+    return False
+
+
+def _wait_turn(turn: int) -> None:
+    """Wait until the queued run holds its lock and releases *turn*."""
+    fcntl.flock(turn, fcntl.LOCK_EX)
+    fcntl.flock(turn, fcntl.LOCK_UN)
+
+
+def _legacy_owner_live(fd: int) -> bool:
+    """Whether the PID an older hook's shlock left in the lock file still runs."""
+    owner = os.pread(fd, 64, 0).strip()
+    if not (owner.isdigit() and 0 < int(owner) < 2**31):
+        return False
+    try:
+        os.kill(int(owner), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def _same_file(fd: int, path: str) -> bool:
+    """Whether *fd* is open on the file now at *path*."""
+    try:
+        held, named = os.fstat(fd), os.stat(path)
+    except OSError:
+        return False
+    return (held.st_dev, held.st_ino) == (named.st_dev, named.st_ino)
+
+
+def inherited_clone_fds(path: str) -> tuple[int, int] | None:
+    """The queue and lock descriptors `clone_gate` left open for *path*; `None` if they
+    are missing or open other files, so the gate keeps the clone throughout."""
+    try:
+        queue, lock = (int(n) for n in os.environ[CLONE_FDS_ENV].split(","))
+    except (KeyError, ValueError):
+        return None
+    return (
+        (queue, lock)
+        if _same_file(queue, path + ".queue") and _same_file(lock, path)
+        else None
+    )
+
+
+def clone_handoff() -> tuple[list[str], tuple[int, ...]]:
+    """The runner flag and descriptors that pass this process's clone lock to a stage
+    it starts; both empty when `clone_gate` did not start this process."""
+    path = os.environ.get(CLONE_LOCK_ENV)
+    if path and (fds := inherited_clone_fds(path)):
+        return ["--clone-lock", path], fds
+    return [], ()
+
+
 class SuiteLock:
     """The suite lock, taken in turn: a run queues on the turn lock, so the holder
     of a long recording can step aside between its chunks."""
@@ -68,25 +135,92 @@ class SuiteLock:
 
     def queued(self) -> bool:
         """Whether another run waits for the lock this one holds."""
-        try:
-            fcntl.flock(self._turn, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return True
-        fcntl.flock(self._turn, fcntl.LOCK_UN)
-        return False
+        return _waiting(self._turn)
+
+    def release(self) -> None:
+        """Let go of the lock without closing it."""
+        fcntl.flock(self._lock, fcntl.LOCK_UN)
+
+    def wait_turn(self) -> None:
+        """Wait for the queued run to take the lock; it releases its turn then."""
+        _wait_turn(self._turn)
 
     def step_aside(self) -> None:
         """Let the queued run take the lock, then wait for it to finish."""
-        fcntl.flock(self._lock, fcntl.LOCK_UN)
-        # The queued run releases its turn once it holds the lock.
-        fcntl.flock(self._turn, fcntl.LOCK_EX)
-        fcntl.flock(self._turn, fcntl.LOCK_UN)
+        self.release()
+        self.wait_turn()
         self.acquire()
 
     def close(self) -> None:
         """Release everything this lock holds."""
         os.close(self._lock)
         os.close(self._turn)
+
+
+class CloneLease:
+    """The clone lock `clone_gate` passed to the runner as open descriptors, yielded
+    between chunks the way the suite lock is."""
+
+    def __init__(self, path: str, fds: tuple[int, int]) -> None:
+        """Open the turn file a waiting push announces itself on."""
+        self.path, self.fds, self._turn = path, fds, _open(path + ".turn")
+
+    @classmethod
+    def inherited(cls, path: str) -> "CloneLease | None":
+        """The lease on the descriptors `clone_gate` left for *path*, if it did."""
+        fds = inherited_clone_fds(path)
+        return cls(path, fds) if fds else None
+
+    def queued(self) -> bool:
+        """Whether another push waits for this clone."""
+        return _waiting(self._turn)
+
+    def release(self) -> None:
+        """Let go of the clone, lock before queue, keeping the descriptors open."""
+        for fd in reversed(self.fds):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+
+    def wait_turn(self) -> None:
+        """Wait for the queued push to take the clone."""
+        _wait_turn(self._turn)
+
+    def acquire(self) -> None:
+        """Retake the clone, holding the turn while it waits so the owner yields back;
+        refuse if the lock file was replaced or an older hook owns it now."""
+        fcntl.flock(self._turn, fcntl.LOCK_EX)
+        try:
+            for fd in self.fds:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+        finally:
+            fcntl.flock(self._turn, fcntl.LOCK_UN)
+        if not _same_file(self.fds[1], self.path) or _legacy_owner_live(self.fds[1]):
+            raise RuntimeError("pre-push: the clone lock changed hands; push again")
+
+    def close(self) -> None:
+        """Close the turn file; the inherited lock descriptors stay open."""
+        os.close(self._turn)
+
+
+class HeldLocks:
+    """A push's clone lease and the suite lock, yielded and retaken as one, clone first
+    as every gate takes them."""
+
+    def __init__(self, host: SuiteLock, clone: CloneLease) -> None:
+        """Order the held locks as they are acquired."""
+        self._members: tuple[SuiteLock | CloneLease, ...] = (clone, host)
+
+    def queued(self) -> bool:
+        """Whether another run waits on either lock."""
+        return any(member.queued() for member in self._members)
+
+    def step_aside(self) -> None:
+        """Release both locks, let each queued run take its turn, then retake both."""
+        for member in reversed(self._members):
+            member.release()
+        for member in self._members:
+            member.wait_turn()
+        for member in self._members:
+            member.acquire()
 
 
 def gate_temp_dir(worktree: str | None = None) -> str:
@@ -121,7 +255,7 @@ def clone_gate(
 ) -> int:
     """Queue a gate on its clone's kernel lock, retaining ownership across exec."""
     descriptors: list[int] = []
-    announced = False
+    turn: int | None = None
     try:
         # Legacy shlock cleanup may unlink its path; upgraded hooks keep a stable inode.
         for name in (path + ".queue", path):
@@ -130,39 +264,35 @@ def clone_gate(
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
-                if not announced:
+                if turn is None:
                     print(
                         f"pre-push: waiting for verification gate: {name}",
                         file=sys.stderr,
                     )
-                    announced = True
+                    # Held until this push has the clone (exec closes it), so the
+                    # running gate can see that it is wanted.
+                    turn = _open(path + ".turn")
+                    fcntl.flock(turn, fcntl.LOCK_EX)
                 fcntl.flock(fd, fcntl.LOCK_EX)
         if parent_pid is not None and os.getppid() != parent_pid:
             if manifest is not None:
                 with suppress(FileNotFoundError):
                     os.unlink(manifest)
             return 0
-        owner = os.read(fd, 64).strip()
-        if owner.isdigit() and 0 < int(owner) < 2**31:
-            live = True
-            try:
-                os.kill(int(owner), 0)
-            except ProcessLookupError:
-                live = False
-            except PermissionError:
-                pass
-            if live:
-                print(
-                    "pre-push: live legacy shlock gate; retry after it exits",
-                    file=sys.stderr,
-                )
-                return 1
+        if _legacy_owner_live(fd):
+            print(
+                "pre-push: live legacy shlock gate; retry after it exits",
+                file=sys.stderr,
+            )
+            return 1
         os.ftruncate(fd, 0)
         for descriptor in descriptors:
             os.set_inheritable(descriptor, True)
+        os.environ[CLONE_LOCK_ENV] = path
+        os.environ[CLONE_FDS_ENV] = ",".join(map(str, descriptors))
         os.execvp(command[0], command)
     finally:
-        for descriptor in descriptors:
+        for descriptor in [*descriptors, *([] if turn is None else [turn])]:
             os.close(descriptor)
     return 1
 

@@ -264,12 +264,15 @@ def test_clone_gate_enters_a_blocking_kernel_wait(
 ) -> None:
     """Contention must invoke blocking flock before any gate command can execute."""
     operations = []
+    turn = tmp_path / "clone.lock.turn"
 
-    def blocked(_fd: int, operation: int) -> None:
-        """Refuse the probe, then stop at the actual blocking wait boundary."""
+    def blocked(fd: int, operation: int) -> None:
+        """Refuse the probe, take the turn announcement, stop at the queue's wait."""
         operations.append(operation)
         if operation & fcntl.LOCK_NB:
             raise BlockingIOError
+        if os.path.samestat(os.fstat(fd), turn.stat()):
+            return
         raise InterruptedError("blocked kernel wait")
 
     def executed(*_args: object) -> None:
@@ -280,7 +283,11 @@ def test_clone_gate_enters_a_blocking_kernel_wait(
     monkeypatch.setattr(suite_lock.os, "execvp", executed)
     with pytest.raises(InterruptedError, match="blocked kernel wait"):
         suite_lock.clone_gate(str(tmp_path / "clone.lock"), ["unused"])
-    assert operations == [fcntl.LOCK_EX | fcntl.LOCK_NB, fcntl.LOCK_EX]
+    assert operations == [
+        fcntl.LOCK_EX | fcntl.LOCK_NB,
+        fcntl.LOCK_EX,  # the turn announcement
+        fcntl.LOCK_EX,  # the queue wait
+    ]
 
 
 @pytest.mark.parametrize("stop_signal", [signal.SIGTERM, signal.SIGKILL])
@@ -395,3 +402,93 @@ def test_late_legacy_cleanup_cannot_split_modern_gate_admission(tmp_path: Path) 
             gate.close()
 
     _hook_make_calls_for_change(tmp_path, PROBE, hook_runner=run)
+
+
+@pytest.fixture
+def lease(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """A lease on real lock and queue files, as `clone_gate` leaves them."""
+    lock = tmp_path / "clone.lock"
+    queue_fd = suite_lock._open(f"{lock}.queue")
+    lock_fd = suite_lock._open(str(lock))
+    monkeypatch.setenv(suite_lock.CLONE_FDS_ENV, f"{queue_fd},{lock_fd}")
+    held = suite_lock.CloneLease.inherited(str(lock))
+    assert held is not None
+    yield held
+    held.close()
+    os.close(queue_fd)
+    os.close(lock_fd)
+
+
+def test_a_yielded_clone_is_refused_when_its_lock_file_was_replaced(
+    tmp_path: Path, lease: suite_lock.CloneLease
+) -> None:
+    """A gate that finds another file at the lock's path must not run beside it."""
+    lease.release()
+    (tmp_path / "other").write_text("")
+    os.replace(tmp_path / "other", lease.path)
+    with pytest.raises(RuntimeError, match="push again"):
+        lease.acquire()
+
+
+def test_a_yielded_clone_is_refused_when_a_legacy_gate_now_owns_it(
+    lease: suite_lock.CloneLease,
+) -> None:
+    """An older hook's shlock leaves its live process id in the lock file."""
+    lease.release()
+    os.pwrite(lease.fds[1], str(os.getpid()).encode(), 0)
+    with pytest.raises(RuntimeError, match="push again"):
+        lease.acquire()
+
+
+@pytest.mark.parametrize("fds", [None, "not,numbers", "7", "0,1"])
+def test_descriptors_that_do_not_name_the_clone_files_are_not_inherited(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fds: str | None
+) -> None:
+    """A missing, malformed or foreign descriptor pair is not a clone lease."""
+    if fds is None:
+        monkeypatch.delenv(suite_lock.CLONE_FDS_ENV, raising=False)
+    else:
+        monkeypatch.setenv(suite_lock.CLONE_FDS_ENV, fds)
+    assert suite_lock.inherited_clone_fds(str(tmp_path / "clone.lock")) is None
+    monkeypatch.setenv(suite_lock.CLONE_LOCK_ENV, str(tmp_path / "clone.lock"))
+    assert suite_lock.clone_handoff() == ([], ())
+
+
+def test_a_yielded_gate_announces_itself_while_it_waits_to_retake_the_clone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The gate that took the clone sees the yielded one waiting, so it yields back."""
+    lock = str(tmp_path / "clone.lock")
+
+    def lease_on_new_descriptors() -> suite_lock.CloneLease:
+        """A lease like each gate's: its own open descriptors on the shared files."""
+        fds = (suite_lock._open(f"{lock}.queue"), suite_lock._open(lock))
+        monkeypatch.setenv(suite_lock.CLONE_FDS_ENV, ",".join(map(str, fds)))
+        held = suite_lock.CloneLease.inherited(lock)
+        assert held is not None
+        return held
+
+    yielded, owner = lease_on_new_descriptors(), lease_on_new_descriptors()
+    owner.acquire()
+    reached, real_flock = threading.Event(), fcntl.flock
+
+    def flock(fd: int, operation: int) -> None:
+        """Signal when the yielded gate reaches its blocking wait for the queue."""
+        if fd == yielded.fds[0] and operation == fcntl.LOCK_EX:
+            reached.set()
+        real_flock(fd, operation)
+
+    monkeypatch.setattr(suite_lock.fcntl, "flock", flock)
+    waiter = threading.Thread(target=yielded.acquire)
+    waiter.start()
+    try:
+        assert reached.wait(5)
+        announced = owner.queued()
+    finally:
+        owner.release()
+        waiter.join(timeout=5)
+        for held in (yielded, owner):
+            held.close()
+            for fd in held.fds:
+                os.close(fd)
+    assert announced and not waiter.is_alive()

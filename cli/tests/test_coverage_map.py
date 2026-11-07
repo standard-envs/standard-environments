@@ -174,7 +174,7 @@ def test_the_map_skips_a_file_a_test_deleted(tmp_path: Path) -> None:
 def test_a_map_from_an_unknown_format_is_not_read(tmp_path: Path) -> None:
     """The hook falls back to owning suites rather than misreading another format."""
     recorded = tmp_path / coverage_map.MAP_NAME
-    recorded.write_text('{"version": 2, "files": {}}\n')
+    recorded.write_text('{"version": 3, "files": {}}\n')
     assert coverage_map.load(recorded) is None
     assert coverage_map.load(tmp_path / "missing.json") is None
 

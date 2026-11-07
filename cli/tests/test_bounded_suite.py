@@ -770,3 +770,28 @@ def test_a_caller_s_environment_is_the_whole_environment(
         bounded_suite.run(planned, budget, [], cwd=tmp_path, environment=environment)
         == 0
     )
+
+
+def test_each_ended_chunk_reports_its_files_and_code_to_the_callback(
+    tmp_path: Path,
+) -> None:
+    """The recorder saves a passed chunk from this call, so it must see every end."""
+    ok, bad = (str(tmp_path / name) for name in ("test_ok.py", "test_bad.py"))
+    _write(
+        tmp_path,
+        {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "test_ok.py": "def test_ok():\n    assert True\n",
+            "test_bad.py": "def test_bad():\n    assert False\n",
+        },
+    )
+    ended: dict[tuple[str, ...], int] = {}
+
+    def record(chunk: list[str], code: int) -> None:
+        """Note the code a chunk of files ended with."""
+        ended[tuple(chunk)] = code
+
+    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    planned = bounded_suite.chunks([ok, bad], 1)
+    result = bounded_suite.run(planned, budget, [], cwd=tmp_path, on_chunk_exit=record)
+    assert (result, ended) == (1, {(ok,): 0, (bad,): 1})
