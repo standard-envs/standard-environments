@@ -7,6 +7,7 @@ from collections import Counter
 from pathlib import Path
 
 from scripts.polling_guard.common import Site
+from scripts.polling_guard.python import scan_python
 
 
 def escaped(source: str, offset: int) -> bool:
@@ -464,4 +465,13 @@ def docker_shell_sites(path: str, source: str) -> Counter[Site]:
         instruction = re.match(r"\s*(?:RUN|CMD|ENTRYPOINT)\s+(?!\[)(.*)", line, re.I)
         if instruction:
             sites.update(shell_sites(path, instruction[1]))
+    return sites
+
+
+def python_sites(path: str, source: str) -> Counter[Site]:
+    """Count Python candidates plus shell loops in its non-docstring strings."""
+    scan = scan_python(path, source)
+    sites = Counter(scan.sites)
+    for owner, literal in scan.shell_literals:
+        sites.update(shell_sites(path, literal, owner))
     return sites

@@ -1,4 +1,4 @@
-"""Find Python loop and directly recursive wait candidates."""
+"""Find Python polling candidates and retain embedded shell literals."""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ from scripts.polling_guard.bindings import (
     irrefutable_pattern,
     timing_alias,
 )
-from scripts.polling_guard.common import Site
+from scripts.polling_guard.common import CONFIG_NAMES, Site, config_enabled
 
 
 def visit_assignment_target(
@@ -200,7 +200,7 @@ def directly_recursive(
 
 
 class PythonSites(ast.NodeVisitor):
-    """Find Python loop waits and directly recursive waits."""
+    """Find Python wait candidates and retain embedded string literals."""
 
     def __init__(self, path: str) -> None:
         """Start with a module owner and no active loop."""
@@ -216,6 +216,9 @@ class PythonSites(ast.NodeVisitor):
         self.match_targets: set[str] = set()
         self.owner_classes: list[bool] = []
         self.lexical_aliases: list[dict[str, str]] = []
+        self.recursive_names: list[set[str]] = []
+        self.docstrings: set[ast.Constant] = set()
+        self.shell_literals: list[tuple[str, str]] = []
         self.future_annotations = False
 
     def visit_Module(self, node: ast.Module) -> None:
@@ -257,6 +260,21 @@ class PythonSites(ast.NodeVisitor):
                 statement.value, ast.NamedExpr
             ):
                 mark_nontimer(statement.value.target.id)
+        for declaration in ast.walk(node):
+            if (
+                isinstance(
+                    declaration,
+                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                )
+                and declaration.body
+            ):
+                first = declaration.body[0]
+                if (
+                    isinstance(first, ast.Expr)
+                    and isinstance(first.value, ast.Constant)
+                    and isinstance(first.value.value, str)
+                ):
+                    self.docstrings.add(first.value)
         self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
@@ -497,11 +515,13 @@ class PythonSites(ast.NodeVisitor):
         self.owners.append(node.name)
         self.owner_classes.append(is_class)
         self.lexical_aliases.append(future)
+        self.recursive_names.append(recursive_names)
         for statement in node.body:
             self.visit(statement)
         self.owners.pop()
         self.owner_classes.pop()
         self.lexical_aliases.pop()
+        self.recursive_names.pop()
         self.loops = old_loops
         self.aliases = old_aliases
         self.shadowed = old_shadowed
@@ -633,9 +653,10 @@ class PythonSites(ast.NodeVisitor):
     visit_GeneratorExp = comprehension
 
     def visit_Dict(self, node: ast.Dict) -> None:
-        """Visit each dictionary key before its corresponding value."""
+        """Inspect settings and visit dictionary pairs in execution order."""
         for key, value in zip(node.keys, node.values, strict=True):
             if key is not None:
+                self.config(key, value)
                 self.visit(key)
             self.visit(value)
 
@@ -673,7 +694,7 @@ class PythonSites(ast.NodeVisitor):
             self.aliases = before
 
     def visit_Call(self, node: ast.Call) -> None:
-        """Count loop waits; standalone deadlines do not recur."""
+        """Count loop waits and timer APIs; standalone deadlines do not recur."""
         named_callable = isinstance(node.func, ast.NamedExpr)
         if isinstance(node.func, ast.NamedExpr):
             self.visit(node.func)
@@ -690,8 +711,17 @@ class PythonSites(ast.NodeVisitor):
         ):
             name = self.aliases.get(first, "")
         tail = name.rsplit(".", 1)[-1]
+        if name in {"dict", "os.environ.update"}:
+            for keyword in node.keywords:
+                if keyword.arg:
+                    self.config(ast.Constant(keyword.arg), keyword.value)
+        if name == "os.environ.setdefault" and len(node.args) >= 2:
+            self.config(node.args[0], node.args[1])
         if self.loops and tail == "sleep":
-            self.add("loop-sleep")
+            # A sleep(0) recheck loop busy-polls, but the scanner cannot tell it
+            # from a yield; the repo's only one is a paging yield, so review these.
+            if not zero_delay(node):
+                self.add("loop-sleep")
         elif self.loops and (
             (
                 tail in {"wait_for", "timeout", "timeout_at"}
@@ -715,6 +745,63 @@ class PythonSites(ast.NodeVisitor):
             or (name in TEMPORAL_WAIT_TARGETS and timed_argument(node, None))
         ):
             self.add("loop-timeout")
+        if name == "signal.setitimer":
+            interval = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "interval"
+                ),
+                node.args[2] if len(node.args) > 2 else None,
+            )
+            seconds = next(
+                (
+                    keyword.value
+                    for keyword in node.keywords
+                    if keyword.arg == "seconds"
+                ),
+                node.args[1] if len(node.args) > 1 else None,
+            )
+            if interval is not None and not any(
+                isinstance(value, ast.Constant) and value.value == 0
+                for value in (interval, seconds)
+            ):
+                self.add("scheduled-callback")
+        if tail in {"call_later", "call_at", "Timer", "TimerHandle"}:
+            callback = (
+                node.args[1]
+                if len(node.args) > 1
+                else next(
+                    (
+                        arg.value
+                        for arg in node.keywords
+                        if arg.arg in {"callback", "function"}
+                    ),
+                    None,
+                )
+            )
+            recursive = bool(
+                self.recursive_names
+                and callback is not None
+                and dotted(callback) in self.recursive_names[-1]
+            )
+            if self.loops or recursive:
+                self.add("scheduled-callback")
+        if tail in {
+            "Sweep",
+            "ScheduleIntervalSpec",
+            "ScheduleSpec",
+            "CronTrigger",
+            "IntervalTrigger",
+        }:
+            detail = (
+                f"[{node.args[0].value}]"
+                if node.args
+                and isinstance(node.args[0], ast.Constant)
+                and isinstance(node.args[0].value, str)
+                else ""
+            )
+            self.add("schedule", detail)
         if isinstance(node.func, ast.Lambda):
             self.lambda_body(node.func, node)
         elif named_callable:
@@ -723,11 +810,57 @@ class PythonSites(ast.NodeVisitor):
         else:
             self.generic_visit(node)
 
+    def visit_Constant(self, node: ast.Constant) -> None:
+        """Collect non-docstring literals for the later shell scan."""
+        if isinstance(node.value, str) and node not in self.docstrings:
+            symbol = ".".join(self.owners) or "<module>"
+            self.shell_literals.append((symbol, node.value))
+
+    def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
+        """Collect one static command shape and visit its evaluated expressions."""
+        symbol = ".".join(self.owners) or "<module>"
+        literal = "".join(
+            part.value
+            if isinstance(part, ast.Constant) and isinstance(part.value, str)
+            else "__GE_DYNAMIC__"
+            for part in node.values
+        )
+        self.shell_literals.append((symbol, literal))
+
+        def expressions(value: ast.JoinedStr) -> None:
+            """Visit interpolations, including nested format specifications."""
+            for part in value.values:
+                if isinstance(part, ast.FormattedValue):
+                    self.visit(part.value)
+                    if isinstance(part.format_spec, ast.JoinedStr):
+                        expressions(part.format_spec)
+
+        expressions(node)
+
+    def config(self, key: ast.AST, value: ast.AST) -> None:
+        """Count named settings in assignments and dictionary construction."""
+        if isinstance(key, ast.Subscript):
+            key = key.slice
+        name = (
+            key.id
+            if isinstance(key, ast.Name)
+            else key.value
+            if isinstance(key, ast.Constant)
+            else None
+        )
+        if (
+            isinstance(name, str)
+            and name in CONFIG_NAMES
+            and config_enabled(name, ast.unparse(value).strip("'\""))
+        ):
+            self.sites[Site(self.path, name, "polling-config")] += 1
+
     def visit_Assign(self, node: ast.Assign) -> None:
-        """Inspect assignment targets without treating text literals as settings."""
+        """Track named settings and assignment bindings in execution order."""
         timing = timing_alias(node.value, self.aliases)
         self.visit(node.value)
         for target in node.targets:
+            self.config(target, node.value)
             visit_assignment_target(target, self.visit, self.bind_assignment_target)
             if timing and isinstance(target, ast.Name):
                 self.aliases[target.id] = timing
@@ -745,10 +878,11 @@ class PythonSites(ast.NodeVisitor):
             self.aliases[node.target.id] = ""
 
     def visit_AnnAssign(self, node: ast.AnnAssign) -> None:
-        """Inspect annotated assignments with values."""
+        """Track annotated settings and their evaluated bindings."""
         if node.value is not None:
             timing = timing_alias(node.value, self.aliases)
             self.visit(node.value)
+            self.config(node.target, node.value)
             visit_assignment_target(
                 node.target, self.visit, self.bind_assignment_target
             )
@@ -785,15 +919,25 @@ def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") 
     )
 
 
+def zero_delay(node: ast.Call) -> bool:
+    """Treat a literal zero-second sleep as a cooperative yield, not a wait."""
+    values = [*node.args[:1]]
+    values += [k.value for k in node.keywords if k.arg in {"delay", "seconds", "secs"}]
+    return bool(values) and all(
+        isinstance(value, ast.Constant) and value.value == 0 for value in values
+    )
+
+
 @dataclass(frozen=True)
 class PythonScan:
-    """Group scan results with fixed fields; the sites counter remains mutable."""
+    """Group sites and literals with fixed fields; the sites counter stays mutable."""
 
     sites: Counter[Site]
+    shell_literals: tuple[tuple[str, str], ...]
 
 
 def scan_python(path: str, source: str) -> PythonScan:
-    """Scan Python for loop waits and directly recursive waits."""
+    """Scan Python and retain non-docstring literals without scanning them yet."""
     visitor = PythonSites(path)
     visitor.visit(ast.parse(source, filename=path))
-    return PythonScan(visitor.sites)
+    return PythonScan(visitor.sites, tuple(visitor.shell_literals))

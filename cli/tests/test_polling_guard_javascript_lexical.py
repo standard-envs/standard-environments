@@ -673,10 +673,11 @@ def test_strict_native_loader_configuration_fails_visibly(
 
 
 def test_missing_node_never_returns_empty_results(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A missing runtime is an error and does not trigger an implicit install."""
     monkeypatch.setenv("PATH", "")
+    monkeypatch.setenv("MISE_DATA_DIR", str(tmp_path))
     with pytest.raises(ParserError, match="required on PATH"):
         analyze("const x = 1;", "js")
 

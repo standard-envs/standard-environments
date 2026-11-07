@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -294,6 +296,17 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
     )
 
 
+def _pinned_node(expected: str) -> str | None:
+    """Find mise's install of the .nvmrc Node release on disk, when present."""
+    if not re.fullmatch(r"\d+\.\d+\.\d+", expected):
+        return None
+    data = os.environ.get("MISE_DATA_DIR") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "mise"
+    )
+    node = Path(data) / "installs" / "node" / expected / "bin" / "node"
+    return str(node) if node.is_file() else None
+
+
 def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis, ...]:
     """Parse a finite source batch with one Node process and no implicit install."""
     for document in documents:
@@ -320,7 +333,7 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
         raise ParserError("Parser batch exceeds 16 MiB")
     try:
         completed = subprocess.run(
-            ["node", str(_WORKER)],
+            [_pinned_node(expected_node) or "node", str(_WORKER)],
             input=payload,
             capture_output=True,
             timeout=120,
@@ -333,8 +346,8 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
     if completed.returncode:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()[:4000]
         raise ParserError(
-            f"Polling parser failed: {detail}. Run "
-            "scripts/polling_guard/parser/setup.sh with pinned Node and pnpm."
+            f"Polling parser failed: {detail}. Run {_WORKER.parents[1] / 'setup.sh'} "
+            "once, with pinned Node and pnpm."
         )
     try:
         result = json.loads(completed.stdout)

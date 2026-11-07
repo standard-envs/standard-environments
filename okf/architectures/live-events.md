@@ -36,6 +36,7 @@ sources:
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
   - resource: "scripts/polling_guard/javascript.py"
+  - resource: "scripts/polling_guard/javascript_recognition.py"
   - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
@@ -130,6 +131,7 @@ covers:
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
   - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/javascript_recognition.py"
   - "scripts/polling_guard/parser/src/worker.mjs"
   - "scripts/polling_guard/parser/setup.sh"
   - "scripts/polling_guard/parser/package.json"
@@ -465,7 +467,15 @@ the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly; the worker
 imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
-classify polling sites or prove that a source has no polling.
+classify polling sites or prove that a source has no polling. The launcher runs
+mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
+
+`scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
+analysis and recognizes candidate intervals, direct recursive timeouts, loop waits
+and enabled query intervals in each executable fragment. It refuses manual spans
+and incomplete fragment facts, and preserves owner and context boundaries. These
+bounded patterns can miss dynamic execution and other syntax; no candidates do not
+prove polling is absent. It does not scan the repository or enforce a ledger.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,
@@ -479,9 +489,11 @@ is required, and a lack of hints does not prove that polling is absent. Named-ex
 results assigned to an outer target and annotated-assignment annotation effects can
 execute but are outside the helper's hints and require manual review.
 
-`scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
-loops, comprehensions and directly recursive functions, using declaration-based site
-identities. It does not prove a repeated read of application state; dynamic calls,
+`scripts/polling_guard/python.py` reports syntactic sleep, timed-wait and callback
+sites in loops, comprehensions and directly recursive functions, recurring signal
+timers, schedule constructors and named configuration writes. Waits are identified by
+their enclosing declaration and configuration writes by their setting name. It collects non-docstring strings and static f-string shapes for a later
+shell scan. It does not prove a repeated read of application state; dynamic calls,
 star-import resolution, helper-mediated recurrence, recursion through nested class bodies
 and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else
 break paths, unknown module bindings inside compound statements, class-comprehension name
@@ -490,9 +502,8 @@ lambda parameters, cumulative effects across `except*` handlers, exception-match
 wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
 enclosing-scope alias effects of comprehension assignment expressions,
 recurrence in immediately consumed generator bodies, and method recursion with aliased
-decorators or fully qualified nested-class calls. Callback scheduling, signal timers,
-literal settings and embedded shell strings are deferred; this partial scanner is not
-repository inventory or enforcement.
+decorators or fully qualified nested-class calls. The push check and
+`--inventory` that compose every scanner are described in `okf/runbooks/pre-push-reviews.md`.
 
 Unknown module unpacking retains conservative bare-name candidates; this pass does
 not infer timer values through destructuring.

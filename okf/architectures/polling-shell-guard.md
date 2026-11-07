@@ -41,9 +41,9 @@ and comments are folded outside heredoc bodies; body lines and delimiters stay r
 JSON exec instructions and custom Docker escape directives require separate
 execution-aware review.
 
-These helpers supply candidates to later inventory composers and policy checks.
-Cross-language extraction, repository enumeration, ledger validation and enforcement
-remain integration responsibilities. A missing candidate does not prove the absence
+These helpers supply candidates to `scripts/polling_guard/inventory.py`, which composes
+every scanner for the push check in `okf/runbooks/pre-push-reviews.md`. Python string
+literals other than docstrings, and JavaScript template literals, are scanned as embedded shell. A missing candidate does not prove the absence
 of polling; dynamic syntax and unsupported shell grammar require manual review.
 Backtick substitutions, concatenated quoted command words and process substitutions
 remain manual review boundaries.

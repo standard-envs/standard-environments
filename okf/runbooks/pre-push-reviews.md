@@ -33,6 +33,9 @@ sources:
   - "scripts/watch_pr_hook.py"
   - "cli/tests/test_watch_pr_hook.py"
   - ".codex/hooks.json"
+  - "scripts/polling_policy.py"
+  - "scripts/polling_guard/inventory.py"
+  - "cli/tests/test_polling_policy.py"
 related:
   - "okf/runbooks/pants-pilot.md"
 depends_on: []
@@ -75,6 +78,34 @@ and ahead of the merge base. A review with findings still counts: validate and f
 the findings in subsequent commits without another review pass. A receipt for an
 older merge base remains valid after main is merged into the branch. Markdown-only
 first pushes and subsequent pushes retain their existing review exemptions.
+
+## Polling check
+
+After the receipt check, the hook runs `scripts/polling_policy.py --check-diff` from
+each pushed branch's merge base to its head, through the root checkout's environment.
+It reads every changed runtime file as committed at both ends, following renames, and
+scans it with the Python, JavaScript, Shell, Docker and configuration scanners. Each
+file's sites are counted per owner and kind. The push is refused when a kind has more
+sites than before and an owner of that kind gained sites without a marker.
+
+A wait that Code rule 11 allows is marked by a comment line anywhere in its file, one
+that starts with `#`, `//`, `/*`, `*` or `;`: `polling-allowed: <category> <owner> <reason>`. The category is retry, lease-expiry,
+sampling, event-batch, recovery, security or blocking. The owner is written as the
+refusal prints it, without the cron or probe text after `[`.
+
+Moves between runtime paths, owner renames and removals pass, because the file's count
+for that kind does not grow. A Python `sleep(0)` yield is not counted. A file moved in
+from a test path is checked whole, and an extensionless script is admitted by the
+shebang it was committed with. A changed file that cannot be decoded or parsed refuses
+the push by name. A push with no merge base with the remote's main is refused by the
+test step that follows.
+
+A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
+the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts
+for every worktree. The refusal names that `setup.sh` by absolute path. The launcher runs
+mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
+`--inventory` prints every candidate in the checkout. The scanners catch ordinary literal
+forms; a clean result is not proof that a file has no polling.
 
 
 ## Codex review and verification

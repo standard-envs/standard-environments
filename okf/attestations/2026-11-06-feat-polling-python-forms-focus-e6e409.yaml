@@ -1,0 +1,21 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-forms-focus"
+  at: "2026-11-06T18:01:56Z"
+  kind: reread
+  status: pass
+  method: "Read the Python scanner paragraph against python.py and its direct forms tests; the remaining architecture was not re-read."
+  details: "Describe additional syntactic Python hints and embedded string collection."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-python-forms-focus"
+  at: "2026-11-06T18:01:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, polling_guard and polling inventory; the note was not re-read."
+  details: "The live-events dependency describes the expanded partial Python scanner."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-forms-focus"
+  at: "2026-11-07T00:29:18Z"
+  kind: reread
+  status: pass
+  method: "Reread the scanner scope paragraph against the integrated Python forms and core visitors; the remaining architecture was not reread."
+  details: "Describe forms recognition and retain core manual-review boundaries."
