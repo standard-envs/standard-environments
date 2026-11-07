@@ -811,6 +811,117 @@ def test_an_anthropic_vendor_is_not_a_pasteable_marker_row() -> None:
     assert "haiku-5.5" not in text.split("override rows:", 1)[1]
 
 
+def test_a_boolean_prompt_count_is_not_a_token_count() -> None:
+    """JSON true is not one prompt token."""
+    assert probe._prompt({"prompt": True}) is None
+    assert probe._prompt({"usage_raw": {"prompt_tokens": True}}) is None
+
+
+def test_a_null_cost_uses_the_catalog_rate() -> None:
+    """A null cost with token counts is priced from the catalog rate."""
+    record = {
+        "prompt": 1000,
+        "completion": 2,
+        "usage_raw": {"cost": None, "prompt_tokens": 1000, "completion_tokens": 2},
+    }
+    assert probe._call_cost(record, (0.001, 0.002)) == pytest.approx(1.004)
+
+
+def test_chat_bodies_mark_only_the_named_placement() -> None:
+    """Unmarked has no marker. System marks the prefix. Both marks the user too."""
+
+    def marked(content):
+        """Whether one message content carries an ephemeral cache block."""
+        if not isinstance(content, list):
+            return False
+        return any(
+            isinstance(part, dict) and "cache_control" in part for part in content
+        )
+
+    unmarked = probe._chat_body("m", "n", "unmarked", None, "openrouter", 1)
+    system = probe._chat_body("m", "n", "system", None, "openrouter", 1)
+    both = probe._chat_body("m", "n", "system-and-last", None, "openrouter", 1)
+    assert marked(unmarked["messages"][0]["content"]) is False
+    assert marked(unmarked["messages"][1]["content"]) is False
+    assert marked(system["messages"][0]["content"]) is True
+    assert marked(system["messages"][1]["content"]) is False
+    assert marked(both["messages"][0]["content"]) is True
+    assert marked(both["messages"][1]["content"]) is True
+
+
+def test_placement_fixtures_match_the_writer_shape() -> None:
+    """Placement fixtures carry the fields the probe writes on every row."""
+    for name in ("gemini_placements.jsonl", "qwen_default_points.jsonl"):
+        for row in _records(name):
+            assert "secs" in row
+            assert "completion" in row
+            assert "error" in row
+
+
+def test_a_loopback_call_does_not_send_the_key_to_an_env_proxy(monkeypatch) -> None:
+    """An env proxy does not receive a loopback gateway bearer."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    proxied: list[str | None] = []
+    direct: list[str | None] = []
+
+    class Proxy(BaseHTTPRequestHandler):
+        """Record a bearer if urllib sends the call through the env proxy."""
+
+        def do_POST(self):  # noqa: N802
+            """Accept the proxied POST and record its Authorization header."""
+            proxied.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format, *args):
+            """Keep the test quiet."""
+
+    class Target(BaseHTTPRequestHandler):
+        """Record a bearer that reached the loopback server itself."""
+
+        def do_POST(self):  # noqa: N802
+            """Accept the direct POST and record its Authorization header."""
+            length = int(self.headers.get("Content-Length") or 0)
+            self.rfile.read(length)
+            direct.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, format, *args):
+            """Keep the test quiet."""
+
+    proxy = ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+    target = ThreadingHTTPServer(("127.0.0.1", 0), Target)
+    proxy_url = f"http://127.0.0.1:{proxy.server_address[1]}"
+    for name in ("HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy"):
+        monkeypatch.setenv(name, proxy_url)
+    for name in ("NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    threads = []
+    try:
+        for server in (proxy, target):
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            threads.append(thread)
+        probe.default_transport(
+            "POST",
+            f"http://127.0.0.1:{target.server_address[1]}/v1/chat/completions",
+            {"model": "m"},
+            {"Authorization": "Bearer secret", "Content-Type": "application/json"},
+        )
+    finally:
+        proxy.shutdown()
+        target.shutdown()
+    assert proxied == []
+    assert direct == ["Bearer secret"]
+
+
 def test_an_existing_probe_directory_is_refused() -> None:
     """A directory that already holds results is not appended to."""
 

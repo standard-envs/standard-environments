@@ -584,10 +584,11 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def default_transport(
     method: str, url: str, body: dict[str, Any] | None, headers: dict[str, str]
 ) -> tuple[int, dict[str, Any]]:
-    """One JSON request. The key stays in the header and is not recorded."""
+    """One JSON request. The key stays in the header and is not recorded.
+    An env proxy is not used, so a loopback bearer stays on that host."""
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
-    opener = urllib.request.build_opener(_NoRedirect)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
     try:
         with opener.open(request, timeout=180) as response:
             return response.status, cast(
@@ -1524,12 +1525,12 @@ def _share(record: Mapping[str, Any]) -> float | None:
 def _prompt(record: Mapping[str, Any]) -> int | None:
     """prompt_tokens from the record, under the 2026-11-07 key or the raw usage."""
     value = record.get("prompt")
-    if isinstance(value, int) and value > 0:
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     usage = record.get("usage_raw")
-    if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int):
-        tokens = usage["prompt_tokens"]
-        return tokens if tokens > 0 else None
+    tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+    if isinstance(tokens, int) and not isinstance(tokens, bool) and tokens > 0:
+        return tokens
     return None
 
 
@@ -1637,7 +1638,7 @@ def _call_cost(
     """Reported cost, including zero.
     None when the price or the token counts are unknown."""
     usage = record.get("usage_raw")
-    if isinstance(usage, dict) and "cost" in usage:
+    if isinstance(usage, dict) and "cost" in usage and usage["cost"] is not None:
         raw = usage["cost"]
         if isinstance(raw, bool):
             return None
