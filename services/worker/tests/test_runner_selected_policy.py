@@ -681,7 +681,7 @@ async def test_a_published_policy_change_marks_the_held_heads_due(
 
 
 async def test_a_launch_that_meets_a_pending_image_keeps_the_ten_second_backoff(
-    session, users, worker_settings
+    session, users
 ):
     """The one numeric image wait left is a failure backoff: the launch requeues its row
     ten seconds out, without charging an attempt, for the dispatcher's due pass."""
@@ -694,7 +694,7 @@ async def test_a_launch_that_meets_a_pending_image_keeps_the_ten_second_backoff(
             """Refuse the submit as a registry that has not caught up would."""
             raise RunnerPreparationPending("registry not ready")
 
-    service = make_service(session, PendingRunner(), worker_settings)
+    service = make_service(session, PendingRunner(), WorkerSettings())
     await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
     job_id, run_id = await _admitted_reservation(service, session)
     before = datetime.now(UTC)

@@ -59,7 +59,7 @@ def _analysis() -> Analysis:
     return Analysis(
         target_kind=AnalysisTarget.JOBS,
         producer="run-analysis@0.3.0",
-        submitted_by="u1",
+        submitted_by="dev-contributor",
         status=AnalysisStatus.QUEUED,
         agent="codex",
     )
@@ -67,14 +67,14 @@ def _analysis() -> Analysis:
 
 def _qa_session() -> TaskQaSession:
     """A queued Task QA conversation, as `task_qa.py` inserts it."""
-    return TaskQaSession(owner_id="u1", plugin="task-qa", plugin_version="1", model="m")
+    return TaskQaSession(owner_id="dev-contributor", plugin="task-qa", plugin_version="1", model="m")
 
 
 @pytest.mark.parametrize(
     "make", [_analysis, _qa_session], ids=["plugin run", "task qa"]
 )
 async def test_a_new_queued_row_the_dispatcher_starts_wakes_it_on_commit(
-    session, wakes, make
+    session, users, wakes, make
 ) -> None:
     """Both kinds waited for the 30 s pass; their commit now asks for one."""
     session.add(make())
@@ -88,7 +88,7 @@ async def test_a_new_queued_row_the_dispatcher_starts_wakes_it_on_commit(
     "make", [_analysis, _qa_session], ids=["plugin run", "task qa"]
 )
 async def test_a_status_change_wakes_the_dispatcher_and_another_column_does_not(
-    session, wakes, make
+    session, users, wakes, make
 ) -> None:
     """A cancel or relaunch moves `status`; editing the model is no work for it."""
     row = make()
@@ -108,7 +108,7 @@ async def test_a_status_change_wakes_the_dispatcher_and_another_column_does_not(
     assert wakes == [True]
 
 
-async def test_a_rolled_back_new_row_wakes_nothing(session, wakes) -> None:
+async def test_a_rolled_back_new_row_wakes_nothing(session, users, wakes) -> None:
     """The row never existed, so a pass for it would find nothing."""
     session.add(_analysis())
     await session.flush()

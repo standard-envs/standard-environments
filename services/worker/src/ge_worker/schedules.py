@@ -19,6 +19,7 @@ from temporalio.client import (
     ScheduleUpdate,
     ScheduleUpdateInput,
 )
+from temporalio.service import RPCError, RPCStatusCode
 
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
@@ -151,7 +152,12 @@ async def ensure_schedules(
             and isinstance(action, ScheduleListActionStartWorkflow)
             and action.workflow == _ROW_WORKFLOW
         ):
-            await client.get_schedule_handle(entry.id).delete()
+            try:
+                await client.get_schedule_handle(entry.id).delete()
+            except RPCError as error:
+                # Listing lags a delete, so another startup's removal can still show.
+                if error.status != RPCStatusCode.NOT_FOUND:
+                    raise
             logger.info("schedule %s removed", entry.id)
     schedule = _schedule(
         rows, task_queue, settings.activity_heartbeat_seconds, deployment

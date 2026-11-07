@@ -122,6 +122,32 @@ async def test_a_deployment_has_one_reconcile_schedule_and_its_old_housekeeping_
     assert described.schedule.spec.intervals[0].every == timedelta(seconds=10)
 
 
+async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
+    temporal, monkeypatch
+) -> None:
+    """Listing lags a delete, so a startup can still list a Schedule a sibling removed."""
+    settings = WorkerSettings()
+    [sid] = await _make_legacy(temporal.client, housekeeping(settings)[:1], PROD)
+    stale = [e async for e in await temporal.client.list_schedules() if e.id == sid]
+    await temporal.client.get_schedule_handle(sid).delete()
+
+    async def lagging_listing(*_args, **_kwargs):
+        """The listing as it reads just after the delete: the removed Schedule too."""
+
+        async def entries():
+            for entry in stale:
+                yield entry
+
+        return entries()
+
+    monkeypatch.setattr(temporal.client, "list_schedules", lagging_listing)
+    await ensure_schedules(
+        temporal.client, "ge-runs-control", settings, deployment=PROD
+    )
+
+    assert await _exists(temporal.client, "reconcile.prod")
+
+
 async def test_a_changed_poll_interval_moves_the_one_schedule_to_the_new_tick(
     temporal,
 ) -> None:
