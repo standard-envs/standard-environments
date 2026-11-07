@@ -449,7 +449,8 @@ use the parser's value-namespace metadata. Explicit .cjs and .cts paths use scri
 scope; other paths retain module scope. Astro frontmatter and server expressions are
 parsed as separate fragments, so references between them require manual review;
 the fragment scopes are not a combined Astro module. Parse errors,
-missing dependencies and unsupported strict native loading fail visibly. The
+missing dependencies and unsupported strict native loading fail visibly; the worker
+imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling.
 

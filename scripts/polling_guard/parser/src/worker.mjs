@@ -1,5 +1,7 @@
 /** Parse a bounded batch of JavaScript and Astro source into lexical facts. */
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const MAX_INPUT_BYTES = 16 * 1024 * 1024;
 const MAX_DOCUMENTS = 4096;
@@ -248,6 +250,19 @@ function parseDocument(parser, astro, document, configNames) {
   return aggregate;
 }
 
+/** Import a parser dependency only when it resolves inside this package's node_modules. */
+async function ownDependency(spec) {
+  const packageDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+  let resolved = null;
+  let owned = null;
+  try { resolved = fs.realpathSync(fileURLToPath(import.meta.resolve(spec))); } catch {}
+  try { owned = fs.realpathSync(path.join(packageDir, "node_modules")) + path.sep; } catch {}
+  if (!resolved || !owned || !resolved.startsWith(owned)) {
+    throw new Error(`Missing ${spec} in the parser package; run scripts/polling_guard/parser/setup.sh`);
+  }
+  return import(import.meta.resolve(spec));
+}
+
 /** Read one finite request and return one result or a visible failure. */
 async function main() {
   const raw = fs.readFileSync(0);
@@ -262,8 +277,8 @@ async function main() {
   if (process.env.NAPI_RS_ENFORCE_VERSION_CHECK && process.env.NAPI_RS_ENFORCE_VERSION_CHECK !== "0") {
     throw new Error("Astro compiler 0.5.1 has an incompatible strict native version check");
   }
-  const parser = await import("@typescript-eslint/parser");
-  const astro = await import("@astrojs/compiler-rs");
+  const parser = await ownDependency("@typescript-eslint/parser");
+  const astro = await ownDependency("@astrojs/compiler-rs");
   const configNames = new Set(request.configNames);
   const documents = request.documents.map((document) => {
     try { return parseDocument(parser, astro, document, configNames); }

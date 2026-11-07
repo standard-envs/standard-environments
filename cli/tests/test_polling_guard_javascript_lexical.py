@@ -1,5 +1,7 @@
 """Direct tests for bounded JavaScript lexical helpers."""
 
+import json
+import shutil
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -677,3 +679,46 @@ def test_missing_node_never_returns_empty_results(
     monkeypatch.setenv("PATH", "")
     with pytest.raises(ParserError, match="required on PATH"):
         analyze("const x = 1;", "js")
+
+
+def test_parser_dependencies_never_load_from_parent_directory(tmp_path: Path) -> None:
+    """Missing local parser dependencies fail instead of loading parent copies."""
+    root = Path(__file__).resolve().parents[2]
+    for name in ("@typescript-eslint/parser", "@astrojs/compiler-rs"):
+        package = tmp_path / "node_modules" / name
+        package.mkdir(parents=True)
+        (package / "package.json").write_text(
+            json.dumps({"name": name, "version": "0.0.0", "main": "index.js"})
+        )
+        (package / "index.js").write_text('throw new Error("DECOY LOADED");\n')
+    worker_dir = tmp_path / "pkg" / "src"
+    worker_dir.mkdir(parents=True)
+    shutil.copy(
+        root / "scripts/polling_guard/parser/src/worker.mjs", worker_dir / "worker.mjs"
+    )
+    shutil.copy(
+        root / "scripts/polling_guard/parser/package.json",
+        tmp_path / "pkg" / "package.json",
+    )
+    node_version = subprocess.run(
+        ["node", "-p", "process.versions.node"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    request = {
+        "version": 1,
+        "documents": [],
+        "nodeVersion": node_version,
+        "configNames": [],
+    }
+    result = subprocess.run(
+        ["node", str(worker_dir / "worker.mjs")],
+        input=json.dumps(request),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert "setup.sh" in result.stderr
+    assert "DECOY LOADED" not in result.stderr
