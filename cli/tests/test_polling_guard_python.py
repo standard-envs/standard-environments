@@ -1363,3 +1363,16 @@ def test_nested_annotations_only_trigger_recursion_when_evaluated(future, count)
         " def nested(value: poll()) -> poll():\n  pass\n"
     )
     assert sum(scan_python("scripts/example.py", source).sites.values()) == count
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    ["sleep, extra = time.sleep, None", "[sleep, extra] = [time.sleep, None]"],
+)
+def test_unpacked_module_timer_retains_conservative_bare_name(assignment):
+    """Unresolved unpacking does not establish a definite non-timer binding."""
+    source = (
+        f"import time\n{assignment}\n"
+        "def poll():\n    while ready():\n        sleep(1)\n"
+    )
+    assert sum(scan_python("example.py", source).sites.values()) == 1

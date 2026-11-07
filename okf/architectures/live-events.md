@@ -456,6 +456,9 @@ decorators or fully qualified nested-class calls. Callback scheduling, signal ti
 literal settings and embedded shell strings are deferred; this partial scanner is not
 repository inventory or enforcement.
 
+Unknown module unpacking retains conservative bare-name candidates; this pass does
+not infer timer values through destructuring.
+
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
 manual checks. A conversion must preserve the owner's cancellation, completion,

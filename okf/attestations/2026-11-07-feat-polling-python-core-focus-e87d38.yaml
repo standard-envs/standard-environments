@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T01:00:35Z"
+  kind: reread
+  status: pass
+  method: "Read the scoped Python scanner contract against its module marker, ordered targets and existing binding-flow code; read the unpacking regressions and affected suite output. Other runtime conversion groups were not reverified."
+  details: "Unresolved destructuring retains conservative bare-name hints instead of claiming a definite non-timing binding."

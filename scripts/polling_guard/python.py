@@ -241,12 +241,13 @@ class PythonSites(ast.NodeVisitor):
             ):
                 mark_nontimer(statement.name)
             elif isinstance(statement, ast.Assign):
+                # Unresolved unpacking is not proof of a non-timing binding.
                 for target in statement.targets:
-                    visit_assignment_target(target, lambda _node: None, mark_nontimer)
+                    if isinstance(target, ast.Name):
+                        mark_nontimer(target.id)
             elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
-                visit_assignment_target(
-                    statement.target, lambda _node: None, mark_nontimer
-                )
+                if isinstance(statement.target, ast.Name):
+                    mark_nontimer(statement.target.id)
         self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
