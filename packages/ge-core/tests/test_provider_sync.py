@@ -244,3 +244,45 @@ async def test_deepseek_sync_refuses_an_empty_catalog_before_retiring_anything()
             )
 
     assert [r.url.path for r in proxy_requests if r.method == "POST"] == []
+
+
+async def test_sync_provider_catalog_dispatches_openrouter() -> None:
+    """The openrouter id registers catalog rows, not the static-price path."""
+    body = (
+        Path(__file__).parent
+        / "fixtures"
+        / "openrouter-models-cache-markers-2026-11-07.json"
+    ).read_bytes()
+    proxy_requests: list[httpx.Request] = []
+
+    def proxy_response(request: httpx.Request) -> httpx.Response:
+        """Record gateway writes and report an empty model list."""
+        proxy_requests.append(request)
+        return _proxy_response(request)
+
+    async with (
+        httpx.AsyncClient(
+            transport=httpx.MockTransport(
+                lambda request: httpx.Response(200, content=body)
+            )
+        ) as provider_http,
+        httpx.AsyncClient(transport=httpx.MockTransport(proxy_response)) as proxy_http,
+    ):
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=proxy_http
+        )
+        result = await sync_provider_catalog(
+            "openrouter", proxy=proxy, api_key="openrouter-secret", http=provider_http
+        )
+
+    assert result.provider_models > 0
+    writes = [
+        json.loads(request.read())
+        for request in proxy_requests
+        if request.method == "POST"
+    ]
+    qwen = next(
+        body for body in writes if body["model_name"] == "openrouter/qwen/qwen3.7-flash"
+    )
+    assert qwen["litellm_params"]["cache_control_injection_points"]
+    assert "openrouter-secret" not in json.dumps(writes)

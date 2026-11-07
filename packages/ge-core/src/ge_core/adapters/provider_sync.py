@@ -1,5 +1,5 @@
-"""Synchronize any provider row's live catalog into LiteLLM (460): CheaperInference
-keeps its own priced path; a static-priced row registers only what it prices."""
+"""Synchronize any provider row's live catalog into LiteLLM: priced catalogs by
+their own path, and a static-priced row registers only what it prices."""
 
 from __future__ import annotations
 
@@ -10,9 +10,11 @@ import httpx
 
 from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
+    apply_platform_registrations,
     sync_cheaperinference_catalog,
 )
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
+from ge_core.adapters.openrouter_sync import sync_openrouter_catalog
 from ge_core.adapters.provider_http_catalogs import (
     openai_shaped_model_ids,
     static_price_observed_at,
@@ -121,25 +123,7 @@ async def _sync_static_priced_catalog(
             # Fail closed like the CheaperInference sync: a transient empty or
             # unpriced listing must not retire the working roster.
             raise ValueError(f"{provider.label} catalog lists no priced model")
-        live = {str(item["model_name"]) for item in registrations}
-        retained = await proxy.platform_model_ids(gateway)
-        rotated = 0
-        for registration in registrations:
-            outcome = await proxy.upsert_platform_model(
-                registration,
-                existing_ids=retained.get(str(registration["model_name"]), ()),
-            )
-            rotated += outcome == "rotated"
-        stale = sorted(set(retained) - live)
-        for alias in stale:
-            for row_id in retained[alias]:
-                await proxy.delete_model(row_id)
-        return SyncResult(
-            provider_models=len(registrations),
-            upserted=len(registrations),
-            retired=len(stale),
-            rotated=rotated,
-        )
+        return await apply_platform_registrations(proxy, gateway, registrations)
     finally:
         if owned:
             await client.aclose()
@@ -152,12 +136,14 @@ async def sync_provider_catalog(
     api_key: str,
     http: httpx.AsyncClient | None = None,
 ) -> SyncResult:
-    """Upsert *provider_id*'s current catalog: CheaperInference by its own priced
-    path, every other row from ``MODEL_PROVIDERS[provider_id].static_prices``."""
+    """Upsert *provider_id*'s catalog: CheaperInference and OpenRouter by their
+    own priced paths, every other row from its static prices."""
     if provider_id == "cheaperinference":
         return await sync_cheaperinference_catalog(
             proxy=proxy, api_key=api_key, http=http
         )
+    if provider_id == "openrouter":
+        return await sync_openrouter_catalog(proxy=proxy, http=http)
     return await _sync_static_priced_catalog(
         provider_id, proxy=proxy, api_key=api_key, http=http
     )

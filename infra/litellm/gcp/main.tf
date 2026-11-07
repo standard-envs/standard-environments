@@ -163,6 +163,7 @@ resource "google_secret_manager_secret_iam_member" "catalog_sync_reads" {
   for_each = toset([
     "master-key",
     "cheaperinference-api-key",
+    "openrouter-api-key",
   ])
   secret_id = google_secret_manager_secret.gateway[each.value].id
   role      = "roles/secretmanager.secretAccessor"
@@ -492,5 +493,107 @@ resource "google_cloud_scheduler_job" "catalog_sync" {
   depends_on = [
     google_project_service.apis["cloudscheduler.googleapis.com"],
     google_cloud_run_v2_job_iam_member.scheduler_runs_catalog_sync,
+  ]
+}
+
+# -- OpenRouter catalog refresh ----------------------------------------------
+# The image entrypoint is the CheaperInference CLI and ignores this id.
+
+resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
+  name                = "${local.name}-openrouter-sync"
+  location            = var.region
+  deletion_protection = false
+
+  template {
+    task_count  = 1
+    parallelism = 1
+
+    template {
+      service_account = google_service_account.catalog_sync.email
+      timeout         = "300s"
+      max_retries     = 1
+
+      containers {
+        image   = var.catalog_sync_image
+        command = ["python", "-m", "ge_core.adapters.provider_sync_cli"]
+        resources {
+          limits = { cpu = "1", memory = "512Mi" }
+        }
+        env {
+          name  = "GE_PROVIDER_SYNC_ID"
+          value = "openrouter"
+        }
+        env {
+          name  = "GE_METER__LITELLM_BASE_URL"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name  = "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+          value = google_cloud_run_v2_service.gateway.uri
+        }
+        env {
+          name = "GE_METER__LITELLM_MASTER_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gateway["master-key"].secret_id
+              version = "latest"
+            }
+          }
+        }
+        env {
+          name = "OPENROUTER_API_KEY"
+          value_source {
+            secret_key_ref {
+              secret  = google_secret_manager_secret.gateway["openrouter-api-key"].secret_id
+              version = "latest"
+            }
+          }
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_cloud_run_v2_service_iam_member.catalog_invokes_gateway,
+    google_secret_manager_secret_iam_member.catalog_sync_reads,
+    google_secret_manager_secret_version.master_key,
+    google_secret_manager_secret_version.openrouter_api_key,
+  ]
+}
+
+resource "google_cloud_run_v2_job_iam_member" "scheduler_runs_openrouter_catalog_sync" {
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_job.openrouter_catalog_sync.name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.catalog_scheduler.email}"
+}
+
+resource "google_cloud_scheduler_job" "openrouter_catalog_sync" {
+  name        = "${local.name}-openrouter-sync"
+  description = "Refresh OpenRouter model registrations before the 24-hour freshness cutoff."
+  region      = var.region
+  schedule    = "47 */6 * * *"
+  time_zone   = "Etc/UTC"
+
+  retry_config {
+    retry_count          = 3
+    min_backoff_duration = "30s"
+    max_backoff_duration = "300s"
+  }
+
+  http_target {
+    http_method = "POST"
+    uri         = "https://run.googleapis.com/v2/projects/${var.project_id}/locations/${var.region}/jobs/${google_cloud_run_v2_job.openrouter_catalog_sync.name}:run"
+    body        = base64encode("{}")
+    headers     = { "Content-Type" = "application/json" }
+    oauth_token {
+      service_account_email = google_service_account.catalog_scheduler.email
+    }
+  }
+
+  depends_on = [
+    google_project_service.apis["cloudscheduler.googleapis.com"],
+    google_cloud_run_v2_job_iam_member.scheduler_runs_openrouter_catalog_sync,
   ]
 }

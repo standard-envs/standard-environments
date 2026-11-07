@@ -100,13 +100,14 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
 
   assert {
     condition = (
-      length(google_secret_manager_secret_iam_member.catalog_sync_reads) == 2 &&
+      length(google_secret_manager_secret_iam_member.catalog_sync_reads) == 3 &&
       toset([
         for grant in google_secret_manager_secret_iam_member.catalog_sync_reads :
         grant.secret_id
         ]) == toset([
         google_secret_manager_secret.gateway["master-key"].id,
         google_secret_manager_secret.gateway["cheaperinference-api-key"].id,
+        google_secret_manager_secret.gateway["openrouter-api-key"].id,
       ]) &&
       alltrue([
         for grant in google_secret_manager_secret_iam_member.catalog_sync_reads :
@@ -114,7 +115,7 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
         grant.member == "serviceAccount:${google_service_account.catalog_sync.email}"
       ])
     )
-    error_message = "The sync identity must read exactly the master and CheaperInference secrets."
+    error_message = "The sync identity must read exactly the master, CheaperInference and OpenRouter secrets."
   }
 
   assert {
@@ -124,6 +125,37 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
       endswith(var.catalog_sync_image, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")
     )
     error_message = "The catalog sync job must use the configured digest-pinned image."
+  }
+
+  assert {
+    condition = (
+      google_cloud_scheduler_job.openrouter_catalog_sync.schedule == "47 */6 * * *" &&
+      google_cloud_scheduler_job.openrouter_catalog_sync.time_zone == "Etc/UTC" &&
+      length(google_cloud_scheduler_job.openrouter_catalog_sync.http_target[0].oauth_token) == 1 &&
+      google_cloud_scheduler_job.openrouter_catalog_sync.http_target[0].oauth_token[0].service_account_email == google_service_account.catalog_scheduler.email
+    )
+    error_message = "OpenRouter catalog sync must run every six hours as the scheduler identity."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].service_account == google_service_account.catalog_sync.email &&
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].image == var.catalog_sync_image &&
+      join(" ", google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].command) == "python -m ge_core.adapters.provider_sync_cli" &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_PROVIDER_SYNC_ID"
+      ]) == "openrouter"
+    )
+    error_message = "OpenRouter catalog sync must use the shared image and provider_sync_cli."
+  }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job_iam_member.scheduler_runs_openrouter_catalog_sync.role == "roles/run.invoker" &&
+      google_cloud_run_v2_job_iam_member.scheduler_runs_openrouter_catalog_sync.member == "serviceAccount:${google_service_account.catalog_scheduler.email}"
+    )
+    error_message = "The scheduler identity must be allowed to run the OpenRouter catalog sync."
   }
 }
 

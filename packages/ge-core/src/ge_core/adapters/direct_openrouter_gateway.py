@@ -378,6 +378,18 @@ def _normalize(
     )
 
 
+def openrouter_catalog_models(
+    body: bytes, *, observed_at: datetime | None = None
+) -> tuple[CatalogModel, ...]:
+    """Priced models from a public OpenRouter catalog body, with no credential."""
+    when = observed_at if observed_at is not None else datetime.now(UTC)
+    try:
+        catalog = _normalize(body, None, "https://openrouter.ai/api/v1/models", when)
+    except _Failure:
+        raise ValueError("OpenRouter catalog is invalid") from None
+    return catalog.models
+
+
 def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
     """Can pinned Harbor actually run this exact OpenRouter route?
 

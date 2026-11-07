@@ -19,6 +19,8 @@ sources:
   - "infra/litellm/config.yaml"
   - "infra/litellm/callbacks/ge_callbacks.py"
   - "infra/litellm/sync_cheaperinference.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
+  - "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
   - "infra/litellm/gcp/tests/security.tftest.hcl"
   - "infra/control-plane/modules/cloud-sql/main.tf"
   - "packages/ge-core/src/ge_core/config.py"
@@ -125,6 +127,18 @@ OpenRouter or self-hosted registrations. An empty usable provider catalog fails
 before any gateway writes, preserving the last known roster. Alerting on repeated scheduler or job
 failures remains an operational follow-up; use the execution list during the
 POC.
+
+Cloud Scheduler also refreshes OpenRouter's exact rows at minute 47 every six
+hours. The job uses the same image and service account as the CheaperInference
+sync. Its command is `python -m ge_core.adapters.provider_sync_cli` with
+`GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the
+CheaperInference CLI and does not read that variable. The container has the
+master key and `OPENROUTER_API_KEY`; the catalog fetch itself sends no
+credential. An empty or invalid catalog fails before any gateway write. The
+sync retires only rows tagged `ge_platform_provider=openrouter` and leaves the
+static wildcard rows in `config.yaml`. A code change reaches the job only when
+`catalog_sync_image` moves. Trigger it with the `openrouter_catalog_sync_job`
+output the same way as `catalog_sync_job`.
 
 A fresh apply takes about 12 minutes; Cloud SQL is 10 of them. Three apply
 failures met on the first deploy, and one recurring plan diff, each with its fix

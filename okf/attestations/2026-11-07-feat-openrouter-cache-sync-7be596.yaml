@@ -1,0 +1,18 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:18Z"
+  kind: reread
+  status: pass
+  method: "Read the provider-registry paragraph and the Prompt caching section against openrouter_sync.py, provider_sync.py, cheaperinference_sync.apply_platform_registrations, agents.py skipping openrouter, and judges.py. OpenRouter is not a platform-billed judge. The rest of the note was not re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:19Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync section against infra/litellm/gcp/main.tf (openrouter job, schedule 47 */6 * * *, provider_sync_cli, GE_PROVIDER_SYNC_ID) and provider_sync_cli.py. The rest of the runbook was not re-read."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform-gateway.md changed. Searched the body for catalog sync, OpenRouter, cache marker and cheaperinference. Hits are the virtual-aggregator decision and that cheaperinference names do not alias to OpenRouter. The rest of the ADR was not read."

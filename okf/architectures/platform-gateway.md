@@ -20,6 +20,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/cheaperinference_sync_cli.py"
   - resource: "packages/ge-core/src/ge_core/adapters/provider_sync.py"
   - resource: "packages/ge-core/src/ge_core/adapters/provider_sync_cli.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
+  - resource: "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
   - resource: "packages/ge-core/src/ge_core/models/platform_gateway_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/model_providers.py"
   - resource: "packages/ge-core/src/ge_core/models/credential.py"
@@ -91,6 +93,7 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/litellm*.py"
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
   - "packages/ge-core/src/ge_core/adapters/direct_openrouter_gateway.py"
+  - "packages/ge-core/src/ge_core/adapters/openrouter_sync.py"
   - "packages/ge-core/src/ge_core/models/model_*.py"
   - "infra/litellm/gcp/**"
 ---
@@ -247,7 +250,11 @@ its wildcard route, with an `openrouter/anthropic/*` entry ahead of it that adds
 cache markers (see Prompt caching). CheaperInference is represented by exact LiteLLM database
 rows named `cheaperinference/<model>` whose upstream is `openai/<model>` at
 `https://api.cheaperinference.com/v1`. The rows store
-`os.environ/CI_API_KEY`, never the credential value. Every per-token price is
+`os.environ/CI_API_KEY`, never the credential value. OpenRouter's exact rows
+(`sync_openrouter_catalog`) are named `openrouter/<id>` with upstream
+`openrouter/<id>` and `os.environ/OPENROUTER_API_KEY`. The static
+`openrouter/anthropic/*` and `openrouter/*` wildcards stay as the fallback for
+a model the sync has not registered yet. Every per-token price is
 bounded to the route columns' scale (`PRICE_FRACTIONAL_DIGITS`, 18, in
 `ports/model_gateway.py`): the provider began padding prices to 24 fractional
 digits on 2026-09-23, which the per-million division pushed to 30 and the
@@ -723,16 +730,22 @@ CheaperInference's `cache_write_input_per_million` defaults to the input price, 
 `marks_on_write_price` stays off. OpenAI and DeepSeek native upstreams list neither
 field and are never marked.
 
-The static wildcard, the CheaperInference sync, the static-priced provider sync and
-own-key login entries call this rule. The CheaperInference sync passes the catalog
-`provider` as `vendor` (`CatalogModel.vendor`); that catalog field used to be dropped,
-while `CatalogModel.provider` stays the platform id. The provider sync passes
-nothing new. An own-key login passes the write price stored on its route and
-still passes no vendor, so a priced OpenRouter model is marked and a vendor-only
-id is not. The login payload uses the rule's points, so a priced Google model
-marks the system message only. This does not register per-model OpenRouter rows;
-until that sync lands, only the static `anthropic/*` wildcard is marked on the
-live OpenRouter route.
+The static wildcard, the CheaperInference sync, the static-priced provider sync,
+own-key login entries and the OpenRouter catalog sync call this rule. The
+CheaperInference sync passes the catalog `provider` as `vendor`
+(`CatalogModel.vendor`); that catalog field used to be dropped, while
+`CatalogModel.provider` stays the platform id. The provider sync passes nothing
+new. An own-key login passes the write price stored on its route and still
+passes no vendor, so a priced OpenRouter model is marked and a vendor-only id
+is not. The login payload uses the rule's points, so a priced Google model
+marks the system message only. The OpenRouter sync passes the catalog's
+cache-write price and writes whatever points the rule returns, including the
+system-only points for `google/*`. A model with no write price and no
+`anthropic/*` match stays unmarked. `sync_openrouter_catalog` registers one
+exact row per public-catalog model and retires only rows tagged `openrouter`.
+The roster does not probe that provider, and OpenRouter is not a
+platform-billed judge, so those rows do not change the agent or judge pickers.
+The job is one batched reconcile per run, not a per-model poll.
 
 LiteLLM 1.100.4 adds the markers only to a request that carries none. A harness that
 marks its own (Claude Code, Harbor's LiteLLM client, a RewardKit Claude judge) is

@@ -29,3 +29,11 @@ output "catalog_sync_job" {
 output "catalog_sync_schedule" {
   value = google_cloud_scheduler_job.catalog_sync.name
 }
+
+output "openrouter_catalog_sync_job" {
+  value = google_cloud_run_v2_job.openrouter_catalog_sync.name
+}
+
+output "openrouter_catalog_sync_schedule" {
+  value = google_cloud_scheduler_job.openrouter_catalog_sync.name
+}
