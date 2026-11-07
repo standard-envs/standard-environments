@@ -142,10 +142,11 @@ the commit (see "Marks and the rebuild"). The writers:
   removed trial on a stale board. A task insert's row (`queued_by_insert`) removes nothing,
   so across several families it waits for the drain, which marks its boards there; until
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass) project queued families and mark the same way. Both, and `project_pending`
-  before them, first drop the rows of a family with only family-wide rows and no trial or
-  stored score row (`skip_unscored`), so a new benchmark's tasks project no family; their
-  boards are marked once as a set.
+  start-up pass) project queued families and mark the same way. Both first drop, in one
+  pass over the whole queue, the rows of every family with only family-wide rows and no
+  trial or stored score row (`skip_unscored`), so a new benchmark's tasks project no family
+  and their boards are marked once as a set; a commit that projects in place skips the same
+  way.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has

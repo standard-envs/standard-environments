@@ -1300,11 +1300,12 @@ one family each, wait for the drain; until 2026-11-06 they projected in the publ
 commit, which held one transaction open for hours and blocked that day's migration. The
 API, the job worker and the dataset orchestrator on beast name a starter; only the score
 worker, which is the drain, does not. A family that fails keeps its row, marked
-stale, and no drain retries it until its next change or the next start. Before any of that
-`skip_unscored` drops the queue rows of a family whose rows are all family-wide (a task
-insert or edit) and that holds no trial, stored outcome or stored job row, so a publish
-of new tasks projects nothing for them but marks their boards once for the whole set; a
-trial that lands later queues its own row in its own commit. The `score-drain-ask`
+stale, and no drain retries it until its next change or the next start. Before its
+per-family loop the drain makes one pass over the whole queue in which `skip_unscored`
+drops the rows of every family whose rows are all family-wide (a task insert or edit)
+and that holds no trial, stored outcome or stored job row, so a publish of new tasks
+projects nothing for them and marks their boards once for the whole set; a commit that
+projects in place skips the same way, and a trial that lands later queues its own row. The `score-drain-ask`
 Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.
 

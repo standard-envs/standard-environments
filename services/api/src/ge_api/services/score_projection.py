@@ -765,7 +765,6 @@ async def project_pending(session: AsyncSession) -> None:
             )
         )
     ).all()
-    queued = await skip_unscored(session, queued)
     if not queued:
         return
     if can_drain() and _is_bulk(queued) and not await _removes(session, queued):
@@ -797,8 +796,8 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
         run_finished,
     )
 
-    # Review (a second skip query after `project_pending`'s) does not hold: this is the
-    # entry the drain workflow and start-up pass use, and the repeat costs one query.
+    # A commit that projects here (a removal, or no drain) skips its unscored families
+    # too; the drain's own sweep has already dropped them, so this query finds none.
     queued = await skip_unscored(session, queued)
     failed = 0
     projected: set[UUID] = set()
@@ -1110,6 +1109,14 @@ async def _project_families(
     waiting = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     if not retry_failed:
         waiting = waiting.where(ScoreRefreshQueue.failed_at.is_(None))
+    # One pass drops families with nothing to score; it commits only when it drops one.
+    async with sessions() as session:
+        family = sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
+        rows = (
+            await session.execute(sa.select(*QUEUE_COLUMNS).where(family.in_(waiting)))
+        ).all()
+        if len(await skip_unscored(session, rows)) < len(rows):
+            await session.commit()
     async with sessions() as session:
         families = (
             await session.execute(

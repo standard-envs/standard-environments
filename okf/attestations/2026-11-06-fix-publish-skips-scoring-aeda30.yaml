@@ -12,3 +12,17 @@
   status: pass
   method: "Read the score-queue paragraphs of both notes against project_pending, drain and skip_unscored in score_projection.py; did not read the rest of either note."
   details: "Added skip_unscored: family-wide-only queue rows of families with no trial or stored score row are dropped before projection."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes, merged with main's #1537 text, against project_pending, drain, skip_unscored and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Merged with #1537 (new task rows wait for the drain); skip_unscored moved out of project_pending into one pass over the whole queue before the drain's per-family loop, still applied in drain for commits that project in place."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-publish-skips-scoring"
+  at: "2026-11-07T00:30:16Z"
+  kind: reread
+  status: pass
+  method: "Read the score-queue paragraphs of both notes, merged with main's #1537 text, against project_pending, drain, skip_unscored and _project_families in score_projection.py; did not read the rest of either note."
+  details: "Merged with #1537 (new task rows wait for the drain); skip_unscored moved out of project_pending into one pass over the whole queue before the drain's per-family loop, still applied in drain for commits that project in place."

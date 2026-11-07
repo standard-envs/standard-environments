@@ -175,6 +175,31 @@ async def test_new_tasks_across_families_leave_their_rows_for_one_drain(world, a
     assert asks == [1]
 
 
+async def test_the_drain_drops_new_unscored_families_in_one_pass(
+    world, asks, monkeypatch
+):
+    """A publish's new families hold no trial, so the drain dequeues them together
+    and opens no per-family projection for any of them."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        writer.add_all(_new_tasks(5))
+        await writer.commit()
+    await asyncio.sleep(0)
+    calls: list[int] = []
+    per_family = score_projection.drain
+
+    async def counted(session, queued):
+        """Count each per-family drain the sweep opens."""
+        calls.append(len(queued))
+        return await per_family(session, queued)
+
+    monkeypatch.setattr(score_projection, "drain", counted)
+
+    await drain_queued(factory)
+
+    assert calls == [] and await _queue(factory) == []
+
+
 async def test_a_task_removal_across_families_projects_in_its_commit(world, asks):
     """Deleting task rows may hide results, so it never waits for the drain."""
     factory, _tasks, _group_row = world
