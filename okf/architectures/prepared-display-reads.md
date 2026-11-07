@@ -134,7 +134,9 @@ Browser replica storage is memory-only and closes on identity changes.
 Task and trial revocation markers persist until fresh replacement rows arrive; a
 stored leaderboard page row that leaves drops the page and sets the same kind of fallback
 boundary. A disconnect keeps what Zero was showing until it reconnects and answers
-(2026-11-06), and a read waits while a replica will answer (the provider starting it,
+(2026-11-06): a display row, a walked file list and a list's rows stay through the
+reconnect's partial re-sync until a complete answer replaces them, and only a complete
+empty answer is a revocation. A read waits while a replica will answer (the provider starting it,
 Zero's first connect attempt, a connected query not yet complete) instead of reading REST
 after a fixed delay (`useZeroWait` in `web/src/lib/zero-connection.ts`, the one rule every
 Zero read uses). A token mint still pending after Zero's own 10 s connect deadline fails like a

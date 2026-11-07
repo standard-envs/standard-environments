@@ -188,3 +188,10 @@
   status: pass
   method: "Re-read both passages against 20261107_live_leaderboard_pages.py, analyze_parts.mark_boards/clear_mark (MARK = [\"stale\"]), analyze_stats._rebuild_step and leaderboard_model_refresh (clear in the build's commit)."
   details: "PR 1597 review round 2: the Building wake now fires when a build clears the board's mark (a trigger on analyze_board_parts), so a rebuild with an unchanged page wakes too; the page-stored trigger is gone, the row-delete trigger stays."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T07:23:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passage against useZeroDisplay, useZeroAnalysisFiles and useZeroRows in web/src/lib/zero-reads.tsx and their tests."
+  details: "PR 1597 review round 3: display rows and walked file lists stay through a re-sync's partial answer; only a complete empty answer revokes."
