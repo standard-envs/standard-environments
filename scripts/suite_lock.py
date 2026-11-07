@@ -612,10 +612,22 @@ def serial_options(options: str) -> str:
     return shlex.join(kept)
 
 
+def _command_after_uv(argv: list[str]) -> list[str]:
+    """The command after `uv run`, skipping uv's own options."""
+    rest = argv[2:]
+    valued = {"--with", "--project", "--directory", "--python", "--package"}
+    while rest and rest[0].startswith("-"):
+        if rest[0] == "--":
+            return rest[1:]
+        name, separator, _value = rest[0].partition("=")
+        rest = rest[1:] if separator or name not in valued else rest[2:]
+    return rest
+
+
 def _runs_pytest(argv: list[str]) -> bool:
     """Whether *argv* starts pytest, where `-n` would spawn workers beyond the slot."""
     if len(argv) >= 2 and Path(argv[0]).name == "uv" and argv[1] == "run":
-        return _runs_pytest(argv[2:])
+        return _runs_pytest(_command_after_uv(argv))
     if not argv:
         return False
     if Path(argv[0]).name == "pytest":

@@ -499,12 +499,48 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
 
 def test_the_wrapper_strips_xdist_behind_uv_run() -> None:
     """`uv run pytest -n` still keeps one worker on the one slot."""
-    assert suite_lock._one_worker(["uv", "run", "pytest", "-n", "auto", "t.py"]) == [
-        "uv",
-        "run",
-        "pytest",
-        "t.py",
-    ]
+    cases = {
+        ("uv", "run", "pytest", "-n", "auto", "t.py"): (
+            "uv",
+            "run",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "--frozen", "pytest", "-n", "auto", "t.py"): (
+            "uv",
+            "run",
+            "--frozen",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "--with", "plugin", "pytest", "-n", "4", "t.py"): (
+            "uv",
+            "run",
+            "--with",
+            "plugin",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "--project", "x", "python", "-m", "pytest", "-n", "2", "t.py"): (
+            "uv",
+            "run",
+            "--project",
+            "x",
+            "python",
+            "-m",
+            "pytest",
+            "t.py",
+        ),
+        ("uv", "run", "--", "pytest", "-n", "auto", "t.py"): (
+            "uv",
+            "run",
+            "--",
+            "pytest",
+            "t.py",
+        ),
+    }
+    for given, kept in cases.items():
+        assert suite_lock._one_worker(list(given)) == list(kept)
 
 
 def test_sigterm_reaps_the_lock_helpers(
