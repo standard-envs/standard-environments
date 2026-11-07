@@ -718,7 +718,8 @@ class PythonSites(ast.NodeVisitor):
         if name == "os.environ.setdefault" and len(node.args) >= 2:
             self.config(node.args[0], node.args[1])
         if self.loops and tail == "sleep":
-            self.add("loop-sleep")
+            if not zero_delay(node):
+                self.add("loop-sleep")
         elif self.loops and (
             (
                 tail in {"wait_for", "timeout", "timeout_at"}
@@ -913,6 +914,15 @@ def timed_argument(node: ast.Call, position: int | None, name: str = "timeout") 
     )
     return value is not None and not (
         isinstance(value, ast.Constant) and value.value is None
+    )
+
+
+def zero_delay(node: ast.Call) -> bool:
+    """Treat a literal zero-second sleep as a cooperative yield, not a wait."""
+    values = [*node.args[:1]]
+    values += [k.value for k in node.keywords if k.arg in {"delay", "seconds", "secs"}]
+    return bool(values) and all(
+        isinstance(value, ast.Constant) and value.value == 0 for value in values
     )
 
 

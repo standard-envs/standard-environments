@@ -113,3 +113,21 @@ def test_shell_literals_exclude_docstrings_and_include_fstring_expressions() -> 
     assert result.sites == Counter(
         {Site("scripts/example.py", "Example.launch", "loop-sleep"): 1}
     )
+
+
+@pytest.mark.parametrize(
+    "call,count",
+    [
+        ("await asyncio.sleep(0)", 0),
+        ("await asyncio.sleep(delay=0)", 0),
+        ("time.sleep(0)", 0),
+        ("await asyncio.sleep(1)", 1),
+    ],
+)
+def test_zero_delay_sleep_in_a_loop_is_a_yield(call: str, count: int) -> None:
+    """A zero-delay sleep yields to other tasks; it does not wait to reread state."""
+    source = (
+        "import asyncio\nimport time\n\n\nasync def page():\n"
+        f"    while True:\n        {call}\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == count

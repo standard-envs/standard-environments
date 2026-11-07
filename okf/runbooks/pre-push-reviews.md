@@ -85,14 +85,16 @@ Python, JavaScript, Shell, Docker and configuration scanners. The push is refuse
 a file gains sites of one kind and an owner whose count rose is not marked. A wait that
 Code rule 11 allows is marked anywhere in its file as
 `polling-allowed: <category> <owner> <reason>`, where the category is retry,
-lease-expiry, sampling, event-batch, recovery, security or blocking. Moves, owner
-renames and removals pass, and only committed content is read.
+lease-expiry, sampling, event-batch, recovery, security or blocking and the owner is
+written as the refusal prints it (cron and probe text after `[` is left out). Moves,
+owner renames, removals and zero-second sleeps pass, and only committed content is read.
+The check is skipped when the push has no merge base with the remote's main.
 
-A push that changes JavaScript, TypeScript or Astro needs the parser package
-(`scripts/polling_guard/parser/setup.sh`). The launcher takes `.nvmrc`'s Node from PATH
-or from mise and otherwise refuses with the setup command. `--inventory` prints every
-candidate in the checkout. The scanners catch ordinary literal forms; a clean result is
-not proof that a file has no polling.
+A push that changes JavaScript, TypeScript or Astro needs the parser package in the
+checkout that owns the hook; the refusal names that `setup.sh` by absolute path. The
+launcher takes `.nvmrc`'s Node from PATH, or from mise when the worker reports another
+release. `--inventory` prints every candidate in the checkout. The scanners catch
+ordinary literal forms; a clean result is not proof that a file has no polling.
 
 
 ## Codex review and verification

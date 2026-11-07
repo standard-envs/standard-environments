@@ -361,8 +361,8 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
     if completed.returncode:
         detail = completed.stderr.decode("utf-8", errors="replace").strip()[:4000]
         raise ParserError(
-            f"Polling parser failed: {detail}. Run "
-            "scripts/polling_guard/parser/setup.sh with pinned Node and pnpm."
+            f"Polling parser failed: {detail}. Run {_WORKER.parents[1] / 'setup.sh'} "
+            "once, with pinned Node and pnpm."
         )
     try:
         result = json.loads(completed.stdout)

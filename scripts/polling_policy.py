@@ -85,6 +85,11 @@ def allowed_owners(source: str) -> set[str]:
     return {match[2] for match in MARKER.finditer(source)}
 
 
+def owner_head(symbol: str) -> str:
+    """Name an owner by its identity head; cron or probe text after `[` is detail."""
+    return symbol.split("[", 1)[0]
+
+
 def printable(value: str) -> str:
     """Escape terminal controls in source-derived identity fields."""
     return json.dumps(value, ensure_ascii=True)[1:-1]
@@ -119,9 +124,10 @@ def check_diff(cwd: Path, base: str, head: str) -> list[str]:
         }
         allowed = allowed_owners(after_sources[path])
         for (symbol, kind), count in sorted(new.items()):
-            if kind in grown and count > old[symbol, kind] and symbol not in allowed:
+            head = owner_head(symbol)
+            if kind in grown and count > old[symbol, kind] and head not in allowed:
                 errors.append(
-                    f"  {printable(path)}: {printable(symbol)} [{printable(kind)}] "
+                    f"  {printable(path)}: {printable(head)} [{printable(kind)}] "
                     f"{old[symbol, kind]} -> {count}"
                 )
     return errors

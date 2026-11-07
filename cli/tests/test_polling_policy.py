@@ -28,7 +28,11 @@ def commit(root: Path, files: dict[str, str | None]) -> str:
     subprocess.run(["git", "add", "-A"], cwd=root, check=True)
     subprocess.run(["git", "commit", "-qm", "step"], cwd=root, check=True)
     return subprocess.run(
-        ["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True
+        ["git", "rev-parse", "HEAD"],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
     ).stdout.strip()
 
 
@@ -152,3 +156,63 @@ def test_template_literal_shell_and_timers_are_composed() -> None:
             Site("scripts/run.mjs", "<embedded-shell>", "shell-loop-sleep"): 1,
         }
     )
+
+
+SCHEDULER = """resource "google_cloud_scheduler_job" "billing" {
+  for_each  = local.main_vm
+  name      = "ge-billing"
+  region    = var.region
+  schedule  = "30 */6 * * *"
+  time_zone = "Etc/UTC"
+}
+"""
+COMPOSE = """services:
+  zero:
+    image: zero
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4848/keepalive')"]
+      interval: 30s
+      timeout: 5s
+"""
+
+
+def test_cron_and_healthcheck_owners_are_marked_by_their_identity_head(
+    repo: Path,
+) -> None:
+    """Owners whose identity carries cron or probe text are named before `[`."""
+    head = commit(
+        repo,
+        {"infra/x/billing_job.tf": SCHEDULER, "infra/zero/compose.yaml": COMPOSE},
+    )
+    assert polling_policy.check_diff(repo, base_of(repo), head) == [
+        "  infra/x/billing_job.tf: google_cloud_scheduler_job.billing [schedule] "
+        "0 -> 1",
+        "  infra/zero/compose.yaml: healthcheck [healthcheck] 0 -> 1",
+    ]
+    head = commit(
+        repo,
+        {
+            "infra/x/billing_job.tf": "# polling-allowed: recovery "
+            "google_cloud_scheduler_job.billing prices closed usage\n" + SCHEDULER,
+            "infra/zero/compose.yaml": "# polling-allowed: sampling healthcheck "
+            "container liveness\n" + COMPOSE,
+        },
+    )
+    assert polling_policy.check_diff(repo, base_of(repo), head) == []
+
+
+def test_parser_failure_names_the_setup_script_beside_the_worker(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The hook reads one checkout's parser; the message names that exact script."""
+    from scripts.polling_guard import javascript
+
+    def failed(*args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Stand in for a worker that cannot load its dependencies."""
+        return subprocess.CompletedProcess("node", 1, b"", b"polling parser: missing")
+
+    monkeypatch.setattr(javascript.subprocess, "run", failed)
+    document = javascript.SourceDocument("web/x.ts", "run();\n", "ts")
+    with pytest.raises(ParserError) as raised:
+        javascript.analyze_batch([document])
+    assert str(javascript._WORKER.parents[1] / "setup.sh") in str(raised.value)

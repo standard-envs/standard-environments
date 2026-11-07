@@ -7,7 +7,13 @@ from pathlib import Path
 import pytest
 
 from scripts.polling_guard.common import Site
-from scripts.polling_guard.javascript import ParserError, SourceDocument, analyze_batch
+from scripts.polling_guard.config import JS_MODES
+from scripts.polling_guard.javascript import (
+    Mode,
+    ParserError,
+    SourceDocument,
+    analyze_batch,
+)
 from scripts.polling_guard.javascript_recognition import javascript_sites
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,15 +29,7 @@ def parser_setup():
 
 def scan(path, source):
     """Parse an explicitly typed source before recognizing candidates."""
-    suffix = Path(path).suffix
-    mode = {
-        ".astro": "astro",
-        ".tsx": "tsx",
-        ".jsx": "jsx",
-        ".ts": "ts",
-        ".mts": "ts",
-        ".cts": "ts",
-    }.get(suffix, "js")
+    mode: Mode = JS_MODES.get(Path(path).suffix, "js")
     (analysis,) = analyze_batch([SourceDocument(path, source, mode)])
     return javascript_sites(analysis)
 
