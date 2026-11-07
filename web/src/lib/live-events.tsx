@@ -343,12 +343,14 @@ export type ReadUntilOptions<T> = {
   readonly cancelled: () => boolean;
   readonly since: number;
   readonly signal?: AbortSignal;
+  /** Called once with a function that reads one more time, through the same gate, as a change would. */
+  readonly onReread?: (run: () => void) => void;
 };
 
 /** Read again on each change to the subjects (and once the stream confirms it listens)
  *  until `done` or `cancelled()` holds; reject at a set deadline or on abort. */
 export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<T>): Promise<T> {
-  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal } = options;
+  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal, onReread } = options;
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     let settled = false;
@@ -370,6 +372,7 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
         finish(() => reject(error));
       }
     });
+    onReread?.(attempt);
     signal?.addEventListener("abort", aborted, { once: true });
     const deadline = deadlineMs === null ? undefined : setTimeout(() => finish(() => reject(timeout())), deadlineMs);
     const stop = live?.add(subjects, attempt, since);

@@ -178,10 +178,10 @@ describe("Save settings", () => {
       let pending: Promise<boolean>;
       await act(async () => {pending = save!().then((value) => {completed = true; return value;});});
       const joined = save!();
-      // Past the server's wait budget, the save still waits and reads nothing on a timer.
+      // Past the server's wait budget, the save still waits, sampling the load while the tab is visible.
       await act(async () => {await vi.advanceTimersByTimeAsync(902_000);});
       expect(completed).toBe(false);
-      expect(onProgress).not.toHaveBeenCalled();
+      expect(onProgress).toHaveBeenCalled();
       onProgress.mockResolvedValue(idleStatus("loaded"));
       const [subject] = streamSubjects();
       expect(subject).toMatch(/^endpoints:/);

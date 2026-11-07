@@ -2435,7 +2435,7 @@ export function useVault(
         await invalidatePrivateMetadata();
       },
       // The 202 from "load" invalidates before the job finishes, so the
-      // list still reads unloaded; refresh once the poll reaches a terminal
+      // list still reads unloaded; refresh once a progress read reaches a terminal
       // state instead (PR 409 finding 2).
       "endpoints.loadProgress": async (
         endpointId: string,

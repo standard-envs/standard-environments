@@ -524,6 +524,31 @@ describe("readUntil", () => {
     }
   });
 
+  it("hands its caller one more read on demand, through the same gate, and reads on no clock of its own", async () => {
+    vi.useFakeTimers();
+    try {
+      const live = new LiveEvents(new QueryClient(), "/live");
+      const read = vi.fn().mockResolvedValueOnce("loading").mockResolvedValueOnce("loaded");
+      let reread: () => void = () => undefined;
+      const result = readUntil(live, { subjects: ["endpoints:me"], read, done: (value) => value === "loaded",
+        deadlineMs: null, timeout: () => new Error("late"), cancelled: () => false, since: Date.now(),
+        onReread: (run) => { reread = run; } });
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(read).not.toHaveBeenCalled();
+      reread();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(1);
+      reread();
+      await expect(result).resolves.toBe("loaded");
+      expect(read).toHaveBeenCalledTimes(2);
+      reread();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("rejects at the deadline without reading", async () => {
     vi.useFakeTimers();
     try {

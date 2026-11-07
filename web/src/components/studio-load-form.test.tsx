@@ -6,7 +6,7 @@ import type { EndpointModel, StudioLoadStatus } from "@/contracts";
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects, markReady } from "@/lib/live-events.test-support";
 import { STUDIO_LOAD_HELP } from "@/lib/studio-load-help";
 
-import { StudioLoadForm } from "./studio-load-form";
+import { StudioLoadForm, type StudioLoadFormProps } from "./studio-load-form";
 
 afterEach(() => {
   vi.useRealTimers();
@@ -438,8 +438,8 @@ describe("StudioLoadForm live progress", () => {
     fireEvent.click(screen.getByRole("button", { name: /load/i }));
     await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
 
-    // Nothing is re-read on a timer while the load runs.
-    await vi.advanceTimersByTimeAsync(120_000);
+    // The first sample is due 2 s after the load starts, not before.
+    await vi.advanceTimersByTimeAsync(1_999);
     expect(onLoadProgress).not.toHaveBeenCalled();
 
     await endpointsChanged();
@@ -481,6 +481,154 @@ describe("StudioLoadForm live progress", () => {
     await vi.advanceTimersByTimeAsync(4000);
     expect(streamSubjects()).toEqual([]);
     expect(onLoadProgress).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("StudioLoadForm progress sampling", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  /** Stub the document's visibility and tell its listeners. */
+  function showTab(state: "hidden" | "visible") {
+    vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+    document.dispatchEvent(new Event("visibilitychange"));
+  }
+
+  /** Let `ms` of fake time pass, flushing the reads and renders it causes. */
+  async function pass(ms: number) {
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(ms);
+    });
+  }
+
+  /** Start a load the API reports as running, and let the form subscribe. */
+  async function loading(onLoadProgress: StudioLoadFormProps["onLoadProgress"], onLoaded = vi.fn()) {
+    vi.useFakeTimers();
+    const onLoad = vi.fn().mockResolvedValue(idleStatus("loading"));
+    const view = renderLive(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model()}
+        onLoad={onLoad}
+        onUnload={vi.fn()}
+        onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded}
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /^load$/i }));
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalled());
+    await pass(0);
+    return { onLoaded, view };
+  }
+
+  it("reads a running load 2 s after each reply, and stops when a read finds it over", async () => {
+    const onLoadProgress = vi
+      .fn()
+      .mockResolvedValueOnce({ ...idleStatus("loading"), phase: "mmap", fraction: 0.25 })
+      .mockResolvedValueOnce({ ...idleStatus("loading"), phase: "mmap", fraction: 0.5 })
+      .mockResolvedValueOnce(idleStatus("loaded"));
+    const { onLoaded } = await loading(onLoadProgress);
+    await pass(1_999);
+    expect(onLoadProgress).not.toHaveBeenCalled();
+    await pass(1);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("status")).toHaveTextContent("mmap · 25%");
+    await pass(1_999);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await pass(1);
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("status")).toHaveTextContent("mmap · 50%");
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(3);
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    await pass(60_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(3);
+    expect(streamSubjects()).toEqual([]);
+  });
+
+  it("keeps its period when two replies are equal", async () => {
+    const same = { ...idleStatus("loading"), phase: "mmap", fraction: 0.25 };
+    const onLoadProgress = vi.fn().mockResolvedValue(same);
+    await loading(onLoadProgress);
+    for (const reads of [1, 2, 3]) {
+      await pass(2_000);
+      expect(onLoadProgress).toHaveBeenCalledTimes(reads);
+    }
+  });
+
+  it("stops reading while the tab is hidden and resumes when it is shown", async () => {
+    const onLoadProgress = vi.fn().mockResolvedValue({ ...idleStatus("loading"), phase: "mmap", fraction: 0.25 });
+    await loading(onLoadProgress);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await act(async () => showTab("hidden"));
+    await pass(60_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await act(async () => showTab("visible"));
+    await pass(1_999);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await pass(1);
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+  });
+
+  it("stops reading when the form unmounts", async () => {
+    const onLoadProgress = vi.fn().mockResolvedValue({ ...idleStatus("loading"), phase: "mmap", fraction: 0.25 });
+    const { view } = await loading(onLoadProgress);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    view.unmount();
+    await pass(60_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+  });
+
+  it("retries a failed read on the failure backoff, then keeps the period", async () => {
+    const onLoadProgress = vi
+      .fn()
+      .mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValue({ ...idleStatus("loading"), phase: "mmap", fraction: 0.5 });
+    await loading(onLoadProgress);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await pass(1_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole("status")).toHaveTextContent("mmap · 50%");
+    await pass(1_999);
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    await pass(1);
+    expect(onLoadProgress).toHaveBeenCalledTimes(3);
+  });
+
+  it("reads a settings wait on the same period and settles it when a read finds the load over", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoaded = vi.fn();
+    const onLoadProgress = vi
+      .fn()
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockResolvedValueOnce(idleStatus("loaded"));
+    renderLive(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+          cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+          llama_extra_args: ["--flash-attn", "on"],
+        } } })}
+        onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded} onController={onController}
+      />,
+    );
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied.then(() => "resolved", (error: Error) => error.message);
+    await pass(0);
+    expect(onLoadProgress).toHaveBeenCalledTimes(1);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(2);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(3);
+    expect(await outcome).toBe("resolved");
+    expect(onLoaded).toHaveBeenCalled();
+    expect(streamSubjects()).toEqual([]);
   });
 });
 

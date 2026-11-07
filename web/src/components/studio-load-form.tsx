@@ -17,12 +17,16 @@ import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
 // Retries of one failed progress read, after 1, 2 and 4 s, before giving up.
 const MAX_PROGRESS_FAILURES = 3;
+// Studio exposes progress only as a snapshot, so a running load is read again this long after each reply.
+const PROGRESS_SAMPLE_MS = 2_000;
+// polling-allowed: sampling StudioLoadForm Studio exposes progress only as a snapshot, sampled only while a viewer watches a running load
 // Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
 const MAX_EXTRA_ARGS = 32;
 const MAX_EXTRA_ARG_CHARS = 200;
 const ACTION_UNAVAILABLE = "Loading is not available in this view.";
 const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
 
+// polling-allowed: retry readWithRetries failure-only backoff of 1, 2 and 4 s, three retries
 /** Run `read`, retrying a failed attempt after 1, 2 and 4 s unless `stopped()`; only a
  *  failed request is retried, so an unchanged load is never re-read on a timer. */
 function readWithRetries<T>(read: () => Promise<T>, stopped: () => boolean, retries = MAX_PROGRESS_FAILURES, delayMs = 1_000): Promise<T> {
@@ -148,6 +152,17 @@ export interface StudioLoadFormProps {
   readonly onActiveChange?: (active: boolean) => void;
 }
 
+/** Whether the document is visible, following the Page Visibility API. */
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
+
 /** Edit one Studio load request and report verified completion. */
 export function StudioLoadForm({
   endpointId,
@@ -211,7 +226,14 @@ export function StudioLoadForm({
     (set: (value: string) => void) =>
     (event: { target: { value: string } }) =>
       set(event.target.value);
-  const [status, setStatus] = useState<StudioLoadStatus | null>(null);
+  const [status, setStatusState] = useState<StudioLoadStatus | null>(null);
+  // Counts replies, so the sampler waits a full period after each one even when two replies are equal.
+  const [replies, setReplies] = useState(0);
+  /** Keep a reply and count it. */
+  const setStatus = (next: StudioLoadStatus | null) => {
+    setStatusState(next);
+    setReplies((count) => count + 1);
+  };
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const live = useLiveEvents();
@@ -224,12 +246,17 @@ export function StudioLoadForm({
   const followTokenRef = useRef(0);
   // Ends a settings wait, and its live subscription, when following stops.
   const settingsWaitRef = useRef<AbortController | null>(null);
+  // Reads progress once more as a change would, set by whichever wait is running.
+  const rereadRef = useRef<(() => void) | null>(null);
+  // True while a progress read (retries included) is under way, so the sampler never stacks one on it.
+  const readingRef = useRef(false);
 
   /** Stop every wait on this model's load: the progress follow and a settings wait. */
   function stopFollowing() {
     followTokenRef.current += 1;
     followStopRef.current?.();
     followStopRef.current = null;
+    rereadRef.current = null;
     settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
     settingsWaitRef.current = null;
   }
@@ -260,6 +287,15 @@ export function StudioLoadForm({
     onActiveChangeRef.current?.(loading);
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
+  const visible = useDocumentVisible();
+  // Sample a running load while its tab is visible: one read per period, timed from the last reply.
+  useEffect(() => {
+    if (!loading || !visible) return;
+    const timer = setTimeout(() => {
+      if (!readingRef.current) rereadRef.current?.();
+    }, PROGRESS_SAMPLE_MS);
+    return () => clearTimeout(timer);
+  }, [loading, visible, replies]);
 
   /** Re-read a running load's progress and reconcile terminal model identity changes. */
   function readProgress(token: number): Promise<void> {
@@ -304,12 +340,17 @@ export function StudioLoadForm({
   function startFollowing(since: number) {
     stopFollowing();
     const token = followTokenRef.current;
-    if (live && endpointsSubject) {
-      const follow = oneAtATime(async () => {
-        if (followTokenRef.current === token) await readProgress(token);
-      });
-      followStopRef.current = live.add([endpointsSubject], follow, since);
-    }
+    const follow = oneAtATime(async () => {
+      if (followTokenRef.current !== token) return;
+      readingRef.current = true;
+      try {
+        await readProgress(token);
+      } finally {
+        readingRef.current = false;
+      }
+    });
+    rereadRef.current = follow;
+    if (live && endpointsSubject) followStopRef.current = live.add([endpointsSubject], follow, since);
   }
 
   /** Submit the standalone editor and reconcile successful or failed terminal loads. */
@@ -414,6 +455,7 @@ export function StudioLoadForm({
         next = await readUntil(live, {
           subjects: endpointsSubject ? [endpointsSubject] : [],
           read: async () => {
+            readingRef.current = true;
             try {
               const read = await readWithRetries(
                 () => onLoadProgress(endpointId, model.gatewayAlias),
@@ -424,6 +466,8 @@ export function StudioLoadForm({
             } catch (error) {
               if (token === followTokenRef.current) await onLoaded();
               throw error;
+            } finally {
+              readingRef.current = false;
             }
           },
           done: (read) => read?.state !== "loading",
@@ -432,6 +476,9 @@ export function StudioLoadForm({
           cancelled: () => token !== followTokenRef.current,
           since,
           signal: wait.signal,
+          onReread: (run) => {
+            if (token === followTokenRef.current) rereadRef.current = run;
+          },
         });
       }
       if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");

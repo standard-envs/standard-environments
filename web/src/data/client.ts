@@ -2282,7 +2282,7 @@ function studioLoadStatusFromWire(
 }
 
 /** Begin loading a model on an Unsloth Studio endpoint. 202: the job runs in
-    the background and `loadProgress` polls it. */
+    the background and `loadProgress` reads where it stands. */
 export async function loadStudioModel(
   endpointId: string,
   gatewayAlias: string,
