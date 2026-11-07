@@ -574,6 +574,8 @@ class DirectOpenRouterGateway(ModelGateway):
         *,
         spent_usd: float = 0.0,
     ) -> ModelRoute:
+        """Admit one OpenRouter route under the caller's spend ceiling.
+        The estimate uses the highest of input, cache-read, and cache-write."""
         if (
             credential.provider is not CredentialProvider.OPENROUTER
             or credential.kind is not CredentialKind.API_KEY

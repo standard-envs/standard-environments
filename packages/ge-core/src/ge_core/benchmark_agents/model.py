@@ -175,9 +175,8 @@ def scoped_model_kwargs(model_name: str, extra_env: dict[str, str]) -> dict[str,
             scoped_env=extra_env,
         )
     )
-    # Review 2026-11-07: system-only points stay system-only with no system
-    # message. A last-message marker doubles Gemini prompt tokens (measured
-    # 2026-11-07). This function does not invent a system message.
+    # System-only points stay system-only. This does not invent a system
+    # message, because a last-message marker doubles Gemini prompt tokens.
     raw = extra_env.get(PROMPT_CACHE_MODELS_ENV, "{}")
     try:
         flagged = json.loads(raw or "{}")
