@@ -1192,7 +1192,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   covered N/M tasks"; it is on no frontier and knocks no complete group off one. A chart with no
   complete group in scope has no step and says so under it ("No frontier yet: no complete run group
   to rank."; 2 of 15 stored boards on 2026-11-06). A ranked group the log axis cannot place, such as
-  a self-hosted group's $0 cost, is named below the chart, and the note says the frontier includes it. Before this, a model
+  a self-hosted group's $0 cost, is named below the chart, and the note says the frontier includes it. Before 2026-11-06, a model
   board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
   at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
   chart names the dashed step when it joins two or more groups (one point draws no line) and,
