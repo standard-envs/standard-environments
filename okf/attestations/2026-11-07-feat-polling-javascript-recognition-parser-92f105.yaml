@@ -5,3 +5,10 @@
   status: pass
   method: "Read the polling guard section against common.py, javascript.py and javascript_recognition.py; the remaining architecture sections were not reverified."
   details: "Record bounded recognition, fragment isolation and visible manual or missing-fact failures."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/polling-javascript-recognition-parser"
+  at: "2026-11-07T00:59:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live events, polling guard, polling inventory and JavaScript recognition: only the description and live-events source link matched; the note was not read."
+  details: "The dependency changed for the staged recognizer; the in-app docs contract was not reverified."
