@@ -282,3 +282,100 @@ async def test_a_failed_family_keeps_its_row_and_ends_the_drain(
     assert await project_queued(factory) == 1
     assert await _queue(factory) == []
     assert len(await _outcomes(factory, runs)) == 2
+
+
+async def _queued_rows(factory):
+    """The queue rows as a drain reads them."""
+    async with factory() as reader:
+        return (await reader.execute(sa.select(*score_projection.QUEUE_COLUMNS))).all()
+
+
+async def test_a_family_a_projector_holds_is_left_to_the_projection(world, asks):
+    """The skip takes each family's projection lock without waiting, so a family whose
+    lock another transaction holds keeps its row and the other families are dropped."""
+    factory, _tasks, _group_row = world
+    added = _new_tasks(3)
+    async with factory() as writer:
+        writer.add_all(added)
+        await writer.commit()
+    await asyncio.sleep(0)
+    held = added[0]
+    async with factory() as holder, holder.begin():
+        await holder.execute(
+            sa.select(
+                sa.func.pg_advisory_xact_lock(
+                    sa.func.hashtext(f"score:{held.org}/{held.name}")
+                )
+            )
+        )
+        async with factory() as skipper:
+            rows = await _queued_rows(factory)
+            left = await score_projection.skip_unscored(skipper, rows)
+            await skipper.commit()
+
+    assert {(row.task_org, row.task_name) for row in left} == {(held.org, held.name)}
+    assert [(row.task_org, row.task_name) for row in await _queued_rows(factory)] == [
+        (held.org, held.name)
+    ]
+
+
+async def test_a_trial_landing_before_the_lock_keeps_its_family(
+    world, asks, monkeypatch, caplog
+):
+    """The no-data check runs again under the lock, so a family that gains a trial
+    after the first read is projected, not dropped."""
+    factory, _tasks, group = world
+    added, other = _new_tasks(2)
+    async with factory() as writer:
+        writer.add_all([added, other])
+        await writer.commit()
+    await asyncio.sleep(0)
+    rows = await _queued_rows(factory)
+    first = score_projection.unscored_families
+    calls: list[int] = []
+
+    async def trial_lands_after_the_first_read(session, queued):
+        """Answer as usual, then commit a trial into the family once."""
+        found = await first(session, queued)
+        calls.append(1)
+        if len(calls) == 1:
+            async with factory() as writer:
+                await _trial(writer, group, added, reward=0.5, member=False)
+                await writer.commit()
+        return found
+
+    monkeypatch.setattr(
+        score_projection, "unscored_families", trial_lands_after_the_first_read
+    )
+    async with factory() as skipper:
+        left = await score_projection.skip_unscored(skipper, rows)
+        await skipper.commit()
+
+    assert "score skip failed" not in caplog.text
+    assert [(row.task_org, row.task_name) for row in left] == [(added.org, added.name)]
+
+
+async def test_the_sweep_locks_and_commits_a_chunk_of_families_at_a_time(
+    world, asks, monkeypatch
+):
+    """Five unscored families with a chunk of two take three commits, each holding at
+    most two advisory locks, and every row is dequeued."""
+    factory, _tasks, _group_row = world
+    async with factory() as writer:
+        writer.add_all(_new_tasks(5))
+        await writer.commit()
+    await asyncio.sleep(0)
+    monkeypatch.setattr(score_projection, "SWEEP_FAMILIES", 2)
+    sizes: list[int] = []
+    skip = score_projection.skip_unscored
+
+    async def counted(session, queued):
+        """Note how many families each sweep chunk holds."""
+        sizes.append(len({(row.task_org, row.task_name) for row in queued}))
+        return await skip(session, queued)
+
+    monkeypatch.setattr(score_projection, "skip_unscored", counted)
+
+    await drain_queued(factory)
+
+    assert sizes == [2, 2, 1] and await _queue(factory) == []

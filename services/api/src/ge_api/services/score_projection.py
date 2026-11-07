@@ -726,6 +726,41 @@ async def unscored_families(
     return families - {(org, name) for org, name in await session.execute(scored)}
 
 
+# Families one drain sweep locks and commits at a time, under Postgres' lock table.
+SWEEP_FAMILIES = 500
+
+
+async def _unlocked_unscored(
+    session: AsyncSession, queued: Sequence[Any]
+) -> set[tuple[str, str]]:
+    """The unscored families whose `project_family` lock is free, rechecked under it,
+    held to commit; a family a projector holds is left to the projection."""
+    ordered = sorted(await unscored_families(session, queued))
+    if not ordered:
+        return set()
+    candidates = (
+        sa.func.unnest(
+            sa.literal([org for org, _ in ordered], sa.ARRAY(sa.Text)),
+            sa.literal([name for _, name in ordered], sa.ARRAY(sa.Text)),
+        )
+        .table_valued("org", "name")
+        .render_derived()
+    )
+    free = await session.execute(
+        sa.select(candidates.c.org, candidates.c.name).where(
+            sa.func.pg_try_advisory_xact_lock(
+                sa.func.hashtext(
+                    sa.func.concat("score:", candidates.c.org, "/", candidates.c.name)
+                )
+            )
+        )
+    )
+    held = set(free.all())
+    return await unscored_families(
+        session, [r for r in queued if (r.task_org, r.task_name) in held]
+    )
+
+
 async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[Any]:
     """*queued* without the rows of families with nothing to score, dequeued unprojected
     and their boards marked once; a later trial queues its own row in its own commit."""
@@ -735,7 +770,7 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
 
     try:
         async with session.begin_nested():
-            skipped = await unscored_families(session, queued)
+            skipped = await _unlocked_unscored(session, queued)
             if not skipped:
                 return list(queued)
             await _dequeue(
@@ -1121,14 +1156,20 @@ async def _project_families(
     waiting = sa.select(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
     if not retry_failed:
         waiting = waiting.where(ScoreRefreshQueue.failed_at.is_(None))
-    # One pass drops families with nothing to score; it commits only when it drops one.
+    # One pass drops families with nothing to score, a chunk per commit so its advisory
+    # locks stay few; a chunk commits only when it drops one.
     async with sessions() as session:
         family = sa.tuple_(ScoreRefreshQueue.task_org, ScoreRefreshQueue.task_name)
         rows = (
             await session.execute(sa.select(*QUEUE_COLUMNS).where(family.in_(waiting)))
         ).all()
-        if len(await skip_unscored(session, rows)) < len(rows):
-            await session.commit()
+    ordered = sorted({(row.task_org, row.task_name) for row in rows})
+    for start in range(0, len(ordered), SWEEP_FAMILIES):
+        chunk = set(ordered[start : start + SWEEP_FAMILIES])
+        held = [row for row in rows if (row.task_org, row.task_name) in chunk]
+        async with sessions() as session:
+            if len(await skip_unscored(session, held)) < len(held):
+                await session.commit()
     async with sessions() as session:
         families = (
             await session.execute(

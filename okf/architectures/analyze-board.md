@@ -144,7 +144,7 @@ the commit (see "Marks and the rebuild"). The writers:
   2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
   start-up pass) project queued families and mark the same way. Both first drop, in one
   pass over the whole queue, the rows of every family with only family-wide rows and no
-  trial or stored score row (`skip_unscored`), so a new benchmark's tasks project no family
+  trial, Harbor job or stored score row (`skip_unscored`, under each family's projection lock), so a new benchmark's tasks project no family
   and their boards are marked once as a set; a commit that projects in place skips the same
   way.
 - **A group is saved.** The group save route marks the groups whose saved definition

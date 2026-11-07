@@ -1305,7 +1305,7 @@ per-family loop the drain makes one pass over the whole queue in which `skip_uns
 drops the rows of every family whose rows are all family-wide (a task insert or edit)
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
 projects nothing for them and marks their boards once for the whole set; a commit that
-projects in place skips the same way, and a trial that lands later queues its own row. The `score-drain-ask`
+projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable. The `score-drain-ask`
 Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.
 
