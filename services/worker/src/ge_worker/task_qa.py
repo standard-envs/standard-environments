@@ -166,6 +166,9 @@ class TaskQaActivities:
                 PluginRunGatewayRoute, row.session_id, with_for_update=True
             )
             # Each generation gets its own key; minting it revokes the previous one.
+            # Review (PR 1614), edge case: a commit failing after the mint leaves the
+            # key live until the next mint revokes its alias or 16 days pass; nothing
+            # holds it, as the generation secret is written only after this commit.
             runtime = (
                 await activate_gateway(deps, db, route, payer=credential.user_id)
                 if route is not None

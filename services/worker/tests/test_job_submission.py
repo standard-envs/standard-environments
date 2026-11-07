@@ -8039,11 +8039,34 @@ async def test_the_reconcile_retries_an_ended_plugin_runs_failed_revoke(
     ended, running = routes
     lifecycle.failed_releases = 1
 
-    assert await service._sweep_ended_plugin_routes(session) == 1
+    assert await service._sweep_ended_plugin_routes(session, 5) == 1
     assert ended.released_at is None
-    assert await service._sweep_ended_plugin_routes(session) == 0
+    assert await service._sweep_ended_plugin_routes(session, 5) == 0
     service._gateway_release_backoff.clear()
-    assert await service._sweep_ended_plugin_routes(session) == 1
+    assert await service._sweep_ended_plugin_routes(session, 0) == 0
+    assert await service._sweep_ended_plugin_routes(session, 5) == 1
 
     assert ended.released_at is not None and running.released_at is None
     assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
+
+
+async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """When job routes use the tick's whole release budget, no plugin route is
+    revoked in that tick; it waits for the next one."""
+    from unittest.mock import AsyncMock
+
+    lifecycle, service, _ = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-budget"
+    )
+    budget = service._settings.max_gateway_releases_per_tick
+    monkeypatch.setattr(
+        service, "_sweep_terminal_gateway_routes", AsyncMock(return_value=budget)
+    )
+    plugin = AsyncMock(return_value=0)
+    monkeypatch.setattr(service, "_sweep_ended_plugin_routes", plugin)
+
+    assert await service.sweep_gateway_routes() == budget
+    ((_, limit),) = [call.args for call in plugin.await_args_list]
+    assert limit == 0

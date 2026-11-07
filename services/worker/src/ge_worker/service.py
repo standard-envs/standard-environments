@@ -6229,11 +6229,13 @@ class JobService:
             logger.warning("human review sweep failed (%s)", type(exc).__name__)
             return 0
 
-    async def _sweep_ended_plugin_routes(self, session: AsyncSession) -> int:
-        """Retry the revoke of plugin-run and conversation keys whose finish could
-        not revoke them; a failed retry waits out a backoff like a job's."""
+    async def _sweep_ended_plugin_routes(
+        self, session: AsyncSession, limit: int
+    ) -> int:
+        """Retry up to *limit* revokes of plugin-run and conversation keys whose finish
+        could not revoke them; a failed retry waits out a backoff like a job's."""
         lifecycle = self._services.gateway_route_lifecycle
-        if lifecycle is None:
+        if lifecycle is None or limit <= 0:
             return 0
         query = sa.select(PluginRunGatewayRoute).where(
             PluginRunGatewayRoute.ended_at.is_not(None),
@@ -6247,7 +6249,7 @@ class JobService:
         routes = list(
             await session.scalars(
                 query.order_by(PluginRunGatewayRoute.ended_at)
-                .limit(self._settings.max_gateway_releases_per_tick)
+                .limit(limit)
                 .with_for_update(skip_locked=True)
             )
         )
@@ -6268,7 +6270,10 @@ class JobService:
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
-            swept += await self._sweep_ended_plugin_routes(session)
+            # Both route kinds share one per-tick release budget; job routes go first.
+            swept += await self._sweep_ended_plugin_routes(
+                session, self._settings.max_gateway_releases_per_tick - swept
+            )
             lifecycle = self._services.gateway_route_lifecycle
             if lifecycle is not None:
                 # Entries of revoked logins and replaced keys leave the gateway here.

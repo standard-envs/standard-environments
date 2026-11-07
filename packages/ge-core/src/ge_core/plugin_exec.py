@@ -122,6 +122,9 @@ class PluginOrder(BaseModel):
     cas_bucket: str
     cas_project: str
     #: The gateway's runtime address when the API key is the run's gateway key.
+    # Review (PR 1614), shown harmless: an image older than this field rejects a routed
+    # order (`extra="forbid"`), so a run in deploy.yml's accepted seconds before the
+    # job's image moves fails loudly; it never sends the gateway key to the provider.
     gateway_base_url: str | None = None
 
 
