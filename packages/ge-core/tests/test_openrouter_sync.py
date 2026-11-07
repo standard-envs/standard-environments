@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from pathlib import Path
 
 import httpx
+import pytest
 
 from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_models
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -249,6 +250,47 @@ async def test_a_provider_http_failure_writes_nothing() -> None:
         assert [
             request.url.path for request in proxy_requests if request.method == "POST"
         ] == []
+
+
+async def test_parser_drift_retires_nothing() -> None:
+    """A duplicate id or a drop past the floor raises and writes nothing."""
+    document = json.loads(_INVENTED.read_text())
+    duplicate = json.loads(json.dumps(document))
+    duplicate["data"].append(json.loads(json.dumps(document["data"][0])))
+    drifted = json.loads(json.dumps(document))
+    for index in range(6):
+        broken = json.loads(json.dumps(document["data"][0]))
+        broken["id"] = f"invented/unpriceable-{index}"
+        broken["canonical_slug"] = broken["id"]
+        broken["pricing"]["prompt"] = "not-a-price"
+        drifted["data"].append(broken)
+    retained = [_stale_openrouter_row()]
+    for body in (duplicate, drifted):
+        result, error, _provider, proxy_requests = await _run(
+            json.dumps(body).encode(), info=retained
+        )
+        assert result is None
+        assert error is not None and "invalid" in str(error)
+        assert [
+            request.url.path for request in proxy_requests if request.method == "POST"
+        ] == []
+
+
+async def test_a_private_catalog_cli_still_requires_its_key(monkeypatch) -> None:
+    """CheaperInference stays refused when its key is absent."""
+    from ge_core.adapters import provider_sync_cli as cli
+
+    key_name = PLATFORM_GATEWAY_PROVIDERS["cheaperinference"].api_key_env
+    for name, value in {
+        "GE_PROVIDER_SYNC_ID": "cheaperinference",
+        "GE_METER__LITELLM_BASE_URL": "https://management.example",
+        "GE_METER__LITELLM_MASTER_KEY": "sk-master-0123456789abcdef",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv(key_name, raising=False)
+
+    with pytest.raises(SystemExit, match=key_name):
+        await cli._main()
 
 
 async def test_empty_catalog_retires_nothing() -> None:
