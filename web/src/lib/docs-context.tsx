@@ -38,9 +38,9 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
 
 /** Choose a visible, contextual control on the current route when opening Docs. */
 function openingContext(pathname: string, last: DocsTargetKey | undefined): DocsTargetKey | undefined {
-  const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]:not([data-docs-workspace])")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node.dataset.docsTarget);
-    return target && "contextNotice" in target && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
+    return target && ("hostPaths" in target || "contextNotice" in target) && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
   });
   const key = candidates.find(/** Prefer the most recently used contextual target. */ (node) => node.dataset.docsTarget === last)?.dataset.docsTarget ?? candidates[0]?.dataset.docsTarget;
   return DOCS_TARGETS.find(/** Match a registered contextual key. */ (target) => target.key === key)?.key;
@@ -154,9 +154,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
       if (revealingFocus.current) return;
-      const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
+      const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]:not([data-docs-workspace])") : null;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node?.dataset.docsTarget);
-      if (node && target && "contextNotice" in target) { lastContext.current = target.key; contextVersion.current += 1; }
+      if (node && target && ("hostPaths" in target || "contextNotice" in target)) { lastContext.current = target.key; contextVersion.current += 1; }
     }
     document.addEventListener("focusin", remember);
     document.addEventListener("click", remember);

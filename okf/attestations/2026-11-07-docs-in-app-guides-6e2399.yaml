@@ -61,3 +61,17 @@
   status: unknown
   method: "Dependency-only: Read lines 1-120 of task-qa.md and ui-lab-consoles.md and searched for data-docs-target; the rest of both notes was not re-read because only documentation target attributes were added."
   details: "Added data-docs-target and tabIndex={-1} attributes on settings-surface.tsx, tasks/page.tsx, skill-activations.tsx, and task-sections.tsx for in-app documentation navigation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T02:33:08Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs-targets, docs-context, docs-reader, and docs_seed.json"
+  details: "Updated docs-rendering and docs-authoring for PR #1584 review fixes"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T02:33:08Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs-targets, docs-context, docs-reader, and docs_seed.json"
+  details: "Updated docs-rendering and docs-authoring for PR #1584 review fixes"

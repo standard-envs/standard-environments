@@ -481,3 +481,35 @@ it.each(["selected", "direct"])('preserves a real output link after a %s whole-g
   expect(window.location.hash).toBe("#output-direct-answer-md");
   expect(new URL(window.location.href).searchParams.has("docs")).toBe(false);
 });
+
+it("pushes the target href when revealing a section on the same pathname with a different query parameter", /** Switch settings sections when revealing a query-scoped target on /settings. */ async () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile");
+  /** Trigger a reveal of the credentials section while mounted on /settings. */
+  function SectionSwitchWorkspace({ section }: { section: "profile" | "credentials" }) {
+    const docs = useDocs();
+    return <div>
+      <button onClick={/** Reveal the credentials section in Settings. */ () => docs.showInApp("settings-credentials")}>Reveal credentials</button>
+      {section === "credentials" && <div data-docs-target="settings-credentials" tabIndex={-1}>Credentials section</div>}
+    </div>;
+  }
+  const view = render(<DocsProvider><SectionSwitchWorkspace section="profile" /></DocsProvider>);
+  fireEvent.click(screen.getByText("Reveal credentials"));
+  expect(push).toHaveBeenCalledWith("/settings?section=credentials");
+  window.history.replaceState(null, "", "/settings?section=credentials");
+  view.rerender(<DocsProvider><SectionSwitchWorkspace section="credentials" /></DocsProvider>);
+  await waitFor(/** Wait for the revealed credentials section to receive focus. */ () => expect(screen.getByText("Credentials section")).toHaveFocus());
+});
+
+it("resolves a visible section target with hostPaths as opening context when Docs opens", /** Open Docs at the active section binding even when the target has no contextNotice. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=api-keys");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  try {
+    render(<DocsProvider><div data-docs-workspace data-docs-target="settings"><Workspace /><div data-docs-target="settings-api-keys">API keys section</div></div></DocsProvider>);
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("settings-api-keys");
+  } finally {
+    rects.mockRestore();
+  }
+});

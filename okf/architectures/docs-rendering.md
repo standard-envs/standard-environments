@@ -59,8 +59,12 @@ and suspend the command palette. Focus wraps among visible modal controls,
 including disclosure summaries.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
-modified link clicks retain browser behavior and section links preserve the current
-workspace query. Fragment-only article links select their passage without overwriting
+deeper headings nest under the preceding higher-level section heading in the tree
+outline, selecting a hidden child guide or subsection expands its collapsed
+ancestors, selecting a guide or section reveals its bound app target (preferring
+a mounted target when multiple targets bind the same section and falling back to
+the enclosing section's target for unbound subsections), modified link clicks
+retain browser behavior and section links preserve the current workspace query. Fragment-only article links select their passage without overwriting
 an app-owned fragment. A hierarchy error is shown as an error, not an empty catalog.
 Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
@@ -114,4 +118,6 @@ add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.
 
 The operator client validates the private starter-guide import response, including
-created pages and existing page IDs for the editor handoff.
+created pages and existing page IDs for the editor handoff. Integration tests in
+`docs-default-guide.test.tsx` verify default landing selection, follow-mode
+route and passage transitions, browser history restoration and fragment preservation.

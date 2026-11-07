@@ -322,7 +322,7 @@ function IdentityTasksPage({
   }
 
   return (
-    <div data-docs-target="tasks" tabIndex={-1} className="h-full overflow-y-auto">
+    <div className="h-full overflow-y-auto">
       <WorkspaceHeader
         eyebrow="authoring workspace"
         title="My tasks"

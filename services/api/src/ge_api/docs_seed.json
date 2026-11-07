@@ -1912,6 +1912,136 @@
         "children": []
       },
       {
+        "id": "tasks-sub-instruction",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Instruction",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-instruction-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Instruction",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " renders the prompt text from ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "instruction.md",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " that the agent receives at the start of a trial, along with the task's version history, fork lineage, and action controls (",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Fork task",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "Edit draft",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ", and ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "task.toml",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": ").",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-criteria",
+        "type": "heading",
+        "props": {
+          "level": 3
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Criteria",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
+        "id": "tasks-sub-criteria-body",
+        "type": "paragraph",
+        "props": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Criteria",
+            "styles": {
+              "bold": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " displays the task's grading rubric, ",
+            "styles": {}
+          },
+          {
+            "type": "text",
+            "text": "ge-rewardkit",
+            "styles": {
+              "code": true
+            }
+          },
+          {
+            "type": "text",
+            "text": " criteria definitions, and native quality check criteria evaluated against the agent's workspace output or trajectory.",
+            "styles": {}
+          }
+        ],
+        "children": []
+      },
+      {
         "id": "tasks-sub-environment",
         "type": "heading",
         "props": {
@@ -2820,7 +2950,7 @@
     "targets": [
       {
         "key": "tasks",
-        "block_id": "tasks-section-workspace"
+        "block_id": "tasks-scope"
       },
       {
         "key": "tasks-new-draft",
@@ -2835,12 +2965,20 @@
         "block_id": "tasks-sub-benchmarks"
       },
       {
+        "key": "tasks-table",
+        "block_id": "tasks-sub-tables"
+      },
+      {
         "key": "tasks-forks",
         "block_id": "tasks-sub-tables"
       },
       {
-        "key": "tasks-table",
-        "block_id": "tasks-sub-tables"
+        "key": "tasks-instruction",
+        "block_id": "tasks-sub-instruction"
+      },
+      {
+        "key": "tasks-criteria",
+        "block_id": "tasks-sub-criteria"
       },
       {
         "key": "tasks-environment",
@@ -2857,10 +2995,6 @@
       {
         "key": "tasks-runs",
         "block_id": "tasks-sub-runs"
-      },
-      {
-        "key": "tasks-cli",
-        "block_id": "tasks-section-cli"
       }
     ],
     "source_refs": [
@@ -4049,10 +4183,6 @@
       {
         "key": "harnesses-mine",
         "block_id": "harnesses-section-mine"
-      },
-      {
-        "key": "harnesses-cli",
-        "block_id": "harnesses-sub-cli"
       }
     ],
     "source_refs": [
@@ -7101,18 +7231,6 @@
       {
         "key": "settings-credentials-endpoints",
         "block_id": "credentials-sub-endpoints"
-      },
-      {
-        "key": "settings-credentials-relay",
-        "block_id": "credentials-sub-endpoints-relay"
-      },
-      {
-        "key": "settings-credentials-cloudflare",
-        "block_id": "credentials-sub-endpoints-cloudflare"
-      },
-      {
-        "key": "settings-credentials-unsloth",
-        "block_id": "credentials-sub-endpoints-unsloth-tip"
       },
       {
         "key": "settings-api-keys",

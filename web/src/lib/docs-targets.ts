@@ -1,4 +1,5 @@
 const RUN_SETUP_NOTICE = "Choose a task and open its run setup to see this control.";
+const TASK_SECTION_NOTICE = "Choose a task to see this section.";
 const RUN_SETUP_EXCLUDED = [/^\/tasks\/drafts\/[^/]+\/compare(?:\/|$)/];
 
 /** The shared destinations documentation may reveal, never operational actions. */
@@ -10,17 +11,17 @@ export const DOCS_TARGETS = [
   { key: "tasks-custom-benchmarks", label: "Tasks: My benchmarks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-forks", label: "Tasks: Forks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
   { key: "tasks-table", label: "Tasks: My tasks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-environment", label: "Tasks: Environment", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-files", label: "Tasks: Files", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-gate", label: "Tasks: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-runs", label: "Tasks: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
-  { key: "tasks-cli", label: "Tasks: se command-line tool", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks" },
+  { key: "tasks-instruction", label: "Tasks: Instruction", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-criteria", label: "Tasks: Criteria", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-environment", label: "Tasks: Environment", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-files", label: "Tasks: Files", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-gate", label: "Tasks: Gate checks", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
+  { key: "tasks-runs", label: "Tasks: Runs", href: "/tasks", hostPaths: ["/tasks"], slug: "tasks", contextNotice: TASK_SECTION_NOTICE },
   { key: "harnesses", label: "Harnesses", href: "/harnesses", slug: "harnesses" },
   { key: "harnesses-library", label: "Harnesses: Library", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
-  { key: "harnesses-source", label: "Harnesses: Original source and Harbor adapter", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
-  { key: "harnesses-integration", label: "Harnesses: Integration details", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
+  { key: "harnesses-source", label: "Harnesses: Original source and Harbor adapter", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Choose a community harness to see its source and Harbor adapter." },
+  { key: "harnesses-integration", label: "Harnesses: Integration details", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses", contextNotice: "Open a harness source import to see its integration details." },
   { key: "harnesses-mine", label: "Harnesses: My harnesses", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
-  { key: "harnesses-cli", label: "Harnesses: se harness CLI", href: "/harnesses", hostPaths: ["/harnesses"], slug: "harnesses" },
   { key: "runs", label: "Runs and results", href: "/runs", slug: "results" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "benchmarks" },
   { key: "settings", label: "Settings", href: "/settings", slug: "credentials" },
@@ -31,9 +32,6 @@ export const DOCS_TARGETS = [
   { key: "settings-credentials-gateway", label: "Settings: LLM gateway and virtual keys", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-credentials-runtime", label: "Settings: Harness OAuth delivery and artifact scrubbing", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-credentials-endpoints", label: "Settings: Self-hosted servers", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-credentials-relay", label: "Settings: Connect through the relay", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-credentials-cloudflare", label: "Settings: Public HTTPS URL and Cloudflare Tunnel", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
-  { key: "settings-credentials-unsloth", label: "Settings: Unsloth Studio setup", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-api-keys", label: "Settings: API keys", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-api-keys-cli", label: "Settings: se command-line tool", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-api-keys-create", label: "Settings: Create a key", href: "/settings?section=api-keys", hostPaths: ["/settings"], slug: "credentials" },

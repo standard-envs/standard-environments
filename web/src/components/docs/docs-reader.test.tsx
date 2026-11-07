@@ -283,3 +283,101 @@ it("validates a linked passage after another guide resolves", /** Do not assign 
   expect(screen.getByLabelText("Comment on this page")).toBeVisible();
   expect(screen.queryByLabelText("Comment on selected section")).not.toBeInTheDocument();
 });
+
+it("nests level-3 headings under level-2 headings in the tree and falls back to the parent section target", /** Render nested tree headings and reveal the parent section target for unbound subsections. */ async () => {
+  state.currentSlug = "credentials";
+  state.follow = true;
+  const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
+  state.pages.mockResolvedValue({ items: [credSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...credSummary,
+    blocks: [
+      { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
+      { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+    ],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  const parentLink = await screen.findByRole("link", { name: "Credentials" });
+  const childLink = await screen.findByRole("link", { name: "Connect with the se relay" });
+  expect(parentLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sec-cred");
+  expect(childLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sub-relay");
+  fireEvent.click(childLink);
+  expect(state.select).toHaveBeenCalledWith("credentials", "sub-relay");
+  expect(state.showInApp).toHaveBeenCalledWith("settings-credentials", "automatic");
+});
+
+it("waits for destination guide blocks before resolving a cross-guide subsection's parent target", /** Defer parent heading target fallback until the linked guide loads. */ async () => {
+  state.follow = true;
+  const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
+  state.pages.mockResolvedValue({ items: [summary, credSummary], total: 2 });
+  state.page.mockImplementation(/** Return the origin guide or the destination Settings guide. */ async (slug: string) => slug === "credentials"
+    ? {
+        ...credSummary,
+        blocks: [
+          { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
+          { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
+        ],
+      }
+    : {
+        ...summary,
+        blocks: [{ id: "intro", type: "paragraph", content: [{ type: "link", href: "/docs/credentials#sub-relay", content: [{ type: "text", text: "Relay setup" }] }] }],
+      });
+  const view = mount();
+  fireEvent.click(await screen.findByRole("link", { name: "Relay setup" }));
+  expect(state.showInApp).not.toHaveBeenCalled();
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="credentials" /></QueryClientProvider>);
+  await screen.findByRole("heading", { name: "Connect with the se relay" });
+  await waitFor(/** Wait for the destination guide's parent section target to reveal. */ () => expect(state.showInApp).toHaveBeenCalledWith("settings-credentials", "automatic"));
+});
+
+it("prefers a mounted target when a section binds multiple targets and reveals even when Follow is off", /** Fall through to a visible mounted target when an earlier binding is absent. */ async () => {
+  state.currentSlug = "tasks";
+  state.follow = false;
+  const tasksSummary = {
+    ...summary,
+    id: "tasks",
+    slug: "tasks",
+    title: "Tasks",
+    targets: [
+      { key: "tasks-forks", block_id: "sub-tables" },
+      { key: "tasks-table", block_id: "sub-tables" },
+    ],
+  };
+  state.pages.mockResolvedValue({ items: [tasksSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...tasksSummary,
+    blocks: [
+      { id: "sec-scope", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "My tasks" }] },
+      { id: "sub-tables", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Forks and My tasks tables" }] },
+    ],
+  });
+  const mountedTable = document.createElement("div");
+  mountedTable.dataset.docsTarget = "tasks-table";
+  document.body.append(mountedTable);
+  try {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><DocsReader slug="tasks" /></QueryClientProvider>);
+    fireEvent.click(await screen.findByRole("link", { name: "Forks and My tasks tables" }));
+    expect(state.showInApp).toHaveBeenCalledWith("tasks-table", "automatic");
+  } finally {
+    mountedTable.remove();
+  }
+});
+
+it("expands a collapsed parent guide when its child guide becomes selected and ignores summary disclosure clicks", /** Keep active child guides visible in the tree and let toggleable headings close cleanly. */ async () => {
+  const child = { ...summary, id: "child", slug: "child", title: "Child guide", parent_id: "page" };
+  state.pages.mockResolvedValue({ items: [summary, child], total: 2 });
+  state.page.mockImplementation(/** Return the requested guide with a toggleable heading. */ async (slug: string) => ({
+    ...(slug === "child" ? child : summary),
+    blocks: [{ id: "toggle-sec", type: "heading", props: { isToggleable: true, level: 2 }, content: [{ type: "text", text: "Toggleable section" }], children: [{ id: "toggle-body", type: "paragraph", content: [{ type: "text", text: "Inside toggle" }] }] }],
+  }));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Collapse Guide" }));
+  expect(screen.queryByRole("link", { name: "Child guide" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText("Toggleable section", { selector: "h3" }));
+  expect(state.select).not.toHaveBeenCalled();
+  state.currentSlug = "child";
+  view.rerender(<QueryClientProvider client={view.client}><DocsReader slug="child" /></QueryClientProvider>);
+  expect(await screen.findByRole("link", { name: "Child guide" })).toBeVisible();
+});

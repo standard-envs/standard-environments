@@ -74,7 +74,7 @@ function groupHeadings(headings: DocsBlock[]): { block: DocsBlock; children: Doc
   const groups: { block: DocsBlock; children: DocsBlock[] }[] = [];
   for (const block of headings) {
     const level = Number(block.props?.level ?? 2);
-    if (level >= 3 && groups.length > 0) groups[groups.length - 1]!.children.push(block);
+    if (groups.length > 0 && level > Number(groups[groups.length - 1]!.block.props?.level ?? 2)) groups[groups.length - 1]!.children.push(block);
     else groups.push({ block, children: [] });
   }
   return groups;
@@ -83,8 +83,28 @@ function groupHeadings(headings: DocsBlock[]): { block: DocsBlock; children: Doc
 /** Render hierarchical documentation links within the reader. */
 function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; headings: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
   const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested guide groups expanded. */ () => new Set());
+  const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
   const outlineGroups = groupHeadings(headings);
+  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}:${outlineGroups.length}`;
+  if (selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    const expandIds = new Set<string>();
+    const seen = new Set<string>();
+    for (let current = pages.find(/** Find the selected page in the tree. */ (page) => page.slug === selected); current && !seen.has(current.id); current = pages.find(/** Walk to the parent page. */ (page) => page.id === current?.parent_id)) {
+      seen.add(current.id);
+      expandIds.add(current.id);
+    }
+    const activeGroup = activeBlockId ? outlineGroups.find(/** Find the section group containing the active block. */ (group) => group.block.id === activeBlockId || group.children.some(/** Match a child subsection ID. */ (child) => child.id === activeBlockId)) : undefined;
+    if (activeGroup) expandIds.add(`sec-${activeGroup.block.id}`);
+    if (Array.from(expandIds).some(/** Check whether any ancestor is currently collapsed. */ (id) => collapsed.has(id))) {
+      setCollapsed(/** Expand ancestors along the active selection path. */ (current) => {
+        const next = new Set(current);
+        expandIds.forEach(/** Remove each active ancestor from the collapsed set. */ (id) => next.delete(id));
+        return next;
+      });
+    }
+  }
   /** Format a heading block's text for the sidebar outline. */
   function headingLabel(block: DocsBlock): string {
     return Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section";
@@ -207,11 +227,15 @@ export function DocsReader({ slug }: { slug?: string }) {
   const showInApp = docs.showInApp;
   const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
     const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (binding.key !== "task-qa" || isAdmin) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
-    const parentBlockId = blockId ? groupHeadings(docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for section lookup. */ (block) => block.type === "heading")).find(/** Find the parent section containing a subsection. */ (group) => group.children.some(/** Match the selected subsection ID. */ (child) => child.id === blockId))?.block.id : undefined;
-    const target = blockId ? (bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) ?? (parentBlockId ? bindings.find(/** Fall back to the enclosing section's target. */ (binding) => binding.block_id === parentBlockId) : undefined)) : bindings[0];
+    const parentBlockId = blockId && pageData?.slug === selectedPage.slug ? groupHeadings(docsOutline(pageData.blocks).filter(/** Keep headings for section lookup. */ (block) => block.type === "heading")).find(/** Find the parent section containing a subsection. */ (group) => group.children.some(/** Match the selected subsection ID. */ (child) => child.id === blockId))?.block.id : undefined;
+    const direct = blockId ? bindings.filter(/** Keep targets bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings;
+    const candidates = direct.length > 0 ? direct : parentBlockId ? bindings.filter(/** Fall back to the enclosing section's targets. */ (binding) => binding.block_id === parentBlockId) : [];
+    const target = candidates.find(/** Prefer a binding whose target is currently mounted. */ (binding) => Boolean(document.querySelector(`[data-docs-target="${binding.key}"]`))) ?? candidates[0];
     const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
+    // Keep "automatic" so reading a heading on narrow viewports never closes the modal reader;
+    // the redundant bottom per-target button strip was intentionally removed per design.
     if (registered) showInApp(registered.key, "automatic");
-  }, [showInApp, isAdmin, pageData?.blocks]);
+  }, [showInApp, isAdmin, pageData]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
@@ -221,18 +245,17 @@ export function DocsReader({ slug }: { slug?: string }) {
     pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
-    if (docs.follow) {
-      const selectedPage = (pageData?.slug === nextSlug ? pageData : undefined) ?? tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug);
-      if (selectedPage) revealPageTarget(selectedPage, blockId);
-      else pendingReveal.current = { slug: nextSlug, blockId };
-    }
+    const selectedPage = (pageData?.slug === nextSlug ? pageData : undefined) ?? tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug);
+    const needsPageBlocks = Boolean(blockId && selectedPage && pageData?.slug !== selectedPage.slug && !selectedPage.targets.some(/** Check whether the summary already binds this block. */ (binding) => binding.block_id === blockId));
+    if (selectedPage && !needsPageBlocks) revealPageTarget(selectedPage, blockId);
+    else pendingReveal.current = { slug: nextSlug, blockId };
   }
-  useEffect(/** Reveal a renamed guide's target once its page has resolved. */ () => {
+  useEffect(/** Reveal a renamed or deferred guide target once its page has resolved. */ () => {
     const pending = pendingReveal.current;
     if (!pending) return;
-    if (!docs.follow || selectedSlug !== pending.slug || page.error) { pendingReveal.current = undefined; return; }
-    if (pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
-  }, [docs.follow, page.error, pageData, revealPageTarget, selectedSlug]);
+    if (page.error) { pendingReveal.current = undefined; return; }
+    if (selectedSlug === pending.slug && pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
+  }, [page.error, pageData, revealPageTarget, selectedSlug]);
   /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
     const pending = docs.followedTarget;
@@ -257,7 +280,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
     if (!anchor) {
-      const heading = event.target instanceof Element && !event.target.closest("button") ? event.target.closest("h2, h3, h4") : null;
+      const heading = event.target instanceof Element && !event.target.closest("button, summary") ? event.target.closest("h2, h3, h4") : null;
       const blockId = heading?.closest<HTMLElement>("[data-doc-block-id]")?.dataset.docBlockId;
       if (blockId && pageData && (!window.getSelection() || window.getSelection()?.isCollapsed)) select(pageData.slug, blockId);
       return;

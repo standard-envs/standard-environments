@@ -22,6 +22,7 @@ import { SkillActivations } from "@/components/task-qa/skill-activations";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
+import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { roleLabel, useIdentity } from "@/lib/identity";
 import { cn } from "@/lib/utils";
 
@@ -65,18 +66,8 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
 
 /** Map a settings section to its registered documentation target key. */
 function settingsDocsTarget(section: SettingsSection): string | undefined {
-  if (
-    section === "profile" ||
-    section === "credentials" ||
-    section === "spend-limit" ||
-    section === "api-keys" ||
-    section === "repositories" ||
-    section === "organizations" ||
-    section === "skill-revisions"
-  ) {
-    return `settings-${section}`;
-  }
-  return undefined;
+  const key = `settings-${section}`;
+  return DOCS_TARGETS.some(/** Match a registered settings target key. */ (target) => target.key === key) ? key : undefined;
 }
 
 export function SettingsSurface({ section }: { section: SettingsSection }) {
