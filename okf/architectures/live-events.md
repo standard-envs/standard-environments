@@ -647,7 +647,7 @@ authorization and durable evidence rules.
   (`okf/architectures/task-qa.md`), so a revoked viewer loses a quiet stream when the hint
   commits, not on a clock. Its 15 s comment frame reads nothing, and a LISTEN drop makes it
   recheck once and end; the browser reopens it from its cursor. A LISTEN connection that stays
-  open but stops delivering is caught by the listener itself: after 30 s with no event
+  open but stops delivering is caught by the listener itself: every 30 s
   `TaskShareAuthorizationListener._supervise` sends `SELECT 1`, and a connection that does not
   answer within 5 s is terminated, so the disconnect hooks run and the reconnect resyncs every
   consumer. That probe is a marked lease-expiry keepalive and reads no application state.

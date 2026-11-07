@@ -42,11 +42,11 @@
   kind: reread
   status: pass
   method: "Read the edited stale-link sentences in live-events.md (Task QA bullet under Other tracked owners) and task-qa.md (Task QA SSE paragraph) against services/task_share_invalidation.py (_supervise, _answers, _connection_terminated, the 30 s and 5 s constants) and main.py's on_disconnect/on_reconnect hooks, and checked them with test_task_share_listener_health.py red then green. The rest of both notes was not re-read."
-  details: "The shared LISTEN connection is probed with SELECT 1 after 30 s with no event and terminated after 5 s with no answer, so a half-open link is handled as a drop (2026-11-07)."
+  details: "The shared LISTEN connection is probed with SELECT 1 every 30 s and terminated after 5 s with no answer, so a half-open link is handled as a drop (2026-11-07)."
 - note: "okf/architectures/task-qa.md"
   by: "claude/polling-rt-taskqa"
   at: "2026-11-07T16:45:48Z"
   kind: reread
   status: pass
   method: "Read the edited stale-link sentences in live-events.md (Task QA bullet under Other tracked owners) and task-qa.md (Task QA SSE paragraph) against services/task_share_invalidation.py (_supervise, _answers, _connection_terminated, the 30 s and 5 s constants) and main.py's on_disconnect/on_reconnect hooks, and checked them with test_task_share_listener_health.py red then green. The rest of both notes was not re-read."
-  details: "The shared LISTEN connection is probed with SELECT 1 after 30 s with no event and terminated after 5 s with no answer, so a half-open link is handled as a drop (2026-11-07)."
+  details: "The shared LISTEN connection is probed with SELECT 1 every 30 s and terminated after 5 s with no answer, so a half-open link is handled as a drop (2026-11-07)."

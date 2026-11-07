@@ -364,7 +364,7 @@ keeps the tunnel from closing a quiet connection and reads nothing. When LISTEN 
 stream rechecks once and ends, the browser reopens it from its cursor (the first pass
 reads everything after it), and a new stream gets 503 before any database read until LISTEN
 is back. A LISTEN connection that stays open but stops delivering is dropped by the
-listener's own probe (`SELECT 1` after 30 s quiet, terminated after 5 s with no answer) and
+listener's own probe (`SELECT 1` every 30 s, terminated after 5 s with no answer) and
 then handled as a drop, for this stream, the live stream and the runtime stream alike.
 Runtime commands use capability-authenticated `GET /runtime/{session}/{generation}/events`;
 `POST` on that path still ingests transcript events. The runtime sends `X-QA-Capability`

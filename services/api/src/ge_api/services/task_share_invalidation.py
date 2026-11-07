@@ -193,9 +193,9 @@ class TaskShareAuthorizationListener:
             disconnected()
 
     # polling-allowed: lease-expiry TaskShareAuthorizationListener._supervise keepalive:
-    # a half-open link never reports its own loss, so a quiet one is asked SELECT 1.
+    # a half-open link never reports its own loss, so it is asked SELECT 1 every 30 s.
     async def _supervise(self) -> None:
-        """Probe a quiet connection, and reconnect with backoff once it is lost."""
+        """Probe the connection every interval, and reconnect with backoff once lost."""
         attempt = 0
         while not self.closed:
             connection = self._connection
