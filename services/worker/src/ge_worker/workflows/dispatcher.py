@@ -24,13 +24,16 @@ _RETRY = RetryPolicy(
 #: Each pass runs these in order; each is set-based and safe to repeat.
 PASS_ACTIVITIES = (
     "dispatch_start_workflows",
-    "dispatch_deliver_cancellations",
     "dispatch_admit",
+    "dispatch_start_plugin_runs",
+    "dispatch_task_qa",
+    "dispatch_start_awaiters",
+    "dispatch_wake_due",
 )
-#: Added after dispatchers were running: behind a patch, so their histories replay.
-PLUGIN_RUN_PASS = "dispatch_start_plugin_runs"
 #: Wakes rows whose look is due; a cancel now sets a look, so this replaces delivery.
 WAKE_DUE_PASS = "dispatch_wake_due"
+#: Markers every live dispatcher run carries; `deprecate_patch` keeps them readable.
+RETIRED_PATCHES = ("plugin-run-pass", "task-qa-pass", "due-look-pass")
 
 
 @workflow.defn(name="JobDispatcherWorkflow")
@@ -45,31 +48,16 @@ class JobDispatcherWorkflow:
 
     @workflow.run
     async def run(self, request: DispatcherInput) -> None:
+        for patch in RETIRED_PATCHES:
+            workflow.deprecate_patch(patch)
         while True:
             self._woken = False
-            names = list(PASS_ACTIVITIES)
-            if workflow.patched("plugin-run-pass"):
-                names.append(PLUGIN_RUN_PASS)
-            elif not workflow.unsafe.is_replaying():
-                # A run begun before the pass decided `patched` once, on replay; only a
-                # new run takes it up. A replayed history adds no command here.
-                workflow.continue_as_new(request)
-            if workflow.patched("task-qa-pass"):
-                names.append("dispatch_task_qa")
-            elif not workflow.unsafe.is_replaying():
-                workflow.continue_as_new(request)
-            due_looks = workflow.patched("due-look-pass")
-            if due_looks:
-                names.remove("dispatch_deliver_cancellations")
-                names.extend(("dispatch_start_awaiters", WAKE_DUE_PASS))
-            elif not workflow.unsafe.is_replaying():
-                workflow.continue_as_new(request)
             # The reconcile's `dispatcher-wake` row replaces the 30 s fallback pass.
             wake_only = workflow.patched("reconcile-wake-v1")
             if not wake_only and not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
             next_look: float | None = None
-            for name in names:
+            for name in PASS_ACTIVITIES:
                 result = await self._run(name, request)
                 if name == WAKE_DUE_PASS:
                     next_look = result
@@ -77,15 +65,8 @@ class JobDispatcherWorkflow:
                 workflow.continue_as_new(request)
             if wake_only:
                 await self._until_next_look(request, next_look)
-                continue
-            if due_looks:
+            else:
                 await self._until_next_pass(request, next_look)
-                continue
-            with contextlib.suppress(TimeoutError):
-                await workflow.wait_condition(
-                    lambda: self._woken,
-                    timeout=timedelta(seconds=request.pass_seconds),
-                )
 
     async def _run(self, name: str, request: DispatcherInput) -> float | None:
         """One pass activity; the due-look pass returns seconds to the next look."""
@@ -131,7 +112,6 @@ class JobDispatcherWorkflow:
 
 __all__ = [
     "PASS_ACTIVITIES",
-    "PLUGIN_RUN_PASS",
     "WAKE_DUE_PASS",
     "JobDispatcherWorkflow",
 ]

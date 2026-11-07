@@ -696,67 +696,6 @@ async def test_the_patched_dispatcher_runs_no_pass_without_a_wake_or_a_stored_de
     assert (idle, woken, timers) == (6, 12, [])
 
 
-@workflow.defn(name="JobDispatcherWorkflow", sandboxed=False)
-class _DispatcherBeforePlugins:
-    """The dispatcher as deployed before the plugin-run pass existed."""
-
-    @workflow.run
-    async def run(self, request: DispatcherInput) -> None:
-        """Start, cancel and admit each pass, then wait."""
-        while True:
-            for name in (
-                "dispatch_start_workflows",
-                "dispatch_deliver_cancellations",
-                "dispatch_admit",
-            ):
-                await workflow.execute_activity(
-                    name, start_to_close_timeout=timedelta(seconds=30)
-                )
-            await workflow.sleep(timedelta(seconds=request.pass_seconds))
-
-
-async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None:
-    """`workflow.patched` is decided once per run, so a dispatcher running when the pass
-    shipped must continue-as-new to reach it, not wait for its history to fill."""
-    import asyncio
-
-    fake = FakeDispatch()
-    activities = _dispatch_activities(fake)
-    async with await WorkflowEnvironment.start_local() as env:
-        queue = f"dispatch-upgrade-{uuid4()}"
-        workflow_id = f"job-dispatcher-{uuid4()}"
-        async with Worker(
-            env.client,
-            task_queue=queue,
-            workflows=[_DispatcherBeforePlugins],
-            activities=activities,
-        ):
-            await env.client.start_workflow(
-                "JobDispatcherWorkflow",
-                DispatcherInput(pass_seconds=1),
-                id=workflow_id,
-                task_queue=queue,
-            )
-            while fake.passes.count("admit") < 2:
-                await asyncio.sleep(0.1)
-        assert "plugins" not in fake.passes
-        async with Worker(
-            env.client,
-            task_queue=queue,
-            workflows=[JobDispatcherWorkflow],
-            activities=activities,
-            max_cached_workflows=0,
-        ):
-            for _ in range(100):
-                if "due" in fake.passes:
-                    break
-                await asyncio.sleep(0.1)
-            await env.client.get_workflow_handle(workflow_id).terminate()
-    assert "plugins" in fake.passes
-    assert "task-qa" in fake.passes
-    assert "due" in fake.passes
-
-
 async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
     """One look due in 7 s: the due pass runs alone at 7 s, within a second of its due
     time, and no full pass follows at 30 s."""
@@ -930,22 +869,6 @@ async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake
             await handle.terminate()
     assert continued
     assert settled == quiet
-
-
-async def test_a_dispatcher_recorded_before_due_looks_still_replays() -> None:
-    """Passes recorded on main before the due-look patch: the new dispatcher must
-    replay them unchanged until it continues-as-new onto the patch."""
-    from pathlib import Path
-
-    from temporalio.client import WorkflowHistory
-    from temporalio.worker import Replayer
-
-    recorded = (
-        Path(__file__).parent / "data" / "dispatcher_before_due_looks_history.json"
-    )
-    history = WorkflowHistory.from_json("dispatcher-recorded", recorded.read_text())
-
-    await Replayer(workflows=[JobDispatcherWorkflow]).replay_workflow(history)
 
 
 async def test_every_step_uses_the_heartbeat_its_input_names() -> None:

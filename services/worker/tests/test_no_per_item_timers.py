@@ -12,9 +12,6 @@ ROOT = Path(ge_worker.__file__).parent
 
 #: `<path>:<enclosing function>` of each sleep or timed wait, with its reason.
 ALLOWED = {
-    "workflows/dispatcher.py:JobDispatcherWorkflow.run": (
-        "the batched pass over every row, before `due-look-pass`"
-    ),
     "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_pass": (
         "the batched pass sleeping to the earliest due row across all of them"
     ),
