@@ -26,13 +26,18 @@ redirections retain command position, including quoted operands and descriptor c
 Physical line continuations and quoted newlines retain command context; arithmetic
 `for` headers accept compact spelling and a directly following `do`.
 
-Quoted arguments and heredoc data are masked while executable command substitutions
-and supported shell-stdin heredocs remain visible. Literal YAML command blocks start
-separate quoting contexts so metadata cannot quote later commands.
+Quoted arguments, parameter-expansion data and heredoc data are masked while executable
+command substitutions and supported shell-stdin heredocs remain visible. Literal YAML
+command blocks start separate quoting contexts so metadata cannot quote later commands.
+Literal `env` prefixes recognize `-i`, `--ignore-environment`, `-u NAME`,
+`--unset NAME`, their attached unset forms, and `--`; other option grammars and dynamic
+operands require manual review.
 
 `docker_shell_sites` inspects shell-form RUN, CMD and ENTRYPOINT instructions and
-executable RUN heredocs, with backslash continuation handling. JSON exec instructions
-and custom Docker escape directives require separate execution-aware review.
+executable RUN heredocs, with backslash continuation handling. Heredoc bodies and
+delimiters are read before instruction header continuations and comments are folded.
+JSON exec instructions and custom Docker escape directives require separate
+execution-aware review.
 
 These helpers supply candidates to later inventory composers and policy checks.
 Cross-language extraction, repository enumeration, ledger validation and enforcement

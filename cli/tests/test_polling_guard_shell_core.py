@@ -1,5 +1,6 @@
 """Cover direct shell waits and Docker shell-form instructions."""
 
+import shlex
 import subprocess
 from collections import Counter
 
@@ -435,3 +436,88 @@ def test_deferred_and_health_docker_instructions_require_composition(instruction
     """Later configuration composition owns health probes and deferred builds."""
     source = f"{instruction} while :; do sleep 1; done"
     assert not docker_shell_sites("images/Dockerfile", source)
+
+
+@pytest.mark.parametrize(
+    "expansion,count",
+    [
+        ("${sleep}", 0),
+        ("${value:-sleep}", 0),
+        ("${value:-${sleep}}", 0),
+        ("${value#sleep}", 0),
+        ('"${sleep}"', 0),
+        ("${value:-$(sleep 0)}", 1),
+        ("${value:-$(printf sleep)}", 0),
+        ("${value:-${other:-$(sleep 0)}}", 1),
+        ("${value:-$((1 + 2))}", 0),
+        ("${value:-$((1 + $(sleep 0)))}", 1),
+    ],
+)
+def test_parameter_data_is_not_a_command_but_substitution_executes(expansion, count):
+    """Ignore parameter data while preserving commands in its substitutions."""
+    source = f"for item in once; do echo {expansion}; done"
+    assert sum(shell_sites("scripts/example.sh", source).values()) == count
+
+
+def test_parameter_expansion_runtime_executes_only_substitution():
+    """A harmless function shows when a parameter default executes a command."""
+    source = (
+        'unset sleep value; sleep() { printf "called"; }; '
+        'for item in once; do printf "<%s>" "${sleep}" "${value:-$(sleep 0)}"; done'
+    )
+    result = subprocess.run(
+        ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "<><called>"
+
+
+@pytest.mark.parametrize(
+    "command,count",
+    [
+        ("env -u NAME sleep 0", 1),
+        ("env --unset NAME sleep 0", 1),
+        ("env -uNAME sleep 0", 1),
+        ("env --unset=NAME sleep 0", 1),
+        ("env -i -u NAME RATE=1 sleep 0", 1),
+        ("env -- sleep 0", 1),
+        ("env -u sleep echo done", 0),
+        ("env --unset sleep echo done", 0),
+        ("env -u NAME echo sleep", 0),
+    ],
+)
+def test_env_unset_option_operands_are_not_commands(command, count):
+    """Skip env's literal unset operand before considering its command."""
+    source = f"for item in once; do {command}; done"
+    assert sum(shell_sites("scripts/example.sh", source).values()) == count
+
+
+def test_env_unset_runtime_executes_the_following_command(tmp_path):
+    """Exercise env's unset operand with a harmless local sleep executable."""
+    command = tmp_path / "sleep"
+    command.write_text('#!/bin/sh\nprintf "called:%s\\n" "$1"\n')
+    command.chmod(0o700)
+    source = f"for item in once; do env -u NAME {shlex.quote(str(command))} 0; done"
+    result = subprocess.run(
+        ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "called:0\n"
+    assert sum(shell_sites("scripts/example.sh", source).values()) == 1
+
+
+@pytest.mark.parametrize("delimiter", ["EOF", "'EOF'", '"EOF"'])
+def test_docker_raw_heredoc_body_preserves_later_run(delimiter):
+    """A data backslash before a delimiter cannot consume a later instruction."""
+    source = (
+        f"FROM base\nRUN cat <<{delimiter}\n# data\ntext\\\nEOF\n"
+        "RUN while :; do sleep 1; done\n"
+    )
+    assert sum(docker_shell_sites("images/Dockerfile", source).values()) == 1
+
+
+def test_docker_quoted_heredoc_runtime_ends_at_raw_delimiter():
+    """A quoted shell heredoc ends even when its preceding data line has a slash."""
+    source = "cat <<'EOF'\ntext\\\nEOF\nprintf 'after\\n'\n"
+    result = subprocess.run(
+        ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "text\\\nafter\n"

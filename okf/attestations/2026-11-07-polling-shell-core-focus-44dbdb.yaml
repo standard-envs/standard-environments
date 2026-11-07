@@ -26,3 +26,10 @@
   status: pass
   method: "Read the complete bounded helper and direct tests including compact arithmetic loops, physical continuations, quoted newlines and all named manual forms against this note."
   details: "Keep Bash loop/command context accurate and state wrapper/deferred-Docker composition boundaries."
+- note: "okf/architectures/polling-shell-guard.md"
+  by: "codex/polling-shell-core-focus"
+  at: "2026-11-07T00:52:49Z"
+  kind: reread
+  status: pass
+  method: "Read the complete shell helper, direct tests and this note, including the new parameter, env and raw Docker heredoc cases; repository enumeration and cross-language composition were not reread."
+  details: "Record bounded env options, masked parameter data with executable substitutions, and raw Docker heredoc handling."
