@@ -1,0 +1,7 @@
+- note: "okf/architectures/polling-config-guard.md"
+  by: "codex/polling-config-focus"
+  at: "2026-11-07T00:44:41Z"
+  kind: reread
+  status: pass
+  method: "Read Config source, direct tests, integrated parent interfaces and the CI workflow identity; CLI and ledger integration are not present in this branch."
+  details: "Documents bounded Config extraction, manual interpreter and timezone limits, and one audited future CI sampling identity."
