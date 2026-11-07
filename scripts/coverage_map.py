@@ -191,9 +191,10 @@ def _digest(path: Path) -> str:
 
 def fingerprint(commit: str, tree: Path) -> str:
     """Hash what a recording's result depends on: commit, platform, Python, pytest
-    config, lock file and the recorder's code."""
+    config and options, lock file and the recorder's code."""
     here = Path(__file__).resolve().parent
     parts = [commit, platform.system(), platform.machine(), platform.python_version()]
+    parts.append(os.environ.get("PYTEST_ADDOPTS", ""))  # a `-k` filter runs fewer tests
     parts += [_digest(tree / name) for name in ("pyproject.toml", "uv.lock")]
     parts += [_digest(here / name) for name in RECORDER_FILES]
     return hashlib.sha256("\0".join(parts).encode()).hexdigest()

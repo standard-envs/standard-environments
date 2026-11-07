@@ -208,6 +208,7 @@ def test_a_resume_reuses_passed_files_without_publishing_partial_work(
         "runner",
         "rss",
         "lockcode",
+        "addopts",
     ],
 )
 def test_a_resume_rejects_mismatching_recording_inputs(
@@ -226,6 +227,8 @@ def test_a_resume_rejects_mismatching_recording_inputs(
         monkeypatch.setattr(platform, "machine", lambda: "other-architecture")
     elif changed == "python":
         monkeypatch.setattr(platform, "python_version", lambda: "3.99.1")
+    elif changed == "addopts":
+        monkeypatch.setenv("PYTEST_ADDOPTS", "-k smoke")
     elif changed in {"lock", "pytest"}:
         name = "uv.lock" if changed == "lock" else "pyproject.toml"
         recording.files[name] += "# Changed fingerprint input.\n"
