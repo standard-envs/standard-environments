@@ -61,3 +61,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because zero-display-sync.md changed. Searched both for 1.11, npm and Node versions; neither names a Zero, npm or Node version. Not re-read otherwise."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/deps/dependabot-2026-11-06"
+  at: "2026-11-07T02:30:07Z"
+  kind: reread
+  status: pass
+  method: "Re-read step 6 against services/zero/package-lock.json, written with npx npm@11.21.1 from main's lock (8 libc entries kept), the musl image's npm ci (only binding-linux-x64-musl installed) and test_npm_locks_keep_the_libc_of_each_linux_binding. The rest of the note was not re-read."
+  details: "Zero's lock is now written by npm 11.21.1, which keeps each Linux binding's libc; the frozen check still runs npm 10.9.9."

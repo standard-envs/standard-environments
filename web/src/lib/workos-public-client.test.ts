@@ -102,6 +102,7 @@ it("uses real AuthKit PKCE callback and refresh without an administrative key", 
     response.setHeader("content-type", "application/json");
     response.end(JSON.stringify(jwks));
   });
+  // Waits until the loopback JWKS server listens on a free port.
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   try {
     vi.stubEnv("WORKOS_API_HOSTNAME", "127.0.0.1");
@@ -158,6 +159,7 @@ it("uses real AuthKit PKCE callback and refresh without an administrative key", 
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(jwksRequests).toEqual(["/sso/jwks/client_synthetic123"]);
   } finally {
+    // Waits until the loopback JWKS server has closed.
     await new Promise((resolve) => server.close(resolve));
   }
 });
