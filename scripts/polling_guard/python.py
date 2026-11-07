@@ -718,6 +718,8 @@ class PythonSites(ast.NodeVisitor):
         if name == "os.environ.setdefault" and len(node.args) >= 2:
             self.config(node.args[0], node.args[1])
         if self.loops and tail == "sleep":
+            # A sleep(0) recheck loop busy-polls, but the scanner cannot tell it
+            # from a yield; the repo's only one is a paging yield, so review these.
             if not zero_delay(node):
                 self.add("loop-sleep")
         elif self.loops and (

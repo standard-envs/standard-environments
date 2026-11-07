@@ -663,6 +663,8 @@ def test_timer_resets_and_fixed_date():
 )
 def test_systemd_empty_assignment_resets_all_timer_types(reset):
     """Every supported empty timer setting clears all previous assignments."""
+    # systemd.timer(5): an empty assignment to any of these resets "both monotonic
+    # timers and OnCalendar= timers", so a reset of one directive clears the others.
     path = "infra/check.timer"
     source = (
         f"[Timer]\nOnUnitActiveSec=5min\nOnCalendar=daily\n{reset}=\n"

@@ -484,8 +484,8 @@ execute but are outside the helper's hints and require manual review.
 
 `scripts/polling_guard/python.py` reports syntactic sleep, timed-wait and callback
 sites in loops, comprehensions and directly recursive functions, recurring signal
-timers, schedule constructors and named configuration writes, using declaration-based
-site identities. It collects non-docstring strings and static f-string shapes for a later
+timers, schedule constructors and named configuration writes. Waits are identified by
+their enclosing declaration and configuration writes by their setting name. It collects non-docstring strings and static f-string shapes for a later
 shell scan. It does not prove a repeated read of application state; dynamic calls,
 star-import resolution, helper-mediated recurrence, recursion through nested class bodies
 and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else

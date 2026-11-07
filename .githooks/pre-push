@@ -53,6 +53,8 @@ while read -r _local_ref local_sha remote_ref remote_sha; do
   fi
 done <"$updates_file"
 # A pushed commit may not add unmarked polling (CLAUDE.md Code rules 10-11).
+# The script ships beside this hook in the root checkout, so a branch deleting its own
+# copy does not skip the check; -f only skips tooling copies built without it, as in tests.
 polling_policy="$tooling/polling_policy.py"
 if [ -f "$polling_policy" ]; then
   while read -r _local_ref local_sha remote_ref _remote_sha; do
