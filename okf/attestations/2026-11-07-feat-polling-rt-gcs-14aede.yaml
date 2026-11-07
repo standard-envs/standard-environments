@@ -1,0 +1,42 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because dataset-loading-pipeline.md changed. Searched the body for the listener, auth cache, relay and trial-stream terms; the one hit, the image-build TaskShareAuthorizationListener paragraph, was read against services/worker/src/ge_worker/main.py and still holds (the worker builds the listener with explicit channels; only the removed cache argument changed). The rest of the note was not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md, task-qa.md or custom-benchmarks.md changed. Searched each body for auth cache, grant cache, trial stream, relay, invalidation, can_edit and custom_benchmarks.visibility: no hits. Not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md, task-qa.md or custom-benchmarks.md changed. Searched each body for auth cache, grant cache, trial stream, relay, invalidation, can_edit and custom_benchmarks.visibility: no hits. Not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because live-events.md, task-qa.md or custom-benchmarks.md changed. Searched each body for auth cache, grant cache, trial stream, relay, invalidation, can_edit and custom_benchmarks.visibility: no hits. Not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md changed. Searched the body for the same terms; the only hits are readable_group and zero_readable_boards (dataset_groups.py, analyze_stats.py), which this branch does not touch. Not re-read."
+  details: "No text change needed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-polling-rt-gcs"
+  at: "2026-11-07T23:49:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because visibility.py is in its sources. The branch removes only grant_share/revoke_share's trial-stream cache and share-invalidation calls; searched the body for those, for invalidation and for share caches: no hits (it describes job_visible_to and run_visibility, unchanged). Not re-read."
+  details: "No text change needed."
