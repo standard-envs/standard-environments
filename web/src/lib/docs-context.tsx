@@ -212,6 +212,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         }
         return;
       }
+      for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+        if (current instanceof HTMLDetailsElement) current.open = true;
+      }
       node.scrollIntoView({ block: "center", behavior: "smooth" });
       revealingFocus.current = true;
       try { node.focus({ preventScroll: true }); } finally { revealingFocus.current = false; }
