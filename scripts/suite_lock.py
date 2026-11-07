@@ -351,18 +351,11 @@ def acquire_slots(count: int) -> HeldSlots:
                 for index in got:
                     fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                 busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
-                pids = _holder_pids(busy)
-                live = [pid for pid in pids if _alive(pid)]
-                dead = {
-                    fd
-                    for fd in busy
-                    if (pid := next(iter(_holder_pids([fd])), None)) is not None
-                    and not _alive(pid)
-                }
-                # A release of any other slot must wake us, not only one dead holder.
-                # The waiter is another process, so its unlock cannot drop ours.
-                _reap(waiters, dead)
-                for fd in dead:
+                live = [pid for pid in _holder_pids(busy) if _alive(pid)]
+                # A live pid can be a recycled one, so every busy slot gets a helper.
+                # The helper is another process, and its exit cannot drop our lock.
+                _reap(waiters, set(busy))
+                for fd in busy:
                     if fd not in waiters:
                         waiters[fd] = _lock_waiter(fd)
                 # A helper that already exited took that slot and released it.

@@ -615,6 +615,37 @@ def test_a_taken_slot_stays_locked_when_the_dead_holder_exits(
                 slots.close()
 
 
+def test_a_recycled_holder_pid_still_wakes_when_the_lock_frees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An alive pid that does not hold the slot still wakes when the lock frees."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    fd = held[0].inherited[0]
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(fd,)
+    )
+    suite_lock.note_holder(fd, os.getpid())
+    os.close(fd)
+    held[0]._fds.clear()
+    waiter = _slot_child(locks, 1)
+    try:
+        assert waiter.stderr is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        child.kill()
+        child.wait()
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        _stop(waiter)
+        for slots in held:
+            with contextlib.suppress(OSError):
+                slots.close()
+
+
 def test_an_exited_lock_helper_makes_the_scan_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -634,12 +665,18 @@ def test_an_exited_lock_helper_makes_the_scan_retry(
     os.close(fd)
     held[0]._fds.clear()
     code = (
-        "import os, suite_lock\n"
+        "import os, subprocess, suite_lock\n"
         "real = suite_lock._lock_waiter\n"
         "def already_done(fd):\n"
-        "    os.kill(int(os.environ['RELEASE_PID']), 9)\n"
+        "    try:\n"
+        "        os.kill(int(os.environ['RELEASE_PID']), 9)\n"
+        "    except ProcessLookupError:\n"
+        "        pass\n"
         "    proc = real(fd)\n"
-        "    proc.wait(timeout=5)\n"
+        "    try:\n"
+        "        proc.wait(timeout=0.2)\n"
+        "    except subprocess.TimeoutExpired:\n"
+        "        return proc\n"
         "    return proc\n"
         "suite_lock._lock_waiter = already_done\n"
         "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
@@ -662,7 +699,7 @@ def test_an_exited_lock_helper_makes_the_scan_retry(
     )
     try:
         assert waiter.stdout is not None
-        assert int(_line(waiter.stdout)) == wanted
+        assert int(_line(waiter.stdout, 15)) == wanted
     finally:
         if child.poll() is None:
             child.kill()
