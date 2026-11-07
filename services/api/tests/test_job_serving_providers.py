@@ -164,3 +164,47 @@ async def test_cache_share_by_provider_returns_read_share_per_provider(
     assert shares[1].cached_tokens == 9600
     assert shares[0].cache_write_tokens == 10
     assert await cache_share_by_provider(session, job_ids=[]) == ()
+
+
+async def test_cache_share_sums_one_provider_across_jobs_and_unknown_stays_unknown(
+    session, users
+) -> None:
+    """Two jobs on one provider add; one unknown cache count makes the total unknown."""
+    first = await _job(session)
+    second = await _job(session)
+    await record_job_serving_providers(
+        session,
+        first.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 2, 10000, 9600, 0)),
+    )
+    await record_job_serving_providers(
+        session,
+        second.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 3, 5000, 4000, 1)),
+    )
+
+    summed = await cache_share_by_provider(
+        session, job_ids=[first.job_id, second.job_id]
+    )
+
+    assert len(summed) == 1
+    assert (
+        summed[0].calls,
+        summed[0].prompt_tokens,
+        summed[0].cached_tokens,
+        summed[0].cache_write_tokens,
+        summed[0].read_share,
+    ) == (5, 15000, 13600, 1, 13600 / 15000)
+
+    await record_job_serving_providers(
+        session,
+        second.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 3, 5000, None, 1)),
+    )
+    unknown = await cache_share_by_provider(
+        session, job_ids=[first.job_id, second.job_id]
+    )
+
+    assert unknown[0].cached_tokens is None
+    assert unknown[0].read_share is None
+    assert unknown[0].calls == 5
