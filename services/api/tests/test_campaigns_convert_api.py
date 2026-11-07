@@ -1222,7 +1222,7 @@ async def test_a_model_group_round_converts_and_carries_its_releases_trial(
         tile.task_id: tile
         for tile in await _cells(session, converted.json()["campaign_id"])
     }
-    assert tiles[missing].state == "claimed"
-    assert (tiles[scored].state if scored in tiles else "open") == scored_state
+    # A published benchmark's campaign pins every member, so the scored task has a tile.
+    assert (tiles[missing].state, tiles[scored].state) == ("claimed", scored_state)
     if scored_state == "finished":
         assert tiles[scored].contributor_user_id == USER
