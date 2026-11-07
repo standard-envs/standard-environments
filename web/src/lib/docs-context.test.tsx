@@ -526,7 +526,7 @@ it("prefers the task section matching ?view= or intersecting the scroll viewport
   try {
     const view = render(
       <DocsProvider>
-        <div data-testid="task-definition-scroll">
+        <div data-testid="task-definition-scroll" data-docs-scroll-root>
           <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
           <section data-task-section="runs" data-docs-target="tasks-runs">Runs</section>
           <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
@@ -542,7 +542,7 @@ it("prefers the task section matching ?view= or intersecting the scroll viewport
     window.history.replaceState(null, "", "/tasks/example");
     render(
       <DocsProvider>
-        <div data-testid="task-definition-scroll">
+        <div data-testid="task-definition-scroll" data-docs-scroll-root>
           <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
           <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
         </div>
@@ -563,11 +563,19 @@ it("prefers the task section matching ?view= or intersecting the scroll viewport
 });
 
 it("connects seeded guide targets to registered DOCS_TARGETS and reveals real TaskPageSection anchors", /** Verify seed bindings match DOCS_TARGETS and focus rendered TaskPageSection targets. */ async () => {
-  const seed = JSON.parse(readFileSync(resolve(process.cwd(), "../services/api/src/ge_api/docs_seed.json"), "utf8")) as Array<{
+  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
+  const rawEntries = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as Array<string | {
     slug: string;
     blocks: Array<{ id: string; type: string }>;
     targets?: Array<{ key: string; block_id: string | null }>;
   }>;
+  const seed = rawEntries.map(/** Load each per-guide seed file from the manifest. */ (entry) => typeof entry === "string"
+    ? JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
+        slug: string;
+        blocks: Array<{ id: string; type: string }>;
+        targets?: Array<{ key: string; block_id: string | null }>;
+      }
+    : entry);
   const registeredKeys = new Set<string>(DOCS_TARGETS.map(/** Extract each registered target key. */ (target) => target.key));
   for (const guide of seed) {
     const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));

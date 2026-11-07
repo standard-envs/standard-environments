@@ -96,3 +96,24 @@
   status: pass
   method: "Read okf/architectures/analyze-board.md against web/src/components/analyze-board/fixtures/stored-board.json, web/src/components/analyze-board/fixtures/stored-board-parts.json, and services/api/tests/test_analyze_board.py::test_the_web_parts_fixture_is_what_the_api_splits_its_board_into"
   details: "Regenerated stored-board-parts.json from stored-board.json so the board part carries the complete frontier field from PR #1583"
+- note: "okf/architectures/in-app-docs.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/in-app-docs.md against services/api/src/ge_api/services/docs_pages.py and services/api/src/ge_api/services/docs_seed.py"
+  details: "Updated starter guides section in in-app-docs.md for eight guides and split target migration on draft import and publish"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed.json, services/api/src/ge_api/docs_seed/*.json, and services/api/src/ge_api/services/docs_seed.py"
+  details: "Added services/api/src/ge_api/docs_seed/*.json coverage and updated starter guides migration description"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-rendering.md against web/src/components/docs/docs-reader.tsx and web/src/lib/docs-context.tsx"
+  details: "Added docs-reader.test.tsx and docs-context.test.tsx coverage and verified 3-level outline nesting and data-docs-scroll-root"

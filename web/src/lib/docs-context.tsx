@@ -41,7 +41,7 @@ function inView(node: HTMLElement): boolean {
   const rect = node.getBoundingClientRect();
   const height = window.innerHeight || document.documentElement.clientHeight || 0;
   if (rect.bottom <= 0 || (height > 0 && rect.top >= height)) return false;
-  const scroller = node.closest<HTMLElement>("[data-testid='task-definition-scroll']");
+  const scroller = node.closest<HTMLElement>("[data-docs-scroll-root]");
   if (!scroller) return true;
   const bounds = scroller.getBoundingClientRect();
   return bounds.height <= 0 || (rect.bottom > bounds.top && rect.top < bounds.bottom);

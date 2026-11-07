@@ -352,15 +352,34 @@ async def edit_page(
     return page_out(page, revision, "draft")
 
 
-_LEGACY_COMBINED_SLUG = "tasks-and-harnesses"
-_SPLIT_KEYS = {"tasks", "harnesses"}
+LEGACY_COMBINED_SLUG = "tasks-and-harnesses"
+SPLIT_KEYS = {"tasks", "harnesses"}
+
+
+def stripped_snapshot(
+    revision: DocRevision, split_keys: set[str] = SPLIT_KEYS
+) -> PageIn | None:
+    """Return a snapshot without retired split keys when present."""
+    targets = json.loads(revision.targets)
+    remaining = [t for t in targets if t["key"] not in split_keys]
+    if len(remaining) == len(targets):
+        return None
+    return PageIn(
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=json.loads(revision.blocks),
+        targets=remaining,
+        source_refs=json.loads(revision.source_refs),
+    )
 
 
 async def _retire_published_legacy_split_targets(
     session: AsyncSession, principal: Principal, page_id: UUID, keys: set[str]
 ) -> None:
     """Transfer split tasks/harnesses keys from a published legacy combined guide."""
-    split_keys = keys & _SPLIT_KEYS
+    split_keys = keys & SPLIT_KEYS
     if not split_keys:
         return
     legacy_pages = list(
@@ -374,7 +393,7 @@ async def _retire_published_legacy_split_targets(
                     .join(DocPublication, DocPublication.revision_id == DocRevision.id)
                     .where(
                         DocRevision.page_id == DocPage.id,
-                        DocRevision.slug == _LEGACY_COMBINED_SLUG,
+                        DocRevision.slug == LEGACY_COMBINED_SLUG,
                     )
                 ),
             )
@@ -382,19 +401,9 @@ async def _retire_published_legacy_split_targets(
     )
     for legacy_page in legacy_pages:
         _, pub_rev = await page_revision(session, legacy_page.id, "published")
-        targets = json.loads(pub_rev.targets)
-        remaining = [t for t in targets if t["key"] not in split_keys]
-        if len(remaining) == len(targets):
+        pub_snapshot = stripped_snapshot(pub_rev, split_keys)
+        if pub_snapshot is None:
             continue
-        pub_snapshot = PageIn(
-            slug=pub_rev.slug,
-            title=pub_rev.title,
-            parent_id=pub_rev.parent_id,
-            position=pub_rev.position,
-            blocks=json.loads(pub_rev.blocks),
-            targets=remaining,
-            source_refs=json.loads(pub_rev.source_refs),
-        )
         await validate_snapshot(session, legacy_page.id, pub_snapshot, "published")
         new_pub = DocRevision(
             page_id=legacy_page.id,

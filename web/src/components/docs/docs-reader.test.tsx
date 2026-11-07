@@ -284,7 +284,7 @@ it("validates a linked passage after another guide resolves", /** Do not assign 
   expect(screen.queryByLabelText("Comment on selected section")).not.toBeInTheDocument();
 });
 
-it("nests level-3 headings under level-2 headings in the tree and falls back to the parent section target", /** Render nested tree headings and reveal the parent section target for unbound subsections. */ async () => {
+it("nests level-3 headings under level-2 headings in the tree and falls back to the parent section target", /** Render nested tree headings across 3 levels and reveal the parent section target for unbound subsections. */ async () => {
   state.currentSlug = "credentials";
   state.follow = true;
   const credSummary = { ...summary, id: "cred", slug: "credentials", title: "Settings", targets: [{ key: "settings-credentials", block_id: "sec-cred" }] };
@@ -292,6 +292,7 @@ it("nests level-3 headings under level-2 headings in the tree and falls back to 
   state.page.mockResolvedValue({
     ...credSummary,
     blocks: [
+      { id: "sec-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Settings overview" }] },
       { id: "sec-cred", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "Credentials" }] },
       { id: "sub-relay", type: "heading", props: { level: 3 }, content: [{ type: "text", text: "Connect with the se relay" }] },
     ],
@@ -300,6 +301,7 @@ it("nests level-3 headings under level-2 headings in the tree and falls back to 
   render(<QueryClientProvider client={client}><DocsReader slug="credentials" /></QueryClientProvider>);
   const parentLink = await screen.findByRole("link", { name: "Credentials" });
   const childLink = await screen.findByRole("link", { name: "Connect with the se relay" });
+  expect(parentLink.closest("li")?.contains(childLink)).toBe(true);
   expect(parentLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sec-cred");
   expect(childLink).toHaveAttribute("href", "?docs=credentials&docsBlock=sub-relay");
   fireEvent.click(childLink);

@@ -13,8 +13,10 @@ covers:
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
   - "web/src/components/docs/docs-reader.tsx"
+  - "web/src/components/docs/docs-reader.test.tsx"
   - "web/src/components/docs/docs-default-guide.test.tsx"
   - "web/src/lib/docs-context.tsx"
+  - "web/src/lib/docs-context.test.tsx"
   - "web/src/lib/docs-targets.ts"
   - "web/src/components/account-scoped-shell.tsx"
 ---

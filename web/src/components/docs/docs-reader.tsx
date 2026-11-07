@@ -69,15 +69,21 @@ export function selectedDocsAnchor(container: HTMLElement, selection: Selection 
   return { block_id: block.dataset.docBlockId, quote: selection.toString(), start: offset, end: offset + Array.from(selection.toString()).length };
 }
 
-/** Group flat page headings into sections and nested subsections. */
-function groupHeadings(headings: DocsBlock[]): { block: DocsBlock; children: DocsBlock[] }[] {
-  const groups: { block: DocsBlock; children: DocsBlock[] }[] = [];
+type OutlineNode = { block: DocsBlock; children: OutlineNode[] };
+
+/** Group flat page headings into a hierarchical outline tree by heading level. */
+function groupHeadings(headings: DocsBlock[]): OutlineNode[] {
+  const roots: OutlineNode[] = [];
+  const stack: { level: number; node: OutlineNode }[] = [];
   for (const block of headings) {
     const level = Number(block.props?.level ?? 2);
-    if (groups.length > 0 && level > Number(groups[groups.length - 1]!.block.props?.level ?? 2)) groups[groups.length - 1]!.children.push(block);
-    else groups.push({ block, children: [] });
+    const node: OutlineNode = { block, children: [] };
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= level) stack.pop();
+    if (stack.length > 0) stack[stack.length - 1]!.node.children.push(node);
+    else roots.push(node);
+    stack.push({ level, node });
   }
-  return groups;
+  return roots;
 }
 
 /** Return enclosing heading IDs from nearest parent to outermost section. */
@@ -102,7 +108,7 @@ function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSel
   const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
   const outlineGroups = groupHeadings(headings);
-  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}:${outlineGroups.length}`;
+  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}:${headings.length}`;
   if (selectionKey !== lastSelectionKey) {
     setLastSelectionKey(selectionKey);
     const expandIds = new Set<string>();
@@ -111,8 +117,9 @@ function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSel
       seen.add(current.id);
       expandIds.add(current.id);
     }
-    const activeGroup = activeBlockId ? outlineGroups.find(/** Find the section group containing the active block. */ (group) => group.block.id === activeBlockId || group.children.some(/** Match a child subsection ID. */ (child) => child.id === activeBlockId)) : undefined;
-    if (activeGroup) expandIds.add(`sec-${activeGroup.block.id}`);
+    if (activeBlockId) {
+      for (const id of [activeBlockId, ...ancestorHeadingIds(headings, activeBlockId)]) expandIds.add(`sec-${id}`);
+    }
     if (Array.from(expandIds).some(/** Check whether any ancestor is currently collapsed. */ (id) => collapsed.has(id))) {
       setCollapsed(/** Expand ancestors along the active selection path. */ (current) => {
         const next = new Set(current);
@@ -133,6 +140,23 @@ function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSel
       return next;
     });
   }
+  /** Render nested section outline items for the selected guide. */
+  function outlineItems(pageSlug: string, nodes: OutlineNode[], depth = 0): React.ReactNode {
+    return <ul className={depth > 0 ? "ml-3 border-l border-border-soft pl-2 space-y-0.5" : "space-y-0.5"}>
+      {nodes.map(/** Render each section and its nested subsections. */ ({ block, children }) => {
+        const sectionKey = `sec-${block.id}`;
+        const secOpen = !collapsed.has(sectionKey);
+        const label = headingLabel(block);
+        return <li key={block.id}>
+          <div className="flex items-center gap-0.5">
+            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(sectionKey)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
+            <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(sectionKey); onSelect(pageSlug, block.id); } }}>{label}</a>
+          </div>
+          {children.length > 0 && secOpen && outlineItems(pageSlug, children, depth + 1)}
+        </li>;
+      })}
+    </ul>;
+  }
   /** Render one subtree in stored position order. */
   function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
     return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
@@ -151,24 +175,7 @@ function DocsTree({ pages, selected, activeBlockId, headings, sectionHref, onSel
                 onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
             </div>
             {hasOutline && isOpen && <nav aria-label="On this page" className="ml-3 mt-0.5 border-l border-border-soft pl-2">
-              <ul className="space-y-0.5">
-                {outlineGroups.map(/** Render each section and its nested subsections. */ ({ block, children }) => {
-                  const sectionKey = `sec-${block.id}`;
-                  const secOpen = !collapsed.has(sectionKey);
-                  const label = headingLabel(block);
-                  return <li key={block.id}>
-                    <div className="flex items-center gap-0.5">
-                      {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(sectionKey)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
-                      <a className={`min-w-0 flex-1 block rounded px-2 py-1 text-xs hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(page.slug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(sectionKey); onSelect(page.slug, block.id); } }}>{label}</a>
-                    </div>
-                    {children.length > 0 && secOpen && <ul className="ml-3 border-l border-border-soft pl-2 space-y-0.5">
-                      {children.map(/** Render each nested subsection link. */ (sub) => <li key={sub.id}>
-                        <a className={`block rounded px-2 py-1 text-[11.5px] hover:bg-elev hover:text-accent ${activeBlockId === sub.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(page.slug, sub.id)} onClick={/** Select this subsection without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); onSelect(page.slug, sub.id); } }}>{headingLabel(sub)}</a>
-                      </li>)}
-                    </ul>}
-                  </li>;
-                })}
-              </ul>
+              {outlineItems(page.slug, outlineGroups)}
             </nav>}
             {hasChildPages && isOpen && subtree(page.id, new Set([...ancestors, page.id]))}
           </li>;
