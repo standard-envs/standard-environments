@@ -18,30 +18,41 @@ from scripts.polling_guard.python import scan_python
 from scripts.polling_guard.shell import docker_shell_sites, shell_sites
 
 
+def template_texts(shown: str, hidden: str) -> list[str]:
+    """Recover template literal text; only template delimiters differ between views."""
+    texts: list[str] = []
+    current: list[str] = []
+    inside = code = False
+    index = 0
+    while index < len(shown):
+        char, differs = shown[index], shown[index] != hidden[index]
+        if not inside:
+            inside = differs and char == "`"
+            current = []
+        elif code:
+            # Nested templates inside an interpolation are not recovered.
+            code = not (differs and char == "}")
+        elif differs and char == "\\":
+            current.append(shown[index : index + 2])
+            index += 1
+        elif differs and char == "`":
+            texts.append("".join(current))
+            inside = False
+        elif differs and shown.startswith("${", index):
+            current.append("${_}")
+            code = True
+            index += 1
+        else:
+            current.append(char)
+        index += 1
+    return texts
+
+
 def template_shell_sites(analysis: LexicalAnalysis) -> Counter[Site]:
     """Scan JavaScript template literal text as shell; interpolations become `_`."""
-    shown, hidden = analysis.comments_masked, analysis.template_masked
-    runs: list[str] = []
-    start = None
-    for index, (char, masked) in enumerate(zip(shown, hidden, strict=True)):
-        if char != masked and start is None:
-            start = index
-        elif char == masked and start is not None:
-            runs.append(shown[start:index])
-            start = None
-    if start is not None:
-        runs.append(shown[start:])
     sites: Counter[Site] = Counter()
-    parts: list[str] = []
-    for run in runs:
-        parts.append(run)
-        if run.endswith("${"):
-            continue
-        literal = "_".join(parts)
-        sites.update(
-            shell_sites(analysis.document.path, literal[1:-1], "<embedded-shell>")
-        )
-        parts = []
+    for text in template_texts(analysis.comments_masked, analysis.template_masked):
+        sites.update(shell_sites(analysis.document.path, text, "<embedded-shell>"))
     return sites
 
 

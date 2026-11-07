@@ -382,7 +382,9 @@ def javascript_queries(
                 masked[: match.start()],
             )
             value = binding[1] if binding else "unknown"
-        if value.strip() not in {"false", "false as const", "0", "undefined"}:
+        # The runtime view masks an assertion's type and keeps its keyword.
+        value = re.sub(r"\s+(?:as|satisfies)\s*$", "", value.strip())
+        if value not in {"false", "false as const", "0", "undefined"}:
             enclosing = sorted(
                 (span for span in owners if span.start <= match.start() < span.end),
                 reverse=True,
