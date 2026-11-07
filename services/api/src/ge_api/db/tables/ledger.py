@@ -200,7 +200,7 @@ class JobServingProvider(Base):
 
     job_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
-        sa.ForeignKey("jobs.job_id", ondelete="CASCADE"),
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
         primary_key=True,
     )
     model: Mapped[str] = mapped_column(sa.Text, primary_key=True)

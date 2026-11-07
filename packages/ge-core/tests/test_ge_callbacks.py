@@ -73,6 +73,27 @@ async def test_hook_keeps_existing_spend_logs_metadata_keys() -> None:
     }
 
 
+async def test_hook_drops_a_caller_served_by_when_no_provider_is_observed() -> None:
+    """A forged served_by is removed, and an observed provider replaces it."""
+    module = _callbacks()
+    forged = {"spend_logs_metadata": {"trace": "kept", "served_by": "Forged"}}
+    kwargs = _params(metadata=forged, litellm_metadata={})
+
+    await module.proxy_handler_instance.async_logging_hook(
+        kwargs, object(), "acompletion"
+    )
+
+    assert forged["spend_logs_metadata"] == {"trace": "kept"}
+
+    observed = {"spend_logs_metadata": {"served_by": "Forged"}}
+    kwargs = _params(metadata=observed, litellm_metadata={})
+    await module.proxy_handler_instance.async_logging_hook(
+        kwargs, _Result("Wafer"), "acompletion"
+    )
+
+    assert observed["spend_logs_metadata"] == {"served_by": "Wafer"}
+
+
 async def test_hook_does_nothing_without_a_provider() -> None:
     """A result that names no provider leaves both containers untouched."""
     module = _callbacks()

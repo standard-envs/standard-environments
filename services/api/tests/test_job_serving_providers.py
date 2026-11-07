@@ -25,6 +25,7 @@ def test_the_serving_provider_migration_follows_the_head_and_cascades() -> None:
     assert 'down_revision = "a8d41f6c0e92"' in text
     assert "job_serving_providers" in text
     assert 'ondelete="CASCADE"' in text
+    assert '"job_submissions.job_id"' in text
 
 
 def _usage(*providers: ProviderUsage) -> GatewayUsage:
@@ -118,7 +119,7 @@ async def test_job_serving_providers_upsert_is_idempotent_on_replay(
 
 
 async def test_job_delete_removes_its_serving_provider_rows(session, users) -> None:
-    """Deleting the job deletes the provider totals that reference it."""
+    """Deleting the submission deletes the provider totals that reference it."""
     job = await _job(session)
     await record_job_serving_providers(
         session,
@@ -127,7 +128,8 @@ async def test_job_delete_removes_its_serving_provider_rows(session, users) -> N
     )
     assert await _rows(session, job.job_id)
 
-    await session.delete(job)
+    submission = await session.get(JobSubmission, job.job_id)
+    await session.delete(submission)
     await session.flush()
 
     assert await _rows(session, job.job_id) == []

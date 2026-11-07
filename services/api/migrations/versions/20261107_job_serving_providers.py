@@ -49,7 +49,7 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["job_id"],
-            ["jobs.job_id"],
+            ["job_submissions.job_id"],
             name="fk_job_serving_providers_job_id",
             ondelete="CASCADE",
         ),

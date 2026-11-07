@@ -2304,7 +2304,9 @@ reconcile write the column from `checked_cache_writes`. NULL means the total is 
 `job_serving_providers` (migration `b7c41e8a2d90`) stores, per job, model and
 serving provider, the gateway's call count and prompt, cache-read and
 cache-write tokens. A settle upserts those totals, so a replay does not add
-them, and deleting the job deletes the rows. `cache_share_by_provider` reads
+them. The rows reference the submission, so a run with no result file can
+still store them, and deleting the submission deletes the rows. A missing
+spend read leaves stored rows. `cache_share_by_provider` reads
 the cache-read share. Past calls are not backfilled, and a run that never
 reached the gateway has no row.
 

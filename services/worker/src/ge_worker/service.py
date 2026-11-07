@@ -4034,9 +4034,14 @@ class JobService:
                 cause=exc,
             )
 
+        gateway_usage: GatewayUsage | None = None
         try:
             runner = self._runner_for(job)
             lifecycle = lifecycle_for(job.kind)
+            # Review 2026-11-07: this read is one shot. Spend rows land from an
+            # async callback, so a short read can miss a provider. Retrying it
+            # would poll, and this pin has no write-completion signal.
+            gateway_usage = await self._gateway_usage(job)
             result = await runner.collect(handle)
             if lifecycle is not None:
                 await lifecycle.complete(
@@ -4066,7 +4071,6 @@ class JobService:
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
             model_identity = _route_model_identity(job.gateway_route)
-            gateway_usage = await self._gateway_usage(job)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -4100,6 +4104,7 @@ class JobService:
             )
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except FileNotFoundError as exc:
+            await record_job_serving_providers(session, job.job_id, gateway_usage)
             if current.status is RunStatus.SUCCEEDED:
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)

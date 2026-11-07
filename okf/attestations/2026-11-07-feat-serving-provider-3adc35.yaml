@@ -89,3 +89,10 @@
   status: pass
   method: "Reread the own-key migration paragraph against checked_cache_writes and job_serving_providers. The rest of the note was not reread."
   details: "The cache-write column and job_serving_providers both stay. A settle upserts serving-provider totals."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/feat-serving-provider"
+  at: "2026-11-07T20:17:41Z"
+  kind: reread
+  status: pass
+  method: "Reread the serving-provider paragraph against the job_serving_providers foreign key and record_job_serving_providers. The rest of the note was not reread."
+  details: "Totals reference the submission, so a run with no result file can store them. A missing spend read leaves stored rows."
