@@ -201,6 +201,7 @@ def existing(paths: list[str]) -> list[str]:
 
 
 def run(command: list[str], **options: Any) -> None:
+    """Run *command*, raising on a non-zero exit; *options* go to `subprocess.run`."""
     subprocess.run(command, check=True, **options)
 
 

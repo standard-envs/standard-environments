@@ -171,7 +171,6 @@ suite lock and the clone, lets that push take its turn, then retakes the clone a
 lock in that order. It stops with "push again" if the lock file was replaced or a legacy gate
 now owns it. Contract, static and web stages, a runner started without those descriptors, and
 legacy hooks keep the clone for their whole command.
-descriptors, and legacy hooks keep the clone for their whole command.
 The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin

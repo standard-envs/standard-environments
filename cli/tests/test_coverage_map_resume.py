@@ -20,6 +20,11 @@ PARTIAL_SOURCE = "cli/src/ge_cli/partial.py"
 COMMIT = "a" * 40
 
 
+def _stub(name: str) -> str:
+    """Source text of one empty documented function, standing in for a file's code."""
+    return f'def {name}():\n    """Complete a recorder fixture call."""\n    pass\n'
+
+
 @dataclass
 class Recording:
     """Two real file chunks with controlled runner exits and measured calls."""
@@ -130,11 +135,11 @@ def recording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Recording:
         destination,
         tooling,
         {
-            FIRST: 'def test_first():\n    """Complete a recorder fixture call."""\n    pass\n',
-            SECOND: 'def test_second():\n    """Complete a recorder fixture call."""\n    pass\n',
-            FIRST_SOURCE: 'def first():\n    """Complete a recorder fixture call."""\n    pass\n',
-            SECOND_SOURCE: 'def second():\n    """Complete a recorder fixture call."""\n    pass\n',
-            PARTIAL_SOURCE: 'def partial():\n    """Complete a recorder fixture call."""\n    pass\n',
+            FIRST: _stub("test_first"),
+            SECOND: _stub("test_second"),
+            FIRST_SOURCE: _stub("first"),
+            SECOND_SOURCE: _stub("second"),
+            PARTIAL_SOURCE: _stub("partial"),
             "pyproject.toml": "[tool.pytest.ini_options]\naddopts = '-q'\n",
             "uv.lock": "version = 1\n",
         },
@@ -186,6 +191,7 @@ def test_a_resume_reuses_passed_files_without_publishing_partial_work(
         expected[FIRST_SOURCE] = [FIRST]
     assert recording.published()["files"] == expected
     assert PARTIAL_SOURCE not in recording.published()["files"]
+    assert recording.published()["provenance"]["resumed_tests"] == 1
 
 
 @pytest.mark.parametrize(
