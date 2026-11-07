@@ -280,10 +280,11 @@ unavailable, and the live read gives that answer. This hides the ranking until
 the build lands, on every lane that reads a stored page: custom benchmark Standard and model
 pages, dataset group pages and dataset model pages. The page says "Building this leaderboard;
 it appears here when the build finishes." and reads its page once more when the owner's
-`leaderboard:<benchmark or dataset id>` live subject fires. A trigger on each stored-page
-table sends it when a page is stored or a row is deleted (`20261107_live_leaderboard_pages`):
-a build that stores nothing deletes the row, so a Building page then reads live and gets the
-unavailable answer. A save's empty placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
+`leaderboard:<benchmark or dataset id>` live subject fires. It fires when the build finishes
+(`20261107_live_leaderboard_pages`): when the build clears the board's mark, in the commit
+that stores its page, whether or not the page changed, or when it deletes the row because it
+stores nothing, so a Building page then reads live and gets the unavailable answer. A save's
+marked placeholder sends nothing. It is an `open_id` kind: any viewer, keyed by a row id their page
 already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
 Analyze's row list shows the same message for a Building page, and its model rows re-read on
 the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This

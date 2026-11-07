@@ -32,7 +32,7 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import live as live_router
 from ge_api.schemas import BenchmarkLeaderboardPage
-from ge_api.services import live_changes
+from ge_api.services import analyze_parts, live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
@@ -354,11 +354,11 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
             assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
 
 
-async def test_a_stored_leaderboard_page_wakes_a_page_waiting_on_its_build(
+async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
     isolated_engine,
 ):
-    """A Building page waits on `leaderboard:<owner>`: a placeholder sends nothing; a
-    build storing its page, or deleting the row, sends it; each table has both."""
+    """A Building page waits on `leaderboard:<owner>`: a marked placeholder sends
+    nothing; a build clearing the mark sends it, new page or not, as a delete does."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
     async with factory() as seed:
         seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
@@ -383,43 +383,60 @@ async def test_a_stored_leaderboard_page_wakes_a_page_waiting_on_its_build(
         incomplete=[],
         unresolved_group_ids=[],
     ).model_dump(mode="json")
+    woke = [f"leaderboard:{benchmark.benchmark_id}"]
     async with _heard(isolated_engine) as heard, factory() as writer:
-        writer.add(
-            AnalyzeGroupStats(
-                benchmark_id=benchmark.benchmark_id,
-                group_id=uuid4(),
-                partition_id="",
-                trial_ids=[],
-                run_group_ids=[],
-            )
+        row = AnalyzeGroupStats(
+            benchmark_id=benchmark.benchmark_id,
+            group_id=uuid4(),
+            partition_id="",
+            trial_ids=[],
+            run_group_ids=[],
+        )
+        writer.add(row)
+        await writer.flush()
+        await analyze_parts.mark_boards(
+            writer, [row.board_id], analyze_parts.DEFINITION
         )
         assert await _sent(writer, heard) == []
-        await writer.execute(
-            sa.update(AnalyzeGroupStats)
-            .where(AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id)
-            .values(page=page)
+
+        async def build(stored: Any) -> list[str]:
+            """Clear the board's mark with *stored* as its page, as a build commits."""
+            (digest, _why) = (await analyze_parts.marks_of(writer, [row.board_id]))[
+                row.board_id
+            ]
+            row.page = stored
+            assert await analyze_parts.clear_mark(writer, row.board_id, digest)
+            return await _sent(writer, heard)
+
+        assert await build(page) == woke
+        # A changed definition that leaves the page as it was writes no page column.
+        await analyze_parts.mark_boards(
+            writer, [row.board_id], analyze_parts.DEFINITION
         )
-        assert await _sent(writer, heard) == [f"leaderboard:{benchmark.benchmark_id}"]
+        assert await _sent(writer, heard) == []
+        assert await build(dict(page)) == woke
         # A rebuild that finds the group unavailable deletes its row instead.
-        await writer.execute(
-            sa.delete(AnalyzeGroupStats).where(
-                AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id
+        await writer.delete(row)
+        await writer.flush()
+        assert await _sent(writer, heard) == woke
+        triggers = await writer.execute(
+            sa.text(
+                "SELECT tgname, tgrelid::regclass::text FROM pg_trigger "
+                "WHERE tgname LIKE 'live_leaderboard_%'"
             )
         )
-        assert await _sent(writer, heard) == [f"leaderboard:{benchmark.benchmark_id}"]
-        for trigger in ("live_leaderboard_page", "live_leaderboard_gone"):
-            tables = await writer.scalars(
-                sa.text(
-                    "SELECT tgrelid::regclass::text FROM pg_trigger "
-                    "WHERE tgname = :name"
-                ).bindparams(name=trigger)
-            )
-            assert set(tables) == {
-                "analyze_group_stats",
-                "analyze_dataset_stats",
-                "analyze_model_stats",
-                "analyze_dataset_model_stats",
-            }
+        assert set(triggers.tuples()) == {
+            ("live_leaderboard_built", "analyze_board_parts"),
+            *(
+                ("live_leaderboard_gone", table)
+                for table in (
+                    "analyze_group_stats",
+                    "analyze_dataset_stats",
+                    "analyze_model_stats",
+                    "analyze_dataset_model_stats",
+                )
+            ),
+        }
 
 
 async def test_a_purge_names_its_job_and_owner(isolated_engine):

@@ -248,11 +248,13 @@ nothing sends nothing.
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
-Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` from a trigger on each
-stored-page table (`analyze_group_stats`, `analyze_dataset_stats`, `analyze_model_stats`,
-`analyze_dataset_model_stats`) when a page is stored, and from a second trigger when a row is
-deleted (a build that stores nothing, for unavailable tasks or runs or no active owner,
-deletes it); a save's empty placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
+Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
+finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["stale"]`) is
+deleted and looks up its owner in the stored-page tables (`analyze_group_stats`,
+`analyze_dataset_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`), and a trigger
+on each of those tables fires when a row is deleted (a build that stores nothing, for
+unavailable tasks or runs or no active owner, deletes it, and its mark with it). A save's
+marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
 (`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
 admits for any viewer when the key parses as a row id; the subject carries no content, so it
 shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.

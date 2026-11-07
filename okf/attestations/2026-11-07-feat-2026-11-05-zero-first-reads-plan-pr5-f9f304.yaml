@@ -174,3 +174,17 @@
   status: pass
   method: "Re-read each edited passage against 20261107_live_leaderboard_pages.py (both triggers), analyze_stats.py and leaderboard_model_groups.py (the deletes when a build stores nothing) and zero-reads.tsx (MAX_TIMEOUT_MS)."
   details: "PR 1597 review round: the page triggers also fire on a stored-page row's delete, so a Building page leaves Building when a build stores nothing; the skew backoff stops at the longest delay setTimeout takes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:52:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read both passages against 20261107_live_leaderboard_pages.py, analyze_parts.mark_boards/clear_mark (MARK = [\"stale\"]), analyze_stats._rebuild_step and leaderboard_model_refresh (clear in the build's commit)."
+  details: "PR 1597 review round 2: the Building wake now fires when a build clears the board's mark (a trigger on analyze_board_parts), so a rebuild with an unchanged page wakes too; the page-stored trigger is gone, the row-delete trigger stays."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:52:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read both passages against 20261107_live_leaderboard_pages.py, analyze_parts.mark_boards/clear_mark (MARK = [\"stale\"]), analyze_stats._rebuild_step and leaderboard_model_refresh (clear in the build's commit)."
+  details: "PR 1597 review round 2: the Building wake now fires when a build clears the board's mark (a trigger on analyze_board_parts), so a rebuild with an unchanged page wakes too; the page-stored trigger is gone, the row-delete trigger stays."
