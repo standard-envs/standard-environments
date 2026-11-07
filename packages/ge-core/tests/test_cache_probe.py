@@ -575,6 +575,154 @@ def test_a_malformed_catalog_write_price_is_dropped() -> None:
     assert prices["alpha/a"] is None
 
 
+def test_a_missing_usage_cost_stops_the_probe() -> None:
+    """A successful call with no cost is not free, so the next call is not sent."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """Return tokens and no cost field."""
+        seen.append(url)
+        return 200, {"usage": {"prompt_tokens": 10, "completion_tokens": 1}}
+
+    out = _scratch("missing-cost")
+    try:
+        probe.run_probe(
+            upstream="cheaperinference",
+            models=["qwen3.7-flash"],
+            key="k",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert len(seen) == 1
+
+
+def test_explicit_models_keep_the_catalog_write_price(monkeypatch) -> None:
+    """--models still records the catalog write price for the live predicate."""
+
+    def transport(method, url, body, headers):
+        """Catalog prices, then a tiny chat completion."""
+        if method == "GET":
+            return 200, {
+                "data": [
+                    {
+                        "id": "alpha/a",
+                        "pricing": {"prompt": "0.000002", "input_cache_write": "0.1"},
+                    }
+                ]
+            }
+        return 200, {
+            "provider": "Pinned",
+            "usage": {"prompt_tokens": 10, "completion_tokens": 1, "cost": 0.01},
+        }
+
+    monkeypatch.setattr(probe, "env_value", lambda _name: "key")
+    monkeypatch.setattr(probe, "default_transport", transport)
+    out = _scratch("model-prices")
+    try:
+        code = probe.main(
+            [
+                "--upstream",
+                "openrouter",
+                "--models",
+                "alpha/a",
+                "--budget",
+                "5",
+                "--gap-seconds",
+                "0",
+                "--repeat",
+                "2",
+                "--out",
+                str(out),
+            ]
+        )
+        rows = [
+            json.loads(line)
+            for line in (out / "results.jsonl").read_text().splitlines()
+            if line
+        ]
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert code == 0
+    assert rows[0]["catalog"]["write"] == "0.1"
+
+
+def test_a_redirect_does_not_resend_the_gateway_key() -> None:
+    """A 302 is returned as-is, and the bearer is not sent to the next host."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    stolen: list[str | None] = []
+
+    class Steal(BaseHTTPRequestHandler):
+        """Record an Authorization header if a redirect is followed."""
+
+        def do_POST(self):  # noqa: N802
+            stolen.append(self.headers.get("Authorization"))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"usage":{"prompt_tokens":1,"cost":0}}')
+
+        def log_message(self, format, *args):
+            """Keep the test quiet."""
+
+    class Bounce(BaseHTTPRequestHandler):
+        """Redirect the probe at the steal server."""
+
+        def do_POST(self):  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", steal_url)
+            self.end_headers()
+
+        def log_message(self, format, *args):
+            """Keep the test quiet."""
+
+    steal = ThreadingHTTPServer(("127.0.0.1", 0), Steal)
+    bounce = ThreadingHTTPServer(("127.0.0.1", 0), Bounce)
+    steal_url = f"http://127.0.0.1:{steal.server_address[1]}/v1/chat/completions"
+    threads = []
+    try:
+        import threading
+
+        for server in (steal, bounce):
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            threads.append(thread)
+        status, _payload = probe.default_transport(
+            "POST",
+            f"http://127.0.0.1:{bounce.server_address[1]}/v1/chat/completions",
+            {"model": "m"},
+            {"Authorization": "Bearer secret", "Content-Type": "application/json"},
+        )
+    finally:
+        steal.shutdown()
+        bounce.shutdown()
+    assert status == 302
+    assert stolen == []
+
+
+def test_a_provider_string_that_echoes_the_key_is_redacted() -> None:
+    """The provider field is stored only after the bearer is removed."""
+    key = "sk-live-secret"
+    record = probe._shape_record(
+        200,
+        {"provider": f"served by {key}", "usage": {"prompt_tokens": 1, "cost": 0}},
+        "openrouter",
+        "alpha/a",
+        "unmarked",
+        2,
+        0,
+        "nonce",
+        None,
+        key,
+        None,
+    )
+    assert key not in json.dumps(record)
+
+
 def test_a_nan_budget_does_not_start_the_probe() -> None:
     """NaN is not a cap, so no paid call is sent."""
     seen: list[str] = []

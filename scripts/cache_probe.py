@@ -335,6 +335,7 @@ def run_probe(
     via_litellm: str | None = None,
     gateway_key: str | None = None,
     writes: Mapping[str, str | None] | None = None,
+    rates: Mapping[str, tuple[float, float]] | None = None,
     transport: _Transport | None = None,
 ) -> ProbeRun:
     """Probe models, append results.jsonl, and stop before the budget."""
@@ -359,11 +360,14 @@ def run_probe(
             return False
         return not (last_cost and spent + last_cost >= budget)
 
-    def capture(record: dict[str, Any], cost: float) -> bool:
+    def capture(record: dict[str, Any], cost: float | None) -> bool:
         """Append one record and stop when another call would meet the budget."""
         nonlocal spent, last_cost, stopped
         written.append(record)
         _append_jsonl(directory / "results.jsonl", record)
+        if cost is None:
+            stopped = True
+            return False
         spent += cost
         if cost:
             last_cost = cost
@@ -404,6 +408,7 @@ def run_probe(
                     (writes or {}).get(model),
                     allow,
                     capture,
+                    (rates or {}).get(model),
                 )
                 if placement == "unmarked":
                     unmarked_prompt = call2
@@ -429,6 +434,7 @@ def run_probe(
                     (writes or {}).get(model),
                     allow,
                     capture,
+                    (rates or {}).get(model),
                 )
     _write_json(
         directory / "index.json",
@@ -440,6 +446,29 @@ def run_probe(
         },
     )
     return ProbeRun(spent, stopped, tuple(written))
+
+
+def catalog_token_rates(
+    payload: Mapping[str, Any], upstream: str
+) -> dict[str, tuple[float, float]]:
+    """Per-token input and output rates from one catalog body."""
+    rows = payload.get("data")
+    found: dict[str, tuple[float, float]] = {}
+    if not isinstance(rows, list):
+        return found
+    for row in rows:
+        if not isinstance(row, dict) or not row.get("id"):
+            continue
+        pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+        if upstream == "openrouter":
+            incoming = _positive(pricing.get("prompt")) or 0.0
+            outgoing = _positive(pricing.get("completion")) or 0.0
+        else:
+            incoming = (_positive(pricing.get("input_per_million")) or 0.0) / 1_000_000
+            outgoing = (_positive(pricing.get("output_per_million")) or 0.0) / 1_000_000
+        if incoming or outgoing:
+            found[str(row["id"])] = (incoming, outgoing)
+    return found
 
 
 def catalog_write_prices(
@@ -487,14 +516,23 @@ def select_models(
     return chosen
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Do not follow a redirect. The bearer would be copied to the next host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: ANN001
+        """Refuse the redirect."""
+        return None
+
+
 def default_transport(
     method: str, url: str, body: dict[str, Any] | None, headers: dict[str, str]
 ) -> tuple[int, dict[str, Any]]:
     """One JSON request. The key stays in the header and is not recorded."""
     data = None if body is None else json.dumps(body).encode()
     request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(request, timeout=180) as response:
+        with opener.open(request, timeout=180) as response:
             return response.status, cast(
                 dict[str, Any], json.loads(response.read().decode())
             )
@@ -521,17 +559,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = refuse_output_dir(Path(args.out))
     key = env_value(_KEYS[args.upstream])
     writes: dict[str, str | None] | None = None
+    rates: dict[str, tuple[float, float]] | None = None
+    status, payload = default_transport(
+        "GET", _base(args.upstream) + "/models", None, _headers(key)
+    )
+    if status != 200:
+        print(f"catalog request failed: {status}", file=sys.stderr)
+        return 1
     if args.models:
         models = [item.strip() for item in args.models.split(",") if item.strip()]
     else:
-        status, payload = default_transport(
-            "GET", _base(args.upstream) + "/models", None, _headers(key)
-        )
-        if status != 200:
-            print(f"catalog request failed: {status}", file=sys.stderr)
-            return 1
         models = select_models(payload, args.from_catalog, args.upstream)
-        writes = catalog_write_prices(payload, args.upstream)
+    writes = catalog_write_prices(payload, args.upstream)
+    rates = catalog_token_rates(payload, args.upstream)
     if args.via_litellm:
         _gateway_base(args.via_litellm)
     gateway_key = env_value("LITELLM_MASTER_KEY") if args.via_litellm else None
@@ -547,6 +587,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         via_litellm=args.via_litellm,
         gateway_key=gateway_key,
         writes=writes,
+        rates=rates,
     )
     pin_required = bool(args.pin_provider) and args.upstream == "openrouter"
     print(
@@ -910,7 +951,8 @@ def _placement_pair(
     write_price: str | None,
     via: str | None,
     allow: Callable[[], bool],
-    capture: Callable[[dict[str, Any], float], bool],
+    capture: Callable[[dict[str, Any], float | None], bool],
+    rate: tuple[float, float] | None = None,
 ) -> tuple[int | None, bool]:
     """Call 1, the gap, then call 2. Returns call 2's prompt and whether it ran."""
     call2: int | None = None
@@ -930,6 +972,7 @@ def _placement_pair(
             tag,
             write_price,
             via,
+            rate,
         )
         if call == 2 and isinstance(record.get("prompt"), int):
             call2 = record["prompt"]
@@ -994,7 +1037,8 @@ def _run_pair(
     gateway_key: str | None,
     write_price: str | None,
     allow: Callable[[], bool],
-    capture: Callable[[dict[str, Any], float], bool],
+    capture: Callable[[dict[str, Any], float | None], bool],
+    rate: tuple[float, float] | None = None,
 ) -> int | None:
     """The direct pair, then the gateway pair on its own gap."""
     if via_litellm:
@@ -1015,6 +1059,7 @@ def _run_pair(
         None,
         allow,
         capture,
+        rate,
     )
     if via_litellm and finished:
         _placement_pair(
@@ -1032,6 +1077,7 @@ def _run_pair(
             "litellm",
             allow,
             capture,
+            rate,
         )
     return call2
 
@@ -1049,7 +1095,8 @@ def _post_chat(
     tag: str | None,
     write_price: str | None,
     via: str | None,
-) -> tuple[dict[str, Any], float]:
+    rate: tuple[float, float] | None = None,
+) -> tuple[dict[str, Any], float | None]:
     """Post one chat body with the key for that URL and shape its record."""
     body = _chat_body(model, nonce, placement, tag, upstream, call)
     if via:
@@ -1074,8 +1121,7 @@ def _post_chat(
     )
     if via:
         record["via"] = via
-    cost = _numeric((record.get("usage_raw") or {}).get("cost")) or 0.0
-    return record, cost
+    return record, _call_cost(record, rate)
 
 
 def _shape_record(
@@ -1112,7 +1158,7 @@ def _shape_record(
         ),
         "write": details.get("cache_write_tokens"),
         "cost": usage.get("cost"),
-        "provider": payload.get("provider")
+        "provider": _redact(payload["provider"], key)
         if isinstance(payload.get("provider"), str)
         else None,
         "usage_raw": _kept_usage(usage),
@@ -1480,6 +1526,34 @@ def _positive(value: object) -> float | None:
     else:
         return None
     return number if number > 0 else None
+
+
+def _call_cost(
+    record: Mapping[str, Any], rate: tuple[float, float] | None
+) -> float | None:
+    """Reported cost, including zero. An estimate, or None when the price is unknown."""
+    usage = record.get("usage_raw")
+    if isinstance(usage, dict) and "cost" in usage:
+        raw = usage["cost"]
+        if isinstance(raw, bool):
+            return None
+        if isinstance(raw, (int, float)) and math.isfinite(float(raw)) and raw >= 0:
+            return float(raw)
+        if isinstance(raw, str):
+            try:
+                number = float(raw)
+            except ValueError:
+                number = None
+            if number is not None and math.isfinite(number) and number >= 0:
+                return number
+        return None
+    if rate is None:
+        return None
+    prompt = record.get("prompt") if isinstance(record.get("prompt"), int) else 0
+    completion = (
+        record.get("completion") if isinstance(record.get("completion"), int) else 0
+    )
+    return prompt * rate[0] + completion * rate[1]
 
 
 def _numeric(value: object) -> float:

@@ -48,7 +48,7 @@ uv run python scripts/cache_probe.py \
 
 ## Pin a provider
 
-`--pin-provider` is required for any claim that a marker helped or hurt. On OpenRouter it sets `provider.order` to the first live endpoint tag and `allow_fallbacks` to false. A run that does not pin does not claim `explicit-only`, `marking-hurts`, or `usage-inflated`, and it does not print those classes as override rows. CheaperInference has no provider pin.
+`--pin-provider` is required for an OpenRouter claim that a marker helped or hurt. It sets `provider.order` to the first live endpoint tag and `allow_fallbacks` to false. An unpinned OpenRouter run may show `explicit-only`, `marking-hurts`, or `usage-inflated` as not-a-claim labels, and it does not print those classes as override rows. CheaperInference has no provider pin. When every direct call 2 names one provider, that run can print those rows. The named provider is not a pin.
 
 ## Classes
 

@@ -19,3 +19,10 @@
   status: pass
   method: "Read the new pin, key, and from-catalog sentences against scripts/cache_probe.py (_rows_for pinned gate, LITELLM_MASTER_KEY, catalog_write_prices, capture-before-gateway). The rest of the runbook was already read against the same script. No live probe was run."
   details: "Runbook now says unpinned runs print no marker-effect rows, gateway comparisons use LITELLM_MASTER_KEY, and from-catalog keeps the write price."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph against report() in scripts/cache_probe.py: unpinned OpenRouter prints no override rows, and CheaperInference claims when every direct call 2 names one provider. The rest of the runbook was not re-read. No live probe was run."
+  details: "The pin paragraph now matches the claim rule: an unpinned OpenRouter run may label a class and still prints no override row, and one named CheaperInference provider can print rows without being a pin."
