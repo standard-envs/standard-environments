@@ -1186,7 +1186,7 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         == 0
     )
     # 425 Codex: the estimate covers agent and judge; 461: the estimate is
-    # shown and metered, the key itself carries only the user's own cap.
+    # shown and metered; the key itself carries no budget.
     settings = get_api_settings()
     agent_only = estimate_task_job_usd(
         agents=["goose"],

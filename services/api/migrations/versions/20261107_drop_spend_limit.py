@@ -27,6 +27,8 @@ _COLUMNS = (
 
 def upgrade() -> None:
     """Drop each column with its check; nothing reads or writes them any more."""
+    # Until Deploy replaces it, the old API maps these columns and its user loads fail;
+    # the owner accepted that window on 2026-11-06.
     for table, column, check in _COLUMNS:
         if check is not None:
             op.drop_constraint(op.f(check), table, type_="check")

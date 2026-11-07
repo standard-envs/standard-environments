@@ -1843,7 +1843,7 @@ async def _create_run_group_attempt_replacement(
         # An operator's retry reruns the agent; a grading-only job has none to clone.
         source, source_attempt_number = await _agent_run_source(session, slot, source)
     # 194: the frozen automatic ceiling is extra spend on top of the first launch;
-    # an operator retry has none, only the account ceiling and the per-run cap.
+    # an operator retry has none, only the account ceiling.
     absolute_ceiling_usd = spend_ceiling_usd
     if absolute_ceiling_usd is not None:
         absolute_ceiling_usd += await _retained_group_spend(

@@ -664,7 +664,9 @@ The per-run spend limit is gone: Settings' "Spend limit" section, `GET`/`PUT
 /settings/spend-limit`, the launcher's "Max spend per task (USD)" box and the
 round-completion confirm's "Spend at most $" field. Migration `5cf673671c48` drops
 `users.max_spend_per_run_usd`, `run_groups.max_spend_per_run_usd` and
-`job_gateway_routes.max_budget_usd`, so no job key carries a LiteLLM `max_budget`. The limit
+`job_gateway_routes.max_budget_usd`, so no job key carries a LiteLLM `max_budget`. Between Migrate and Deploy the old API still
+maps these columns, so its user loads fail until Deploy finishes; the owner accepted that
+window (2026-11-06). The limit
 capped one task's key only, never a launch, credential or account, and a direct-key or
 subscription run has no gateway key at all (principal, 2026-11-06). Launches stored
 before the removal still carry the field; Run again drops it before re-validating
@@ -1192,7 +1194,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   meter call a first submit makes) inside one savepoint, so a refusal answers 402 and
   leaves no replacement behind (`replacement_estimates`,
   `test_an_operator_rerun_is_held_to_the_account_ceiling`; Codex security, PR 441). The
-  account ceiling and the per-run gateway cap are the only spend bounds on a rerun.
+  account ceiling is the only spend bound on a rerun.
 - **Result recovery is the free rung.** `POST /run-groups/{id}/recover-results`
   (`recover_run_group_results`) selects current slots that are `FAILED` with
   `terminal_status` `SUCCEEDED`, not cancelled, and no `jobs` row, and resets each to
@@ -1207,7 +1209,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (self-hosted, CheaperInference) gets a judge-only `job_gateway_routes` row: `model`
   and `judge_model` both the judge alias, its own key, validated by
   `_gateway_judge_intent` exactly as a fresh submit validates it, funded `platform`,
-  capped by the submitter's own per-run limit like a fresh submit (461); one judge trial
+  with no key budget; one judge trial
   (`estimate_task_job_usd`) still raises the spend-ceiling estimate for a platform-billed judge. The worker sends no
   `extra_models` when the two aliases are equal. A credentialed judge gets no route,
   so an agent's self-hosted model need not be loaded to grade, and a gateway judge

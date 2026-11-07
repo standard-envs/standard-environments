@@ -103,3 +103,24 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because settings-sections.ts and settings-surface.tsx changed. Searched for settings sections and spend; it names neither the Spend limit section nor its route. Not re-read otherwise."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:38Z"
+  kind: reread
+  status: pass
+  method: "Review round (pre-push): re-read the rerun spend-bounds sentence, the regrade judge-key sentence and the removal section against run_group_retries.py (account ceiling only), jobs.py route_row (no budget) and migration 5cf673671c48. The rest of the note was not re-read."
+  details: "Rerun spend is bounded by the account ceiling only; a regrade judge key has no budget; the removal section names the Migrate-to-Deploy window the owner accepted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read the round-completion confirm paragraph against web/src/components/round-completion.tsx, which has only the concurrency cap. The rest of the note was not re-read."
+  details: "The round-completion confirm no longer offers a per-task spend limit."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/chore/remove-spend-limit"
+  at: "2026-11-07T02:32:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the filling, locked-at-start and launcher paragraphs against benchmark-run-launcher.tsx, which no longer sends a spend limit. The rest of the note was not re-read."
+  details: "A pledge carries its owner's credential, judge and concurrency; no spend limit."
