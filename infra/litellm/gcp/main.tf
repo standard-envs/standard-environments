@@ -495,9 +495,8 @@ resource "google_cloud_scheduler_job" "catalog_sync" {
   ]
 }
 
-# -- OpenRouter catalog refresh ----------------------------------------------
-# The pinned image entrypoint is the CheaperInference CLI and ignores this id,
-# so this job stays manual. 1800s is one unmeasured pass, not a second timer.
+# The pinned image ignores this id, so the job stays manual. 1800s is one
+# unmeasured pass, not a second timer.
 
 resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
   name                = "${local.name}-openrouter-sync"
