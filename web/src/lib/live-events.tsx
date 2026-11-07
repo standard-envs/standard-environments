@@ -86,6 +86,10 @@ export class LiveEvents {
   setHidden(hidden: boolean): void {
     if (hidden === this.hidden) return;
     this.hidden = hidden;
+    // Review note: the stream stays open while hidden. The web bridge ends every live stream at its
+    // access token's expiry and the reopen re-authorizes each subject, so a revoked reader's frames
+    // stop then, hidden or visible (api-transport test "closes an idle authenticated live stream at
+    // its token expiry").
     if (hidden) return;
     const [all, held, reads] = [this.heldAll, this.held, this.heldReads];
     this.heldAll = false;
