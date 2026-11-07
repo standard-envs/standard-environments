@@ -59,7 +59,7 @@ export interface TaxonomyAxis {
   readonly axis: string;
   readonly maxSelections: number;
   readonly requiresPrimary: boolean;
-  readonly terms: readonly { readonly key: string; readonly label: string }[];
+  readonly terms: readonly { readonly key: string; readonly label: string; readonly definition: string }[];
 }
 
 export interface TaxonomyRegistry {
@@ -80,7 +80,7 @@ export async function fetchTaxonomyRegistry(
       axis: axis.axis,
       maxSelections: axis.max_selections,
       requiresPrimary: axis.requires_primary,
-      terms: axis.terms.map(({ key, label }) => ({ key, label })),
+      terms: axis.terms.map(({ key, label, definition }) => ({ key, label, definition })),
     })),
   };
 }

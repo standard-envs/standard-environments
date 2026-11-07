@@ -25,20 +25,20 @@ const REGISTRY: TaxonomyRegistry = {
       axis: "domain",
       maxSelections: 3,
       requiresPrimary: true,
-      terms: [{ key: "software", label: "Software" }],
+      terms: [{ key: "software", label: "Software", definition: "Software systems." }],
     },
     {
       axis: "capability",
       maxSelections: 5,
       requiresPrimary: true,
-      terms: [{ key: "coding", label: "Coding" }],
+      terms: [{ key: "coding", label: "Coding", definition: "Write and fix code." }],
     },
     // An axis the API has no field for yet must not block every new benchmark.
     {
       axis: "modality",
       maxSelections: 2,
       requiresPrimary: true,
-      terms: [{ key: "text", label: "Text" }],
+      terms: [{ key: "text", label: "Text", definition: "Plain text input." }],
     },
   ],
 };

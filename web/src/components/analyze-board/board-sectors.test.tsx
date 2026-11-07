@@ -17,6 +17,14 @@ vi.mock("./echart", () => ({
   },
 }));
 
+// The taxonomy registry the board reads definitions from, shaped as `fetchTaxonomyRegistry` returns it.
+// One object across renders, as react-query returns its cached data.
+const registry = vi.hoisted(() => ({ data: { version: "v1", axes: [
+  { axis: "domain", maxSelections: 3, requiresPrimary: true, terms: [{ key: "s1", label: "First sector", definition: "What the first sector covers." },
+    { key: "s2", label: "Second sector", definition: "What the second sector covers." }] },
+  { axis: "capability", maxSelections: 5, requiresPrimary: true, terms: [{ key: "s1", label: "First sector", definition: "What the first capability covers." }] }] } }));
+vi.mock("@/data/custom-benchmarks-hooks", () => ({ useTaxonomyRegistry: () => registry }));
+
 afterEach(() => { cleanup(); handed.length = 0; });
 
 /** The stored fixture with a sector section shaped as `analyze_sectors` writes it. */
@@ -156,6 +164,31 @@ it("says unlabelled tasks form the pie's No label slice, and are left out of the
   fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
   expect(screen.getByText(/2 tasks carry no label and form the grey "No label" slice/)).toBeTruthy();
   expect(screen.queryByText(/left out of every sector figure/)).toBeNull();
+});
+
+it("says what a sector means on hover of its name, in the table and in the pie's legend", () => {
+  render(<SectorMix v={view()} />);
+  expect(screen.getByTitle("What the first sector covers.").textContent).toContain("First sector");
+  fireEvent.click(screen.getByRole("button", { name: "Pie chart" }));
+  const legend = within(screen.getByRole("list", { name: "Sectors in the pie" }));
+  expect(legend.getByTitle("What the first sector covers.").textContent).toContain("First sector");
+});
+
+it("says what a sector means on hover of its name in every card that names sectors", () => {
+  const v = view();
+  render(<SectorGrid v={v} metric="reward" />);
+  expect(screen.getByTitle("What the first sector covers.").textContent).toBe("First sector");
+  cleanup();
+  render(<SectorMarks v={v} />);
+  expect(screen.getByTitle("What the second sector covers.").textContent).toBe("Second sector");
+  cleanup();
+  render(<SectorRanks v={v} />);
+  expect(screen.getAllByTitle(/What the (first|second) sector covers\./).map((e) => e.textContent)).toEqual(["Second sector", "First sector"]);
+  cleanup();
+  render(<SectorMix v={v} />);
+  fireEvent.click(screen.getByRole("button", { name: "Capability inside each domain" }));
+  expect(screen.getByTitle("What the first sector covers.").textContent).toBe("First sector");
+  expect(screen.getByTitle("What the first capability covers.").textContent).toBe("First sector");
 });
 
 it("offers no pie on an axis without primaries, whose tasks count in several sectors", () => {

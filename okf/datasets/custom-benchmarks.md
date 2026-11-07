@@ -450,7 +450,8 @@ rather than dropped, and so is a tag past 128 characters. The name stops at the
 API's 200 characters and the description at its 4,000. Every length is counted in
 code points, as the API's `max_length` counts them, not UTF-16 units. The taxonomy registry goes stale after ten minutes, so a
 form reopened after a deploy reads the new one. A failed registry refetch keeps
-the cached taxonomy controls, with the error and a Retry above them.
+the cached taxonomy controls, with the error and a Retry above them. The client keeps each
+term's `definition` (2026-11-06), which the Analyze board's Sector card shows beside sector names.
 
 ## Membership
 
