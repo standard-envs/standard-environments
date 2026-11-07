@@ -724,8 +724,12 @@ OpenRouter keeps a session on the provider holding its cache when the body carri
 (probe 2026-11-07: a header-only session stays on one provider, and the client's
 `x-api-key` is not forwarded upstream); when that header is absent the runtime
 facade adds a stable per-job `x-session-id` hashed from the virtual key, and still
-passes the body through unchanged. The facade allowlist is what reaches LiteLLM,
-so a Cloud Run job cannot add an arbitrary `x-*` header.
+passes the body through unchanged. The same flag would also copy every other
+`x-*` header that reaches LiteLLM, including the facade's
+`x-serverless-authorization` hop token and `x-request-id`, neither of which was
+a provider header before the flag. `strip_provider_headers` drops those two
+before the provider call. The facade allowlist is what reaches LiteLLM, so a
+Cloud Run job cannot add an arbitrary `x-*` header.
 
 Writes are metered apart from reads:
 - Harbor records each call's `cache_write_input_tokens` (harbor-patches PR 36), and the

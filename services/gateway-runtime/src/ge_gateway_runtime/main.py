@@ -182,6 +182,7 @@ def create_app(
         include_in_schema=False,
     )
     async def proxy(request: Request, runtime_path: str) -> Response:
+        """Proxy one allowed inference call and attach a per-job session id."""
         request_path = f"/{runtime_path}"
         raw_path = request.scope.get("raw_path", b"")
         unsafe_encoding = any(marker in raw_path.lower() for marker in (b"%2e", b"%5c"))

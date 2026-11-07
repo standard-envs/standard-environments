@@ -29,3 +29,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because infra/litellm/config.yaml or ge_gateway_runtime/main.py changed. Searched each note for X-Session-ID, x-session-id, forward_client_headers and session-header claims. adr-0007 only says config.yaml is a Secret Manager secret; platform-gateway-cloud-run only says a config edit rolls a revision; relay-operations still says store_model_in_db is true; the route inventory lists routes, not request headers. Those passages were read. The rest of each note was not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-gateway-session-affinity"
+  at: "2026-11-07T18:00:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Prompt caching session sentences against strip_provider_headers.drop_headers_not_for_provider, litellm_settings.callbacks, forward_client_headers_to_llm_api, and the facade x-serverless-authorization assignment. LiteLLM 1.100.4 _get_forwardable_headers copies every x-* header except x-stainless. Other sections were not reread."
+  details: "The hop token and x-request-id are dropped before the provider call. x-session-id is still forwarded."
