@@ -85,14 +85,17 @@ scans it with the Python, JavaScript, Shell, Docker and configuration scanners. 
 file's sites are counted per owner and kind. The push is refused when a kind has more
 sites than before and an owner of that kind gained sites without a marker.
 
-A wait that Code rule 11 allows is marked by a comment anywhere in its file:
-`polling-allowed: <category> <owner> <reason>`. The category is retry, lease-expiry,
+A wait that Code rule 11 allows is marked by a comment line anywhere in its file, one
+that starts with `#`, `//`, `/*`, `*` or `;`: `polling-allowed: <category> <owner> <reason>`. The category is retry, lease-expiry,
 sampling, event-batch, recovery, security or blocking. The owner is written as the
 refusal prints it, without the cron or probe text after `[`.
 
-Moves between runtime paths, owner renames, removals and zero-second sleeps pass. A file
-moved in from a test path is checked whole. The check is skipped when the push has no
-merge base with the remote's main.
+Moves between runtime paths, owner renames and removals pass, because the file's count
+for that kind does not grow. A Python `sleep(0)` yield is not counted. A file moved in
+from a test path is checked whole, and an extensionless script is admitted by the
+shebang it was committed with. A changed file that cannot be decoded or parsed refuses
+the push by name. A push with no merge base with the remote's main is refused by the
+test step that follows.
 
 A push that changes JavaScript, TypeScript or Astro needs the parser package installed in
 the root checkout, because the absolute `core.hooksPath` runs the root's hook and scripts

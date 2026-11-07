@@ -258,3 +258,62 @@ def test_owners_sharing_a_head_are_counted_together(repo: Path) -> None:
     assert polling_policy.check_diff(repo, base_of(repo), head) == [
         "  infra/zero/compose.yaml: healthcheck [healthcheck] 0 -> 2"
     ]
+
+
+def test_scripts_are_admitted_by_their_committed_first_line(repo: Path) -> None:
+    """An uncommitted shebang edit cannot hide a committed shell script."""
+    head = commit(repo, {"infra/x/wait": "#!/bin/sh\nwhile true; do sleep 1; done\n"})
+    (repo / "infra/x/wait").write_text("#!/usr/bin/env python3\nprint(1)\n")
+    assert polling_policy.check_diff(repo, base_of(repo), head) == [
+        "  infra/x/wait: <shell> [shell-loop-sleep] 0 -> 1"
+    ]
+
+
+def test_markers_count_only_on_comment_lines(repo: Path) -> None:
+    """Marker-shaped text inside a string does not allow an owner's new waits."""
+    assert polling_policy.allowed_owners(
+        "# polling-allowed: retry a backoff\n"
+        "  // polling-allowed: sampling b probe\n"
+        "/* polling-allowed: recovery c sweep */\n"
+        'help = "polling-allowed: retry drain example"\n'
+    ) == {"a", "b", "c"}
+    source = 'HELP = "polling-allowed: retry drain example"\n' + LOOP
+    head = commit(repo, {"services/worker/loop.py": source})
+    assert polling_policy.check_diff(repo, base_of(repo), head) == [
+        "  services/worker/loop.py: drain [loop-sleep] 0 -> 1"
+    ]
+
+
+def test_unreadable_files_refuse_with_their_path(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A file the scanners cannot read or parse refuses the push by name."""
+    monkeypatch.chdir(repo)
+    base = base_of(repo)
+    for path, content in (
+        ("services/worker/bad.py", b"def f(:\n"),
+        ("infra/x/conf.yaml", b"a: [\n"),
+        ("services/worker/latin.py", b"x = '\xff'\n"),
+    ):
+        (repo / path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / path).write_bytes(content)
+        head = commit(repo, {})
+        monkeypatch.setattr(
+            sys, "argv", ["polling_policy.py", "--check-diff", base, head]
+        )
+        assert polling_policy.main() == 1
+        assert path in capsys.readouterr().err
+        (repo / path).unlink()
+        commit(repo, {})
+
+
+def test_a_hung_mise_lookup_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Node lookup in a pre-push hook gives up instead of waiting forever."""
+    from scripts.polling_guard import javascript
+
+    def hung(*args: object, **kwargs: object) -> None:
+        """Stand in for a mise call that never returns."""
+        raise subprocess.TimeoutExpired("mise", 30)
+
+    monkeypatch.setattr(javascript.subprocess, "run", hung)
+    assert javascript._pinned_node("24.22.1") is None

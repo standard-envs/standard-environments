@@ -27,8 +27,12 @@ CATEGORIES = (
     "security",
     "blocking",
 )
+# A category names the Code rule 11 reason for readers, not a scanner kind; one
+# reason can cover several kinds, and later waits on a marked owner show in review.
 MARKER = re.compile(
-    r"polling-allowed:[ \t]*(" + "|".join(CATEGORIES) + r")[ \t]+(\S+)[ \t]+\S"
+    r"(?m)^[ \t]*(?:#|//|/?\*+|;)[ \t]*polling-allowed:[ \t]*("
+    + "|".join(CATEGORIES)
+    + r")[ \t]+(\S+)[ \t]+\S"
 )
 
 
@@ -39,15 +43,28 @@ def git(cwd: Path, *args: str) -> bytes:
     ).stdout
 
 
-def blob(cwd: Path, revision: str, path: str) -> str | None:
-    """Read a committed file, or None when the revision does not contain it."""
+def blob(cwd: Path, revision: str, path: str) -> bytes | None:
+    """Read a committed file's bytes, or None when the revision does not contain it."""
     result = subprocess.run(
         ["git", "cat-file", "blob", f"{revision}:{path}"],
         cwd=cwd,
         capture_output=True,
         check=False,
     )
-    return result.stdout.decode("utf-8") if result.returncode == 0 else None
+    return result.stdout if result.returncode == 0 else None
+
+
+def committed(cwd: Path, revision: str, path: str) -> str | None:
+    """Read a committed file the scanners admit, judging a script by its first line."""
+    data = blob(cwd, revision, path)
+    if data is None or not runtime_source(
+        path, first_line=data[:256].split(b"\n", 1)[0]
+    ):
+        return None
+    try:
+        return data.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise ParserError(f"{printable(path)}: not UTF-8 ({error.reason})") from error
 
 
 def tracked_sources(cwd: Path) -> dict[str, str]:
@@ -61,7 +78,7 @@ def tracked_sources(cwd: Path) -> dict[str, str]:
 
 
 def changed_pairs(cwd: Path, base: str, head: str) -> list[tuple[str | None, str]]:
-    """Pair each head runtime path with its base path, following renames."""
+    """Pair each changed path with its base path; new files and copies have none."""
     fields = git(cwd, "diff", "--name-status", "-z", "-M", base, head).decode()
     items = fields.split("\0")[:-1]
     pairs: list[tuple[str | None, str]] = []
@@ -74,10 +91,8 @@ def changed_pairs(cwd: Path, base: str, head: str) -> list[tuple[str | None, str
         else:
             old = new = items[index + 1]
             index += 2
-        if status.startswith("D") or not runtime_source(new, root=cwd):
-            continue
-        fresh = status.startswith(("A", "C")) or not runtime_source(old, root=cwd)
-        pairs.append((None if fresh else old, new))
+        if not status.startswith("D"):
+            pairs.append((None if status.startswith(("A", "C")) else old, new))
     return pairs
 
 
@@ -108,19 +123,24 @@ def printable(value: str) -> str:
 def check_diff(cwd: Path, base: str, head: str) -> list[str]:
     """List owners whose polling count rose in a kind that grew in its file."""
     pairs = changed_pairs(cwd, base, head)
+    after_sources = {
+        new: source
+        for _, new in pairs
+        if (source := committed(cwd, head, new)) is not None
+    }
     before_sources = {
         new: source
         for old, new in pairs
-        if old is not None and (source := blob(cwd, base, old)) is not None
-    }
-    after_sources = {
-        new: source for _, new in pairs if (source := blob(cwd, head, new)) is not None
+        if new in after_sources
+        and old is not None
+        and (source := committed(cwd, base, old)) is not None
     }
     before = scan_sources(before_sources)
     after = scan_sources(after_sources)
     errors = []
     for path in sorted(after_sources):
         old, new = owner_counts(before, path), owner_counts(after, path)
+        # Net growth per kind: a wait moved to another owner in this file is not new.
         grown = {
             kind
             for kind in {kind for _, kind in new}

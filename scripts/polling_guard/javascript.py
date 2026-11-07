@@ -304,8 +304,9 @@ def _pinned_node(expected: str) -> str | None:
             text=True,
             check=False,
             cwd=Path.home(),
+            timeout=120,
         )
-    except FileNotFoundError:
+    except (OSError, RuntimeError, subprocess.SubprocessError):
         return None
     candidate = Path(where.stdout.strip()) / "bin" / "node"
     return str(candidate) if where.returncode == 0 and candidate.is_file() else None

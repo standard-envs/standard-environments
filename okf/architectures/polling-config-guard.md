@@ -29,7 +29,7 @@ masking; it is not parsed as JavaScript.
 Literal workflow job and composite-action steps use the supported shell or Python
 scanner selected by their configuration. Other interpreters require manual review. Compose
 entrypoint and command arguments combine before literal shell `-c` recognition;
-post-start and pre-stop hooks execute their own argument vectors. Null and omitted
+post-start, pre-start and pre-stop hooks execute their own argument vectors. Null and omitted
 entrypoints and pre-start image defaults require manual review when the image supplies
 an entrypoint. Unsupported shells, dynamic expressions and complex YAML/HCL need manual
 review. Bash invocation recognition includes the literal flags named in the tests.

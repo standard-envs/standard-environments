@@ -18,8 +18,12 @@ from scripts.polling_guard.javascript import (
     SourceDocument,
     analyze_batch,
 )
-from scripts.polling_guard.python import scan_python
-from scripts.polling_guard.shell import mask_heredocs, mask_shell, shell_sites
+from scripts.polling_guard.shell import (
+    mask_heredocs,
+    mask_shell,
+    python_sites,
+    shell_sites,
+)
 
 JS_MODES: dict[str, Mode] = {
     ".js": "js",
@@ -260,7 +264,7 @@ def yaml_sites(path: str, source: str) -> Counter[Site]:
         value = re.sub(r"\$\{\{.*?\}\}", "__GE_DYNAMIC__", value, flags=re.S)
         if shell in {"python", "python3"}:
             try:
-                sites.update(scan_python(path, value).sites)
+                sites.update(python_sites(path, value))
             except SyntaxError:
                 return
         elif shell in {"", "sh", "bash"}:

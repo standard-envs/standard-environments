@@ -26,8 +26,13 @@ class Site:
     kind: str
 
 
-def runtime_source(path: str, *, root: Path | None = None) -> bool:
-    """Classify runtime inputs; each scanner selects its supported types."""
+def runtime_source(
+    path: str, *, root: Path | None = None, first_line: bytes | None = None
+) -> bool:
+    """Classify runtime inputs; each scanner selects its supported types.
+
+    An extensionless script is judged by `first_line` when given, else by its file.
+    """
     file = Path(path)
     # Admission includes executable validation scripts; later scanning and purpose
     # classification decide whether their waits are relevant.
@@ -59,17 +64,21 @@ def runtime_source(path: str, *, root: Path | None = None) -> bool:
         return True
     if not file.suffix and file.name not in {"Makefile", "Dockerfile"}:
         target = (root or Path.cwd()) / file
-        if path.startswith(".githooks/") or not target.is_file():
+        if path.startswith(".githooks/") or (
+            first_line is None and not target.is_file()
+        ):
             return True
+        if first_line is None:
+            with target.open("rb") as handle:
+                first_line = handle.readline(256)
         # Only these literal shell shebang forms are admitted; other launchers
         # require a separate audited admission change.
-        with target.open("rb") as handle:
-            return bool(
-                re.match(
-                    rb"#!\s*(?:/\S*/)?(?:env\s+(?:-S\s+)?)?(?:ba|da|k|z)?sh\b",
-                    handle.readline(256),
-                )
+        return bool(
+            re.match(
+                rb"#!\s*(?:/\S*/)?(?:env\s+(?:-S\s+)?)?(?:ba|da|k|z)?sh\b",
+                first_line,
             )
+        )
     return (
         file.suffix
         in {

@@ -1056,3 +1056,17 @@ def test_tracked_ci_workflow_service_health_direct():
         "healthcheck",
     )
     assert configuration_sites(path, source)[site] == 1
+
+
+def test_python_workflow_steps_scan_their_embedded_shell():
+    """A Python step's shell strings are scanned as shell, as in a .py file."""
+    path = ".github/workflows/example.yml"
+    source = (
+        "jobs:\n  x:\n    steps:\n"
+        "      - shell: python\n        run: |\n"
+        "          import os\n"
+        '          os.system("while true; do sleep 1; done")\n'
+    )
+    assert configuration_sites(path, source) == Counter(
+        {Site(path, "<module>", "shell-loop-sleep"): 1}
+    )
