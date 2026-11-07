@@ -27,6 +27,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     AnalysisTrial,
     CompletedRound,
+    PluginRunGatewayRoute,
     PluginSettings,
     SkillOverlay,
     UserCredential,
@@ -55,6 +56,7 @@ from ge_api.services.credentials import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    admit_own_key_price,
     validate_models_for_selected_credential,
 )
 from ge_api.services.task_tree import TaskFileNotFound
@@ -66,8 +68,14 @@ from ge_core.models.credential import (
     CredentialKind,
     CredentialRole,
 )
-from ge_core.models.model_providers import provider_for_harness
-from ge_core.pinned_clis import plugin_harnesses
+from ge_core.models.model_providers import (
+    litellm_byok_provider,
+    provider_for_harness,
+)
+from ge_core.models.model_shapes import login_deployment_alias
+from ge_core.pinned_clis import pinned_cli, plugin_harnesses
+from ge_core.plugin_exec import gateway_channel
+from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -89,7 +97,8 @@ def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
     return conversation_clis() if conversational else PLUGIN_CLIS
 
 
-#: A plugin run uses the admin's own sign-in or API key; no gateway or OpenRouter route.
+#: A plugin run uses the admin's own sign-in or API key; no platform or OpenRouter
+#: route. An API key the gateway can call reaches its provider through the gateway.
 PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
 
 
@@ -479,6 +488,16 @@ async def launch_plugin_run(
             service=catalogs,
             agents=[row.agent],
         )
+        analysis_id = uuid4()
+        gateway_route = await _freeze_gateway_route(
+            session,
+            services,
+            catalogs,
+            credential,
+            analysis_id=analysis_id,
+            cli=row.agent,
+            cli_model=row.picked_model or row.model,
+        )
     except (CredentialUnusable, JobSubmissionRefused) as exc:
         # The launcher may not own the credential: a fixed message, the detail logged.
         logger.warning("plugin run credential check refused: %s", exc)
@@ -504,7 +523,7 @@ async def launch_plugin_run(
         or (previous is not None and previous.owner_only)
         or spec.kind == AnalysisTarget.REFINEMENT,
         skill_overlay_id=overlay_id,
-        analysis_id=uuid4(),
+        analysis_id=analysis_id,
         target_kind=spec.kind,
         group_id=spec.group_id,
         producer=f"{found.name}@{found.version}",
@@ -532,6 +551,8 @@ async def launch_plugin_run(
         place_round(analysis, target, None)
     session.add(analysis)
     await session.flush()
+    if gateway_route is not None:
+        session.add(gateway_route)
     session.add_all(
         AnalysisJob(analysis_id=analysis.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
@@ -546,6 +567,71 @@ async def launch_plugin_run(
     )
     await session.flush()
     return analysis
+
+
+async def _freeze_gateway_route(
+    session: AsyncSession,
+    services: Services,
+    catalogs: ModelCatalogService | None,
+    credential: UserCredential,
+    *,
+    analysis_id: UUID,
+    cli: str,
+    cli_model: str,
+) -> PluginRunGatewayRoute | None:
+    """The run's own-key gateway route, priced now; None keeps the credential direct:
+    a sign-in, a provider or CLI the gateway cannot reach, or no gateway here."""
+    lifecycle = services.gateway_route_lifecycle
+    row = litellm_byok_provider(credential.provider)
+    cli_row = pinned_cli(cli)
+    channel = (
+        gateway_channel(cli_row.run)
+        if cli_row is not None and cli_row.run is not None
+        else None
+    )
+    if (
+        credential.kind is not CredentialKind.API_KEY
+        or lifecycle is None
+        or catalogs is None
+        or not services.settings.cheaperinference_byok_enabled
+        or row is None
+        or row.upstream is None
+        or channel is None
+    ):
+        return None
+    # The CLI runs the provider's own id, so that id is what the key must serve.
+    named = f"{row.harbor_model_prefix}/{cli_model}"
+    upstream_model = f"{row.upstream.litellm_provider}/{cli_model}"
+    price = await admit_own_key_price(
+        session, catalogs, row, credential, model_id=cli_model
+    )
+    protocol = next(
+        protocol
+        for protocol, definition in GATEWAY_PROTOCOL_DEFINITIONS.items()
+        if definition == channel
+    )
+    return PluginRunGatewayRoute(
+        analysis_id=analysis_id,
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{analysis_id}",
+        model=named,
+        cli_model=cli_model,
+        protocol=protocol.value,
+        secret_ref=lifecycle.secret_ref(analysis_id),
+        credential_id=credential.credential_id,
+        credential_secret_ref=price.credential_secret_ref,
+        provider=credential.provider,
+        upstream_model=upstream_model,
+        deployment_alias=login_deployment_alias(
+            credential.credential_id, upstream_model
+        ),
+        input_cost_per_token=price.input_cost_per_token,
+        output_cost_per_token=price.output_cost_per_token,
+        cache_read_input_token_cost=price.cache_read_input_token_cost,
+        cache_creation_input_token_cost=price.cache_creation_input_token_cost,
+        catalog_endpoint=price.catalog_endpoint,
+        catalog_observed_at=price.catalog_observed_at,
+    )
 
 
 async def _active_launch(

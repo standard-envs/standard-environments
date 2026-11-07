@@ -689,6 +689,7 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
+- **Plugin runs (2026-11-07).** A plugin run on an API key with an upstream row takes the own-key route too, native CLI or not: `_freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use.
 
 ## Prompt caching (2026-10-18)
 

@@ -137,7 +137,11 @@ from ge_api.db.tables.docs import (
     DocRevision,
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
-from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
+from ge_api.db.tables.gateway_routes import (
+    GatewayLoginModel,
+    JobGatewayRoute,
+    PluginRunGatewayRoute,
+)
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -418,6 +422,7 @@ __all__ = [
     "JobLogRedactionCredential",
     "GatewayLoginModel",
     "JobGatewayRoute",
+    "PluginRunGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",

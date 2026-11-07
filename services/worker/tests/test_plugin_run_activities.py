@@ -5,6 +5,7 @@ refreshed sign-in back, and deletes the secret whatever happened."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     Identity,
     IdentityDeletion,
     JobSubmission,
+    PluginRunGatewayRoute,
     PluginSettings,
     User,
     UserCredential,
@@ -50,6 +52,12 @@ from ge_core.plugin_exec import (
     PluginOrder,
     PluginResult,
     result_name,
+)
+from ge_core.ports.gateway_route import (
+    GatewayRoute,
+    GatewayRouteRequest,
+    GatewayRuntime,
+    LoginModelRegistration,
 )
 from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import plugin
@@ -2149,3 +2157,160 @@ async def test_a_lost_notice_never_fails_a_launch(
     )
 
     assert launched.execution
+
+
+class FakeGateway:
+    """The gateway lifecycle as a plugin run uses it: entries, minted keys, revokes."""
+
+    gateway_id = "gateway-test"
+
+    def __init__(self) -> None:
+        """No entries and no keys yet."""
+        self.registered: list[LoginModelRegistration] = []
+        self.prepared: list[GatewayRouteRequest] = []
+        self.released: list[GatewayRoute] = []
+
+    def secret_ref(self, job_id: UUID) -> str:
+        """Where a run's key is kept, as the real lifecycle names it."""
+        return f"gateway-secret:{job_id}"
+
+    async def register_login_model(self, registration: LoginModelRegistration) -> None:
+        """Record the login's entry."""
+        self.registered.append(registration)
+
+    async def forget_login_model(self, alias: str) -> None:
+        """Nothing to remove in these tests."""
+
+    async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute:
+        """Mint the run's key."""
+        self.prepared.append(request)
+        return GatewayRoute(
+            job_id=request.job_id,
+            gateway_id=self.gateway_id,
+            key_alias=f"ge-job-{request.job_id}",
+            secret_ref=self.secret_ref(request.job_id),
+            token_id=f"token-{request.job_id}",
+        )
+
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        """The run's key and the gateway's runtime address."""
+        return GatewayRuntime(key="sk-run-key", base_url="https://gateway.example")
+
+    async def release(self, route: GatewayRoute) -> None:
+        """Record the revoke."""
+        self.released.append(route)
+
+    async def usage(self, route: GatewayRoute) -> None:
+        """No usage in these tests."""
+        return None
+
+
+async def _route(sessions, analysis_id: UUID, gateway: FakeGateway) -> None:  # noqa: ANN001
+    """Freeze an own-key route on the run, as launch admission writes one."""
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        credential = await session.get(UserCredential, analysis.credential_id)
+        session.add(
+            PluginRunGatewayRoute(
+                analysis_id=analysis_id,
+                gateway_id=gateway.gateway_id,
+                key_alias=f"ge-job-{analysis_id}",
+                model="openai/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=gateway.secret_ref(analysis_id),
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=CredentialProvider.OPENAI,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-test-gpt-6-luna",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=4e-6,
+                catalog_observed_at=datetime.now(UTC),
+            )
+        )
+
+
+async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_key(
+    sessions, store, tmp_path
+) -> None:
+    """The login's entry gets the stored key, the run's secret holds only the key the
+    gateway minted for the CLI's model, and the order names the gateway's address."""
+    analysis_id = await _seed(sessions, store)
+    gateway, jobs, secrets = FakeGateway(), FakeJobs(), FakeSecrets()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets), gateway=gateway
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    assert secrets.versions[f"ge-plugin-{analysis_id}"] == [b"sk-run-key"]
+    ((registration,),) = [gateway.registered]
+    assert (registration.alias, registration.api_key.get_secret_value()) == (
+        "ge-own-test-gpt-6-luna",
+        OPENAI_KEY,
+    )
+    ((request,),) = [gateway.prepared]
+    assert (request.model, request.deployment_alias, request.user_id) == (
+        "gpt-6-luna",
+        "ge-own-test-gpt-6-luna",
+        ADMIN,
+    )
+    ((env, _),) = jobs.runs
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert order.gateway_base_url == "https://gateway.example"
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None and route.token_id == f"token-{analysis_id}"
+
+
+async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
+    sessions, store, tmp_path
+) -> None:
+    """Filing the run revokes its gateway key and marks the route released, so a
+    retried finish revokes nothing twice."""
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+    )
+    activities = PluginRunActivities(deps)
+
+    for _ in range(2):
+        await activities.finish(
+            str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+        )
+
+    ((released,),) = [gateway.released]
+    assert released.key_alias == f"ge-job-{analysis_id}"
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None and route.released_at is not None
+
+
+async def test_a_run_deleted_while_it_executes_still_has_its_gateway_key_revoked(
+    sessions, store, tmp_path
+) -> None:
+    """Deleting the analysis leaves its route, so the finish that drops the deleted
+    run's files still revokes the key the run held."""
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.delete(Analysis).where(Analysis.analysis_id == analysis_id)
+        )
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+    )
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    ((released,),) = [gateway.released]
+    assert released.key_alias == f"ge-job-{analysis_id}"

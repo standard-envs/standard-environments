@@ -10,7 +10,12 @@ import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import GatewayLoginModel, JobGatewayRoute, UserCredential
+from ge_api.db.tables import (
+    GatewayLoginModel,
+    JobGatewayRoute,
+    PluginRunGatewayRoute,
+    UserCredential,
+)
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
@@ -22,8 +27,11 @@ logger = logging.getLogger(__name__)
 #: Entries one sweep removes; the rest wait for the next pass.
 _SWEEP_BATCH = 50
 
+#: A job's or a plugin run's own-key route: both name a login's entry the same way.
+OwnKeyRoute = JobGatewayRoute | PluginRunGatewayRoute
 
-def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
+
+def _wanted(route: OwnKeyRoute, *, api_base: str, secret_ref: str) -> dict:
     """The registration facts a route needs its login's entry to hold."""
     return {
         "gateway_id": route.gateway_id,
@@ -39,7 +47,7 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
     }
 
 
-def _cache_markers(route: JobGatewayRoute) -> bool:
+def _cache_markers(route: OwnKeyRoute) -> bool:
     """Whether the route provider's upstream row says this model needs cache markers."""
     upstream = provider_upstream(route.provider) if route.provider else None
     return (
@@ -52,7 +60,7 @@ async def ensure_login_model(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     *,
-    route: JobGatewayRoute,
+    route: OwnKeyRoute,
     api_base: str,
     api_key: SecretStr,
 ) -> bool:
@@ -143,13 +151,16 @@ async def sweep_stale_login_models(
 ) -> int:
     """Delete the gateway entries of revoked logins and of replaced keys no run
     still uses; a failed delete stays pending for the next pass."""
-    in_use = (
-        sa.select(JobGatewayRoute.job_id)
-        .where(
-            JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
-            JobGatewayRoute.released_at.is_(None),
+    in_use = sa.or_(
+        *(
+            sa.select(table.secret_ref)
+            .where(
+                table.deployment_alias == GatewayLoginModel.deployment_alias,
+                table.released_at.is_(None),
+            )
+            .exists()
+            for table in (JobGatewayRoute, PluginRunGatewayRoute)
         )
-        .exists()
     )
     pending = await session.scalars(
         sa.select(GatewayLoginModel)

@@ -34,6 +34,7 @@ from ge_core.plugin_exec import (
     PluginOrder,
     PluginResult,
     execution_timeout,
+    gateway_env,
     ordered_plugin,
     parse_usage,
     run_plugin,
@@ -116,6 +117,7 @@ def _fake_codex(
         "    'auth': auth.read_text() if auth.exists() else None,\n"
         "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
         "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
+        "    'base_url': os.environ.get('OPENAI_BASE_URL'),\n"
         "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
         "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
@@ -270,6 +272,7 @@ async def _run(
     check: tuple[str, ...] = (),
     traces: LocalNamedObjectStore | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
+    gateway_base_url: str | None = None,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
     """One run against the fake codex; its result, what it saw, and the store."""
     storage = LocalFileStorage(tmp_path / "cas")
@@ -291,7 +294,9 @@ async def _run(
 
     launcher = _fake_sandbox(tmp_path)
     result = await run_plugin(
-        _order(skill, credential),
+        _order(skill, credential).model_copy(
+            update={"gateway_base_url": gateway_base_url}
+        ),
         found=found,
         storage=storage,
         secret=SIGNED_IN if credential is CredentialKind.SIGNIN else "sk-x",
@@ -512,6 +517,57 @@ async def test_an_api_key_goes_in_the_row_env_and_writes_no_file(
     _, seen, _ = await _run(tmp_path, CredentialKind.API_KEY)
 
     assert (seen["api_key"], seen["auth"]) == ("sk-x", None)
+
+
+async def test_a_gateway_run_reaches_the_cli_at_the_gateway_address(
+    tmp_path: Path,
+) -> None:
+    """A gateway-routed run hands the CLI its gateway key and the gateway's address
+    for the CLI's protocol; a direct run sets no address."""
+    _, routed, _ = await _run(
+        tmp_path / "routed",
+        CredentialKind.API_KEY,
+        gateway_base_url="https://gateway.example",
+    )
+    _, direct, _ = await _run(tmp_path / "direct", CredentialKind.API_KEY)
+
+    assert (routed["api_key"], routed["base_url"]) == (
+        "sk-x",
+        "https://gateway.example/v1",
+    )
+    assert direct["base_url"] is None
+
+
+async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
+    """A sign-in cannot be a gateway key, so an order pairing them is refused."""
+    with pytest.raises(ValueError, match="gateway key"):
+        await _run(
+            tmp_path,
+            CredentialKind.SIGNIN,
+            gateway_base_url="https://gateway.example",
+        )
+
+
+def test_claude_codes_gateway_env_pins_every_model_to_the_runs() -> None:
+    """Claude Code gets the gateway address and every model it may reach for set to
+    the run's model, since the run's key serves only that one; never a key."""
+    row = pinned_cli("claude-code")
+    assert row is not None and row.run is not None
+
+    env = gateway_env(row.run, base_url="https://gateway.example", model="claude-x")
+
+    assert env["ANTHROPIC_BASE_URL"] == "https://gateway.example"
+    assert {
+        env[name]
+        for name in (
+            "ANTHROPIC_MODEL",
+            "ANTHROPIC_DEFAULT_OPUS_MODEL",
+            "ANTHROPIC_DEFAULT_SONNET_MODEL",
+            "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+            "CLAUDE_CODE_SUBAGENT_MODEL",
+        )
+    } == {"claude-x"}
+    assert "ANTHROPIC_API_KEY" not in env
 
 
 async def test_codex_token_counts_are_parsed_into_usage(tmp_path: Path) -> None:

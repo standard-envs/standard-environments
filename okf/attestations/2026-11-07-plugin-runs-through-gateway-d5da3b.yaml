@@ -1,0 +1,25 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T17:55:23Z"
+  kind: reread
+  status: pass
+  method: "Read the changed plugin-run passages against plugin_runs._freeze_gateway_route, ge_worker.plugin_runs._activate_gateway/_release_gateway and plugin_exec.gateway_env, with test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model, test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_key and test_a_finish_revokes_a_gateway_routed_runs_key_once. The rest of the body was not re-read."
+  details: "Plugin runs on an own-key API credential go through the gateway: launch freezes a route, the worker mints and revokes its key."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T17:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for pinned_clis (new gateway_env field, claude-code row), tables/__init__ (exports PluginRunGatewayRoute), plugin_runs and jobs (admit_own_key_price extracted, behaviour unchanged). Searched each body for credential delivery, API key, gateway, pinned_clis and own-key; no passage describes plugin-run credential delivery or job pricing. Not re-read otherwise."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T17:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for pinned_clis (new gateway_env field, claude-code row), tables/__init__ (exports PluginRunGatewayRoute), plugin_runs and jobs (admit_own_key_price extracted, behaviour unchanged). Searched each body for credential delivery, API key, gateway, pinned_clis and own-key; no passage describes plugin-run credential delivery or job pricing. Not re-read otherwise."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T17:55:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named for pinned_clis (new gateway_env field, claude-code row), tables/__init__ (exports PluginRunGatewayRoute), plugin_runs and jobs (admit_own_key_price extracted, behaviour unchanged). Searched each body for credential delivery, API key, gateway, pinned_clis and own-key; no passage describes plugin-run credential delivery or job pricing. Not re-read otherwise."

@@ -3291,8 +3291,10 @@ An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs wh
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
-the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
-are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
+the admin's own sign-in or API key for that CLI's provider; platform and OpenRouter routes
+are refused with the reason. Since 2026-11-07 an API key whose provider has an own-key
+gateway row is routed through the gateway: launch freezes a `plugin_run_gateway_routes` row
+for the CLI's own model id, priced by `admit_own_key_price` as a job's own-key route is. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
@@ -3382,13 +3384,14 @@ retries through worker restarts with no attempt cap, so a run staged across seve
 is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
 [temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
-and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+or for a gateway-routed run the key it mints for the CLI's model after writing the login's
+entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
 batch status sweep finding its launcher or payer suspended or deleted (every `poll_interval_seconds`). It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
-result before deleting the secret. Retryable finish errors retain the per-run secret;
+result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.
 If execution starts but recording its handle fails or is cancelled, the launch activity
 returns the handle and existing secret references through a typed Temporal failure.

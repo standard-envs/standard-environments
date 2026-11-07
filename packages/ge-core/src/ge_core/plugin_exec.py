@@ -53,6 +53,7 @@ from ge_core.pinned_clis import (
 )
 from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
+from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     RUN_FILES_LIST,
@@ -120,6 +121,8 @@ class PluginOrder(BaseModel):
     secret_version: str
     cas_bucket: str
     cas_project: str
+    #: The gateway's runtime address when the API key is the run's gateway key.
+    gateway_base_url: str | None = None
 
 
 class PluginResult(BaseModel):
@@ -1111,6 +1114,36 @@ def plugin_home(
     return make_home(work, row, signin)
 
 
+def gateway_channel(run: PluginRun) -> GatewayChannel | None:
+    """The gateway channel whose key variable is the one this CLI reads its API key
+    from; None for a CLI the gateway cannot reach."""
+    return next(
+        (
+            channel
+            for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()
+            if run.api_key_env is not None and channel.api_key_env == run.api_key_env
+        ),
+        None,
+    )
+
+
+def gateway_env(run: PluginRun, *, base_url: str, model: str) -> dict[str, str]:
+    """What a gateway-routed run sets beside its key: the gateway's address for the
+    CLI's protocol and the row's own settings, with `{model}` filled in."""
+    channel = gateway_channel(run)
+    if channel is None:
+        raise ValueError("This harness cannot reach the gateway")
+    values = channel.runtime_env(key="", base_url=base_url)
+    values.pop(channel.api_key_env)
+    return {
+        **values,
+        **{
+            name: value.replace("{model}", model)
+            for name, value in run.gateway_env.items()
+        },
+    }
+
+
 def credential_command(
     argv: list[str],
     *,
@@ -1178,6 +1211,12 @@ async def run_plugin(
         out = home / found.report.folder
         out.mkdir()
         env = {**child_env(row, home), "PATH": SANDBOX_PATH}
+        if order.gateway_base_url is not None:
+            if order.credential is not CredentialKind.API_KEY:
+                raise ValueError("a gateway route carries a gateway key")
+            env.update(
+                gateway_env(row.run, base_url=order.gateway_base_url, model=order.model)
+            )
         command = credential_command(
             [str(binary)],
             home=home,

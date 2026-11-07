@@ -114,6 +114,9 @@ class PluginRun:
     harbor_filename: str | None = None
     event_trace: str | None = None
     harbor_stream: str | None = None
+    #: Set beside the gateway's address and key when the run is routed through it;
+    #: `{model}` is the run's model, so background calls stay on it.
+    gateway_env: Mapping[str, str] = field(default_factory=dict)
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -236,6 +239,10 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         harbor_filename=raw.get("harbor_filename"),
         event_trace=event_trace,
         harbor_stream=raw.get("harbor_stream"),
+        gateway_env={
+            str(name): str(value)
+            for name, value in (raw.get("gateway_env") or {}).items()
+        },
     )
 
 
