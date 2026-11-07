@@ -18,6 +18,7 @@ from ge_api.db.tables.identity import (
     IdentityEventCursor,
     User,
 )
+from ge_api.deps import get_session
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import get_api_settings
@@ -210,6 +211,35 @@ async def test_deletion_sync_is_stale_after_three_missed_intervals(
     assert sync["interval_seconds"] == 300
     assert sync["stale"] is stale
     assert (sync["checked_at"] is None) is (age is None)
+
+
+async def test_a_webhook_run_keeps_the_sync_fresh(
+    api_app, client, isolated_engine
+) -> None:
+    """A signed hint's empty catch-up moves `checked_at`, so People says not stale."""
+    from workos_webhook_support import EventsApi, deliver, own_sessions, wire_workos
+
+    sessions = own_sessions(isolated_engine)
+    wired = wire_workos(api_app, sessions, EventsApi([]))
+    old = datetime.now(UTC) - timedelta(minutes=20)
+    async with sessions() as seed, seed.begin():
+        seed.add(IdentityEventCursor(provider=wired.provider, checked_at=old))
+
+    async def same_database():
+        """People reads the database the webhook wrote, not the suite's transaction."""
+        async with sessions() as read:
+            yield read
+
+    api_app.dependency_overrides[get_session] = same_database
+
+    async def deletion_sync() -> dict:
+        """What People tells the owner about the sync, as the page reads it."""
+        listed = await client.get("/admin/people", headers=as_user(OWNER))
+        return listed.json()["deletion_sync"]
+
+    assert (await deletion_sync())["stale"] is True
+    assert (await deliver(client)).status_code == 200
+    assert (await deletion_sync())["stale"] is False
 
 
 # --- invitations: the recorded WorkOS Staging bodies, served by method and path ---

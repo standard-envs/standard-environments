@@ -20,7 +20,6 @@ CONTROL_PLANE_SERVICES = (
     "worker",
     "score-worker",
     "finish-worker",
-    "identity-sync",
 )
 
 
@@ -60,7 +59,6 @@ def test_the_vm_runs_no_temporal_server_orchestrator_or_caddy() -> None:
         "worker",
         "score-worker",
         "finish-worker",
-        "identity-sync",
         "web",
     }
 

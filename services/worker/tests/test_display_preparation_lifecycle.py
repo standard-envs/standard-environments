@@ -3,10 +3,12 @@
 import asyncio
 import signal
 from collections.abc import Callable
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
 
 import pytest
+from pydantic import SecretStr
 
 from ge_core.config import TemporalSettings
 from ge_worker import main
@@ -24,8 +26,13 @@ async def lifecycle(monkeypatch, tmp_path):
         runner_work_dir=tmp_path,
         job_temporal=TemporalSettings().for_deployment("test"),
         deployment="test",
+        identity=SimpleNamespace(workos_client_id=None),
     )
-    api = SimpleNamespace(required_database_url=lambda: "unused")
+    api = SimpleNamespace(
+        required_database_url=lambda: "unused",
+        workos_api_key=None,
+        identity_sync_interval_seconds=300,
+    )
     services = SimpleNamespace(
         runners={},
         storage=object(),
@@ -53,6 +60,7 @@ async def lifecycle(monkeypatch, tmp_path):
     api.cloud_sql_impersonate = None
     state = SimpleNamespace(
         settings=settings,
+        core=core,
         api=api,
         started=asyncio.Event(),
         draining=asyncio.Event(),
@@ -290,6 +298,33 @@ async def test_only_control_queue_starts_display_consumer(lifecycle, scope):
     )
     assert lifecycle.events[-2:] == expected
     lifecycle.listener.close.assert_awaited_once()
+
+
+@pytest.mark.parametrize(
+    ("key", "client_id", "cadence"),
+    [
+        ("sk_test_synthetic", "client_01TEST", timedelta(seconds=600)),
+        (None, "client_01TEST", None),
+        ("sk_test_synthetic", None, None),
+    ],
+)
+async def test_the_control_worker_starts_the_reconcile_with_the_identity_cadence(
+    lifecycle, key, client_id, cadence
+):
+    """The `workos-identity` row exists only if `main` passes the API's one interval."""
+    lifecycle.api.workos_api_key = SecretStr(key) if key else None
+    lifecycle.api.identity_sync_interval_seconds = 600
+    lifecycle.core.identity.workos_client_id = client_id
+    running = asyncio.create_task(main.run())
+    try:
+        await asyncio.wait_for(lifecycle.entered.wait(), 2)
+        assert main.ensure_reconcile.await_args.kwargs["identity_sync"] == cadence
+        lifecycle.signals[signal.SIGTERM]()
+        await asyncio.wait_for(running, 2)
+    finally:
+        if not running.done():
+            running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
 
 
 @pytest.mark.parametrize("mode", ["return", "cancel", "error"])

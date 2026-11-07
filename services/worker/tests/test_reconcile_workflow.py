@@ -27,7 +27,9 @@ from ge_worker.workflows.payloads import DispatcherInput, ReconcileInput, Reconc
 from ge_worker.workflows.reconcile import ReconcileWorkflow, due_rows, wake_due
 
 #: Every optional row on, so no setting-gated row escapes a check.
-ALL_ROWS = housekeeping(WorkerSettings(usage_close_enabled=True))
+ALL_ROWS = housekeeping(
+    WorkerSettings(usage_close_enabled=True), identity_sync=timedelta(minutes=5)
+)
 
 #: Methods the fake child started, in order; the fake is unsandboxed to record them.
 STARTED: list[str] = []
@@ -165,6 +167,7 @@ def test_every_default_row_runs_at_least_as_often_as_before() -> None:
     assert ticks["sync_harness_releases"] == 360
     assert ticks["close_usage_attempts"] == 2160
     assert ticks["collect_orphaned_secrets"] == 60480
+    assert ticks["sync_workos_identities"] == 30
 
 
 def test_the_dispatcher_nudge_is_a_signal_every_third_tick_not_a_registry_row() -> None:

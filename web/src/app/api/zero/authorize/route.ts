@@ -2,9 +2,9 @@ import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
 import { groupListArgs, pageSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
+import { MAX_BODY_BYTES } from "@/lib/request-limits";
 
 export const dynamic = "force-dynamic";
-const MAX_BODY_BYTES = 256 * 1024;
 const requestSchema = z.object({
   // The kinds a query names, from the registry the Zero handler fills its lists by.
   resources: z.array(z.object({ kind: z.enum(READ_KINDS.filter((row) => row.prefix).map((row) => row.kind) as [string, ...string[]]), id: z.uuid() }).strict()).max(100),

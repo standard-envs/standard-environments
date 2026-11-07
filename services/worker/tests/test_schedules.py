@@ -27,13 +27,15 @@ from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
 
 from ge_api.db.tables import JobSubmission
-from ge_core.config import TemporalSettings
+from ge_api.settings import ApiSettings
+from ge_core.config import IdentitySettings, TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
 from ge_worker.schedules import (
     Sweep,
     ensure_reconcile,
     housekeeping,
+    identity_sync_every,
     reconcile_input,
 )
 from ge_worker.settings import WorkerSettings
@@ -591,6 +593,151 @@ async def test_a_failed_harness_sync_fails_the_sweep_after_the_rest_commit(
     async with sessions() as read:
         assert await newest_release(read, "codex") is None
         assert await newest_release(read, "gemini-cli") is not None
+
+
+def test_the_identity_sync_is_a_row_at_the_one_interval_while_workos_is_set() -> None:
+    """The five-minute shell loop is one row, paced by the API's own setting."""
+    api = ApiSettings(
+        workos_api_key="sk_test_synthetic", identity_sync_interval_seconds=600
+    )
+    identity = IdentitySettings(workos_client_id="client_01TEST")
+
+    every = identity_sync_every(api, identity)
+    rows = {row.schedule_id: row for row in housekeeping(WorkerSettings(), every)}
+
+    assert every == timedelta(seconds=600)
+    assert rows["workos-identity"].every == timedelta(seconds=600)
+    assert rows["workos-identity"].method == "sync_workos_identities"
+    unset = [
+        identity_sync_every(ApiSettings(workos_api_key=None), identity),
+        identity_sync_every(ApiSettings(workos_api_key=""), identity),
+        identity_sync_every(api, IdentitySettings()),
+    ]
+    assert unset == [None, None, None]
+    off = {row.schedule_id for row in housekeeping(WorkerSettings(), None)}
+    assert "workos-identity" not in off
+
+
+async def _identity_sync_service(session, isolated_engine, monkeypatch, events):
+    """A service whose sync reads `events` (an Events API stand-in) and writes the
+    isolated database; returns its housekeeping activities and the provider."""
+    from dataclasses import replace
+
+    import httpx
+    from pydantic import SecretStr
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+    from test_durability import FakeRunner, make_service
+
+    import ge_worker.service as service_module
+    from ge_core.adapters.oidc_identity import workos_provider
+
+    identity = IdentitySettings(
+        workos_client_id="client_01TEST", oidc_issuer="https://api.workos.com/"
+    )
+    api = ApiSettings(workos_api_key=SecretStr("sk_test_synthetic"))
+    monkeypatch.setattr(service_module, "get_api_settings", lambda: api)
+    real_client = httpx.AsyncClient
+    monkeypatch.setattr(
+        httpx,
+        "AsyncClient",
+        lambda **kwargs: real_client(
+            **{**kwargs, "transport": httpx.MockTransport(events)}
+        ),
+    )
+    service = make_service(session, FakeRunner(), WorkerSettings())
+    service._services = replace(
+        service._services,
+        settings=service._services.settings.model_copy(update={"identity": identity}),
+    )
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    service._sessionmaker = sessions
+    activities = JobActivities(
+        service,
+        object(),
+        TemporalSettings(),
+        host_queue=HOST_QUEUE,  # type: ignore[arg-type]
+    )
+    return activities, workos_provider(identity), sessions
+
+
+async def test_the_identity_sweep_applies_a_deletion_the_webhook_never_delivered(
+    session, isolated_engine, monkeypatch
+) -> None:
+    """Run through the housekeeping activity as the reconcile loop runs the row, over
+    the recorded `user.deleted` event as the Events API lists it."""
+    import json
+    from pathlib import Path
+
+    import httpx
+    import sqlalchemy as sa
+
+    from ge_api.db.tables.identity import IdentityDeletion, IdentityEventCursor
+
+    recorded = (
+        Path(__file__).resolve().parents[2]
+        / "api"
+        / "tests"
+        / "fixtures"
+        / "workos_webhooks"
+        / "user_deleted.json"
+    )
+    event = json.loads(recorded.read_text())
+
+    def events(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/events"
+        page = [] if "after" in request.url.params else [event]
+        return httpx.Response(
+            200,
+            json={
+                "object": "list",
+                "data": page,
+                "list_metadata": {"after": page[-1]["id"] if page else None},
+            },
+        )
+
+    activities, provider, sessions = await _identity_sync_service(
+        session, isolated_engine, monkeypatch, events
+    )
+
+    await activities.housekeeping("sync_workos_identities")
+
+    async with sessions() as read:
+        deleted = list(
+            await read.scalars(
+                sa.select(IdentityDeletion.subject).where(
+                    IdentityDeletion.provider == provider
+                )
+            )
+        )
+        cursor = await read.get(IdentityEventCursor, provider)
+    assert deleted == [event["data"]["id"]]
+    assert cursor is not None and cursor.event_id == event["id"]
+
+
+async def test_a_failed_identity_sweep_logs_the_error_the_alert_reads(
+    session, isolated_engine, monkeypatch, caplog
+) -> None:
+    """An Events API outage fails the sweep and logs the ERROR the alert counts."""
+    import logging
+
+    import httpx
+    from temporalio.exceptions import ApplicationError
+
+    activities, _provider, _sessions = await _identity_sync_service(
+        session, isolated_engine, monkeypatch, lambda _: httpx.Response(503)
+    )
+
+    with (
+        caplog.at_level(logging.ERROR),
+        pytest.raises(ApplicationError, match="HTTPStatusError"),
+    ):
+        await activities.housekeeping("sync_workos_identities")
+
+    assert [
+        record.getMessage()
+        for record in caplog.records
+        if record.levelno == logging.ERROR
+    ] == ["identity sync pass failed"]
 
 
 def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:
