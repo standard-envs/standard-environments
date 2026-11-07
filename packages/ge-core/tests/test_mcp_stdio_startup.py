@@ -545,7 +545,6 @@ def test_exited_starting_helper_cleans_recorded_servers(
         os.close(owner_writer)
         owner_writer = None
     calls = []
-    ticks = iter([0.0, 3.0])
 
     def pidfd_call(name, descriptor, sig):
         """Record signals and simulate the helper exiting on TERM."""
@@ -569,7 +568,6 @@ def test_exited_starting_helper_cleans_recorded_servers(
         ),
     )
     monkeypatch.setattr(helper, "_pidfd_call", pidfd_call)
-    monkeypatch.setattr(helper.time, "monotonic", lambda: next(ticks, 3.0))
     try:
         helper._terminate_status(status)
         assert [(fd, sig) for _, fd, sig in calls if fd == child_fd] == [
@@ -607,7 +605,7 @@ def test_live_starting_helper_timeout_refuses_server_signals(
     )
     owner_fd, owner_writer = os.pipe()
     calls = []
-    ticks = iter([0.0, 3.0])
+    monkeypatch.setattr(helper, "STOP_EXIT_WAIT_SEC", 0.05)
     monkeypatch.setattr(
         helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
     )
@@ -620,12 +618,142 @@ def test_live_starting_helper_timeout_refuses_server_signals(
     monkeypatch.setattr(
         helper, "_pidfd_call", lambda name, fd, sig: calls.append((name, fd, sig))
     )
-    monkeypatch.setattr(helper.time, "monotonic", lambda: next(ticks, 3.0))
     try:
         with pytest.raises(helper.TransportFailure, match="helper_lifecycle_failure"):
             helper._terminate_status(status)
         assert calls == [("pidfd_send_signal", owner_fd, helper.signal.SIGTERM)]
     finally:
+        os.close(owner_writer)
+        with contextlib.suppress(OSError):
+            os.close(owner_fd)
+
+
+def test_stop_wakes_on_helper_exit_without_rereading_status(
+    tmp_path, monkeypatch, helper
+):
+    """Stopping a starting helper waits on its exit, then reads its receipt once."""
+    owner = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    child = {"boot_id": "boot", "start_time": "2", "session": "200"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [200],
+                "process_identities": {"100": owner, "200": child},
+            }
+        )
+    )
+    owner_fd, owner_writer = os.pipe()
+    child_fd, child_writer = os.pipe()
+    reads = []
+    cleaned = []
+    timers = []
+    real_read_text = Path.read_text
+    real_sleep = time.sleep
+
+    def finish():
+        """Close the helper's end once, which is how its pidfd reports exit."""
+        nonlocal owner_writer
+        if owner_writer is not None:
+            os.close(owner_writer)
+            owner_writer = None
+
+    def read_text(path, *args, **kwargs):
+        """Count reads of the receipt."""
+        if path == status:
+            reads.append(path)
+        return real_read_text(path, *args, **kwargs)
+
+    def pidfd_call(name, descriptor, sig):
+        """Let the helper exit 0.2 s after TERM."""
+        if descriptor == owner_fd and sig == helper.signal.SIGTERM:
+            timers.append(threading.Timer(0.2, finish))
+            timers[-1].start()
+
+    def session_fds(pid, identity):
+        """Note when cleanup of the recorded server begins."""
+        cleaned.append(time.monotonic())
+        return [child_fd]
+
+    monkeypatch.setattr(
+        helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
+    )
+    monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, identity: owner_fd)
+    monkeypatch.setattr(helper, "_owned_session_pidfds", session_fds)
+    monkeypatch.setattr(helper, "_pidfd_call", pidfd_call)
+    monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(
+        helper.time,
+        "sleep",
+        lambda seconds: None if seconds >= 0.5 else real_sleep(seconds),
+    )
+    started = time.monotonic()
+    try:
+        helper._terminate_status(status)
+        assert cleaned[0] - started < 1.0
+        assert len(reads) == 2
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join()
+        finish()
+        os.close(child_writer)
+        for fd in (owner_fd, child_fd):
+            with contextlib.suppress(OSError):
+                os.close(fd)
+
+
+def test_stop_returns_when_receipt_says_stopped_though_exit_is_slow(
+    tmp_path, monkeypatch, helper
+):
+    """A helper that published its stopped receipt ends the stop before it exits."""
+    owner = {"boot_id": "boot", "start_time": "1", "session": "100"}
+    child = {"boot_id": "boot", "start_time": "2", "session": "200"}
+    status = tmp_path / "status"
+    status.write_text(
+        json.dumps(
+            {
+                "ready": False,
+                "starting": True,
+                "pid": 100,
+                "children": [200],
+                "process_identities": {"100": owner, "200": child},
+            }
+        )
+    )
+    owner_fd, owner_writer = os.pipe()
+    calls = []
+    timers = []
+    stopped = {"ready": False, "starting": False, "stopped": True, "children": []}
+
+    def pidfd_call(name, descriptor, sig):
+        """Record signals; the helper publishes its receipt but stays alive."""
+        calls.append((name, descriptor, sig))
+        timers.append(threading.Timer(0.1, helper._write_status, [status, stopped]))
+        timers[-1].start()
+
+    # raising=False lets this guard also run against the polling loop it replaced.
+    monkeypatch.setattr(helper, "STOP_EXIT_WAIT_SEC", 0.3, raising=False)
+    monkeypatch.setattr(
+        helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
+    )
+    monkeypatch.setattr(helper, "_owned_pidfd", lambda pid, identity: owner_fd)
+    monkeypatch.setattr(
+        helper,
+        "_owned_session_pidfds",
+        lambda *args: pytest.fail("a stopped helper owns no servers"),
+    )
+    monkeypatch.setattr(helper, "_pidfd_call", pidfd_call)
+    try:
+        helper._terminate_status(status)
+        assert calls == [("pidfd_send_signal", owner_fd, helper.signal.SIGTERM)]
+    finally:
+        for timer in timers:
+            timer.cancel()
+            timer.join()
         os.close(owner_writer)
         with contextlib.suppress(OSError):
             os.close(owner_fd)
