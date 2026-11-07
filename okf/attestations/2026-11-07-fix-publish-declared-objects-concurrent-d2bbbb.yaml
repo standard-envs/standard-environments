@@ -96,3 +96,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for upload_concurrency, LocalFileStorage, build_object_storage, ObjectStorage, exists(, declared object and harbor_dataset_publish; it states nothing about the storage bound or the presence check. The rest was not read."
   details: "Named because ge_core/config.py, the storage port, LocalFileStorage, build_object_storage or the dataset publisher changed; none of their text changes."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/publish-declared-objects-concurrent"
+  at: "2026-11-07T06:31:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for upload_concurrency, LocalFileStorage, ObjectStorage, exists(, presence and declared; it states nothing about the storage bound or the publish presence check. The rest was not read."
+  details: "Named because gcs_storage.py gained a read-only upload_concurrency property; the ADR's text does not change."
