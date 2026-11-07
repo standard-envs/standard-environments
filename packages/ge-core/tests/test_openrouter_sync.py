@@ -217,6 +217,35 @@ async def test_empty_catalog_retires_nothing() -> None:
         ] == []
 
 
+async def test_the_openrouter_cli_does_not_require_the_provider_key(
+    monkeypatch,
+) -> None:
+    """A public catalog is fetched with no key, so the CLI must not demand one."""
+    from ge_core.adapters import provider_sync_cli as cli
+    from ge_core.adapters.cheaperinference_sync import SyncResult
+
+    seen: dict[str, object] = {}
+
+    async def fake_sync(provider_id: str, **kwargs: object) -> SyncResult:
+        """Record the dispatch and skip the network."""
+        seen["provider_id"] = provider_id
+        seen["api_key"] = kwargs["api_key"]
+        return SyncResult(provider_models=1, upserted=0, retired=0)
+
+    monkeypatch.setattr(cli, "sync_provider_catalog", fake_sync)
+    for name, value in {
+        "GE_PROVIDER_SYNC_ID": "openrouter",
+        "GE_METER__LITELLM_BASE_URL": "https://management.example",
+        "GE_METER__LITELLM_MASTER_KEY": "sk-master-0123456789abcdef",
+    }.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+
+    await cli._main()
+
+    assert seen == {"provider_id": "openrouter", "api_key": ""}
+
+
 async def test_stale_rows_are_retired() -> None:
     """Rows this provider no longer lists are deleted; other providers stay."""
     info: list[dict[str, object]] = [

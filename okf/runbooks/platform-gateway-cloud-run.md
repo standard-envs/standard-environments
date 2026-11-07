@@ -133,8 +133,9 @@ hours. The job uses the same image and service account as the CheaperInference
 sync. Its command is `python -m ge_core.adapters.provider_sync_cli` with
 `GE_PROVIDER_SYNC_ID=openrouter`, because the image entrypoint is the
 CheaperInference CLI and does not read that variable. The container has the
-master key and `OPENROUTER_API_KEY`; the catalog fetch itself sends no
-credential. An empty or invalid catalog fails before any gateway write. The
+master key and not the OpenRouter key: the catalog is public, and the CLI
+skips the key when the provider row is `catalog_public`. An empty or invalid
+catalog fails before any gateway write. The
 sync retires only rows tagged `ge_platform_provider=openrouter` and leaves the
 static wildcard rows in `config.yaml`. A code change reaches the job only when
 `catalog_sync_image` moves. Trigger it with the `openrouter_catalog_sync_job`

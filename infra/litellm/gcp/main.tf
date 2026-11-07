@@ -163,7 +163,6 @@ resource "google_secret_manager_secret_iam_member" "catalog_sync_reads" {
   for_each = toset([
     "master-key",
     "cheaperinference-api-key",
-    "openrouter-api-key",
   ])
   secret_id = google_secret_manager_secret.gateway[each.value].id
   role      = "roles/secretmanager.secretAccessor"
@@ -540,15 +539,6 @@ resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
             }
           }
         }
-        env {
-          name = "OPENROUTER_API_KEY"
-          value_source {
-            secret_key_ref {
-              secret  = google_secret_manager_secret.gateway["openrouter-api-key"].secret_id
-              version = "latest"
-            }
-          }
-        }
       }
     }
   }
@@ -557,7 +547,6 @@ resource "google_cloud_run_v2_job" "openrouter_catalog_sync" {
     google_cloud_run_v2_service_iam_member.catalog_invokes_gateway,
     google_secret_manager_secret_iam_member.catalog_sync_reads,
     google_secret_manager_secret_version.master_key,
-    google_secret_manager_secret_version.openrouter_api_key,
   ]
 }
 

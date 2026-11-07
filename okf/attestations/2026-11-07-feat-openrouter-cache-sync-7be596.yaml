@@ -16,3 +16,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because platform-gateway.md changed. Searched the body for catalog sync, OpenRouter, cache marker and cheaperinference. Hits are the virtual-aggregator decision and that cheaperinference names do not alias to OpenRouter. The rest of the ADR was not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:31:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the catalog-sync paragraph after dropping the OpenRouter key from the job. The container has the master key only; catalog_public skips the key in provider_sync_cli.py. The rest of the runbook was not re-read."

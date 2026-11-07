@@ -100,14 +100,13 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
 
   assert {
     condition = (
-      length(google_secret_manager_secret_iam_member.catalog_sync_reads) == 3 &&
+      length(google_secret_manager_secret_iam_member.catalog_sync_reads) == 2 &&
       toset([
         for grant in google_secret_manager_secret_iam_member.catalog_sync_reads :
         grant.secret_id
         ]) == toset([
         google_secret_manager_secret.gateway["master-key"].id,
         google_secret_manager_secret.gateway["cheaperinference-api-key"].id,
-        google_secret_manager_secret.gateway["openrouter-api-key"].id,
       ]) &&
       alltrue([
         for grant in google_secret_manager_secret_iam_member.catalog_sync_reads :
@@ -115,7 +114,7 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
         grant.member == "serviceAccount:${google_service_account.catalog_sync.email}"
       ])
     )
-    error_message = "The sync identity must read exactly the master, CheaperInference and OpenRouter secrets."
+    error_message = "The sync identity must read exactly the master and CheaperInference secrets."
   }
 
   assert {
@@ -145,7 +144,11 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
       one([
         for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
         env.value if env.name == "GE_PROVIDER_SYNC_ID"
-      ]) == "openrouter"
+      ]) == "openrouter" &&
+      alltrue([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.name != "OPENROUTER_API_KEY"
+      ])
     )
     error_message = "OpenRouter catalog sync must use the shared image and provider_sync_cli."
   }
