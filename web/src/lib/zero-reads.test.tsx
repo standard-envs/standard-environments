@@ -421,3 +421,48 @@ it("backs off a repeated schema skew: the second retry waits 60 s, not 30 s", as
     vi.useRealTimers();
   }
 });
+it("starts the backoff over once a client has run a whole refresh interval unskewed", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: "sync-jwt" })));
+    render(<ZeroReadProvider><span /></ZeroReadProvider>);
+    await waitFor(() => expect(sync.options).toHaveLength(1));
+    /** Report a schema skew on the *index*th client the provider made. */
+    const skew = (index: number) => (sync.options[index].onUpdateNeeded as (reason: { type: string; message: string }) => void)({ type: "SchemaVersionNotSupported", message: SKEW_MESSAGE });
+    act(() => skew(0));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(2));
+    // The second client runs its four-minute refresh with no skew: it is healthy.
+    await act(async () => { await vi.advanceTimersByTimeAsync(4 * 60_000); });
+    act(() => skew(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+    await waitFor(() => expect(sync.options).toHaveLength(3));
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("reads REST once a token mint hangs past Zero's own connect deadline", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+    // A mint that never answers, as fetch behaves: only its signal ends it.
+    vi.stubGlobal("fetch", vi.fn((_url: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      init.signal?.addEventListener("abort", () => reject(new DOMException("The operation was aborted.", "AbortError")));
+    })));
+    function Probe() {
+      const parts = useZeroBoardParts("b1", true);
+      return <span data-testid="parts">{parts === ZERO_PENDING ? "pending" : parts === undefined ? "rest" : "rows"}</span>;
+    }
+    render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+    expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(screen.getByTestId("parts")).toHaveTextContent("rest");
+  } finally {
+    vi.useRealTimers();
+  }
+});
+

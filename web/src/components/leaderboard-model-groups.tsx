@@ -8,7 +8,7 @@ import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useBuildingWake } from "@/lib/live-events";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -154,7 +154,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     evidenceSnapshot, evidenceSnapshot,
   );
   useRestFollowsStoredRow(restKey, live);
-  useLiveSubjects([restQuery.data?.building && liveSubject.leaderboard(benchmarkId)], restKey);
+  useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);

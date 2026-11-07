@@ -136,10 +136,12 @@ stored leaderboard page row that leaves drops the page and sets the same kind of
 boundary. A disconnect keeps what Zero was showing until it reconnects and answers
 (2026-11-06), and a read waits while a replica will answer (the provider starting it,
 Zero's first connect attempt, a connected query not yet complete) instead of reading REST
-after a fixed delay (`web/src/lib/zero-connection.ts`). An invalidated provider
+after a fixed delay (`useZeroWait` in `web/src/lib/zero-connection.ts`, the one rule every
+Zero read uses). A token mint still pending after Zero's own 10 s connect deadline fails like a
+refused one, so the wait is bounded and REST answers. An invalidated provider
 reauthorizes after 30 seconds with a new client, and stale callbacks from the rejected
 client cannot invalidate that replacement.
-A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded); the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
+A Zero schema or protocol skew (`SchemaVersionNotSupported`, `VersionNotSupported`, `NewClientGroup`) drops the replica for REST and retries after 30 seconds, then 60, doubling on each further skew (failure-only backoff, since a tab older than the server never connects until reloaded), back to 30 once a client runs a whole 4-minute refresh unskewed; the page is never reloaded, which Zero's default `onUpdateNeeded` would do.
 
 Named Zero queries request at most 100 selected resource IDs. The API re-resolves the
 current account and applies the existing task, trial, job and run-group read policies.

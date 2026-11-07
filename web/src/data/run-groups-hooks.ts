@@ -42,7 +42,8 @@ export function useRunGroups(
   ] : [], query.queryKey);
   useReadWhenStockoutsLapse(rest, groups.dataUpdatedAt, query.queryKey);
   if (stored !== undefined) return { data: stored, error: null };
-  return viaRest ? { data: groups.data, error: groups.error } : { data: undefined, error: null };
+  // While the replica re-syncs, a page REST already filled stays; a cold mount has none yet.
+  return { data: groups.data, error: groups.error };
 }
 
 /** One page of a source's stored replica rows, in REST's order, with stockouts aged on a clock

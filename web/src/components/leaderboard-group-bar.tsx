@@ -4,7 +4,7 @@ import { partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-cache/provider";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useBuildingWake } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -187,7 +187,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     placeholderData: /** Retain prior scores only within the same comparison. */ (previous, previousQuery) => partialMatchKey(previousQuery?.queryKey ?? [], pageKey({ groupId: effectiveGroupId, partitionId, freshAfter: live.freshAfter })) ? previous : undefined,
   });
   useRestFollowsStoredRow(restKey, live, revision);
-  useLiveSubjects([restQuery.data?.building && liveSubject.leaderboard(benchmarkId)], restKey);
+  useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });

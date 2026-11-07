@@ -288,17 +288,13 @@ def building_page[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
 async def _build_pending(
     session: AsyncSession,
     table: Any,
-    selection: Sequence[sa.ColumnElement[bool]],
-    group: Sequence[sa.ColumnElement[bool]],
+    rows: Sequence[sa.ColumnElement[bool]],
     owner: Owner,
 ) -> bool:
-    """Whether a build will store this page, asking the owner's pass when so: the group
-    has no row yet (the pass builds missing boards) or the row's board is marked."""
-    board = await session.scalar(sa.select(table.board_id).where(*selection))
-    if board is None:
-        pending = await session.scalar(sa.select(table.board_id).where(*group)) is None
-    else:
-        pending = bool(await marks_of(session, [board]))
+    """Whether a build will store this page, asking the owner's pass when so: a board of
+    *rows* is marked, as a save's placeholder is; no row means a rebuild left none."""
+    boards = list(await session.scalars(sa.select(table.board_id).where(*rows)))
+    pending = bool(boards) and bool(await marks_of(session, boards))
     if pending:
         request_rebuilds(session, [owner])
     return pending
@@ -377,13 +373,15 @@ async def stored_leaderboard_page(
     selection = _selected(benchmark, group_id, partition_id)
     found = await _flagged_row(session, AnalyzeGroupStats, selection)
     if found is None or (coverage := coverage_of(found[0])) is None:
-        group = (
+        # Any partition when none is named: a save's placeholder is not the default.
+        rows = (
             AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
             AnalyzeGroupStats.group_id == group_id,
+            AnalyzeGroupStats.partition_id == partition_id
+            if partition_id
+            else sa.true(),
         )
-        if await _build_pending(
-            session, AnalyzeGroupStats, selection[:-2], group, owner
-        ):
+        if await _build_pending(session, AnalyzeGroupStats, rows, owner):
             return building_page(
                 BenchmarkLeaderboardPage,
                 owner,
@@ -442,7 +440,7 @@ async def stored_dataset_page(
         ),
     )
     if found is None or (coverage := coverage_of(found[0])) is None:
-        if await _build_pending(session, AnalyzeDatasetStats, selection, group, owner):
+        if await _build_pending(session, AnalyzeDatasetStats, selection, owner):
             return building_page(
                 BenchmarkLeaderboardPage,
                 owner,

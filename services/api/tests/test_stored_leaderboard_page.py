@@ -164,18 +164,25 @@ async def test_a_revision_or_a_missing_page_reads_live(client, session, users):
     assert response.json()["computed_at"] is None
 
 
-async def test_a_group_with_no_stored_row_answers_building_until_its_pass_runs(
+async def test_a_freshly_saved_group_answers_building_until_its_pass_runs(
     client, session, users, monkeypatch
 ):
-    """KD2: a saved group with no stored row reads no evidence and answers Building,
-    asking its owner's pass, which builds the board; the next read is stored."""
+    """KD2: a group saved moments ago (its marked placeholder only) reads no evidence
+    and answers Building, asking its owner's pass; the next read is stored."""
     from ge_api.services import stored_leaderboard
-    from ge_api.services.analyze_stats import rebuild_benchmark
+    from ge_api.services.analyze_stats import mark_saved_groups, rebuild_benchmark
 
     benchmark, group_id, _runs = await _saved(client, session)
     await session.execute(
         sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
     )
+    # The save path: a group with no board gets a marked placeholder, not the default.
+    session.info["score_projector"] = False
+    await mark_saved_groups(session, benchmark, {UUID(group_id)})
+    [placeholder] = [
+        r for r in await _rows(session, benchmark) if str(r.group_id) == group_id
+    ]
+    assert placeholder.partition_id == "" and not placeholder.is_default
     asked: list[tuple[str, UUID]] = []
     monkeypatch.setattr(
         stored_leaderboard,
@@ -194,6 +201,32 @@ async def test_a_group_with_no_stored_row_answers_building_until_its_pass_runs(
     built = (await _read(client, benchmark, group_id=group_id)).json()
     assert built["building"] is False
     assert built["computed_at"] is not None
+
+
+async def test_a_group_its_rebuild_left_no_row_reads_live_and_asks_nothing(
+    client, session, users, monkeypatch
+):
+    """A rebuild drops every row of a group whose tasks or runs became unavailable, so
+    no row reads live (an unavailable group's actionable 404), never Building."""
+    from ge_api.services import stored_leaderboard
+
+    benchmark, group_id, _runs = await _saved(client, session)
+    await session.execute(
+        sa.delete(AnalyzeGroupStats).where(AnalyzeGroupStats.group_id == group_id)
+    )
+    asked: list[tuple[str, UUID]] = []
+    monkeypatch.setattr(
+        stored_leaderboard,
+        "request_rebuilds",
+        lambda _session, owners: asked.extend(owners),
+        raising=False,
+    )
+    with statement_log(session) as statements:
+        response = await _read(client, benchmark, group_id=group_id)
+    assert response.status_code == 200, response.text
+    assert [s for s in statements if EVIDENCE in s]
+    assert response.json()["building"] is False
+    assert asked == []
 
 
 async def test_start_up_pass_stores_pages_for_boards_stored_before_pages(

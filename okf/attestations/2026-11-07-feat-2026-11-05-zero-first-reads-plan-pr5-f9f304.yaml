@@ -99,3 +99,50 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because a dependency changed (openapi.json, schemas.py, run-groups-hooks.ts or an edited note). Searched each for BenchmarkLeaderboardPage, LeaderboardModelPage, building, leaderboard:, ZERO_WAIT, 750 ms, useRunGroups, useZeroRows, connecting, onUpdateNeeded and skew; the only hits (Analyze board status building, Task QA connection labels, image rebuilding) describe nothing this PR changes. Not otherwise read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:22:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against stored_leaderboard.py (_build_pending and callers), task_qa_analyze.py, benchmark-analyze.tsx, live-events.tsx, zero-connection.ts and zero-reads.tsx."
+  details: "Review fixes: Building only while a board of the group is marked (no row reads live); Analyze shows Building and its model rows re-read via useBuildingWake; Task QA refuses a Building selection as building; skew backoff resets after a healthy refresh; token mint has Zero's 10 s deadline; useZeroWait states the wait rule once."
+- note: "okf/architectures/live-events.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:22:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against stored_leaderboard.py (_build_pending and callers), task_qa_analyze.py, benchmark-analyze.tsx, live-events.tsx, zero-connection.ts and zero-reads.tsx."
+  details: "Review fixes: Building only while a board of the group is marked (no row reads live); Analyze shows Building and its model rows re-read via useBuildingWake; Task QA refuses a Building selection as building; skew backoff resets after a healthy refresh; token mint has Zero's 10 s deadline; useZeroWait states the wait rule once."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:22:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against stored_leaderboard.py (_build_pending and callers), task_qa_analyze.py, benchmark-analyze.tsx, live-events.tsx, zero-connection.ts and zero-reads.tsx."
+  details: "Review fixes: Building only while a board of the group is marked (no row reads live); Analyze shows Building and its model rows re-read via useBuildingWake; Task QA refuses a Building selection as building; skew backoff resets after a healthy refresh; token mint has Zero's 10 s deadline; useZeroWait states the wait rule once."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:22:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against stored_leaderboard.py (_build_pending and callers), task_qa_analyze.py, benchmark-analyze.tsx, live-events.tsx, zero-connection.ts and zero-reads.tsx."
+  details: "Review fixes: Building only while a board of the group is marked (no row reads live); Analyze shows Building and its model rows re-read via useBuildingWake; Task QA refuses a Building selection as building; skew backoff resets after a healthy refresh; token mint has Zero's 10 s deadline; useZeroWait states the wait rule once."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:22:25Z"
+  kind: reread
+  status: pass
+  method: "Re-read each edited passage against stored_leaderboard.py (_build_pending and callers), task_qa_analyze.py, benchmark-analyze.tsx, live-events.tsx, zero-connection.ts and zero-reads.tsx."
+  details: "Review fixes: Building only while a board of the group is marked (no row reads live); Analyze shows Building and its model rows re-read via useBuildingWake; Task QA refuses a Building selection as building; skew backoff resets after a healthy refresh; token mint has Zero's 10 s deadline; useZeroWait states the wait rule once."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:23:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md (a note they depend on) gained the Building refusal; searched each body for Building, still building and Analyze group changed and found none; bodies not otherwise re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/zero-first-reads-pr5"
+  at: "2026-11-07T06:23:01Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because task-qa.md (a note they depend on) gained the Building refusal; searched each body for Building, still building and Analyze group changed and found none; bodies not otherwise re-read."

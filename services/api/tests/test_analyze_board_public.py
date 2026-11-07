@@ -277,6 +277,29 @@ async def test_making_a_member_task_private_makes_its_public_group_unavailable(
     assert await _board(session, dataset, group) is None
 
 
+async def test_an_unavailable_public_group_reads_live_not_building(
+    client, session, users
+):
+    """Its rebuild left no row, which is not a build on its way: the read answers live,
+    so the viewer gets the unavailable answer instead of Building forever."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == members[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    await drain_score_queue(session)
+    assert await _board(session, dataset, group) is None
+    session.info["score_projector"] = False
+
+    response = await _page(client, dataset, group, READER)
+
+    assert response.status_code == 404, response.text
+
+
 async def test_approving_a_skill2env_tasks_security_review_adds_its_trials(
     session, users
 ):
@@ -911,6 +934,14 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
             / "migrations/versions/20261106_dataset_stored_pages.py"
         )
     )
+    # The page-stored triggers watch the `page` column this revision drops: off
+    # before its downgrade, back after its upgrade, as a real downgrade runs them.
+    pages = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261107_live_leaderboard_pages.py"
+        )
+    )
     columns = sa.text(
         "SELECT column_name FROM information_schema.columns "
         "WHERE table_name = 'analyze_dataset_stats'"
@@ -927,10 +958,12 @@ async def test_the_dataset_page_migration_round_trips_with_its_rows_intact(
         await session.run_sync(lambda sync: apply(sync.connection(), step))
         session.expire_all()
 
+    await run(pages["downgrade"])
     await run(migration["downgrade"])
     assert "page" not in set((await session.execute(columns)).scalars())
     assert (await session.execute(kept)).one() == (stored.board_id, stored.trial_ids)
     await run(migration["upgrade"])
+    await run(pages["upgrade"])
     assert {"page", "page_id", "scores_updating"} <= set(
         (await session.execute(columns)).scalars()
     )

@@ -38,6 +38,20 @@ describe("run group reads wait for their run group's changes", () => {
     view.unmount();
   });
 
+  it("keeps the page REST filled while a reconnecting replica is pending again", async () => {
+    const page = { items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage;
+    vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page);
+    const zero = vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data).toEqual(page);
+    zero.mockReturnValue(ZERO_PENDING);
+    view.rerender();
+    expect(view.result.current.data).toEqual(page);
+    view.unmount();
+  });
+
   it.each([
     ["the run group page", () => vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
       () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), [`run_group:${GROUP}`, "user_runs:dev-contributor"]],

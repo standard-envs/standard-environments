@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
-import { ZERO_PENDING, ZeroReadStartingContext, zeroWillAnswer } from "./zero-connection";
+import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroWait } from "./zero-connection";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -16,6 +16,8 @@ import { useIdentity } from "@/lib/identity";
 export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
 
 /** An overlay read beside REST: a pending replica changes nothing REST already shows. */
+// Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
+const TOKEN_DEADLINE_MS = 10_000;
 const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
@@ -58,28 +60,43 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       skews += 1;
       refresh = setTimeout(() => void connect(), 30_000 * 2 ** (skews - 1));
     };
+    /** A sync credential from the server-owned bridge; a mint still pending at the deadline fails like a refused one. */
+    const mint = async (): Promise<string> => {
+      const deadline = new AbortController();
+      const abandon = () => deadline.abort();
+      const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
+      controller.signal.addEventListener("abort", abandon);
+      try {
+        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: deadline.signal });
+        if (!response.ok) throw new Error("Metadata sync unavailable.");
+        const payload: unknown = await response.json();
+        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+        return payload.token;
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", abandon);
+      }
+    };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
     const connect = async () => {
       const mine = attempt;
       /** False once this effect ends or a skew has started a newer attempt. */
       const current = () => active && mine === attempt;
       try {
-        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error("Metadata sync unavailable.");
-        const payload: unknown = await response.json();
-        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+        const token = await mint();
         if (!current()) return;
-        if (zero) await zero.connection.connect({ auth: payload.token });
+        if (zero) await zero.connection.connect({ auth: token });
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!current()) return;
-          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem",
+          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;
           setConnection({ generation, userId, zero, revokedAt });
         }
         if (!current()) return;
-        refresh = setTimeout(() => void connect(), 4 * 60_000);
+        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
+        refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
       } catch {
         if (!current()) return;
         setConnection({ generation, userId, revokedAt, failed: true });
@@ -112,10 +129,9 @@ type DisplayView = { addListener(listener: (row: unknown, resultType?: string) =
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const starting = useContext(ZeroReadStartingContext);
+  const wait = useZeroWait(zero);
   const { identity } = useIdentity();
   const key = JSON.stringify([identity.userId, resourceKey]);
-  const { answering } = useZeroConnection(zero);
   const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !resourceKey) return;
@@ -134,11 +150,11 @@ function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zer
   if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { zeroReadRevokedAt: providerRevokedAt };
   if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
   if (!enabled || !resourceKey) return undefined;
-  if (!zero) return starting ? ZERO_PENDING : undefined;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
   const current = snapshot?.zero === zero && snapshot.key === key;
   // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
   if (current && (snapshot.row || snapshot.complete)) return snapshot.row;
-  return answering ? ZERO_PENDING : undefined;
+  return wait ? ZERO_PENDING : undefined;
 }
 
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
@@ -162,8 +178,7 @@ type FileView = { addListener(listener: (rows: unknown, resultType: string) => v
 export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const starting = useContext(ZeroReadStartingContext);
-  const { answering } = useZeroConnection(zero);
+  const wait = useZeroWait(zero);
   const [walk, setWalk] = useState<{ zero: Zero<Schema>; analysisId: string; files?: ZeroAnalysisFile[]; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !analysisId) return;
@@ -208,33 +223,14 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   // a completed walk under a set revokedAt comes from the reauthorized client.
   if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
   if (!analysisId) return undefined;
-  if (!zero) return starting ? ZERO_PENDING : undefined;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
   if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { zeroReadRevokedAt: walk.revokedAt };
   if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return walk.files;
-  return answering ? ZERO_PENDING : undefined;
+  return wait ? ZERO_PENDING : undefined;
 }
 
 /** Whether the replica is connected or will answer (`zeroWillAnswer`), and how many times it has connected.
  *  A read records that count, so a hook can tell a fresh answer from an earlier connection's; no client is neither. */
-function useZeroConnection(zero: Zero<Schema> | undefined): { connected: boolean; answering: boolean; epoch: number } {
-  const [seen, setSeen] = useState<{ zero: Zero<Schema>; connected: boolean; answering: boolean; epoch: number }>();
-  useEffect(() => {
-    if (!zero) return undefined;
-    /** Record a state, counting each move into "connected" as a new connection. */
-    const apply = (state: { name: string; reason?: unknown }) => setSeen((previous) => {
-      const same = previous?.zero === zero;
-      const connected = state.name === "connected";
-      const epoch = same ? previous.epoch : 0;
-      return { zero, connected, answering: zeroWillAnswer(state), epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
-    });
-    apply(zero.connection.state.current);
-    return zero.connection.state.subscribe(apply);
-  }, [zero]);
-  if (!zero) return { connected: false, answering: false, epoch: 0 };
-  // Before the subscription lands, a client mid-start already says it will answer, so no REST read slips out.
-  return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current), epoch: 0 };
-}
-
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
 export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
@@ -245,8 +241,8 @@ export function useZeroConnected(): boolean {
 function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, emptyIsPending = false): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const starting = useContext(ZeroReadStartingContext);
-  const { connected, answering, epoch } = useZeroConnection(zero);
+  const wait = useZeroWait(zero);
+  const { connected, epoch } = useZeroConnection(zero);
   const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; complete?: boolean; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
@@ -270,11 +266,11 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
   }, [zero, enabled, id, open, pick, connected, epoch]);
   if (!enabled || !id) return undefined;
   if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero) return starting ? ZERO_PENDING : undefined;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
   const mine = read?.zero === zero && read.id === id;
   // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
   if (mine && read.rows) return read.rows;
-  if (!connected) return answering ? ZERO_PENDING : undefined;
+  if (!connected) return wait ? ZERO_PENDING : undefined;
   if (!mine || read.epoch !== epoch || !read.complete) return ZERO_PENDING;
   if (read.revokedAt !== undefined) return { zeroReadRevokedAt: read.revokedAt };
   // A read that always has rows once replicated takes an empty first answer as the grant still on its way.

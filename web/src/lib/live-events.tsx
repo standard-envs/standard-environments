@@ -273,6 +273,11 @@ export function useLiveSubjects(subjects: readonly (string | false | null | unde
   }, [live, signature]);
 }
 
+/** Re-read *queryKey* once the owner's leaderboard page is stored, while the page it holds is Building. */
+export function useBuildingWake(page: { readonly building?: boolean } | undefined, ownerId: string, queryKey: QueryKey): void {
+  useLiveSubjects([page?.building && liveSubject.leaderboard(ownerId)], queryKey);
+}
+
 /** The tab's live stream, for code that subscribes outside a component's lifetime. */
 export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);

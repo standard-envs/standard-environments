@@ -271,17 +271,22 @@ with reason `viewer`, `schema`, `revision`, `preview`, `no_group` or `unstored`,
 and model setups' reads too (`stored_leaderboard.answer_from_store`, the one path all three
 share, and `reads_live` beside it).
 
-Building (2026-11-07, KD2 of the zero-first-reads plan): a definition mark, or a saved group
-or model setup with no stored row whose rebuild the read asks for, answers an empty page with
-`building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
-`leaderboard_building kind= owner= reason=definition|missing`). This hides the ranking until
+Building (2026-11-07, KD2 of the zero-first-reads plan): a mark on a board of the group (a
+definition mark, or the marked placeholder a save writes, which is not the default partition),
+or a model setup never built, answers an empty page with `building: true` and reads no evidence (`stored_leaderboard.building_page`, logged
+`leaderboard_building kind= owner= reason=definition|missing`). A Standard or dataset group
+with no row at all reads live: a rebuild leaves none when the group's tasks or runs became
+unavailable, and the live read gives that answer. This hides the ranking until
 the build lands, on every lane that reads a stored page: custom benchmark Standard and model
 pages, dataset group pages and dataset model pages. The page says "Building this leaderboard;
 it appears here when the build finishes." and reads its page once more when the owner's
 `leaderboard:<benchmark or dataset id>` live subject fires. A trigger on each stored-page
 table sends it when a page is stored (`20261107_live_leaderboard_pages`; a save's empty
-placeholder sends nothing). It is an `open` kind: it names an id the reader's page already
-holds and carries no content, so it shows only that some page of that owner was rebuilt. A data mark keeps
+placeholder sends nothing). It is an `open_id` kind: any viewer, keyed by a row id their page
+already holds, carrying no content, so it shows only that some page of that owner was rebuilt.
+Analyze's row list shows the same message for a Building page, and its model rows re-read on
+the same subject (`useBuildingWake`); Task QA refuses a Building selection with 409 "This
+Analyze group is still building; select evidence once rows appear". A data mark keeps
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in

@@ -1,4 +1,4 @@
-import { createContext, useContext } from "react";
+import { createContext, useContext, useEffect, useState } from "react";
 
 /** Returned while a replica will answer and has not yet; a page waits instead of reading REST. */
 export const ZERO_PENDING = "pending";
@@ -18,4 +18,37 @@ export type ZeroConnectionState = { readonly name: string; readonly reason?: unk
  *  an offline, refused, errored or closed client will not, so REST answers instead (Zero 1.11 states). */
 export function zeroWillAnswer(state: ZeroConnectionState): boolean {
   return state.name === "connected" || state.name === "initializing" || (state.name === "connecting" && state.reason === undefined);
+}
+
+/** The part of a Zero client a connection read uses. */
+export type ConnectionSource = {
+  readonly connection: { readonly state: { readonly current: ZeroConnectionState; subscribe(listener: (state: ZeroConnectionState) => void): () => void } };
+};
+
+/** The client's connection: whether it is connected, whether it will answer, and how many times it has connected. */
+export function useZeroConnection(zero: ConnectionSource | undefined): { connected: boolean; answering: boolean; epoch: number } {
+  const [seen, setSeen] = useState<{ zero: ConnectionSource; connected: boolean; answering: boolean; epoch: number }>();
+  useEffect(() => {
+    if (!zero) return undefined;
+    /** Record a state, counting each move into "connected" as a new connection. */
+    const apply = (state: ZeroConnectionState) => setSeen((previous) => {
+      const same = previous?.zero === zero;
+      const connected = state.name === "connected";
+      const epoch = same ? previous.epoch : 0;
+      return { zero, connected, answering: zeroWillAnswer(state), epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
+    });
+    apply(zero.connection.state.current);
+    return zero.connection.state.subscribe(apply);
+  }, [zero]);
+  if (!zero) return { connected: false, answering: false, epoch: 0 };
+  // Before the subscription lands, a client mid-start already says it will answer, so no REST read slips out.
+  return seen?.zero === zero ? seen : { connected: false, answering: zeroWillAnswer(zero.connection.state.current), epoch: 0 };
+}
+
+/** Whether a read waits for the replica instead of reading REST: the one rule every Zero read uses.
+ *  With no client, while the provider starts one; with one, while it will answer. */
+export function useZeroWait(zero: ConnectionSource | undefined): boolean {
+  const starting = useZeroReadStarting();
+  const { answering } = useZeroConnection(zero);
+  return zero ? answering : starting;
 }

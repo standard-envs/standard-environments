@@ -656,9 +656,10 @@ authorization and durable evidence rules.
   hook proves revocation and token expiry take effect without client cooperation, and
   durable Analyze-board demand plus shared recovery retries rebuild starts lost before
   the hook can observe them.
-  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min and retries failed,
-  skewed or revoked connections after 30 s. Those are credential renewal, failure
-  backoff and recovery waits; classify them by expiry and retry behavior, not as blind
+  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
+  revoked connections after 30 s and skewed ones after 30 s, then 60, doubling (back to 30 once
+  a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
+  deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
   `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The
