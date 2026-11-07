@@ -165,6 +165,8 @@ function useOwnedZeroLeaderboardPage(input: ZeroPageInput, enabled: boolean) {
       if (!active) return;
       const row = rowFor(args, value);
       // Zero answered that no stored row exists: REST answers (Building or a live read), with no fixed delay.
+      // Review (PR 1597), shown invalid: this also fires while a removed row is held, but every REST
+      // page read also needs `!live.page`, so none starts while that row's page is shown.
       if (!row && resultType === "complete") setFallbackKey(key);
       setSnapshot((previous) => {
         // A partial answer while the replica re-syncs is not the row going away.
