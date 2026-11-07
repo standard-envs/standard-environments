@@ -24,6 +24,10 @@ from ge_api.services.trial_stream_auth_cache import (
 TASK_SHARE_INVALIDATION_CHANNEL = "ge_task_share_invalidation"
 TASK_SHARE_INVALIDATION_APPLICATION = "ge-task-share-invalidation"
 TASK_SHARE_RECONNECT_DELAYS = (1.0, 2.0, 5.0, 10.0, 30.0)
+# 30 s: how long a half-open LISTEN link can stay silent before streams resync.
+LISTENER_HEALTH_INTERVAL_SECONDS = 30.0
+# 5 s: a SELECT 1 unanswered this long means the link is dead, not slow.
+LISTENER_HEALTH_DEADLINE_SECONDS = 5.0
 
 logger = logging.getLogger(__name__)
 
@@ -188,12 +192,24 @@ class TaskShareAuthorizationListener:
         for disconnected in self._on_disconnect:
             disconnected()
 
+    # polling-allowed: lease-expiry TaskShareAuthorizationListener._supervise keepalive:
+    # a half-open link never reports its own loss, so a quiet one is asked SELECT 1.
     async def _supervise(self) -> None:
+        """Probe a quiet connection, and reconnect with backoff once it is lost."""
         attempt = 0
         while not self.closed:
             connection = self._connection
             if connection is not None and not connection.is_closed():
-                await self._connection_terminated_event.wait()
+                try:
+                    await asyncio.wait_for(
+                        self._connection_terminated_event.wait(),
+                        LISTENER_HEALTH_INTERVAL_SECONDS,
+                    )
+                except TimeoutError:
+                    if not await self._answers(connection):
+                        connection.terminate()
+                        self._connection_terminated(connection)
+                    continue
                 self._connection_terminated_event.clear()
                 attempt = 0
                 continue
@@ -209,6 +225,20 @@ class TaskShareAuthorizationListener:
                         reconnected()
                 else:
                     attempt += 1
+
+    async def _answers(self, connection: asyncpg.Connection) -> bool:
+        """Whether the connection answers `SELECT 1` before the deadline."""
+        try:
+            await asyncio.wait_for(
+                connection.fetchval("SELECT 1"), LISTENER_HEALTH_DEADLINE_SECONDS
+            )
+        except Exception:
+            logger.warning(
+                "PostgreSQL notification listener stopped answering; reconnecting",
+                exc_info=True,
+            )
+            return False
+        return True
 
     def _receive(
         self,
