@@ -146,6 +146,39 @@ def test_function_declaration_replaces_timing_alias():
     assert not scan_python("scripts/example.py", source).sites
 
 
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "sleep = print\n",
+        "sleep: object = print\n",
+        "def sleep(value):\n pass\n",
+        "class sleep:\n pass\n",
+    ],
+)
+def test_module_nontimer_binding_masks_deferred_bare_timer(binding):
+    """A known non-timer module binding remains masked in a later function."""
+    source = binding + "def poll():\n while ready():\n  sleep(1)\n"
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_later_module_timer_import_replaces_nontimer_binding():
+    """A later real import replaces a prior module non-timer marker."""
+    source = (
+        "sleep = print\ndef poll():\n while ready():\n  sleep(1)\n"
+        "from time import sleep\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_valued_module_binding_replaces_timer_in_deferred_function():
+    """A later direct assignment masks an earlier timing import."""
+    source = (
+        "from time import sleep\nsleep = print\n"
+        "def poll():\n while ready():\n  sleep(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
 @pytest.mark.parametrize("name", ["sleep", "wait"])
 @pytest.mark.parametrize("scope", ["module", "class"])
 def test_local_declaration_masks_bare_timer_spelling(name, scope):
@@ -290,6 +323,35 @@ def test_unguarded_wildcard_match_has_no_no_match_path():
         " case _:\n  pause = print\ndef poll():\n while True:\n  pause(1)\n"
     )
     assert not scan_python("scripts/example.py", source).sites
+
+
+@pytest.mark.parametrize("pattern", ["sleep", "_ as sleep"])
+def test_irrefutable_module_capture_masks_bare_timer(pattern):
+    """An exhaustive module capture replaces the imported timer."""
+    source = (
+        "from time import sleep\nmatch callback:\n"
+        f" case {pattern}:\n  pass\nwhile ready():\n sleep(1)\n"
+    )
+    assert not scan_python("scripts/example.py", source).sites
+
+
+def test_noncapturing_module_match_retains_bare_timer():
+    """An exhaustive wildcard without a capture retains the imported timer."""
+    source = (
+        "from time import sleep\nmatch value:\n"
+        " case _:\n  pass\nwhile ready():\n sleep(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
+
+
+def test_partial_capture_keeps_possible_timer():
+    """An earlier noncapturing case can preserve the incoming timer."""
+    source = (
+        "from time import sleep\nmatch value:\n"
+        " case int():\n  pass\n case sleep:\n  pass\n"
+        "while ready():\n sleep(1)\n"
+    )
+    assert sum(scan_python("scripts/example.py", source).sites.values()) == 1
 
 
 def test_guarded_wildcard_can_leave_the_timer_unchanged():

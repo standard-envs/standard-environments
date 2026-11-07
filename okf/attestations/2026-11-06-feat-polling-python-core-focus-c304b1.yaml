@@ -82,3 +82,10 @@
   status: pass
   method: "Reread the Python scanner scope paragraph against match, assertion and loop-else visitors; the remaining architecture was not reread."
   details: "Document complex loop-else break paths as a manual-review boundary."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-python-core-focus"
+  at: "2026-11-07T00:45:05Z"
+  kind: reread
+  status: pass
+  method: "Reread the Python scanner scope paragraph against module, match, loop, lambda and exception-group visitors; the remaining architecture was not reread."
+  details: "Document direct module binding coverage and valid forms requiring manual review."

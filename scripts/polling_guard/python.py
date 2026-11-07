@@ -36,6 +36,17 @@ def visit_assignment_target(
         visit(node)
 
 
+def match_captures(pattern: ast.pattern) -> set[str]:
+    """Return names captured by a successfully matched pattern."""
+    names: set[str] = set()
+    for part in ast.walk(pattern):
+        if isinstance(part, (ast.MatchAs, ast.MatchStar)) and part.name:
+            names.add(part.name)
+        elif isinstance(part, ast.MatchMapping) and part.rest:
+            names.add(part.rest)
+    return names
+
+
 def simple_break(statements: Sequence[ast.stmt]) -> bool:
     """Recognize a direct break after straight-line statements."""
     return (
@@ -216,8 +227,26 @@ class PythonSites(ast.NodeVisitor):
             for statement in node.body
         )
         bindings = ScopeImports(self.module_aliases)
+
+        def mark_nontimer(name: str) -> None:
+            """Preserve known module bindings for deferred lookups."""
+            self.module_aliases.setdefault(name, "")
+
+        # ScopeImports visits declaration expressions, not nested declaration bodies.
+        # Unknown bindings inside compound module statements still need manual review.
         for statement in node.body:
             bindings.visit(statement)
+            if isinstance(
+                statement, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            ):
+                mark_nontimer(statement.name)
+            elif isinstance(statement, ast.Assign):
+                for target in statement.targets:
+                    visit_assignment_target(target, lambda _node: None, mark_nontimer)
+            elif isinstance(statement, ast.AnnAssign) and statement.value is not None:
+                visit_assignment_target(
+                    statement.target, lambda _node: None, mark_nontimer
+                )
         self.generic_visit(node)
 
     def add(self, kind: str, detail: str = "") -> None:
@@ -290,6 +319,7 @@ class PythonSites(ast.NodeVisitor):
 
     def visit_TryStar(self, node: ast.TryStar) -> None:
         """Scan exception-group branches using the same prefix logic."""
+        # Cumulative effects of multiple matching handlers require manual review.
         self.visit_Try(node)
 
     def context_with(self, node: ast.With | ast.AsyncWith) -> None:
@@ -363,6 +393,10 @@ class PythonSites(ast.NodeVisitor):
         ScopeImports(merged).branches(
             [*([[]] if not exhaustive_match(node) else []), *alternatives]
         )
+        if exhaustive_match(node):
+            captures = [match_captures(case.pattern) for case in node.cases]
+            for name in set.intersection(*captures):
+                merged.setdefault(name, "")
         entry, entry_targets = before.copy(), old_targets.copy()
         for case in node.cases:
             self.aliases = entry.copy()
@@ -478,6 +512,7 @@ class PythonSites(ast.NodeVisitor):
     def lambda_body(self, node: ast.Lambda, call: ast.Call | None = None) -> None:
         """Evaluate defaults and arguments before the optionally immediate body."""
         # Deferred bodies may resolve later enclosing bindings; review them manually.
+        # Immediate argument-to-parameter aliasing also requires manual review.
         for default in (*node.args.defaults, *node.args.kw_defaults):
             if default is not None:
                 self.visit(default)
@@ -506,7 +541,7 @@ class PythonSites(ast.NodeVisitor):
 
     def loop(self, node: ast.For | ast.AsyncFor | ast.While) -> None:
         """Visit one-shot iterable and completion waits in their enclosing scope.
-        Review complex break paths and helper-mediated recurrence manually."""
+        Review loop-carried aliases, complex breaks and helper recurrence manually."""
         if isinstance(node, (ast.For, ast.AsyncFor)):
             self.visit(node.iter)
         old_aliases, old_shadowed, old_targets = (
