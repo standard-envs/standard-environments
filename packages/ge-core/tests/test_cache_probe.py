@@ -168,6 +168,25 @@ def test_a_provider_mismatch_is_not_a_marker_effect() -> None:
     assert probe.classify(hurts).cls == "provider-confound"
 
 
+def test_a_provider_confound_is_not_a_catalog_marker_row() -> None:
+    """A rejected comparison does not paste a marker for a write-priced model."""
+    rows = []
+    for rep in (0, 1):
+        unmarked = _pair("unmarked", rep, 5000, 4000)
+        marked = _pair("marked", rep, 5000, 100)
+        for row in marked:
+            row["provider"] = "Other"
+        rows.extend(unmarked)
+        rows.extend(marked)
+    for row in rows:
+        row["model"] = "synthetic/confounded"
+        row["catalog"]["write"] = "0.000000038"
+        row["upstream"] = "openrouter"
+    assert probe.classify(rows).cls == "provider-confound"
+    text = probe.report(rows, pinned=True, probed_on="2026-11-07")
+    assert "synthetic/confounded" not in text.split("override rows:", 1)[1]
+
+
 def test_one_usage_inflated_repeat_is_not_a_pasteable_row() -> None:
     """One finished placement pass is not a marker-table row."""
     one = _records("gemini_placements.jsonl")

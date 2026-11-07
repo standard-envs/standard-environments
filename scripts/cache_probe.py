@@ -814,7 +814,15 @@ def _catalog_gap_rows(
     adverse = {
         item.model
         for item in classifications(records)
-        if item.cls in {"marking-hurts", "flaky", "error", "implicit", "usage-inflated"}
+        if item.cls
+        in {
+            "marking-hurts",
+            "flaky",
+            "error",
+            "implicit",
+            "usage-inflated",
+            "provider-confound",
+        }
     }
     evidence = (
         "catalog lists a cache-write price and cache_control_points returned no row"
