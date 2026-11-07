@@ -19,6 +19,9 @@ import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 const MAX_PROGRESS_FAILURES = 3;
 // Studio exposes progress only as a snapshot, so a running load is read again this long after each reply.
 const PROGRESS_SAMPLE_MS = 2_000;
+// A deploy restart keeps the API away about a minute (2026-11-02 boot rerun), so sampled
+// reads failing for twice that end the load the way a change notice's failed read does.
+const SAMPLE_OUTAGE_MS = 120_000;
 // polling-allowed: sampling StudioLoadForm Studio exposes progress only as a snapshot, sampled only while a viewer watches a running load
 // Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
 const MAX_EXTRA_ARGS = 32;
@@ -252,12 +255,21 @@ export function StudioLoadForm({
   const readingRef = useRef(false);
   // Marks the one read the sampler starts: its final failure means the API is unreachable, not that the load failed.
   const sampledRef = useRef(false);
+  // When sampled reads began failing in a row; a read that lands clears it.
+  const outageSinceRef = useRef<number | null>(null);
 
   /** Whether the read starting now is the sampler's; clears the mark so the next read is not. */
   function takeSampled() {
     const sampled = sampledRef.current;
     sampledRef.current = false;
     return sampled;
+  }
+
+  /** Whether sampled reads have been failing for less than `SAMPLE_OUTAGE_MS`. */
+  function outageContinues() {
+    const now = Date.now();
+    outageSinceRef.current ??= now;
+    return now - outageSinceRef.current < SAMPLE_OUTAGE_MS;
   }
 
   /** Stop every wait on this model's load: the progress follow and a settings wait. */
@@ -267,6 +279,7 @@ export function StudioLoadForm({
     followStopRef.current = null;
     rereadRef.current = null;
     sampledRef.current = false;
+    outageSinceRef.current = null;
     settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
     settingsWaitRef.current = null;
   }
@@ -317,6 +330,7 @@ export function StudioLoadForm({
     return readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
       .then(async (next) => {
         if (followTokenRef.current !== token) return;
+        outageSinceRef.current = null;
         if (!next) {
           stopFollowing();
           setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
@@ -338,8 +352,8 @@ export function StudioLoadForm({
       })
       .catch((error: unknown) => {
         if (followTokenRef.current !== token) return;
-        // A sample that cannot reach the API leaves the load running and samples again.
-        if (sampled) {
+        // A sample that cannot reach the API leaves the load running, for up to SAMPLE_OUTAGE_MS.
+        if (sampled && outageContinues()) {
           setReplies((count) => count + 1);
           return;
         }
@@ -484,13 +498,14 @@ export function StudioLoadForm({
                 () => onLoadProgress(endpointId, model.gatewayAlias),
                 () => token !== followTokenRef.current,
               );
+              outageSinceRef.current = null;
               if (read?.state === "loading" && token === followTokenRef.current) {
                 latest = read;
                 setStatus(read);
               }
               return read;
             } catch (error) {
-              if (sampled && token === followTokenRef.current) {
+              if (sampled && token === followTokenRef.current && outageContinues()) {
                 setReplies((count) => count + 1);
                 return latest;
               }

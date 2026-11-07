@@ -697,6 +697,51 @@ describe("StudioLoadForm progress sampling", () => {
     expect(onLoadProgress).toHaveBeenCalledTimes(7);
     expect(await outcome).toBe("resolved");
   });
+
+  it("ends a load as failed when sampled reads keep failing past a restart's worth of time", async () => {
+    const onLoadProgress = vi.fn().mockRejectedValue(new Error("studio unreachable"));
+    const { onLoaded } = await loading(onLoadProgress);
+    await pass(2_000 + 7_000);
+    expect(screen.queryByText("studio unreachable")).toBeNull();
+    // One sample cycle (a 2 s wait, then the read and its 1, 2 and 4 s retries) per step.
+    for (let step = 0; step < 20; step += 1) await pass(9_000);
+    expect(screen.getByText("studio unreachable")).toBeInTheDocument();
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+    expect(streamSubjects()).toEqual([]);
+  });
+
+  it("ends a settings wait as failed when sampled reads keep failing past a restart's worth of time", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoadProgress = vi
+      .fn()
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockRejectedValue(new Error("studio unreachable"));
+    renderLive(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+          cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+          llama_extra_args: ["--flash-attn", "on"],
+        } } })}
+        onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+        onLoaded={vi.fn()} onController={onController}
+      />,
+    );
+    let settled = false;
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied
+      .then(() => "resolved", (error: Error) => error.message)
+      .finally(() => { settled = true; });
+    await pass(0);
+    await pass(2_000 + 7_000);
+    expect(settled).toBe(false);
+    // One sample cycle (a 2 s wait, then the read and its 1, 2 and 4 s retries) per step.
+    for (let step = 0; step < 20; step += 1) await pass(9_000);
+    expect(settled).toBe(true);
+    expect(await outcome).toBe("studio unreachable");
+  });
 });
 
 describe("StudioLoadForm unload failure (PR 409 finding 4)", () => {

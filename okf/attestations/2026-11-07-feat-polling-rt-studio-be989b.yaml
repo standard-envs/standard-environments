@@ -89,3 +89,17 @@
   status: pass
   method: "Re-read the Studio load-form paragraphs against web/src/components/studio-load-form.tsx (readProgress, the sampler effect, the settings-wait read) after review round 1; other sections were read by lane S earlier in this PR."
   details: "A read the 2 s sample started keeps the load running when it fails after its retries; only a read a change notice started gives up. The relay note no longer says the form never reads on a timer."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:28:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form and lease-clear paragraphs against studio-load-form.tsx (outageContinues, both read paths) and services/studio_control.py _clear_lease_with_backoff after Codex round 1; other sections unchanged since the previous stamp."
+  details: "Sampled-read failures keep a load running for up to two minutes, then give up; the lease-clear backoff never sleeps past the lease."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:28:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form and lease-clear paragraphs against studio-load-form.tsx (outageContinues, both read paths) and services/studio_control.py _clear_lease_with_backoff after Codex round 1; other sections unchanged since the previous stamp."
+  details: "Sampled-read failures keep a load running for up to two minutes, then give up; the lease-clear backoff never sleeps past the lease."

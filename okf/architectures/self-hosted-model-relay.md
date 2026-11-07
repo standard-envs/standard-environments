@@ -539,7 +539,8 @@ load and unload; because `endpoints.load` returns while Studio is still
 loading, the terminal progress read (`loaded`, `failed`, or `idle`) performs
 the final refresh of `loaded`/`loadOptions`, and the form calls the endpoint
 refresh when a read a change notice started gives up after repeated transport
-failures; a read the 2 s sample started keeps the load running instead. The form
+failures; a read the 2 s sample started keeps the load running for up to two minutes
+instead. The form
 re-reads progress on each `endpoints:` live event and, while its tab is visible
 and a load runs, 2 s after each reply.
 

@@ -472,7 +472,9 @@ or the lease has lapsed, and stays alive meanwhile, so a second load is refused 
 load form retries a failed progress read after 1, 2 and 4 s; that retries a failed request and
 never re-reads an unchanged load. When a read the 2 s sample started still fails after those
 retries, the API is unreachable (a deploy restart, a network drop), so the form keeps the load
-running and samples again; only a read a change notice started gives up and re-checks the list.
+running and samples again, for up to two minutes (about twice a deploy restart); past that, or
+for a read a change notice started, it gives up and re-checks the list. The load task's lease-clear
+backoff never sleeps past the lease.
 
 ## Additional polling identified for conversion
 
