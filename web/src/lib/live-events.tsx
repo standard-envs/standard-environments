@@ -53,6 +53,7 @@ export class LiveEvents {
     this.schedule();
     return () => {
       this.subscriptions.delete(subscription);
+      this.heldReads.delete(subscription);
       this.schedule();
     };
   }

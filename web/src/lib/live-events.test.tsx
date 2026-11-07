@@ -100,6 +100,16 @@ describe("LiveEvents", () => {
     expect(read).toHaveBeenCalledTimes(1);
   });
 
+  it("forgets a held missed read when its subscriber leaves while the tab is hidden", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:x"], ["job", "x"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
+    for (let mount = 0; mount < 3; mount++) live.add(["job:a"], () => undefined, 0)();
+    expect((live as unknown as { heldReads: Set<unknown> }).heldReads.size).toBe(0);
+  });
+
   it("re-reads a subject the server first refused once a later stream accepts it", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
