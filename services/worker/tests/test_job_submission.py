@@ -8070,3 +8070,57 @@ async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(
     assert await service.sweep_gateway_routes() == budget
     ((_, limit),) = [call.args for call in plugin.await_args_list]
     assert limit == 0
+
+
+async def test_the_reconcile_revokes_ended_routes_concurrently_on_any_gateway(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Ended plugin routes are revoked together, as job routes are, and one minted on
+    a since-retired gateway is retried too, since the lifecycle still reaches it."""
+    import asyncio
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-together"
+    )
+    both = asyncio.Barrier(2)
+    recorded = lifecycle.release
+
+    async def release(route):  # noqa: ANN001, ANN202
+        """Finish only once the other route's revoke has started too."""
+        await asyncio.wait_for(both.wait(), timeout=5)
+        await recorded(route)
+
+    lifecycle.release = release
+    routes = []
+    for gateway_id in (lifecycle.gateway_id, "https://retired-gateway.example"):
+        run_id = uuid4()
+        routes.append(
+            PluginRunGatewayRoute(
+                run_id=run_id,
+                gateway_id=gateway_id,
+                key_alias=f"ge-job-{run_id}",
+                model="cheaperinference/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=f"plugin-run-key:{run_id}",
+                token_id=f"token-{run_id}",
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=credential.provider,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-together",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=5e-6,
+                catalog_observed_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            )
+        )
+    session.add_all(routes)
+    await session.flush()
+
+    assert await service._sweep_ended_plugin_routes(session, 5) == 2
+
+    assert all(route.released_at is not None for route in routes)

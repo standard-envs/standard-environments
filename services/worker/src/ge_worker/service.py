@@ -6237,10 +6237,10 @@ class JobService:
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None or limit <= 0:
             return 0
+        # Any gateway, as the job sweep: the lifecycle revokes through retired ones too.
         query = sa.select(PluginRunGatewayRoute).where(
             PluginRunGatewayRoute.ended_at.is_not(None),
             PluginRunGatewayRoute.released_at.is_(None),
-            PluginRunGatewayRoute.gateway_id == lifecycle.gateway_id,
         )
         if self._gateway_release_backoff:
             query = query.where(
@@ -6253,7 +6253,9 @@ class JobService:
                 .with_for_update(skip_locked=True)
             )
         )
-        for route in routes:
+
+        async def revoke(route: PluginRunGatewayRoute) -> None:
+            """Revoke one ended route's key, or back it off after a failure."""
             try:
                 await lifecycle.release(plugin_gateway_route(route))
             except Exception as exc:  # noqa: BLE001 -- retried after its backoff
@@ -6263,8 +6265,11 @@ class JobService:
                     route.run_id,
                     shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
                 )
-                continue
+                return
             route.released_at = datetime.now(UTC)
+
+        # Concurrent, as the job sweep, so an outage holds the batch's locks once.
+        await asyncio.gather(*(revoke(route) for route in routes))
         return len(routes)
 
     async def sweep_gateway_routes(self) -> int:
