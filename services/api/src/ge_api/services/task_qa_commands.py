@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.tables import UserCredential
 from ge_api.db.tables.task_qa import TaskQaTurn
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.live_changes import HEARTBEAT_SECONDS
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     broker_session,
@@ -25,7 +26,7 @@ from ge_api.services.task_qa import (
 )
 
 COMMAND_CHANNEL = "ge_task_qa_commands"
-KEEPALIVE_SECONDS = 15
+KEEPALIVE_SECONDS = HEARTBEAT_SECONDS
 AUTH_SUBJECTS = frozenset(
     {
         "user",
@@ -50,16 +51,23 @@ class CommandWakes:
         """Start without subscriptions or background timers."""
         self.streams: dict[UUID, set[asyncio.Event]] = {}
         self.subjects: dict[UUID, set[str]] = {}
+        self.hints_only: set[asyncio.Event] = set()
 
     @contextmanager
-    def subscribe(self, session_id: UUID) -> Iterator[asyncio.Event]:
-        """Register before taking the authoritative snapshot."""
+    def subscribe(
+        self, session_id: UUID, *, auth_only: bool = False
+    ) -> Iterator[asyncio.Event]:
+        """Register before taking the authoritative snapshot; *auth_only* streams
+        hear authorization hints and resyncs, not command-revision notices."""
         wake = asyncio.Event()
         self.streams.setdefault(session_id, set()).add(wake)
         self.subjects.setdefault(session_id, set())
+        if auth_only:
+            self.hints_only.add(wake)
         try:
             yield wake
         finally:
+            self.hints_only.discard(wake)
             self.streams[session_id].remove(wake)
             if not self.streams[session_id]:
                 del self.streams[session_id]
@@ -90,7 +98,8 @@ class CommandWakes:
         except ValueError:
             return
         for wake in self.streams.get(session_id, ()):
-            wake.set()
+            if wake not in self.hints_only:
+                wake.set()
 
 
 command_wakes = CommandWakes()
