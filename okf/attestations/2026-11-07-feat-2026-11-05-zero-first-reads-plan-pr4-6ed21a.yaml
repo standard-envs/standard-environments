@@ -44,3 +44,39 @@
   status: pass
   method: "Re-read the hidden-tab paragraph against web/src/lib/live-events.tsx add, setHidden, onChange and the heartbeat handler after review round 2; did not re-read the server-side sections."
   details: "A subscriber added while hidden holds its missed change; showing the tab also retries failed reads."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:58Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:35:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/feat/2026-11-05-zero-first-reads-plan-pr4"
+  at: "2026-11-07T02:36:00Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because services/api/openapi.json changed: the regeneration only adds the DatasetPageSelection and GroupListSelection request schemas PR 3 (#1567) gave /sync/authorize. Searched the note for both names and for sync/authorize and found none; the note was not re-read."
