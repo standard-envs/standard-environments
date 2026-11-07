@@ -82,8 +82,8 @@ def _same_file(fd: int, path: str) -> bool:
 
 
 def inherited_clone_fds(path: str) -> tuple[int, int] | None:
-    """The queue and lock descriptors `clone_gate` left open for *path*, or `None`
-    when they are missing or open other files, which keeps the gate serialized whole."""
+    """The queue and lock descriptors `clone_gate` left open for *path*; `None` if they
+    are missing or open other files, so the gate keeps the clone throughout."""
     try:
         queue, lock = (int(n) for n in os.environ[CLONE_FDS_ENV].split(","))
     except (KeyError, ValueError):
@@ -193,7 +193,7 @@ class CloneLease:
             raise RuntimeError("pre-push: the clone lock changed hands; push again")
 
     def close(self) -> None:
-        """Close the turn file; the lock descriptors belong to the process above."""
+        """Close the turn file; the inherited lock descriptors stay open."""
         os.close(self._turn)
 
 

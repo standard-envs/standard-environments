@@ -143,7 +143,7 @@ def _is_test_file(path: str) -> bool:
 
 
 def _first_party(source: str, root: Path) -> str | None:
-    """*source* relative to *root* when it is a non-test file of ours still on disk."""
+    """*source* relative to *root* if it is a first-party non-test file on disk."""
     path = Path(source)
     # A test may write a module, run it and delete it before the map.
     if not path.is_absolute() or not path.is_file():
@@ -190,8 +190,8 @@ def _digest(path: Path) -> str:
 
 
 def fingerprint(commit: str, tree: Path) -> str:
-    """Name the work a recording measures: its commit, platform, Python, pytest
-    config, lock file and the recorder's own code."""
+    """Hash what a recording's result depends on: commit, platform, Python, pytest
+    config, lock file and the recorder's code."""
     here = Path(__file__).resolve().parent
     parts = [commit, platform.system(), platform.machine(), platform.python_version()]
     parts += [_digest(tree / name) for name in ("pyproject.toml", "uv.lock")]
@@ -200,8 +200,8 @@ def fingerprint(commit: str, tree: Path) -> str:
 
 
 def load_resume(folder: Path, key: str) -> dict[str, list[str]]:
-    """The test files earlier attempts at *key* passed, with the source files each
-    called; a saved file that is damaged or for other work is removed and not used."""
+    """Return the test files earlier attempts at *key* passed, with the sources each
+    called; delete saved files that are damaged or for other work."""
     passed: dict[str, list[str]] = {}
     for saved in sorted(folder.glob("*.json")):
         try:
@@ -351,7 +351,7 @@ def _record_commit(commit: str, destination: Path) -> int:
                 )
             finally:
                 suite.close()
-            # Only empty chunks ran this time, and the earlier passes ran tests.
+            # Exit 5: this attempt collected nothing; earlier attempts ran the tests.
             if status == 5 and reused:
                 status = 0
             if status not in (0, 1):

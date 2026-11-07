@@ -589,9 +589,8 @@ def run(
     lock: Lock | None = None,
     on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
-    """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
-    as it ends; 1 when a test failed, and any other ending stops the run. Each chunk
-    ends in *on_chunk_exit*, once its descendants are gone and its status is known."""
+    """Run *planned* chunks on *budget*'s lanes, printing each as it ends and telling
+    *on_chunk_exit* its code; 1 when a test failed, any other ending stops the run."""
     environment = dict(os.environ if environment is None else environment)
     if "PYTEST_ADDOPTS" in environment:
         environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])

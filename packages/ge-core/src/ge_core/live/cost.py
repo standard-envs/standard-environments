@@ -28,8 +28,8 @@ _TOKEN_FIELDS = (
 
 
 def litellm_module() -> Any | None:
-    """Load LiteLLM on first use, so importing this module costs no memory; `None`
-    where the image ships none (the batch runner), leaving estimates unpriced."""
+    """Import LiteLLM on first use, so importing this module does not load it; `None`
+    where the image ships none (the batch runner), which leaves estimates unpriced."""
     try:
         import litellm
     except ImportError:
