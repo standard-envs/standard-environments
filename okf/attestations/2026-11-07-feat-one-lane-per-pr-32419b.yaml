@@ -12,3 +12,10 @@
   status: pass
   method: "Read the clone-gate sentence and the suite-lock sentence against scripts/suite_lock.py and scripts/lanes/bounded_suite.py. Did not re-read the rest of the note."
   details: "Pytest holds one of ten lane slots and the gate budget is one lane."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "grok/feat/one-lane-per-pr"
+  at: "2026-11-07T20:47:45Z"
+  kind: reread
+  status: pass
+  method: "Read the Zero-gate sentence against scripts/run_zero_tests.py and ge_api.testing.worker_database_url. Did not re-read the rest of the note."
+  details: "The Zero gate appends its gwN slot to ge_test_zero_gate before building the migration template."
