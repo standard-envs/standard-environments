@@ -6,10 +6,10 @@ export const READ_KINDS: ReadKind[] = [
   {kind: 'analysis', prefix: 'analyses', ids: ['analysisId'], context: 'allowedAnalyses'},
   // Decided with its analysis, so no query names it.
   {kind: 'analysis_evidence', context: 'evidenceAnalyses'},
-  {kind: 'task', prefix: 'tasks', ids: ['taskId', 'taskIds'], context: 'allowedTasks'},
-  {kind: 'trial', prefix: 'trials', ids: ['trialId', 'trialIds'], context: 'allowedTrials'},
+  {kind: 'task', prefix: 'tasks', ids: ['taskId'], context: 'allowedTasks'},
+  {kind: 'trial', prefix: 'trials', ids: ['trialId'], context: 'allowedTrials'},
   {kind: 'job', prefix: 'jobs', ids: ['jobId', 'jobIds'], context: 'allowedJobs'},
-  {kind: 'run_group', prefix: 'runGroups', ids: ['groupId', 'groupIds'], context: 'allowedGroups'},
+  {kind: 'run_group', prefix: 'runGroups', ids: ['groupId'], context: 'allowedGroups'},
   // Decided per source by the REST list's rule, so a list grant never widens a single-group read.
   {kind: 'run_group_list', context: 'listedGroups'},
   {kind: 'analyze_board', prefix: 'analyzeBoards', ids: ['boardId'], context: 'allowedBoards'},

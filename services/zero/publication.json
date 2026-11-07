@@ -170,17 +170,6 @@
       ]
     },
     {
-      "table": "run_groups",
-      "columns": [
-        "cancel_requested_at",
-        "created_at",
-        "group_id",
-        "planned_trial_count",
-        "selected_task_count",
-        "total_task_count"
-      ]
-    },
-    {
       "table": "task_display_projections",
       "columns": [
         "archive_digest",
@@ -192,18 +181,6 @@
         "state",
         "task_id",
         "updated_at"
-      ]
-    },
-    {
-      "table": "tasks",
-      "columns": [
-        "digest",
-        "name",
-        "org",
-        "state",
-        "task_id",
-        "version",
-        "visibility"
       ]
     },
     {
@@ -224,21 +201,6 @@
         "total_bytes",
         "trial_id",
         "updated_at"
-      ]
-    },
-    {
-      "table": "trials",
-      "columns": [
-        "agent_name",
-        "exception_type",
-        "finished_at",
-        "job_id",
-        "model_name",
-        "started_at",
-        "task_id",
-        "task_name",
-        "trial_id",
-        "trial_name"
       ]
     },
     {

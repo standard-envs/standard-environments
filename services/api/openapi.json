@@ -9573,6 +9573,40 @@
         "title": "DatasetPage",
         "type": "object"
       },
+      "DatasetPageSelection": {
+        "additionalProperties": false,
+        "description": "A dataset group's stored page a viewer asks to read; a dataset page always names\nits group, as its REST read does.",
+        "properties": {
+          "datasetId": {
+            "format": "uuid",
+            "title": "Datasetid",
+            "type": "string"
+          },
+          "groupId": {
+            "format": "uuid",
+            "title": "Groupid",
+            "type": "string"
+          },
+          "partitionId": {
+            "anyOf": [
+              {
+                "maxLength": 256,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partitionid"
+          }
+        },
+        "required": [
+          "datasetId",
+          "groupId"
+        ],
+        "title": "DatasetPageSelection",
+        "type": "object"
+      },
       "DatasetPipelineDefinitionRead": {
         "description": "A logical portfolio row; worker checkout paths are intentionally absent.",
         "properties": {
@@ -13492,6 +13526,38 @@
           "version"
         ],
         "title": "GradingTaskVersionRead",
+        "type": "object"
+      },
+      "GroupListSelection": {
+        "additionalProperties": false,
+        "description": "A source whose run group list a viewer asks to read: exactly one of a dataset\nand a custom benchmark.",
+        "properties": {
+          "customBenchmarkId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custombenchmarkid"
+          },
+          "datasetId": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetid"
+          }
+        },
+        "title": "GroupListSelection",
         "type": "object"
       },
       "GroupWatch": {
@@ -28576,11 +28642,22 @@
       "SyncAuthorizationRequest": {
         "description": "A bounded set; empty requests still revalidate the caller's identity.",
         "properties": {
+          "group_lists": {
+            "items": {
+              "$ref": "#/components/schemas/GroupListSelection"
+            },
+            "maxItems": 100,
+            "title": "Group Lists",
+            "type": "array"
+          },
           "pages": {
             "items": {
               "anyOf": [
                 {
                   "$ref": "#/components/schemas/PageSelection"
+                },
+                {
+                  "$ref": "#/components/schemas/DatasetPageSelection"
                 },
                 {
                   "$ref": "#/components/schemas/ModelPageSelection"
@@ -28617,6 +28694,7 @@
               "trial",
               "job",
               "run_group",
+              "run_group_list",
               "analysis",
               "analysis_evidence",
               "analyze_board",
