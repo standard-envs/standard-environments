@@ -558,12 +558,14 @@ async def stream_trial(
                 revalidate = True
                 yield _sse("state", _public_meta(previous_meta))
                 while True:
-                    wakes.data.clear()
                     revalidate = wakes.take_hint() or revalidate
                     if initial_snapshot is not None:
                         meta = initial_snapshot
                         initial_snapshot = None
                     else:
+                        # Cleared just before the read, so a notice after the open read
+                        # or during this one survives to the next wait.
+                        wakes.data.clear()
                         refreshed = await asyncio.to_thread(read_meta, trial_dir)
                         if refreshed is None:
                             fallback_events = await _shipped_closing_events(

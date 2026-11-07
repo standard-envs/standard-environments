@@ -412,9 +412,9 @@ async def test_an_idle_relay_stream_waits_for_a_notice_with_no_timer(
     assert text.count("id: 1\n") == 1 and text.count("id: 2\n") == 1
     assert text.index("preview two") < text.index("event: complete")
     assert '"message":"final"' in text
-    # One read at open; a notice costs two (the new batch, then the empty read that
-    # shows the page was not capped).
-    assert reads == [1, 3]
+    # A read that finds a batch is followed at once by an empty one (the page may have
+    # been capped): two at open, where step 1 waits, and two per notice.
+    assert reads == [2, 4]
     assert sleeps == []
 
 

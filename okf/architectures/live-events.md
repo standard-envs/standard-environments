@@ -318,9 +318,11 @@ LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
 `custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
 or an editor demotion reaches an open stream. A source with no trigger (campaign exposure,
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
-a revocation but never sends after it. With LISTEN down, an open stream authorizes once more and
-closes, and a new stream is refused with 503 before any read. The local-lane stream waits on the
-native file watcher and `job:<id>`; it asks the watcher for no timeout.
+a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
+is refused with 503 before any read. The local-lane stream waits on the native file watcher and
+`job:<id>`; it asks the watcher for no timeout, and clears its data notice just before each re-read,
+so a `job:<id>` notice landing after the open read is not lost.
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was

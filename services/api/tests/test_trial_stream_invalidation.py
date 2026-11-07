@@ -451,6 +451,19 @@ def _watch_scoping(monkeypatch) -> asyncio.Event:
     return scoped
 
 
+def _watch_waiting(monkeypatch) -> asyncio.Event:
+    """Set once an open stream waits for a wake, so a test acts on an idle stream."""
+    waiting = asyncio.Event()
+    original = TrialStreamWakes.until_woken
+
+    async def until_woken(self, *also):
+        waiting.set()
+        await original(self, *also)
+
+    monkeypatch.setattr(TrialStreamWakes, "until_woken", until_woken)
+    return waiting
+
+
 def _count_authorizations(monkeypatch) -> list[int]:
     """One entry per `may_continue_trial_stream` the open streams make."""
     checks: list[int] = []
@@ -504,17 +517,17 @@ async def test_a_committed_privacy_change_ends_an_idle_ordinary_stream(
 async def test_listener_loss_reauthorizes_once_then_closes_and_refuses_new_streams(
     replica, monkeypatch
 ) -> None:
-    """With LISTEN down a revocation could not reach an open stream, so it checks once
+    """With LISTEN down a revocation could not reach an idle stream, so it checks once
     more and closes, and a new stream is refused before any read (503, retried with
     backoff by the browser) until the listener is back."""
     monkeypatch.setattr(invalidation_module, "TASK_SHARE_RECONNECT_DELAYS", (60,))
     checks = _count_authorizations(monkeypatch)
-    scoped = _watch_scoping(monkeypatch)
+    waiting = _watch_waiting(monkeypatch)
     stream_ref, _ = await _owner_job(replica)
     request = asyncio.create_task(
         replica.client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-admin"))
     )
-    await asyncio.wait_for(scoped.wait(), timeout=10)
+    await asyncio.wait_for(waiting.wait(), timeout=10)
     listener = replica.app.state.trial_stream_authorization_listener
     assert listener.connected
 
