@@ -598,3 +598,68 @@ async def test_model_handoff_refuses_drift_or_an_unknown_group(
     with pytest.raises(HTTPException) as error:
         await analyze_context(session, principal, benchmark.benchmark_id, selection)
     assert error.value.status_code == 409
+
+
+async def _refused_while_building(
+    session, monkeypatch, benchmark, principal, selection
+):
+    """Analyze the selection while its page is Building; return the refusal."""
+    from ge_api.leaderboard_model_schemas import LeaderboardModelPage
+    from ge_api.schemas import BenchmarkLeaderboardPage
+    from ge_api.services import task_qa_analyze
+    from ge_api.services.stored_leaderboard import building_page
+
+    owner = ("benchmark", benchmark.benchmark_id)
+    standard = selection.grouping == "standard"
+
+    async def building(*_args, **_kwargs):
+        """The page a saved group answers before its first build."""
+        if standard:
+            return building_page(
+                BenchmarkLeaderboardPage,
+                owner,
+                "missing",
+                benchmark_id=benchmark.benchmark_id,
+                group_id=selection.group_id,
+                partition_id=selection.partition_id,
+                limit=50,
+                offset=0,
+            )
+        return building_page(
+            LeaderboardModelPage,
+            owner,
+            "missing",
+            benchmark_id=benchmark.benchmark_id,
+            ignore_task_versions=True,
+            limit=50,
+            offset=0,
+        )
+
+    name = "read_leaderboard" if standard else "model_group_page"
+    monkeypatch.setattr(task_qa_analyze, name, building)
+    with pytest.raises(HTTPException) as error:
+        await analyze_context(session, principal, benchmark.benchmark_id, selection)
+    return error.value
+
+
+async def test_a_building_group_is_refused_as_building_not_as_changed(
+    session, selected, monkeypatch
+):
+    """A group whose page is Building has no rows yet, so Task QA says so instead of
+    asking for a refresh that cannot help until its build lands."""
+    benchmark, principal, _, selection = selected
+    refusal = await _refused_while_building(
+        session, monkeypatch, benchmark, principal, selection
+    )
+    assert refusal.status_code == 409 and "still building" in refusal.detail
+
+
+async def test_a_building_model_setup_is_refused_as_building_not_as_changed(
+    session, model_selected, monkeypatch
+):
+    """The model groups read says the same of a setup whose page is Building."""
+    benchmark, principal, _, selection, _ = model_selected
+    refusal = await _refused_while_building(
+        session, monkeypatch, benchmark, principal, selection
+    )
+    assert refusal.status_code == 409 and "still building" in refusal.detail

@@ -142,6 +142,8 @@ set -o pipefail
 : "${LITELLM_DATABASE_URL:?set LITELLM_DATABASE_URL}"
 mkdir -p logs
 uv run --project infra/litellm python infra/litellm/bootstrap.py
+# The callback is not beside the config; Cloud Run uses the same directory via PYTHONPATH.
+export PYTHONPATH="infra/litellm/callbacks${PYTHONPATH:+:$PYTHONPATH}"
 uv run --project infra/litellm litellm --config infra/litellm/config.yaml \
   --host 127.0.0.1 --port 4000 \
   --enforce_prisma_migration_check --use_v2_migration_resolver \

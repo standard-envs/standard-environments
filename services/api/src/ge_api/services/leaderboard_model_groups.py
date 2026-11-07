@@ -71,7 +71,9 @@ from ge_api.services.score_state import scores_state
 from ge_api.services.stored_leaderboard import (
     COVERAGE_COLUMNS,
     answer_from_store,
+    building_page,
     coverage_of,
+    reads_live,
     stored_columns,
     viewer_may_read_stored_page,
     viewer_reads_dataset_page,
@@ -720,6 +722,21 @@ async def model_group_page(
                 await mark_setups(session, kind, [context.row.id])
             if context.row.dirty or unbuilt:
                 request_rebuilds(session, [(kind, context.owner.owner_id)])
+                if not built:
+                    return building_page(
+                        LeaderboardModelPage,
+                        (kind, context.owner.owner_id),
+                        "missing",
+                        benchmark_id=context.owner.owner_id,
+                        ignore_task_versions=True,
+                        limit=limit,
+                        offset=offset,
+                    )
+            if not built:
+                reads_live((kind, context.owner.owner_id), "unstored")
+    elif body is not None:
+        kind = "benchmark" if context.owner.benchmark is not None else "dataset"
+        reads_live((kind, context.owner.owner_id), "preview")
     evidence = context.evidence
     family_rows = sa.select(selected_family_rows(families)).cte("model_group_families")
     task_ids = [UUID(key) for key in task_keys]

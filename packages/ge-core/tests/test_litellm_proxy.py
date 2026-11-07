@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 from datetime import UTC, datetime
@@ -539,6 +540,7 @@ async def test_proxy_error_retains_sanitized_http_status() -> None:
 
 
 def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
+    """OpenRouter routes stay in config, and session forwarding is explicit."""
     config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
 
     assert config["model_list"] == [
@@ -562,11 +564,60 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
             },
         },
     ]
+    assert config["general_settings"]["forward_client_headers_to_llm_api"] is True
     assert config["general_settings"] == {
         "master_key": "os.environ/LITELLM_MASTER_KEY",
         "database_url": "os.environ/LITELLM_DATABASE_URL",
         "store_model_in_db": True,
+        "forward_client_headers_to_llm_api": True,
     }
+    assert config["litellm_settings"]["callbacks"] == [
+        "strip_provider_headers.handler",
+        "ge_callbacks.proxy_handler_instance",
+    ]
+
+
+def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
+    """The local task puts the callback directory on PYTHONPATH."""
+    import sys
+    import tomllib
+
+    from litellm.proxy.types_utils.utils import get_instance_fn
+
+    task = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]["litellm"]["run"]
+    assert "PYTHONPATH" in task and "infra/litellm/callbacks" in task
+    callbacks = str(ROOT / "infra" / "litellm" / "callbacks")
+    sys.path.insert(0, callbacks)
+    try:
+        handler = get_instance_fn(
+            "ge_callbacks.proxy_handler_instance",
+            config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
+        )
+    finally:
+        sys.path.remove(callbacks)
+    assert type(handler).__name__ == "ServingProviderStamp"
+
+
+def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
+    """The forward flag must not send the Cloud Run token or x-request-id upstream."""
+    from litellm.proxy.types_utils.utils import get_instance_fn
+
+    handler = get_instance_fn(
+        "strip_provider_headers.handler",
+        config_file_path=str(ROOT / "infra/litellm/config.yaml"),
+    )
+    headers = {
+        "x-session-id": "ge-kept",
+        "X-Serverless-Authorization": "Bearer hop-token",
+        "x-request-id": "req-1",
+    }
+
+    data = asyncio.run(
+        handler.async_pre_call_hook(None, None, {"headers": headers}, "acompletion")
+    )
+
+    assert data["headers"] == {"x-session-id": "ge-kept"}
+    assert "hop-token" not in str(data["headers"])
 
 
 async def test_proxy_lists_only_one_platform_providers_db_models() -> None:
@@ -793,6 +844,140 @@ async def test_key_usage_is_none_when_the_proxy_returns_no_log_list() -> None:
         assert await client.key_usage("abc") is None
 
 
+def _spend_fixture(name: str) -> dict[str, object]:
+    """One spend row LiteLLM built, not a hand-written stand-in."""
+    path = Path(__file__).parent / "fixtures" / name
+    loaded = json.loads(path.read_text())
+    if not isinstance(loaded, dict):
+        raise AssertionError(f"{name} is not an object")
+    return loaded
+
+
+def _usage_transport(rows: list[object]) -> httpx.MockTransport:
+    """A spend-log response of exactly `rows`."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        """Return the spend rows this transport was given."""
+        return httpx.Response(200, json=rows)
+
+    return httpx.MockTransport(respond)
+
+
+async def _key_usage(rows: list[object]):
+    """What key_usage returns for a spend log of exactly `rows`."""
+    async with httpx.AsyncClient(transport=_usage_transport(rows)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://127.0.0.1:4000",
+            master_key="sk-master-secret",
+            http=http,
+        )
+        return await client.key_usage("hashed-token")
+
+
+async def test_key_usage_groups_rows_by_model_and_serving_provider() -> None:
+    """Two providers of one model stay separate, and the job total includes both."""
+    wafer = _spend_fixture("spend_row_fixture_acompletion.json")
+    crusoe = _spend_fixture("spend_row_fixture_anthropic_messages.json")
+    metadata = crusoe["metadata"]
+    assert isinstance(metadata, dict)
+    metadata["spend_logs_metadata"] = {"served_by": "Crusoe"}
+    usage = await _key_usage([wafer, crusoe])
+
+    assert usage is not None
+    assert (usage.requests, usage.prompt_tokens, usage.completion_tokens) == (
+        2,
+        10000,
+        2,
+    )
+    assert [
+        (
+            item.model,
+            item.provider,
+            item.calls,
+            item.prompt_tokens,
+            item.cached_tokens,
+            item.cache_write_tokens,
+        )
+        for item in usage.providers
+    ] == [
+        (
+            "openrouter/deepseek/deepseek-v4-flash",
+            "Crusoe",
+            1,
+            5000,
+            4800,
+            0,
+        ),
+        (
+            "openrouter/deepseek/deepseek-v4-flash",
+            "Wafer",
+            1,
+            5000,
+            4800,
+            0,
+        ),
+    ]
+
+
+async def test_key_usage_counts_unstamped_rows_in_totals_but_not_in_providers() -> None:
+    """A row with no serving provider still counts, and gets no provider group."""
+    stamped = _spend_fixture("spend_row_fixture_acompletion.json")
+    usage = await _key_usage(
+        [
+            stamped,
+            {
+                "model": "openrouter/openai/gpt-4.1",
+                "prompt_tokens": 100,
+                "completion_tokens": 1,
+                "spend": 0.0,
+                "metadata": {},
+            },
+        ]
+    )
+
+    assert usage is not None
+    assert (usage.requests, usage.prompt_tokens) == (2, 5100)
+    assert [item.provider for item in usage.providers] == ["Wafer"]
+    assert usage.providers[0].calls == 1
+
+
+async def test_key_usage_reads_cached_and_write_tokens_from_the_usage_object() -> None:
+    """Cache read and write counts come from prompt_tokens_details, summed per group."""
+    usage = await _key_usage(
+        [
+            _spend_fixture("spend_row_fixture_acompletion.json"),
+            _spend_fixture("spend_row_fixture_anthropic_messages.json"),
+        ]
+    )
+
+    assert usage is not None
+    assert len(usage.providers) == 1
+    group = usage.providers[0]
+    assert (group.provider, group.calls, group.prompt_tokens) == ("Wafer", 2, 10000)
+    assert (group.cached_tokens, group.cache_write_tokens) == (9600, 0)
+
+
+async def test_key_usage_cached_tokens_are_none_when_a_row_does_not_report_them() -> (
+    None
+):
+    """One row that omits a cache count makes that count unknown for the group."""
+    first = _spend_fixture("spend_row_fixture_acompletion.json")
+    second = _spend_fixture("spend_row_fixture_anthropic_messages.json")
+    metadata = second["metadata"]
+    assert isinstance(metadata, dict)
+    usage_object = metadata["usage_object"]
+    assert isinstance(usage_object, dict)
+    details = usage_object["prompt_tokens_details"]
+    assert isinstance(details, dict)
+    del details["cached_tokens"]
+    usage = await _key_usage([first, second])
+
+    assert usage is not None
+    assert len(usage.providers) == 1
+    assert usage.providers[0].cached_tokens is None
+    assert usage.providers[0].cache_write_tokens == 0
+
+
 def _pricing_payload() -> dict[str, object]:
     return {
         "model_name": "cheaperinference/gpt-4.1-nano",
@@ -865,6 +1050,34 @@ async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
 
     assert outcome == "updated"
     assert seen == ["/model/update", "/model/delete"]
+
+
+async def test_a_kept_cache_rate_rotates_the_row() -> None:
+    """A kept cache rate the payload dropped does not count as applied."""
+    payload = _pricing_payload()
+    info = dict(payload["model_info"])  # type: ignore[arg-type]
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Echo the new base rates and a cache rate the payload no longer sends."""
+        seen.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                200,
+                json={"model_info": {**info, "cache_read_input_token_cost": 0.5}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        outcome = await proxy.upsert_platform_model(
+            payload, existing_ids=["cheaperinference/gpt-4.1-nano"]
+        )
+
+    assert outcome == "rotated"
+    assert seen == ["/model/update", "/model/new", "/model/delete"]
 
 
 async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:

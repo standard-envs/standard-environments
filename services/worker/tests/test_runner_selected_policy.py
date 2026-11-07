@@ -7,7 +7,7 @@ import pytest
 import sqlalchemy as sa
 from test_durability import FakeRunner, make_service
 
-from ge_api.db.tables import RunnerPreparationPolicy
+from ge_api.db.tables import JobSubmission, RunnerPreparationPolicy
 from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import (
     RunnerImageRequest,
@@ -16,6 +16,7 @@ from ge_core.runner_images import (
 )
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
+from ge_worker.service import HOLD_RETRY
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.payloads import Phase
 
@@ -100,7 +101,7 @@ async def test_other_contract_worker_cannot_replace_selected_proof(session, oper
         with pytest.raises(RunnerPreparationPending, match="selected"):
             await service._prepared_launch_runner(row, session)
     else:
-        assert await service._prepare_runner_image(session, row) == 10
+        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
     assert (
         row.runner_image_workflow_id,
         row.runner_image_run_id,
@@ -207,7 +208,7 @@ async def test_policy_mismatch_or_absence_retains_failure_and_original_deadline(
     row.runner_image_error = "selected previous failure"
     started = datetime.now(UTC) - timedelta(minutes=4)
     row.runner_image_started_at = started
-    assert await service._prepare_runner_image(session, row) == 10
+    assert await service._prepare_runner_image(session, row) == HOLD_RETRY
     assert row.runner_image_error == "selected previous failure"
     assert row.runner_image_started_at == started
     row.runner_image_started_at = started - timedelta(minutes=46)
@@ -550,7 +551,7 @@ async def test_two_worker_sequence_cannot_flip_selected_generation(session, chan
         row.runner_image_run_id,
         row.runner_image_digest,
     )
-    assert await previous._prepare_runner_image(session, row) == 10
+    assert await previous._prepare_runner_image(session, row) == HOLD_RETRY
     await previous._invalidate_runner_preparations(
         session, await previous._current_runner_requests(session)
     )
@@ -632,6 +633,77 @@ async def test_publication_configuration_error_isolates_policy_lane(
             "DELETE FROM runner_preparation_policies WHERE deployment = $1", deployment
         )
         await lease.release()
+
+
+async def test_a_published_policy_change_marks_the_held_heads_due(
+    database_url, session
+):
+    """A row held for want of a selected policy waits on a committed change: publishing
+    one marks the head due at once, and republishing the same selection marks none."""
+    from uuid import uuid4
+
+    from ge_worker.control_lease import acquire_control_lease
+
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
+    )
+    service, _ = worker(session, request, request.repository + ":main")
+    deployment = "policy-held-" + uuid4().hex
+    service._services = replace(
+        service._services,
+        settings=service._services.settings.model_copy(
+            update={"deployment_name": deployment}
+        ),
+    )
+    lease = await acquire_control_lease(
+        database_url, deployment, on_lost=lambda _: None, watch_seconds=60
+    )
+    service._control_lease = lease
+    row = await store.enqueue(session, harbor_job_config={}, environment="gcpbatch")
+    row.deployment, row.workflow_run_id = deployment, "owner"
+    row.wait_reason, row.runner_image_held_at = "runner_image", datetime.now(UTC)
+    await session.commit()
+    try:
+        await service.publish_runner_policy()
+        await session.refresh(row)
+        marked = row.look_at
+        row.look_at = None
+        await session.commit()
+        await service.publish_runner_policy()
+        await session.refresh(row)
+    finally:
+        await lease.connection.execute(
+            "DELETE FROM runner_preparation_policies WHERE deployment = $1", deployment
+        )
+        await lease.release()
+    assert marked is not None
+    assert row.look_at is None
+
+
+async def test_a_launch_that_meets_a_pending_image_keeps_the_ten_second_backoff(
+    session, users
+):
+    """The one numeric image wait left is a failure backoff: the launch requeues its row
+    ten seconds out, without charging an attempt, for the dispatcher's due pass."""
+    from test_durability import _admitted_reservation
+
+    class PendingRunner(FakeRunner):
+        """A lane whose image is not ready when the launch submits."""
+
+        async def submit(self, spec):
+            """Refuse the submit as a registry that has not caught up would."""
+            raise RunnerPreparationPending("registry not ready")
+
+    service = make_service(session, PendingRunner(), WorkerSettings())
+    await service.submit(session, {"jobs": []}, submitted_by="dev-contributor")
+    job_id, run_id = await _admitted_reservation(service, session)
+    before = datetime.now(UTC)
+
+    await service.launch(job_id, run_id)
+
+    job = await session.get(JobSubmission, job_id, populate_existing=True)
+    assert (job.status, job.wait_reason) == (RunStatus.PENDING, "runner_image")
+    assert timedelta(seconds=9) <= job.available_at - before <= timedelta(seconds=12)
 
 
 async def test_unexpected_policy_error_still_refuses_startup(session, monkeypatch):

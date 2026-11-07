@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from ge_core.bundle import skill_reference
 from ge_core.conversation_tools import OPERATIONS
+from ge_core.enclosing import enclosing
 from ge_core.file_digest import sha256_file
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -55,13 +56,7 @@ def plugins_root() -> Path | None:
     configured = os.environ.get("GE_PLUGINS_ROOT", "").strip()
     if configured:
         return Path(configured)
-    package_root = Path(__file__).resolve().parents[4]
-    for start in (Path.cwd(), package_root):
-        for root in (start, *start.parents):
-            candidate = root / _PLUGINS_RELATIVE
-            if candidate.is_dir():
-                return candidate
-    return None
+    return enclosing(_PLUGINS_RELATIVE, Path.cwd(), Path(__file__).resolve().parents[4])
 
 
 class PluginManifestError(ValueError):

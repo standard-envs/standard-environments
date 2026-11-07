@@ -4,14 +4,14 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/data/client";
 import { docsKeys, fetchDocsPage, fetchDocsPages, searchDocs, type DocsBlock, type DocsPageSummary, type DocsView } from "@/data/docs-client";
 import { useDocs } from "@/lib/docs-context";
 import { docsEditorHref, docsEditorReturn } from "@/lib/docs-editor-return";
-import { DOCS_TARGETS, docsTargetHostsPath } from "@/lib/docs-targets";
+import { DOCS_TARGETS, docsTargetAccessible, docsTargetHostsPath } from "@/lib/docs-targets";
 import { useIdentity } from "@/lib/identity";
 import { useLiveSubjects } from "@/lib/live-events";
 import { DocsBlocks, docsInlineText } from "./docs-blocks";
@@ -69,19 +69,117 @@ export function selectedDocsAnchor(container: HTMLElement, selection: Selection 
   return { block_id: block.dataset.docBlockId, quote: selection.toString(), start: offset, end: offset + Array.from(selection.toString()).length };
 }
 
+type OutlineNode = { block: DocsBlock; children: OutlineNode[] };
+
+/** Group flat page headings into a hierarchical outline tree by heading level. */
+function groupHeadings(headings: DocsBlock[]): OutlineNode[] {
+  const roots: OutlineNode[] = [];
+  const stack: { level: number; node: OutlineNode }[] = [];
+  for (const block of headings) {
+    const level = Number(block.props?.level ?? 2);
+    const node: OutlineNode = { block, children: [] };
+    while (stack.length > 0 && stack[stack.length - 1]!.level >= level) stack.pop();
+    if (stack.length > 0) stack[stack.length - 1]!.node.children.push(node);
+    else roots.push(node);
+    stack.push({ level, node });
+  }
+  return roots;
+}
+
+/** Return enclosing heading IDs from nearest parent to outermost section. */
+function ancestorHeadingIds(blocks: DocsBlock[], blockId: string): string[] {
+  const index = blocks.findIndex(/** Locate the selected block in document order. */ (block) => block.id === blockId);
+  if (index <= 0) return [];
+  const ancestors: string[] = [];
+  let currentLevel = blocks[index]!.type === "heading" ? Number(blocks[index]!.props?.level ?? 2) : Infinity;
+  for (let i = index - 1; i >= 0; i--) {
+    if (blocks[i]!.type !== "heading") continue;
+    const level = Number(blocks[i]!.props?.level ?? 2);
+    if (level < currentLevel) {
+      ancestors.push(blocks[i]!.id);
+      currentLevel = level;
+    }
+  }
+  return ancestors;
+}
+
+/** Format a heading block's text for the sidebar outline. */
+function headingLabel(block: DocsBlock): string {
+  return Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section";
+}
+
+/** Render the collapsible section outline for the active guide. */
+function DocsOutline({ pageSlug, activeBlockId, blocks, sectionHref, onSelect }: { pageSlug: string; activeBlockId?: string; blocks: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested section groups expanded. */ () => new Set());
+  const [lastSelectionKey, setLastSelectionKey] = useState("");
+  const headings = blocks.filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  const outlineGroups = groupHeadings(headings);
+  const selectionKey = `${pageSlug}:${activeBlockId ?? ""}:${headings.length}`;
+  if (selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    const expandIds = activeBlockId ? [activeBlockId, ...ancestorHeadingIds(blocks, activeBlockId)] : [];
+    if (expandIds.some(/** Check whether any active section ancestor is collapsed. */ (id) => collapsed.has(id))) {
+      setCollapsed(/** Expand section ancestors along the active selection path. */ (current) => { const next = new Set(current); expandIds.forEach(/** Remove each active section ancestor from the collapsed set. */ (id) => next.delete(id)); return next; });
+    }
+  }
+  /** Toggle whether a section's nested subsections are shown. */
+  function toggle(id: string) {
+    setCollapsed(/** Flip the collapsed state for this section. */ (current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; });
+  }
+  /** Render nested section outline items for the selected guide. */
+  function renderNodes(nodes: OutlineNode[], depth = 0): React.ReactNode {
+    return <ul className={depth > 0 ? "ml-3 border-l border-border-soft pl-2 space-y-0.5" : "space-y-0.5"}>
+      {nodes.map(/** Render each section and its nested subsections. */ ({ block, children }) => {
+        const secOpen = !collapsed.has(block.id);
+        const label = headingLabel(block);
+        return <li key={block.id}>
+          <div className="flex items-center gap-0.5">
+            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
+            <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(block.id); onSelect(pageSlug, block.id); } }}>{label}</a>
+          </div>
+          {children.length > 0 && secOpen && renderNodes(children, depth + 1)}
+        </li>;
+      })}
+    </ul>;
+  }
+  return <nav aria-label="On this page" className="ml-3 mt-0.5 border-l border-border-soft pl-2">{renderNodes(outlineGroups)}</nav>;
+}
+
 /** Render hierarchical documentation links within the reader. */
-function DocsTree({ pages, selected, onSelect }: { pages: DocsPageSummary[]; selected?: string; onSelect: (slug: string) => void }) {
+function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelect }: { pages: DocsPageSummary[]; selected?: string; activeBlockId?: string; blocks: DocsBlock[]; sectionHref: (pageSlug: string, blockId: string) => string; onSelect: (slug: string, blockId?: string) => void }) {
+  const [collapsed, setCollapsed] = useState<Set<string>>(/** Start with nested guide groups expanded. */ () => new Set());
+  const [lastSelectionKey, setLastSelectionKey] = useState("");
   const ids = new Set(pages.map(/** Collect the page IDs in the tree. */ (page) => page.id));
+  const hasOutlineHeadings = blocks.some(/** Check whether the active guide has headings. */ (block) => block.type === "heading");
+  const selectionKey = `${selected ?? ""}:${activeBlockId ?? ""}:${pages.length}`;
+  if (selectionKey !== lastSelectionKey) {
+    setLastSelectionKey(selectionKey);
+    const expandIds: string[] = []; const seen = new Set<string>();
+    for (let current = pages.find(/** Find the selected page in the tree. */ (page) => page.slug === selected); current && !seen.has(current.id); current = pages.find(/** Walk to the parent page. */ (page) => page.id === current?.parent_id)) { seen.add(current.id); expandIds.push(current.id); }
+    if (expandIds.some(/** Check whether any ancestor page is collapsed. */ (id) => collapsed.has(id))) {
+      setCollapsed(/** Expand ancestor pages along the active selection path. */ (current) => { const next = new Set(current); expandIds.forEach(/** Remove each active ancestor from the collapsed set. */ (id) => next.delete(id)); return next; });
+    }
+  }
+  /** Toggle whether a parent guide's nested children are shown. */
+  function toggle(id: string) { setCollapsed(/** Flip the collapsed state for this parent page. */ (current) => { const next = new Set(current); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
   /** Render one subtree in stored position order. */
   function subtree(parent: string | null, ancestors: Set<string>): React.ReactNode {
     return <ul className={parent ? "ml-3 border-l border-border-soft pl-2" : "space-y-0.5"}>
       {pages.filter(/** Keep children of this parent or top-level pages. */ (page) => parent ? page.parent_id === parent : !page.parent_id || !ids.has(page.parent_id))
-        .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => <li key={page.id}>
-          <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={selected === page.slug ? "page" : undefined}
-            className={`block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${selected === page.slug ? "bg-elev text-accent" : "text-muted"}`}
-            onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); onSelect(page.slug); } }}>{page.title}</Link>
-          {pages.some(/** Detect whether this page has children. */ (item) => item.parent_id === page.id) && subtree(page.id, new Set([...ancestors, page.id]))}
-        </li>)}
+        .sort(/** Order sibling pages by position, then title. */ (a, b) => a.position - b.position || a.title.localeCompare(b.title)).filter(/** Exclude pages already in this path. */ (page) => !ancestors.has(page.id)).map(/** Render each page and its descendants. */ (page) => {
+          const isSelected = selected === page.slug;
+          const hasChildPages = pages.some(/** Detect whether this page has children. */ (item) => item.parent_id === page.id && !ancestors.has(item.id));
+          const hasOutline = isSelected && hasOutlineHeadings;
+          const hasChildren = hasChildPages || hasOutline; const isOpen = !collapsed.has(page.id);
+          return <li key={page.id}>
+            <div className="flex items-center gap-0.5">
+              {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="shrink-0 rounded p-1 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
+              <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={isSelected ? "page" : undefined} className={`min-w-0 flex-1 block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${isSelected ? "bg-elev text-accent" : "text-muted"}`} onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
+            </div>
+            {hasOutline && isOpen && <DocsOutline pageSlug={page.slug} activeBlockId={activeBlockId} blocks={blocks} sectionHref={sectionHref} onSelect={onSelect} />}
+            {hasChildPages && isOpen && subtree(page.id, new Set([...ancestors, page.id]))}
+          </li>;
+        })}
     </ul>;
   }
   return <nav aria-label="Documentation pages">{subtree(null, new Set())}</nav>;
@@ -95,6 +193,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const appHash = useSyncExternalStore(subscribeHash, currentHash, serverHash);
   const { identity, capabilities } = useIdentity();
   const isAdmin = capabilities?.isAdmin === true;
+  const canWrite = capabilities?.canWrite !== false;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [feedback, setFeedback] = useState(false);
@@ -104,7 +203,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const [showDrafts, setShowDrafts] = useState(false);
   const [navigationCollapsed, setNavigationCollapsed] = useState(/** Restore the saved documentation navigation preference. */ () => { try { return localStorage.getItem("ge.docs.navigationCollapsed") === "true"; } catch { return false; } });
   const article = useRef<HTMLDivElement>(null);
-  const pendingReveal = useRef<{ slug: string; blockId?: string } | undefined>(undefined);
+  const pendingReveal = useRef<{ slug: string; blockId?: string; armed?: boolean } | undefined>(undefined);
   const scrolledSlug = useRef<string | undefined>(undefined);
   const treeKey = [...docsKeys.pages(), identity.userId];
   const tree = useQuery({ queryKey: treeKey, queryFn: /** Read the documentation page hierarchy. */ ({ signal }) => fetchDocsTree("published", signal) });
@@ -151,11 +250,18 @@ export function DocsReader({ slug }: { slug?: string }) {
 
   const showInApp = docs.showInApp;
   const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
-    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => (binding.key !== "task-qa" || isAdmin) && DOCS_TARGETS.some(/** Check whether this target is registered. */ (target) => target.key === binding.key));
-    const target = blockId ? bindings.find(/** Find the target bound to the selected section. */ (binding) => binding.block_id === blockId) : bindings[0];
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
+    const chain = blockId ? [blockId, ...(pageData?.slug === selectedPage.slug ? ancestorHeadingIds(docsOutline(pageData.blocks), blockId) : [])] : [];
+    let candidates = blockId ? [] as typeof bindings : bindings;
+    for (const id of chain) {
+      const matching = bindings.filter(/** Keep targets bound to this heading level. */ (binding) => binding.block_id === id);
+      if (matching.length > 0) { candidates = matching; break; }
+    }
+    if (blockId && candidates.length === 0 && pageData?.slug === selectedPage.slug) candidates = bindings.filter(/** Fall back to a page-level binding when no ancestor heading is bound. */ (binding) => !binding.block_id);
+    const target = candidates.find(/** Prefer a binding whose target is currently mounted. */ (binding) => Boolean(document.querySelector(`[data-docs-target="${binding.key}"]`))) ?? candidates[0];
     const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
-    if (registered) showInApp(registered.key, "automatic");
-  }, [showInApp, isAdmin]);
+    if (registered) showInApp(registered.key);
+  }, [showInApp, isAdmin, canWrite, pageData]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
@@ -165,18 +271,25 @@ export function DocsReader({ slug }: { slug?: string }) {
     pendingReveal.current = undefined;
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
-    if (docs.follow) {
-      const selectedPage = tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug) ?? (pageData?.slug === nextSlug ? pageData : undefined);
-      if (selectedPage) revealPageTarget(selectedPage, blockId);
-      else pendingReveal.current = { slug: nextSlug, blockId };
-    }
+    const selectedPage = (pageData?.slug === nextSlug ? pageData : undefined) ?? tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug);
+    const accessible = selectedPage?.targets.filter(/** Keep targets accessible to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
+    const needsPageBlocks = Boolean(blockId && selectedPage && pageData?.slug !== selectedPage.slug && !accessible?.some(/** Check whether the summary already binds this block. */ (binding) => binding.block_id === blockId));
+    if (selectedPage && !needsPageBlocks) revealPageTarget(selectedPage, blockId);
+    else pendingReveal.current = { slug: nextSlug, blockId, armed: selectedSlug === nextSlug };
   }
-  useEffect(/** Reveal a renamed guide's target once its page has resolved. */ () => {
+  useEffect(/** Cancel deferred reveals when browser history changes the selection. */ () => {
+    /** Clear any deferred reveal on browser history navigation. */
+    function clearPending() { pendingReveal.current = undefined; }
+    window.addEventListener("popstate", clearPending);
+    return /** Remove the history listener. */ () => window.removeEventListener("popstate", clearPending);
+  }, []);
+  useEffect(/** Reveal a renamed or deferred guide target once its page has resolved. */ () => {
     const pending = pendingReveal.current;
     if (!pending) return;
-    if (!docs.follow || selectedSlug !== pending.slug || page.error) { pendingReveal.current = undefined; return; }
-    if (pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
-  }, [docs.follow, page.error, pageData, revealPageTarget, selectedSlug]);
+    if (page.error || (pending.armed && selectedSlug !== pending.slug)) { pendingReveal.current = undefined; return; }
+    if (selectedSlug === pending.slug) pending.armed = true;
+    if (selectedSlug === pending.slug && pageData) { pendingReveal.current = undefined; revealPageTarget(pageData, pending.blockId); }
+  }, [page.error, pageData, revealPageTarget, selectedSlug]);
   /** Resolve followed and opening contexts only from published bindings. */
   useEffect(/** Follow the latest app target after bindings load. */ () => {
     const pending = docs.followedTarget;
@@ -194,13 +307,19 @@ export function DocsReader({ slug }: { slug?: string }) {
     for (let parent = target?.parentElement; parent && parent !== article.current; parent = parent.parentElement) {
       if (parent instanceof HTMLDetailsElement) parent.open = true;
     }
-    target?.scrollIntoView({ block: "start", behavior: "smooth" });
+    target?.scrollIntoView({ block: "start" });
   }
   /** Handle ordinary links to published guides without remounting the workspace. */
   function followArticleLink(event: React.MouseEvent<HTMLDivElement>) {
     if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     const anchor = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
-    if (!anchor || !article.current?.contains(anchor) || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
+    if (!anchor) {
+      const heading = event.target instanceof Element && !event.target.closest("button, summary") ? event.target.closest("h2, h3, h4") : null;
+      const blockId = heading?.closest<HTMLElement>("[data-doc-block-id]")?.dataset.docBlockId;
+      if (blockId && pageData && (!window.getSelection() || window.getSelection()?.isCollapsed)) select(pageData.slug, blockId);
+      return;
+    }
+    if (!article.current?.contains(anchor) || anchor.hasAttribute("download") || (anchor.target && anchor.target !== "_self")) return;
     const url = new URL(anchor.href, window.location.href);
     if (anchor.getAttribute("href")?.startsWith("#") && url.hash && pageData) {
       try { const blockId = decodeURIComponent(url.hash.slice(1)); event.preventDefault(); select(pageData.slug, blockId); } catch { /* Leave malformed fragments to the browser. */ }
@@ -230,7 +349,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     const hash = !appSearch.has("docs") || appSearch.has("docsBlock") ? appHash : "";
     return `?${params}${hash}`;
   }
-  const headings = docsOutline(pageData?.blocks ?? []).filter(/** Keep headings for the page outline. */ (block) => block.type === "heading");
+  const outlineBlocks = docsOutline(pageData?.blocks ?? []);
   return <div className={styles.reader}><div className={styles.layout} data-collapsed={navigationCollapsed}>
     <aside className={styles.sidebar} data-collapsed={navigationCollapsed}>
       <button type="button" className={`${styles.collapseButton} rounded p-1.5 hover:bg-elev`} aria-label={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} title={navigationCollapsed ? "Expand guide navigation" : "Collapse guide navigation"} aria-expanded={!navigationCollapsed} aria-controls="docs-guide-navigation" onClick={/** Toggle and remember the navigation state. */ () => { const next = !navigationCollapsed; setNavigationCollapsed(next); try { localStorage.setItem("ge.docs.navigationCollapsed", String(next)); } catch { /* Navigation still works without storage. */ } }}>
@@ -254,8 +373,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         <div className={styles.tree}>
         {tree.isPending && <p className="text-sm text-muted">Loading guides…</p>}
         {tree.error && <p role="alert" className="text-sm text-err">{tree.error.message}</p>}
-        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} onSelect={select} />}
-        {headings.length > 0 && !feedback && <nav aria-label="On this page" className="mt-4 border-t border-border-soft pt-3"><h3 className="mb-2 px-2 text-xs font-medium text-muted">On this page</h3>{headings.map(/** Link each heading in the page outline. */ (block) => <a key={block.id} className="block rounded px-2 py-1.5 text-xs text-muted hover:bg-elev hover:text-accent" href={sectionHref(pageData!.slug, block.id)} onClick={/** Select this guide without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); select(pageData!.slug, block.id); } }}>{Array.isArray(block.content) ? docsInlineText(block.content).trim() || "Section" : "Section"}</a>)}</nav>}
+        {tree.data && <DocsTree pages={tree.data} selected={pageData?.slug ?? selectedSlug} activeBlockId={anchor?.block_id ?? docs.blockId} blocks={!feedback ? outlineBlocks : []} sectionHref={sectionHref} onSelect={select} />}
         <button type="button" className="mt-4 block px-2 text-xs text-muted hover:text-accent" onClick={/** Toggle the feedback queue. */ () => setFeedback(!feedback)}>{feedback ? "Back to guide" : capabilities.isAdmin ? "Feedback queue" : "All suggestions"}</button>
         {capabilities.isAdmin && <div className="mt-4 border-t border-border-soft px-2 pt-3 text-xs">
           <Link className="block text-muted hover:text-accent" href={docsEditorHref("/docs/new/edit", editorReturn)}>Create page</Link>
@@ -283,10 +401,6 @@ export function DocsReader({ slug }: { slug?: string }) {
           <div ref={article} onClick={followArticleLink} onMouseUp={captureSelection} onKeyUp={captureSelection}>
             <DocsBlocks blocks={pageData.blocks} selectedBlockId={anchor?.block_id} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: pageData!.slug, revisionId: pageData!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(pageData!.id); }} />
           </div>
-          {pageData.targets.length > 0 && <div className="flex flex-wrap gap-2">{pageData.targets.map(/** Offer a button to reveal this app target. */ (target) => {
-            const registered = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === target.key);
-            return registered && (registered.key !== "task-qa" || isAdmin) && <Button key={target.key} size="sm" variant="ghost" onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp(registered.key)}>Show {registered.label} in app</Button>;
-          })}</div>}
           {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
           <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>
             <DocsProposalForm key={`proposal-${pageData.id}`} page={pageData} blockId={anchor?.block_id} /><DocsProposals key={`suggestions-${pageData.id}`} page={pageData} visible={discussionPage === pageData.id} returnTo={editorReturn} />

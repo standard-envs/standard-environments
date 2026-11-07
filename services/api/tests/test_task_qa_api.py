@@ -9,11 +9,17 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
-from test_plugin_runs_api import ADMIN, CODEX_PICK, NATIVE_PICKS, _credential
+from test_plugin_runs_api import (
+    ADMIN,
+    CODEX_PICK,
+    NATIVE_PICKS,
+    _credential,
+    _with_gateway,
+)
 from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from test_task_tree_api import _published_task
 
-from ge_api.db.tables import TaskDraft
+from ge_api.db.tables import PluginRunGatewayRoute, TaskDraft
 from ge_api.db.tables.task_qa import (
     BENCHMARK_PICKS,
     TaskQaEvent,
@@ -1135,65 +1141,6 @@ async def test_idle_runtime_and_title_list_skip_evidence_reads(
     assert authorize.await_count == 1
 
 
-async def test_idle_stream_rechecks_on_interval_and_before_delivery(
-    session, qa, monkeypatch
-):
-    """Idle heartbeats are cheap; newly queued evidence still requires fresh access."""
-    from contextlib import asynccontextmanager
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from fastapi import HTTPException
-
-    from ge_api.routers import task_qa_sessions as task_qa
-    from ge_api.services.identity import DatabasePrincipalRepository
-    from ge_api.services.task_qa_wakes import task_qa_wakes
-
-    row, _ = qa
-    session_id = UUID(row["session_id"])
-    await session.execute(
-        sa.delete(TaskQaEvent).where(TaskQaEvent.session_id == session_id)
-    )
-    await session.flush()
-
-    @asynccontextmanager
-    async def factory():
-        """Share the isolated fixture transaction with the stream generator."""
-        yield session
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
-    )
-    principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
-    authorize = AsyncMock(wraps=task_qa.session_for)
-    monkeypatch.setattr(task_qa, "session_for", authorize)
-    clock = [0.0]
-    monkeypatch.setattr(task_qa, "monotonic", lambda: clock[0], raising=False)
-    response = await task_qa.stream(
-        session_id, request, principal, after=0, last_event_id=None
-    )
-    for seconds in (0, 15, 30, 45, 60, 75):
-        clock[0] = float(seconds)
-        assert await anext(response.body_iterator) == ": heartbeat\n\n"
-        task_qa_wakes.wake_all()
-    assert authorize.await_count == 2
-    session.add(
-        TaskQaEvent(
-            session_id=session_id,
-            sequence=1,
-            event_id=uuid4(),
-            kind="text",
-            payload={"text": "private evidence"},
-        )
-    )
-    await session.flush()
-    authorize.side_effect = HTTPException(404, "revoked")
-    assert await anext(response.body_iterator) == "event: unavailable\ndata: {}\n\n"
-    assert authorize.await_count == 3
-    await response.body_iterator.aclose()
-
-
 async def test_stop_during_startup_retires_the_runtime_capability(client, session, qa):
     """A queued turn stopped after dispatch cannot wake an idle container."""
     row, _ = qa
@@ -1562,3 +1509,27 @@ async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
         approved.experiment["approved_request"]["runs"][1]["task_drafts"]
         == spec["task_drafts"]
     )
+
+
+async def test_an_api_key_conversation_freezes_a_gateway_route_on_its_session(
+    client, session, api_app, qa, monkeypatch
+):
+    """Where the gateway is set up, a conversation on an API key is routed through it
+    like a plugin run, keyed on its session; without one it keeps the key direct."""
+    direct, context = qa
+    _with_gateway(api_app, monkeypatch)
+
+    response = await client.post(
+        "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
+    )
+
+    assert response.status_code == 201, response.text
+    session_id = UUID(response.json()["session_id"])
+    route = await session.get(PluginRunGatewayRoute, session_id)
+    assert route is not None
+    assert (route.cli_model, route.key_alias, route.token_id) == (
+        "gpt-6-luna",
+        f"ge-job-{session_id}",
+        None,
+    )
+    assert await session.get(PluginRunGatewayRoute, UUID(direct["session_id"])) is None

@@ -946,3 +946,41 @@ async def test_listener_disconnect_retries_without_claiming_a_running_turn(monke
         assert [request.method for request in calls] == ["GET", "GET", "GET"]
     finally:
         await broker.client.aclose()
+
+
+def test_a_gateway_generation_reaches_its_cli_at_the_gateway_address(
+    tmp_path, monkeypatch
+):
+    """A gateway-routed generation's CLI gets the gateway's address for its protocol;
+    a direct one gets none, and a sign-in is never a gateway key."""
+    from ge_core.pinned_clis import pinned_cli
+
+    seen = {}
+    monkeypatch.setattr(
+        runtime, "sandboxed", lambda command, *, home, env, launcher: seen.update(env)
+    )
+    row = pinned_cli("codex")
+    keyed = order().model_copy(update={"credential": CredentialKind.API_KEY})
+    tools = (Path("codex"), Path("launcher"))
+    for name in ("routed", "direct", "signin"):
+        (tmp_path / name).mkdir()
+
+    runtime._session_command(
+        keyed.model_copy(update={"gateway_base_url": "https://gateway.example"}),
+        "sk-x",
+        row,
+        tmp_path / "routed",
+        *tools,
+    )
+    assert seen["OPENAI_BASE_URL"] == "https://gateway.example/v1"
+    seen.clear()
+    runtime._session_command(keyed, "sk-x", row, tmp_path / "direct", *tools)
+    assert "OPENAI_BASE_URL" not in seen
+    with pytest.raises(ValueError, match="gateway key"):
+        runtime._session_command(
+            order(gateway_base_url="https://gateway.example"),
+            "x",
+            row,
+            tmp_path / "signin",
+            *tools,
+        )

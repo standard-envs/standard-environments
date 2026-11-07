@@ -46,6 +46,7 @@ covers:
   - "services/api/tests/test_studio_in_use_events.py"
   - "services/api/migrations/versions/20261105_live_activity_notify.py"
   - "services/api/migrations/versions/20261103_studio_load_progress.py"
+  - "services/api/migrations/versions/20261107_drop_studio_progress.py"
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/tests/test_live_operator_authorization.py"
@@ -245,7 +246,19 @@ nothing sends nothing.
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
+finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["stale"]`) is
+deleted and looks up its owner in the stored-page tables (`analyze_group_stats`,
+`analyze_dataset_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`), and a trigger
+on each of those tables fires when a row is deleted (a build that stores nothing, for
+unavailable tasks or runs or no active owner, deletes it, and its mark with it). A save's
+marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
+(`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
+admits for any viewer when the key parses as a row id; the subject carries no content, so it
+shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
@@ -390,6 +403,8 @@ falls between them. `readUntil` and `waitForQuery` serve the two imperative wait
 pick, a relist) the same way, each with its own deadline and no timer re-read. They and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
+`readUntil` can also hand its caller that gate (`onReread`), which the Studio form's
+progress sample uses.
 
 For an AuthKit-backed `GET /live/stream`, the web bridge ends its upstream at the
 verified access token's `exp` with one deadline independent of private writes. A fresh
@@ -399,7 +414,8 @@ development-identity, other API requests and other streams retain their existing
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
-the delay starts over once a stream sends `ready`. A hidden tab keeps its stream open and holds
+the delay starts over once a stream sends `ready`. `web/src/lib/stream-backoff.ts` holds that
+delay, and the Task QA transcript stream reuses it, starting over once its source opens. A hidden tab keeps its stream open and holds
 the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
 subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
 subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.
@@ -418,32 +434,48 @@ page's one-click retry of failed sets.
 
 ## Studio load progress
 
-Unsloth Studio has no progress push (`GET /v1/load-progress` is a snapshot; recorded
-OpenAPI probe, 2026-10-04). A process that runs loads runs one follower across all of them
-(`_follow_loads` in `studio_control.py`): every 2 s it reads each running load's snapshot and
-stores it when it changed, one `model_endpoints` column per Studio field
-(`studio_load_phase`, `studio_load_bytes_loaded`, `studio_load_bytes_total`,
-`studio_load_fraction`). The phase is Studio's own text, so `load_progress` in
-`ge_core.adapters.studio_control` scrubs the endpoint's key out of it before anything stores
-or shows it, as Studio errors are. The `model_endpoints` trigger turns that write into an `endpoints:`
-event, the load form re-reads the progress route on it, and the route serves the stored row
-instead of asking Studio. The load task clears the columns with its lease. Load state and
-errors still live in the process-local job registry, as before. A failed write is retried on
-the next tick, and so is the load's final clear of its lease and progress, which is how the
-page hears the load end. A failed Studio read keeps the stored progress rather than storing zeros.
-Each tick follows every load at once, so one slow or unreachable Studio holds back no other
-load's write.
+Unsloth Studio has no progress push. `GET /v1/load-progress` is a snapshot that Studio samples
+when it is asked (its schema says "sampled on demand", and its route text tells a frontend to stop
+polling once `phase` is `ready`). Its 451 routes (OpenAPI recorded 2026-10-04) stream only training,
+generation, export and run events, and GE runs no code beside a user's Studio. There is no producer
+to subscribe to, so nothing in the API reads Studio's progress on a clock.
 
-A load whose job died with its process (a deploy or crash mid-load) is adopted by the next
-progress read that finds Studio loading with no job for that endpoint: the read stores the
-progress, registers a job for the follower, and the follower ends that job when Studio goes
-idle or once it has followed it for the lease a load started here gets, clearing the columns
-so the page hears the end. During a release the old and new API share the port, so another
-process may end the load and clear the row first; the follower's lease-guarded clear then
-changes nothing, and it sends the owner's `endpoints:` subject itself so the page reads again.
-The load form retries a failed
-progress read after 1, 2 and 4 s before it gives up; that retries a failed request and never
-re-reads an unchanged load.
+A load's start and end reach the page through GE's own writes. `begin_load` sets the endpoint's
+`studio_load_expires_at` lease, the load task clears it when the load ends or fails, and the
+post-load refresh flips `loaded`. The `model_endpoints` and `endpoint_models` triggers send the
+owner's `endpoints:` event for each. `_wait_for_endpoint` also sends it once when the wait text
+"waiting for running trials before applying settings" is set and once when it clears.
+
+The progress route reads Studio when it is asked and writes nothing. For a load this process
+started it reads through the target the load task resolved and merges the job's wait text. Before
+that target exists, or when Studio does not answer, it reports `loading` with no numbers, not a 502
+and not zeros. A load no job here tracks (another process's, or one whose process died) is
+reported from Studio's own `/v1/load-progress` and `/v1/status`, and nothing adopts it. A stored
+sample would fire the trigger, wake the page and ask for another sample, a loop with no timer in
+it, which is why the read stores none. The four `studio_load_*` progress columns the follower
+filled are dropped (`20261107_drop_studio_progress.py`); the lease column stays watched.
+
+The load form reads the progress route on those events and on a sample: while a load runs and
+the document is visible (Page Visibility API), it reads again `PROGRESS_SAMPLE_MS` (2 s) after
+each reply. Studio exposes progress only as a snapshot, so this is the one sampling wait
+(`polling-allowed: sampling StudioLoadForm`) and it exists only while someone watches a running
+load. It stops when the load ends, when the tab is hidden and on unmount, and resumes when the tab
+is shown. The sample and the events go through one gate (`readUntil`'s `onReread` and the
+follow's `oneAtATime`), a tick is skipped while a read is under way, and a failed read uses the
+form's failure backoff (1, 2 and 4 s), not the period. Because the sample reads Studio and the
+API, not a stored row, an open visible form learns a load ended even when its API process died
+mid-load and nothing wrote the row; a form that is closed or hidden learns it at its next read,
+and the lease expires on its own. A server-side recovery of that notice would be a row for the
+shared bounded reconcile, not a private timer.
+
+The load task clears its lease with a failure-only backoff (1 s, doubling) until the write lands
+or the lease has lapsed, and stays alive meanwhile, so a second load is refused as before. The
+load form retries a failed progress read after 1, 2 and 4 s; that retries a failed request and
+never re-reads an unchanged load. When a read the 2 s sample started still fails after those
+retries, the API is unreachable (a deploy restart, a network drop), so the form keeps the load
+running and samples again, for up to two minutes (about twice a deploy restart); past that, or
+for a read a change notice started, it gives up and re-checks the list. The load task's lease-clear
+backoff never sleeps past the lease.
 
 ## Additional polling identified for conversion
 
@@ -542,16 +574,23 @@ authorization and durable evidence rules.
    and worker receive these subjects; listener loss prevents waiting while still busy,
    while an idle endpoint can proceed. At the one-shot 900 s deadline, a final read
    catches a release committed before a delayed notice.
+   The single timer is that one-shot deadline (guard category `lease-expiry`); a wake
+   costs one read and never a timed re-read.
 5. `services/api/src/ge_api/services/display_preparation.py` drains the durable queue
    on startup and reconnect, then waits for committed queue changes or the earliest
    retry or lease deadline. Database failures use bounded backoff.
-6. `services/worker/src/ge_worker/service.py` returns a 10 s look delay while runner
-   image and image-publication state remains pending; job status and cancellation reads
-   are also repeated by other worker activities. Image-build cancellation now waits on
-   subject events. CLI model listing drains on committed queue notices and reconnect,
-   with actual lease deadlines and failure backoff in place of its former schedule.
-   Preserve `PreparationAwaiterWorkflow`, which already releases runner-image waiters
-   through the durable awaiter; the remaining waiters still need conversion.
+6. `services/worker/src/ge_worker/service.py` no longer returns a numeric look delay for
+   pending runner-image state. A look that only a retry can end returns `HOLD_RETRY` and
+   holds its row with no due time; image publication waits for its build's release
+   (`AWAIT_RELEASE`). The oldest held row of each image identity retries on the
+   `held-preparation-retry` registry row, and a runner policy that commits as changed marks
+   those heads due at once. The one numeric image wait left is the 10 s
+   `PREPARATION_RETRY_SECONDS` backoff of a launch that met a pending image, batched by the
+   dispatcher's due pass. Job status and cancellation reads are also repeated by other
+   worker activities. Image-build cancellation waits on subject events. CLI model listing
+   drains on committed queue notices and reconnect, with actual lease deadlines and failure
+   backoff in place of its former schedule. `PreparationAwaiterWorkflow` stays as the
+   durable awaiter that releases runner-image waiters.
 7. `packages/ge-core/src/ge_core/live/vm.py` subscribes to native file notifications
    before its initial Harbor snapshot, drains each changed transcript and takes a final
    snapshot at completion. Successful publication waits for an event; only failure arms
@@ -585,13 +624,15 @@ authorization and durable evidence rules.
     slices and checks process-group existence during its 5 s grace. The ordering between
     forwarded signals and child exit is a durable boundary; pidfd alone does not replace
     full process-group cleanup.
-14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` use timerless patched paths
-    for new histories. Their `_legacy_pause` branches preserve earlier histories, and
-    `services/worker/src/ge_worker/activities.py` retains the corresponding legacy
-    activity loops. Remove those branches only after all active histories predating
-    `timerless-waits-v1`, `task-qa-timerless-v1` and `plugin-run-timerless-v1`, and the
-    supported reset/replay windows, have drained. This is replay debt, not a permanent
-    exemption.
+14. `JobWorkflow`, `TaskQaWorkflow` and `PluginRunWorkflow` run their timerless paths
+    behind `workflow.deprecate_patch` for `timerless-waits-v1`, `task-qa-timerless-v1` and
+    `plugin-run-timerless-v1`. The `_legacy_pause` branches and the `job_poll`,
+    `job_prepare` and `job_prepare_once` activity loops were deleted once no open execution
+    predated those markers, and the dispatcher's three older patches are deprecated the
+    same way. A history recorded before a marker no longer replays. The `deprecate_patch`
+    calls go in a later change once no execution carrying them is open. The dispatcher's
+    pre-`reconcile-wake-v1` wait (`_until_next_pass`) stays until its live run has
+    continued as new.
 15. `services/zero/src/launcher.ts` subscribes before its first publication fingerprint
     and rereads on committed publication notifications and listener reconnect, with no
     periodic publication read. External publication DDL must advance its durable
@@ -607,24 +648,36 @@ authorization and durable evidence rules.
 
 ### Other tracked owners
 
-- `services/api/src/ge_api/services/task_qa_wakes.py` wakes every open Task QA stream
-  every 15 s, which causes an event-row read; `services/api/src/ge_api/routers/task_qa_sessions.py`
-  also reauthorizes a quiet stream every 60 s. A replacement must preserve server-side
-  access revocation while moving lost-notice recovery into the shared bounded reconcile.
-- `services/api/src/ge_api/services/studio_control.py::_follow_loads` reads Studio's
-  external progress snapshot every 2 s in one follower per process. Studio exposes a
-  snapshot, not a progress push; keep lease cleanup and final progress clear when this
-  read moves to a producer event or explicit refresh.
+- `services/api/src/ge_api/services/task_qa_wakes.py` has no timer. The Task QA transcript
+  stream (`routers/task_qa_sessions.py`) wakes on `ge_task_qa_events` notices and on the
+  `ge_task_qa_commands` authorization hints the runtime stream already uses
+  (`okf/architectures/task-qa.md`), so a revoked viewer loses a quiet stream when the hint
+  commits, not on a clock. Its 15 s comment frame reads nothing, and a LISTEN drop makes it
+  recheck once and end; the browser reopens it from its cursor. A LISTEN connection that stays
+  open but stops delivering is caught by the listener itself: every 30 s
+  `TaskShareAuthorizationListener._supervise` sends `SELECT 1`, and a connection that does not
+  answer within 5 s is terminated, so the disconnect hooks run and the reconnect resyncs every
+  consumer. That probe is a marked lease-expiry keepalive and reads no application state.
+  `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
+  reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
+  both streams' one-second batch hold are marked allowed waits.
 - `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
   GCS Pub/Sub object notifications are the event source to use for those writes.
   Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
   watcher timeouts. `mise.toml` forces polling for the development API because its
   macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
-- `services/worker/src/ge_worker/schedules.py` defines 14 unconditional and up to four
-  optional recurring housekeeping schedules. `JobDispatcherWorkflow` also batches due
-  row looks for its deployment. Campaign, orphan, status, credential and repair reads
-  remain separate owners today; only one bounded shared recovery reconcile is allowed
-  per application deployment.
+- `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
+  rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
+  one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
+  registry rows whose period it crossed as `HousekeepingWorkflow` children without
+  awaiting them, and signals the dispatcher every 30 s. The registry
+  holds 14 unconditional rows and four that settings gate (`remote-lane-reconcile`,
+  `secret-gc` and `harness-release-sync` on by default, `usage-close` off). An owner that
+  needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
+  never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
+  `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
+  recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
+  Campaign, orphan, status, credential and repair reads remain registry rows.
 - `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
   `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
   preserve missed work. The CLI follow-up timer in
@@ -647,9 +700,10 @@ authorization and durable evidence rules.
   hook proves revocation and token expiry take effect without client cooperation, and
   durable Analyze-board demand plus shared recovery retries rebuild starts lost before
   the hook can observe them.
-  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min and retries failed,
-  skewed or revoked connections after 30 s. Those are credential renewal, failure
-  backoff and recovery waits; classify them by expiry and retry behavior, not as blind
+  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
+  revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
+  longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
+  deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
   `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The

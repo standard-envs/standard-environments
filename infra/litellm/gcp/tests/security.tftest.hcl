@@ -125,6 +125,36 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
     )
     error_message = "The catalog sync job must use the configured digest-pinned image."
   }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].timeout == "1800s" &&
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].service_account == google_service_account.catalog_sync.email &&
+      google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].image == var.catalog_sync_image &&
+      join(" ", google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].command) == "python -m ge_core.adapters.provider_sync_cli" &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_PROVIDER_SYNC_ID"
+      ]) == "openrouter" &&
+      alltrue([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.name != "OPENROUTER_API_KEY"
+      ]) &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_METER__LITELLM_BASE_URL"
+      ]) == google_cloud_run_v2_service.gateway.uri &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value if env.name == "GE_METER__LITELLM_IDENTITY_TOKEN_AUDIENCE"
+      ]) == google_cloud_run_v2_service.gateway.uri &&
+      one([
+        for env in google_cloud_run_v2_job.openrouter_catalog_sync.template[0].template[0].containers[0].env :
+        env.value_source[0].secret_key_ref[0].secret if env.name == "GE_METER__LITELLM_MASTER_KEY"
+      ]) == google_secret_manager_secret.gateway["master-key"].secret_id
+    )
+    error_message = "OpenRouter catalog sync must use the shared image, provider_sync_cli, and the gateway master key."
+  }
 }
 
 run "database_transport_and_deletion_protection" {
@@ -158,10 +188,10 @@ run "database_transport_and_deletion_protection" {
 
   assert {
     condition = (
-      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql"] &&
-      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql"]
+      [for volume in google_cloud_run_v2_service.gateway.template[0].volumes : volume.name] == ["config", "cloudsql", "callbacks"] &&
+      [for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts : mount.name] == ["config", "cloudsql", "callbacks"]
     )
-    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql), or every plan shows them swapping."
+    error_message = "Gateway volumes and mounts must stay in Cloud Run's returned order (config, cloudsql, callbacks), or every plan shows them swapping."
   }
 }
 
@@ -171,8 +201,23 @@ run "config_updates_roll_the_gateway_revision" {
   assert {
     condition = one([
       for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
-      volume.secret[0].items[0].version if volume.name == "config"
-    ]) == google_secret_manager_secret_version.config.version
-    error_message = "The gateway revision must pin its config version so config edits restart LiteLLM."
+      one([for item in volume.secret[0].items : item.version if item.path == "config.yaml"])
+      if volume.name == "config"
+      ]) == google_secret_manager_secret_version.config.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "strip_provider_headers.py"])
+      if volume.name == "config"
+    ]) == google_secret_manager_secret_version.header_filter.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "ge_callbacks.py"])
+      if volume.name == "callbacks"
+    ]) == google_secret_manager_secret_version.callbacks.version && one([
+      for mount in google_cloud_run_v2_service.gateway.template[0].containers[0].volume_mounts :
+      mount.mount_path if mount.name == "callbacks"
+    ]) == "/callbacks" && one([
+      for env in google_cloud_run_v2_service.gateway.template[0].containers[0].env :
+      env.value if env.name == "PYTHONPATH"
+    ]) == "/callbacks" && google_secret_manager_secret_iam_member.gateway_reads["callbacks"].role == "roles/secretmanager.secretAccessor"
+    error_message = "The gateway revision must pin its config, header filter and callbacks, mount the callback module, and put it on PYTHONPATH."
   }
 }

@@ -14,7 +14,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import JobService
+from ge_worker.service import HOLD_RETRY, JobService
 from ge_worker.settings import WorkerSettings
 from ge_worker.testing import select_runner_policy
 
@@ -39,7 +39,7 @@ async def test_formatted_digest_absence_uses_original_deadline(preparation, age)
         with pytest.raises(RunnerPreparationFailed, match="exceeded 45 minutes"):
             await service._prepare_runner_image(session, job)
     else:
-        assert await service._prepare_runner_image(session, job) == 10
+        assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_started_at == original
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
@@ -160,7 +160,7 @@ async def test_build_run_persisted_and_owner_fenced_before_result_io(
             assert persisted.workflow_run_id == "new-owner"
             assert persisted.runner_image_run_id is None
     else:
-        assert await service._prepare_runner_image(session, row) == 10
+        assert await service._prepare_runner_image(session, row) == HOLD_RETRY
         client.runner_image_result.assert_not_awaited()
         with pytest.raises(RunnerPreparationFailed, match="durable run observation"):
             await service._prepare_runner_image(session, row)

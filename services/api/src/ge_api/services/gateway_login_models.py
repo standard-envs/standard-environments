@@ -4,13 +4,20 @@ when its key or price changed, removed once its login is revoked or its key repl
 from __future__ import annotations
 
 import logging
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from decimal import Decimal
 
 import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import GatewayLoginModel, JobGatewayRoute, UserCredential
+from ge_api.db.tables import (
+    GatewayLoginModel,
+    JobGatewayRoute,
+    PluginRunGatewayRoute,
+    UserCredential,
+)
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.ports.gateway_route import GatewayRouteLifecycle, LoginModelRegistration
 from ge_core.scrubber import scrub as shape_scrub
@@ -22,8 +29,11 @@ logger = logging.getLogger(__name__)
 #: Entries one sweep removes; the rest wait for the next pass.
 _SWEEP_BATCH = 50
 
+#: A job's or a plugin run's own-key route: both name a login's entry the same way.
+OwnKeyRoute = JobGatewayRoute | PluginRunGatewayRoute
 
-def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
+
+def _wanted(route: OwnKeyRoute, *, api_base: str, secret_ref: str) -> dict:
     """The registration facts a route needs its login's entry to hold."""
     return {
         "gateway_id": route.gateway_id,
@@ -39,12 +49,39 @@ def _wanted(route: JobGatewayRoute, *, api_base: str, secret_ref: str) -> dict:
     }
 
 
-def _cache_markers(route: JobGatewayRoute) -> bool:
-    """Whether the route provider's upstream row says this model needs cache markers."""
+def _cache_points(route: OwnKeyRoute) -> list[dict[str, object]] | None:
+    """The route's injection points, or None when it needs no markers."""
     upstream = provider_upstream(route.provider) if route.provider else None
-    return (
-        upstream is not None
-        and upstream.cache_control_points(route.model.partition("/")[2]) is not None
+    if upstream is None:
+        return None
+    raw = route.cache_creation_input_token_cost
+    write = None if raw is None else Decimal(str(raw))
+    return upstream.cache_control_points(
+        route.model.partition("/")[2], cache_write_price=write
+    )
+
+
+def _cache_markers(route: OwnKeyRoute) -> bool:
+    """Whether this route's model id or its stored write price needs markers."""
+    return _cache_points(route) is not None
+
+
+def _login_registration(
+    route: OwnKeyRoute, *, api_base: str, api_key: SecretStr
+) -> LoginModelRegistration:
+    """The login entry for this route, with the rule's points when it has any."""
+    points = _cache_points(route)
+    return LoginModelRegistration(
+        alias=route.deployment_alias or "",
+        upstream_model=route.upstream_model or "",
+        api_base=api_base,
+        api_key=api_key,
+        input_cost_per_token=route.input_cost_per_token or 0,
+        output_cost_per_token=route.output_cost_per_token or 0,
+        cache_read_input_token_cost=route.cache_read_input_token_cost,
+        cache_creation_input_token_cost=route.cache_creation_input_token_cost,
+        cache_markers=points is not None,
+        cache_control_injection_points=None if points is None else tuple(points),
     )
 
 
@@ -52,7 +89,7 @@ async def ensure_login_model(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     *,
-    route: JobGatewayRoute,
+    route: OwnKeyRoute,
     api_base: str,
     api_key: SecretStr,
 ) -> bool:
@@ -67,17 +104,7 @@ async def ensure_login_model(
         or route.output_cost_per_token is None
     ):
         raise ValueError("own-key gateway route is incomplete")
-    registration = LoginModelRegistration(
-        alias=alias,
-        upstream_model=route.upstream_model,
-        api_base=api_base,
-        api_key=api_key,
-        input_cost_per_token=route.input_cost_per_token,
-        output_cost_per_token=route.output_cost_per_token,
-        cache_read_input_token_cost=route.cache_read_input_token_cost,
-        cache_creation_input_token_cost=route.cache_creation_input_token_cost,
-        cache_markers=_cache_markers(route),
-    )
+    registration = _login_registration(route, api_base=api_base, api_key=api_key)
     # Two runs of one login starting together must not both create the entry.
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
@@ -143,13 +170,24 @@ async def sweep_stale_login_models(
 ) -> int:
     """Delete the gateway entries of revoked logins and of replaced keys no run
     still uses; a failed delete stays pending for the next pass."""
-    in_use = (
-        sa.select(JobGatewayRoute.job_id)
+    in_use = sa.or_(
+        sa.select(JobGatewayRoute.secret_ref)
         .where(
             JobGatewayRoute.deployment_alias == GatewayLoginModel.deployment_alias,
             JobGatewayRoute.released_at.is_(None),
         )
-        .exists()
+        .exists(),
+        # A plugin route holds the entry while its current key lives: a revoke that
+        # failed stops counting once that key lapses, and an unminted route holds none.
+        sa.select(PluginRunGatewayRoute.secret_ref)
+        .where(
+            PluginRunGatewayRoute.deployment_alias
+            == GatewayLoginModel.deployment_alias,
+            PluginRunGatewayRoute.released_at.is_(None),
+            PluginRunGatewayRoute.minted_at
+            > sa.func.now() - timedelta(days=VIRTUAL_KEY_DAYS),
+        )
+        .exists(),
     )
     pending = await session.scalars(
         sa.select(GatewayLoginModel)

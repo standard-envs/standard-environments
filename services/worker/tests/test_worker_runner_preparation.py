@@ -26,7 +26,7 @@ from ge_core.runner_build_admission import (
 )
 from ge_core.runner_images import RunnerImageRequest, RunnerPreparationFailed
 from ge_worker.runner_policy import preparation_identity
-from ge_worker.service import JobService
+from ge_worker.service import HOLD_RETRY, JobService
 
 
 @pytest.fixture
@@ -173,7 +173,7 @@ async def test_transient_preparation_faults_hold_the_same_run(preparation, fault
             "runner_image_behind_contract: old",
             "gcpbatch_probe_failed: registry unavailable",
         ]
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.wait_reason == "runner_image"
     assert job.status is RunStatus.RUNNING
     assert job.runner_image_run_id == "exact"
@@ -290,7 +290,7 @@ async def test_completed_preparation_starts_a_fresh_boundary_deadline(
     assert job.runner_image_error is None
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_started_at is not None
     assert job.runner_image_started_at > datetime.now(UTC) - timedelta(seconds=5)
 
@@ -383,7 +383,7 @@ async def test_publication_key_faults_wait_but_probe_refusals_fail(
     monkeypatch.setattr("ge_worker.service.store.fail_pending", failure)
     if path == "public_key":
         started = job.runner_image_started_at
-        assert await service._check_runner_image(session, job) == 10
+        assert await service._check_runner_image(session, job) == HOLD_RETRY
         assert job.status is RunStatus.PENDING
         assert job.runner_image_run_id == "exact"
         assert job.runner_image_started_at == started
@@ -431,7 +431,7 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
     held_at = preparation_clock[0]
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_started_at == held_at
     assert job.runner_image_workflow_id == preparation_identity(
         request.workflow_id, runner.runner_image_reference
@@ -439,7 +439,7 @@ async def test_registry_hold_preserves_verified_digest_exact_run_and_deadline(
     assert job.runner_image_run_id == "exact"
     assert job.runner_image_digest == digest
     preparation_clock[0] += timedelta(minutes=5)
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_started_at == held_at
     client.start_runner_image.assert_not_awaited()
     client.runner_image_result.assert_not_awaited()
@@ -487,7 +487,7 @@ async def test_active_exact_run_preserves_identity_and_deadline_across_probes(
     runner._probe_mock.side_effect = None
     runner._probe_mock.return_value = "gcpbatch_probe_failed: registry unavailable"
     for _ in range(2):
-        assert await service._prepare_runner_image(session, job) == 10
+        assert await service._prepare_runner_image(session, job) == HOLD_RETRY
         assert job.runner_image_started_at == held_at
         assert job.runner_image_workflow_id == preparation_identity(
             request.workflow_id, runner.runner_image_reference
@@ -496,7 +496,7 @@ async def test_active_exact_run_preserves_identity_and_deadline_across_probes(
         preparation_clock[0] += timedelta(minutes=1)
     runner._probe_mock.return_value = "runner_image_missing: deleted"
     client.runner_image_result.side_effect = ConnectionError("Temporal unavailable")
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_started_at == held_at
     assert job.runner_image_run_id == "exact"
     client.start_runner_image.assert_not_awaited()
@@ -554,7 +554,7 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
         digest,
     ]
     set_reasons([])
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_run_id is None
     assert job.runner_image_started_at == held_at
     assert job.runner_image_workflow_id == preparation_identity(
@@ -567,14 +567,14 @@ async def test_late_joiner_retries_execution_timeout_with_its_original_budget(
 
     preparation_clock[0] += timedelta(minutes=1)
     set_reasons([])
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     assert job.runner_image_run_id == "new-run"
     assert job.runner_image_started_at == held_at
     client.start_runner_image.assert_awaited_once_with(request)
     client.runner_image_result.assert_awaited_with(request.workflow_id, "exact")
 
     set_reasons([])
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     client.runner_image_result.assert_awaited_with(request.workflow_id, "new-run")
 
     set_reasons([])
@@ -671,7 +671,7 @@ async def test_completed_publication_visibility_retains_active_hold_until_ready(
     held_at = job.runner_image_started_at
     for _ in range(3):
         set_reasons([f"runner_image_missing: {digest}"])
-        assert await service._prepare_runner_image(session, job) == 10
+        assert await service._prepare_runner_image(session, job) == HOLD_RETRY
         assert job.status is RunStatus.RUNNING
         assert job.wait_reason == "runner_image"
         assert job.runner_image_started_at == held_at
@@ -698,7 +698,7 @@ async def test_completed_publication_visibility_expires_without_restarting(
     service, job, client, session, request, digest, set_reasons = publication_visibility
     held_at = job.runner_image_started_at
     set_reasons([f"runner_image_missing: {digest}"])
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     preparation_clock[0] += timedelta(minutes=45)
     set_reasons([f"runner_image_missing: {digest}"])
 
@@ -810,7 +810,7 @@ async def test_rejected_candidate_never_changes_the_shared_runner(
 
     monkeypatch.setattr(GcpBatchRunner, "adopt_runner_image", adopt_on_receiver)
     if reason.startswith("gcpbatch_probe_failed:"):
-        assert await service._prepare_runner_image(session, job) == 10
+        assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     else:
         with pytest.raises(RunnerPreparationFailed, match="incompatible"):
             await service._prepare_runner_image(session, job)
@@ -887,7 +887,7 @@ async def test_compatible_configured_image_persists_completion_before_admission(
         == row.job_id
     )
     runner._settings.runner_image = request.repository + ":stale"
-    assert await service._prepare_runner_image(session, row) == 10
+    assert await service._prepare_runner_image(session, row) == HOLD_RETRY
     assert row.runner_image_run_id is None
     assert row.runner_image_digest == digest
     assert row.wait_reason == "runner_image"
@@ -930,7 +930,7 @@ async def test_worker_build_start_carries_real_admission_of_current_contract(
     )
     job.runner_image_run_id = None
     client.runner_image_result.return_value = None
-    assert await service._prepare_runner_image(session, job) == 10
+    assert await service._prepare_runner_image(session, job) == HOLD_RETRY
     sent = client.start_runner_image.await_args.args[0]
     runner_build_admission.verify_build_admission(sent)
     assert sent.workflow_id == request.workflow_id

@@ -1,0 +1,72 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:18Z"
+  kind: reread
+  status: pass
+  method: "Read the provider-registry paragraph and the Prompt caching section against openrouter_sync.py, provider_sync.py, cheaperinference_sync.apply_platform_registrations, agents.py skipping openrouter, and judges.py. OpenRouter is not a platform-billed judge. The rest of the note was not re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:19Z"
+  kind: reread
+  status: pass
+  method: "Read the catalog-sync section against infra/litellm/gcp/main.tf (openrouter job, schedule 47 */6 * * *, provider_sync_cli, GE_PROVIDER_SYNC_ID) and provider_sync_cli.py. The rest of the runbook was not re-read."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:22:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform-gateway.md changed. Searched the body for catalog sync, OpenRouter, cache marker and cheaperinference. Hits are the virtual-aggregator decision and that cheaperinference names do not alias to OpenRouter. The rest of the ADR was not read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/openrouter-cache-sync"
+  at: "2026-11-07T19:31:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the catalog-sync paragraph after dropping the OpenRouter key from the job. The container has the master key only; catalog_public skips the key in provider_sync_cli.py. The rest of the runbook was not re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:03:32Z"
+  kind: reread
+  status: pass
+  method: "Reread the combined Prompt caching paragraph against cache_control_points, gateway_login_models._cache_markers, and openrouter_sync._registration. The rest of the note was not reread."
+  details: "Own-key logins pass the stored write price and no vendor. The OpenRouter catalog sync passes the catalog write price and registers one exact row per model."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:11:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the combined Prompt caching paragraph against _login_registration and openrouter_sync. The rest of the note was not reread."
+  details: "Own-key Google stays system-only, and the catalog sync still registers one exact row per model."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:22:07Z"
+  kind: reread
+  status: pass
+  method: "Reread the OpenRouter sync sentences against openrouter_catalog_read and sync_openrouter_catalog. The rest of the note was not reread."
+  details: "A tolerated parse drop refuses the sync, so the dropped model's row is not retired."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:30Z"
+  kind: reread
+  status: pass
+  method: "Reread the Prompt caching OpenRouter sentences against sync_openrouter_catalog, _retained_aliases and apply_platform_registrations, and the runbook's OpenRouter paragraph against infra/litellm/gcp/main.tf and outputs.tf. Dropped ids are retained, the OpenRouter scheduler is gone, and the job timeout is 1800s. The CheaperInference schedule is unchanged. The rest of each note was not reread."
+  details: "A few dropped catalog rows are kept and do not block refresh. The OpenRouter job is manual. Its timeout is one unmeasured 1800-second pass."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:30Z"
+  kind: reread
+  status: pass
+  method: "Reread the Prompt caching OpenRouter sentences against sync_openrouter_catalog, _retained_aliases and apply_platform_registrations, and the runbook's OpenRouter paragraph against infra/litellm/gcp/main.tf and outputs.tf. Dropped ids are retained, the OpenRouter scheduler is gone, and the job timeout is 1800s. The CheaperInference schedule is unchanged. The rest of each note was not reread."
+  details: "A few dropped catalog rows are kept and do not block refresh. The OpenRouter job is manual. Its timeout is one unmeasured 1800-second pass."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:38:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because platform-gateway.md changed again. Searched the body for catalog sync, OpenRouter scheduler and dropped rows. Hits stay the virtual-aggregator decision. The rest of the ADR was not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T21:10:57Z"
+  kind: reread
+  status: pass
+  method: "Reread the OpenRouter sync sentences against _PRICING_INFO_KEYS and upsert_platform_model. A reply that keeps a dropped cache rate is not treated as applied, so the row rotates. The rest of the note was not reread."
+  details: "A cache rate the payload dropped rotates the gateway row. The check is shared with CheaperInference."

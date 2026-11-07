@@ -376,7 +376,6 @@ removed least recently used first, and never one a pending or running job's
 The claim path's `prepare_task_job` materialises those overlays beside the bundles. `evict_bundles` renames a directory aside before
 deleting it and puts it back when a launch reused it after the scan; a hit that
 finds its directory gone rebuilds it. A filesystem error is logged and the launch goes on.
-The runtime index sweep calls `backfill_task_runtime` without a bundle root.
 
 ## Start and inspect
 
@@ -398,8 +397,8 @@ It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<depl
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
-namespace, and on the control queue it creates or updates the Schedules
-(`schedules.housekeeping`; the list is in temporal-orchestration.md, including the
+namespace, and on the control queue it starts the one `reconcile.<deployment>` workflow (or hands the
+running one the current registry) and deletes the per-row Schedules (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
 `GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
@@ -424,7 +423,7 @@ earliest actual expiry; database failures and row contention back off from one t
 30 seconds. Claims keep ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
-TTL scan is added, and the dispatcher's full-pass timer remains pending conversion.
+TTL scan is added; the dispatcher's full-pass timer is gone (it waits for a wake or a stored deadline).
 CLI queue integration checks observe the committed notice and real claim before
 releasing the writer. An existing-row request test drains earlier notices through
 a committed marker before checking the request update's notice and claim. One
@@ -441,14 +440,14 @@ and after a failed group it rests one to 30 seconds, doubling, with new asks wai
 for either rest.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
-the PREPARE phase. New histories call `job_prepare_once` for one look at the
+the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
 its latest run). While the publish runs, the activity records it as `building` in
 `preparation_builds` and the workflow waits on `wake` with no due time, until the build's
 awaiter releases every row waiting on it. A Temporal outage during that look still sets a
-due time of `retry_backoff_seconds`. Pre-patch histories replay the legacy `job_prepare`
-activity, which makes recurring looks and sleeps between them inside the activity.
-The replay boundary is `runner-preparation-single-look-v1`.
+due time of `retry_backoff_seconds`. The pre-timerless `job_prepare`, `job_prepare_once` and
+`job_poll` activities (looks and sleeps inside the activity) were deleted once no execution
+that used them was open.
 A finished publish remaps the job's images, and the job then waits for capacity; when
 that publish began before the job was submitted and an image is still unmapped, it is
 started again under the same ceiling. A failed publish fails the job with the activity's
@@ -588,7 +587,7 @@ stages, `acquiring_capacity` and `booting`, replacing the old single
   an immutable hosted image needs deployment replacement if its schema is stale.
   Recovery never applies migrations or bypasses the schema check.
 - A stuck job: `temporal workflow cancel` its `job-<id>`, never `terminate`. A
-  terminated or lost workflow is found by the `orphan-reconcile` Schedule, which
+  terminated or lost workflow is found by the `orphan-reconcile` row, which
   clears `workflow_run_id` so the dispatcher starts a fresh one from the row.
 - Missing task bytes or incompatible schema require fixing the authoritative
   artifact or migration state before retrying.
@@ -633,11 +632,13 @@ the `alembic downgrade` below on a current stack. Cutover is one stop-and-adopt 
 Rollback:
 1. Stop the new worker; `alembic downgrade 466a1b2c3d4e`.
 2. Terminate only the job workflows, so dataset workflows on the same server keep
-   running, then pause each `HousekeepingWorkflow` Schedule listed in `schedules.py`:
+   running; the query includes `ReconcileWorkflow`, so the loop stops with them:
    ```
-   temporal workflow terminate --query "ExecutionStatus='Running' AND WorkflowType IN ('JobWorkflow','JobDispatcherWorkflow','HousekeepingWorkflow')"
-   temporal schedule toggle --pause --schedule-id <id>
+   temporal workflow terminate --query "ExecutionStatus='Running' AND WorkflowType IN ('JobWorkflow','JobDispatcherWorkflow','HousekeepingWorkflow','ReconcileWorkflow')"
    ```
+   The old worker recreates its per-row Schedules at start and does not register
+   `ReconcileWorkflow`, so the terminate above has to include it; a later start of the new
+   worker starts the loop again.
 3. Start the old worker. The downgrade already returned reservations that were
    admitted but never launched to the old reclaim path (an expired lease on each
    `temporal` row RUNNING without a handle), and it rebuilt a waiting job's
@@ -1306,7 +1307,7 @@ drops the rows of every family whose rows are all family-wide (a task insert or 
 and that holds no trial, stored outcome or stored job row, so a publish of new tasks
 projects nothing for them and marks their boards once for the whole set; a commit that
 projects in place skips the same way, and a trial that lands later queues its own row. The pass try-locks each family's `score:` advisory lock (a held lock leaves that family to the projection), rechecks under it, and runs 500 families per transaction (`SWEEP_FAMILIES`); a Harbor job counts as scoreable. The `score-drain-ask`
-Schedule (every 5 minutes, across the whole queue) asks again while a change waits, so a
+row (every 5 minutes, across the whole queue) asks again while a change waits, so a
 start lost after a commit costs minutes.
 
 Each row the projection inserts has a foreign key to a `trials` or `job_submissions` row.

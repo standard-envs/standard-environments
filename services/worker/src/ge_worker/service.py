@@ -54,6 +54,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 from temporalio.service import RPCError, RPCStatusCode
 
 from ge_api.analysis_targets import AnalysisStatus
+from ge_api.db.session import wake_dispatcher_on_commit
 from ge_api.db.tables import (
     Analysis,
     CostAttribution,
@@ -65,6 +66,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    PluginRunGatewayRoute,
     PreparationBuild,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
@@ -121,6 +123,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     lane_output_storage_for,
 )
+from ge_api.services.job_serving_providers import record_job_serving_providers
 from ge_api.services.jobs import (
     IMAGE_PUBLISH_WAIT_CEILING,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -155,7 +158,6 @@ from ge_api.services.skill_refinement import (
     uncollected_refinements,
 )
 from ge_api.services.studio_control import StudioLoadJob
-from ge_api.services.task_runtime_backfill import backfill_task_runtime
 from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
@@ -221,7 +223,7 @@ from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
 from ge_core.harbor.task_env import required_host_vars
-from ge_core.harbor.trajectory_metrics import retained_cache_writes
+from ge_core.harbor.trajectory_metrics import checked_cache_writes
 from ge_core.lanes import RUNNER_IMAGE_LANES, VM_LANES, finish_queue_for
 from ge_core.layer_manifest import LayerManifestError
 from ge_core.live.watcher import TrialWatcher
@@ -314,6 +316,7 @@ from ge_worker.metering import (
 )
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
+from ge_worker.plugin_runs import plugin_gateway_route
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
@@ -342,14 +345,17 @@ PREPARE_STEPS = {
     "sandbox_preflight": "_prepare_sandbox_preflight",
     "runner_image": "_check_runner_image",
 }
-#: How often a publish still running is looked at again.
-IMAGE_PUBLISH_LOOK_SECONDS = 10.0
+#: A launch that met a pending runner image tries again once after this long.
+PREPARATION_RETRY_SECONDS = 10.0
 #: How long a provider's event may still be on its way. Batch messages and Cloud Run
 #: audit entries arrive within seconds (U1); an older change with no look lost it.
 EVENT_DELIVERY_SECONDS = 120
 #: A preparation step returns this while its row waits for a build's awaiter to
 #: release it, which is an event, not a time.
 AWAIT_RELEASE = math.inf
+#: A runner-image look returns this when only a retry can end its wait (no event says
+#: a registry or Temporal is back): the row is held and one row per identity retries.
+HOLD_RETRY = -math.inf
 
 
 class GatewayUnreachableFromLane(RuntimeError):
@@ -954,26 +960,6 @@ class JobService:
             logger.warning(
                 "gateway route release failed for %s: %s", job_id, diagnostic
             )
-
-    async def _index_task_runtime(self, session: AsyncSession) -> int:
-        """Index runtime facts for tasks imported before they were recorded (161)."""
-        batch = self._settings.runtime_index_batch
-        if batch == 0:
-            return 0
-        try:
-            report = await backfill_task_runtime(
-                session, self._services.storage, limit=batch
-            )
-        except Exception as exc:  # noqa: BLE001 -- the queue must keep moving
-            logger.warning("runtime index sweep failed: %s", type(exc).__name__)
-            return 0
-        if report.updated or report.failures:
-            logger.info(
-                "runtime index sweep: indexed=%s failed=%s",
-                report.updated,
-                len(report.failures),
-            )
-        return report.updated
 
     async def _refresh_expiring_credentials(self, session: AsyncSession) -> int:
         """Rotate subscription tokens before they expire; failures log, never raise.
@@ -2064,7 +2050,7 @@ class JobService:
                 session,
                 job,
                 error=str(exc),
-                retry_in_seconds=int(IMAGE_PUBLISH_LOOK_SECONDS),
+                retry_in_seconds=int(PREPARATION_RETRY_SECONDS),
             )
             return job
         except RunnerPreparationFailed as exc:
@@ -2388,6 +2374,7 @@ class JobService:
                 set_={"state": "building", "updated_at": sa.func.now()},
             )
         )
+        wake_dispatcher_on_commit(session.sync_session)
         await session.flush()
         return AWAIT_RELEASE
 
@@ -2489,7 +2476,8 @@ class JobService:
         return profiles
 
     async def publish_runner_policy(self) -> None:
-        """Only this deployment's control holder selects identities before admission."""
+        """Only this deployment's control holder selects identities before admission;
+        a changed selection looks at the held rows now, not at the next retry."""
         if self._control_lease is None:
             return
         requests: dict[str, tuple[str, str]] = {}
@@ -2510,9 +2498,10 @@ class JobService:
                 request.workflow_id,
                 runner.runner_image_reference,
             )
-        await self._control_lease.publish_runner_policy(
+        if await self._control_lease.publish_runner_policy(
             self.deployment, requests, retain=retained
-        )
+        ):
+            await self.mark_looks(await self.held_preparation_heads())
 
     async def _selected_runner_policy(
         self, session: AsyncSession, environment: str
@@ -2562,7 +2551,7 @@ class JobService:
             )
         job.wait_reason = "runner_image"
         job.last_error = "Preparing runner image: waiting for selected worker policy"
-        return IMAGE_PUBLISH_LOOK_SECONDS
+        return HOLD_RETRY
 
     async def _current_runner_requests(self, session: AsyncSession) -> dict[str, str]:
         """Read SQL-selected identities for admission."""
@@ -2723,7 +2712,7 @@ class JobService:
         if inspection_failed or recovered:
             job.last_error = "Preparing runner image: waiting for registry"
             await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
+            return HOLD_RETRY
         client = self._runner_images_client()
         from temporalio.service import RPCError
 
@@ -2764,7 +2753,7 @@ class JobService:
                 job.runner_image_run_id = started.run_id
                 job.last_error = "Preparing runner image"
                 await session.commit()
-                return IMAGE_PUBLISH_LOOK_SECONDS
+                return HOLD_RETRY
             job.last_error = "Preparing runner image"
             digest = await client.runner_image_result(
                 request.workflow_id, job.runner_image_run_id
@@ -2772,7 +2761,7 @@ class JobService:
         except (RPCError, ConnectionError, OSError):
             job.last_error = "Preparing runner image: waiting for Temporal"
             await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
+            return HOLD_RETRY
         except WorkflowFailureError as exc:
             if (
                 isinstance(exc.cause, TemporalTimeoutError)
@@ -2786,14 +2775,14 @@ class JobService:
                 job.runner_image_run_id = None
                 job.last_error = "Preparing runner image: restarting timed-out build"
                 await session.flush()
-                return IMAGE_PUBLISH_LOOK_SECONDS
+                return HOLD_RETRY
             job.runner_image_error = (
                 f"runner image preparation failed: {shape_scrub(str(exc.cause))[:1000]}"
             )
             raise RunnerPreparationFailed(job.runner_image_error) from exc
         if digest is None:
             await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
+            return HOLD_RETRY
         from ge_core.models.sandbox_images import require_registry_digest
 
         try:
@@ -2819,7 +2808,7 @@ class JobService:
                 )
             job.last_error = "Preparing runner image: waiting for registry"
             await session.flush()
-            return IMAGE_PUBLISH_LOOK_SECONDS
+            return HOLD_RETRY
         if reasons:
             raise RunnerPreparationFailed(
                 "prepared runner image is incompatible: " + "; ".join(reasons)
@@ -2923,6 +2912,8 @@ class JobService:
             )
             .on_conflict_do_nothing()
         )
+        if state == "building":
+            wake_dispatcher_on_commit(session.sync_session)
         return await self._preparation_row(session, request.workflow_id)
 
     async def _await_shared_runner_image(
@@ -2954,7 +2945,7 @@ class JobService:
                 job.wait_reason = "runner_image"
                 job.last_error = f"Preparing runner image: waiting for {waiting_on}"
                 await session.flush()
-                return IMAGE_PUBLISH_LOOK_SECONDS
+                return HOLD_RETRY
         if row.state == "building":
             job.wait_reason = "runner_image"
             job.runner_image_run_id = row.run_id
@@ -3904,12 +3895,11 @@ class JobService:
                     "terminal Harbor trial does not match the immutable model route"
                 )
             attribution = await session.get(CostAttribution, trial.trial_id)
-            written = retained_cache_writes(trial.retained_metrics)
-            # The harness writes its own trajectory: a count past the input is dropped.
-            if written is not None and (trial.n_cache_tokens or 0) + written > (
-                trial.n_input_tokens or 0
-            ):
-                written = None
+            written = checked_cache_writes(
+                trial.retained_metrics,
+                n_input=trial.n_input_tokens,
+                n_cache=trial.n_cache_tokens,
+            )
             # A trial reconciled before write counts existed replays as it was priced.
             if (
                 trial.trial_id in prior_reconciled_trial_ids
@@ -4034,9 +4024,13 @@ class JobService:
                 cause=exc,
             )
 
+        gateway_usage: GatewayUsage | None = None
         try:
             runner = self._runner_for(job)
             lifecycle = lifecycle_for(job.kind)
+            # This read is one shot. Spend rows land from an async callback,
+            # and retrying a short read would poll with no completion signal.
+            gateway_usage = await self._gateway_usage(job)
             result = await runner.collect(handle)
             if lifecycle is not None:
                 await lifecycle.complete(
@@ -4090,17 +4084,21 @@ class JobService:
                     if job.kind == HARBOR_RUN_KIND and not resolve_task_by_digest
                     else None
                 ),
-                gateway_usage=await self._gateway_usage(job),
+                gateway_usage=gateway_usage,
                 model_catalogs=self._model_catalogs,
                 canonical_model_name=model_identity[0] if model_identity else None,
                 canonical_model_provider=(
                     model_identity[1] if model_identity else None
                 ),
             )
+            await record_job_serving_providers(session, job.job_id, gateway_usage)
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
+                # The retry below rolls this session back, so the totals commit alone.
+                await self._commit_serving_providers(job.job_id, gateway_usage)
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
+            await record_job_serving_providers(session, job.job_id, gateway_usage)
             if lifecycle_for(job.kind) is not None:
                 current = await self._record_terminal_failure(session, job, current)
                 await session.commit()
@@ -4706,6 +4704,15 @@ class JobService:
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
+
+    async def _commit_serving_providers(
+        self, job_id: UUID, usage: GatewayUsage | None
+    ) -> None:
+        """Store provider totals outside the ingest transaction.
+        A retry rolls that transaction back, and these rows stay."""
+        async with self._sessionmaker() as extra:
+            await record_job_serving_providers(extra, job_id, usage)
+            await extra.commit()
 
     async def _retry_after_terminal_error(
         self,
@@ -5644,7 +5651,9 @@ class JobService:
         """One look at a PENDING row's hold: seconds until the next look, or None
         once it waits no longer (histories from before timerless waits)."""
         delay = await self._prepare(job_id, run_id, arm=False)
-        return IMAGE_PUBLISH_LOOK_SECONDS if delay == AWAIT_RELEASE else delay
+        return (
+            PREPARATION_RETRY_SECONDS if delay in (AWAIT_RELEASE, HOLD_RETRY) else delay
+        )
 
     async def prepare_wait(self, job_id: UUID, run_id: str) -> bool:
         """One look at a PENDING row's hold, arming its next due time; True while it
@@ -5673,8 +5682,7 @@ class JobService:
                 # A runner-image look that must try again holds the row with no due
                 # time; one row per image identity retries (`held_preparation_heads`).
                 held = (
-                    delay is not None
-                    and delay != AWAIT_RELEASE
+                    delay == HOLD_RETRY
                     and row.wait_reason == "runner_image"
                     and row.status is RunStatus.PENDING
                 )
@@ -5682,7 +5690,12 @@ class JobService:
                     row.due_at = (
                         None
                         if delay == AWAIT_RELEASE or held
-                        else datetime.now(UTC) + timedelta(seconds=delay)
+                        else datetime.now(UTC)
+                        + timedelta(
+                            seconds=PREPARATION_RETRY_SECONDS
+                            if delay == HOLD_RETRY
+                            else delay
+                        )
                     )
                 if not held:
                     row.runner_image_held_at = None
@@ -6227,9 +6240,58 @@ class JobService:
             logger.warning("human review sweep failed (%s)", type(exc).__name__)
             return 0
 
+    async def _sweep_ended_plugin_routes(
+        self, session: AsyncSession, limit: int
+    ) -> int:
+        """Retry up to *limit* revokes of plugin-run and conversation keys whose finish
+        could not revoke them; a failed retry waits out a backoff like a job's."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None or limit <= 0:
+            return 0
+        # Any gateway, as the job sweep: the lifecycle revokes through retired ones too.
+        query = sa.select(PluginRunGatewayRoute).where(
+            PluginRunGatewayRoute.ended_at.is_not(None),
+            PluginRunGatewayRoute.released_at.is_(None),
+        )
+        # Review (PR 1614), edge case: another deployment's route this worker cannot
+        # release backs off 300 s and leaves the query, so takes budget once per window.
+        if self._gateway_release_backoff:
+            query = query.where(
+                PluginRunGatewayRoute.run_id.notin_(list(self._gateway_release_backoff))
+            )
+        routes = list(
+            await session.scalars(
+                query.order_by(PluginRunGatewayRoute.ended_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
+        )
+
+        async def revoke(route: PluginRunGatewayRoute) -> None:
+            """Revoke one ended route's key, or back it off after a failure."""
+            try:
+                await lifecycle.release(plugin_gateway_route(route))
+            except Exception as exc:  # noqa: BLE001 -- retried after its backoff
+                self._gateway_release_backoff[route.run_id] = time.monotonic() + 300
+                logger.warning(
+                    "gateway key for run %s still not revoked: %s",
+                    route.run_id,
+                    shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+                )
+                return
+            route.released_at = datetime.now(UTC)
+
+        # Concurrent, as the job sweep, so an outage holds the batch's locks once.
+        await asyncio.gather(*(revoke(route) for route in routes))
+        return len(routes)
+
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
+            # Both route kinds share one per-tick release budget; job routes go first.
+            swept += await self._sweep_ended_plugin_routes(
+                session, self._settings.max_gateway_releases_per_tick - swept
+            )
             lifecycle = self._services.gateway_route_lifecycle
             if lifecycle is not None:
                 # Entries of revoked logins and replaced keys leave the gateway here.
@@ -6304,12 +6366,6 @@ class JobService:
             refreshed = await self._refresh_expiring_credentials(session)
             await session.commit()
             return refreshed
-
-    async def index_task_runtime(self) -> int:
-        async with self._sessionmaker() as session:
-            indexed = await self._index_task_runtime(session)
-            await session.commit()
-            return indexed
 
     async def ask_for_score_drain(self) -> int:
         """One `score-drain-ask` pass: start the drain when changes wait, so a start

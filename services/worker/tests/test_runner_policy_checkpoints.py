@@ -18,6 +18,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.runner_images import RunnerImageRequest
 from ge_worker import store
 from ge_worker.runner_policy import preparation_identity
+from ge_worker.service import HOLD_RETRY
 
 
 async def inspect_build_candidate(reference=None):
@@ -117,17 +118,17 @@ async def test_selected_policy_stays_current_across_build_checkpoints(
 
         monkeypatch.setattr(session, "commit", checkpoint)
         try:
-            assert await service._prepare_runner_image(session, row) == 10
+            assert await service._prepare_runner_image(session, row) == HOLD_RETRY
             client.runner_image_result.assert_not_awaited()
             runner.select_runner_image.assert_not_called()
             assert row.runner_image_started_at == started_at
             outcome = (
-                10
+                HOLD_RETRY
                 if boundary == "start"
                 else await service._prepare_runner_image(session, row)
             )
             if boundary in ("start", "checkpoint"):
-                assert outcome == 10
+                assert outcome == HOLD_RETRY
                 assert row.wait_reason == "runner_image"
                 assert row.last_error is not None
                 assert "selected worker policy" in row.last_error
@@ -243,7 +244,7 @@ async def test_run_checkpoint_defers_result_after_job_changes(
 
         monkeypatch.setattr(session, "commit", checkpoint)
         try:
-            assert await service._prepare_runner_image(session, row) == 10
+            assert await service._prepare_runner_image(session, row) == HOLD_RETRY
             client.runner_image_result.assert_not_awaited()
             runner.select_runner_image.assert_not_called()
             await session.rollback()

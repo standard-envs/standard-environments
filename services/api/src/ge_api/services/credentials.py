@@ -49,6 +49,7 @@ from ge_api.db.tables import (
     JobLogRedactionContext,
     JobSubmission,
     ModelEndpoint,
+    PluginRunGatewayRoute,
     UserCredential,
 )
 from ge_api.services.user_cli_models import drop_credential_listings
@@ -299,6 +300,7 @@ SPENDLESS_AGENTS = credentialless_harnesses()
 _SECRET_REFERENCE_COLUMNS = (
     UserCredential.secret_ref,
     JobGatewayRoute.secret_ref,
+    PluginRunGatewayRoute.secret_ref,
     JobLogRedactionContext.secret_ref,
     ModelEndpoint.connector_secret_ref,
     ModelEndpoint.upstream_key_secret_ref,
@@ -306,12 +308,18 @@ _SECRET_REFERENCE_COLUMNS = (
 #: Columns that copy a reference another column owns; a migration moves them too.
 _SECRET_REFERENCE_COPIES = (
     JobGatewayRoute.credential_secret_ref,
+    PluginRunGatewayRoute.credential_secret_ref,
     GatewayLoginModel.credential_secret_ref,
 )
+#: Set once a row's material exists; until then its reference names nothing yet.
+_SECRET_OWNER_WRITTEN = {
+    PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.minted_at,
+}
 #: Set when a row's material was destroyed on purpose; its reference stays behind.
 _SECRET_OWNER_RETIRED = {
     UserCredential.__tablename__: UserCredential.revoked_at,
     JobGatewayRoute.__tablename__: JobGatewayRoute.released_at,
+    PluginRunGatewayRoute.__tablename__: PluginRunGatewayRoute.released_at,
     JobLogRedactionContext.__tablename__: JobLogRedactionContext.purged_at,
     ModelEndpoint.__tablename__: ModelEndpoint.revoked_at,
 }
@@ -1730,6 +1738,9 @@ async def _live_secret_refs(session: AsyncSession) -> set[str]:
     for column in _SECRET_REFERENCE_COLUMNS:
         retired = _SECRET_OWNER_RETIRED[column.class_.__tablename__]
         stmt = sa.select(column).where(column.is_not(None), retired.is_(None))
+        written = _SECRET_OWNER_WRITTEN.get(column.class_.__tablename__)
+        if written is not None:
+            stmt = stmt.where(written.is_not(None))
         live.update(await session.scalars(stmt))
     return live
 

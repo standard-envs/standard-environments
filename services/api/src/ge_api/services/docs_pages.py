@@ -289,13 +289,10 @@ async def published_image_digests(session: AsyncSession, digests: set[str]) -> s
     return found
 
 
-async def append_revision(
-    session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
-) -> DocRevision:
-    """Append a complete immutable revision and advance only its draft pointer."""
-    await validate_snapshot(session, page.id, body)
-    revision = DocRevision(
-        page_id=page.id,
+def build_revision(page_id: UUID, body: PageIn, principal: Principal) -> DocRevision:
+    """Construct an immutable revision row from a validated page snapshot."""
+    return DocRevision(
+        page_id=page_id,
         slug=body.slug,
         title=body.title.strip(),
         parent_id=body.parent_id,
@@ -306,6 +303,14 @@ async def append_revision(
         search_text=body.title + "\n" + "\n".join(block_map(body.blocks).values()),
         created_by=principal.user_id,
     )
+
+
+async def append_revision(
+    session: AsyncSession, page: DocPage, body: PageIn, principal: Principal
+) -> DocRevision:
+    """Append a complete immutable revision and advance only its draft pointer."""
+    await validate_snapshot(session, page.id, body)
+    revision = build_revision(page.id, body, principal)
     session.add(revision)
     await session.flush()
     page.revision_id = revision.id
@@ -352,6 +357,72 @@ async def edit_page(
     return page_out(page, revision, "draft")
 
 
+LEGACY_COMBINED_SLUG = "tasks-and-harnesses"
+SPLIT_KEYS = {"tasks", "harnesses"}
+
+
+def stripped_snapshot(
+    revision: DocRevision, split_keys: set[str] = SPLIT_KEYS
+) -> PageIn | None:
+    """Return a snapshot without retired split keys when present."""
+    targets = json.loads(revision.targets)
+    remaining = [t for t in targets if t["key"] not in split_keys]
+    if len(remaining) == len(targets):
+        return None
+    return PageIn(
+        slug=revision.slug,
+        title=revision.title,
+        parent_id=revision.parent_id,
+        position=revision.position,
+        blocks=json.loads(revision.blocks),
+        targets=remaining,
+        source_refs=json.loads(revision.source_refs),
+    )
+
+
+async def _retire_published_legacy_split_targets(
+    session: AsyncSession, principal: Principal, page_id: UUID, keys: set[str]
+) -> None:
+    """Transfer split tasks/harnesses keys from a published legacy combined guide."""
+    split_keys = keys & SPLIT_KEYS
+    if not split_keys:
+        return
+    legacy_pages = list(
+        await session.scalars(
+            sa.select(DocPage).where(
+                DocPage.id != page_id,
+                DocPage.published_revision_id.is_not(None),
+                sa.exists(
+                    sa.select(1)
+                    .select_from(DocRevision)
+                    .join(DocPublication, DocPublication.revision_id == DocRevision.id)
+                    .where(
+                        DocRevision.page_id == DocPage.id,
+                        DocRevision.slug == LEGACY_COMBINED_SLUG,
+                    )
+                ),
+            )
+        )
+    )
+    for legacy_page in legacy_pages:
+        _, pub_rev = await page_revision(session, legacy_page.id, "published")
+        pub_snapshot = stripped_snapshot(pub_rev, split_keys)
+        if pub_snapshot is None:
+            continue
+        await validate_snapshot(session, legacy_page.id, pub_snapshot, "published")
+        new_pub = build_revision(legacy_page.id, pub_snapshot, principal)
+        session.add(new_pub)
+        await session.flush()
+        if legacy_page.revision_id == pub_rev.id:
+            legacy_page.revision_id = new_pub.id
+        legacy_page.published_revision_id = new_pub.id
+        legacy_page.updated_at = datetime.now(UTC)
+        session.add(
+            DocPublication(revision_id=new_pub.id, created_by=principal.user_id)
+        )
+        await session.flush()
+
+
 async def publish_page(
     session: AsyncSession, principal: Principal, page_id: UUID, body: Expected
 ) -> dict[str, Any]:
@@ -368,6 +439,9 @@ async def publish_page(
         blocks=json.loads(revision.blocks),
         targets=json.loads(revision.targets),
         source_refs=json.loads(revision.source_refs),
+    )
+    await _retire_published_legacy_split_targets(
+        session, principal, page.id, {t.key for t in snapshot.targets}
     )
     await validate_snapshot(session, page.id, snapshot, "published")
     page.published_revision_id = revision.id

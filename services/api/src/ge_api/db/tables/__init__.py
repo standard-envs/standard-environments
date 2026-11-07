@@ -137,7 +137,11 @@ from ge_api.db.tables.docs import (
     DocRevision,
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
-from ge_api.db.tables.gateway_routes import GatewayLoginModel, JobGatewayRoute
+from ge_api.db.tables.gateway_routes import (
+    GatewayLoginModel,
+    JobGatewayRoute,
+    PluginRunGatewayRoute,
+)
 from ge_api.db.tables.grading import (
     CalibrationPoint,
     CalibrationSummary,
@@ -198,6 +202,7 @@ from ge_api.db.tables.leaderboard_groups import LeaderboardGroup, WatchedGroup
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
+    JobServingProvider,
     LedgerEntry,
 )
 from ge_api.db.tables.market import (
@@ -368,6 +373,7 @@ __all__ = [
     "ComputeUsageClose",
     "ComputeUsageMeasurement",
     "CostAttribution",
+    "JobServingProvider",
     "Dataset",
     "DatasetPrivateApp",
     "DatasetPrivateAppCredential",
@@ -418,6 +424,7 @@ __all__ = [
     "JobLogRedactionCredential",
     "GatewayLoginModel",
     "JobGatewayRoute",
+    "PluginRunGatewayRoute",
     "JobModelRoute",
     "JobModelTarget",
     "JobProviderPhase",

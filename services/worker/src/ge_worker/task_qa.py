@@ -15,7 +15,7 @@ from temporalio import activity
 from temporalio.client import Client
 from temporalio.common import WorkflowIDConflictPolicy
 
-from ge_api.db.tables import UserCredential
+from ge_api.db.tables import PluginRunGatewayRoute, UserCredential
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services.credentials import (
     REFRESHABLE,
@@ -36,7 +36,12 @@ from ge_worker.metering import (
     conversation_feature,
     task_qa_attempt_key,
 )
-from ge_worker.plugin_runs import PluginRunDeps, Seen
+from ge_worker.plugin_runs import (
+    PluginRunDeps,
+    Seen,
+    activate_gateway,
+    release_route,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -157,6 +162,18 @@ class TaskQaActivities:
             provider, kind = credential.provider, credential.kind
             credential_id = credential.credential_id
             owner, plugin = row.owner_id, row.plugin
+            route = await db.get(
+                PluginRunGatewayRoute, row.session_id, with_for_update=True
+            )
+            # Each generation gets its own key; minting it revokes the previous one.
+            # Review (PR 1614), edge case: a commit failing after the mint leaves the
+            # key live until the next mint revokes its alias or 16 days pass; nothing
+            # holds it, as the generation secret is written only after this commit.
+            runtime = (
+                await activate_gateway(deps, db, route, payer=credential.user_id)
+                if route is not None
+                else None
+            )
             row.token_hash = hashlib.sha256(token.encode()).hexdigest()
             order = SessionOrder(
                 session_id=UUID(session_id),
@@ -179,10 +196,16 @@ class TaskQaActivities:
                 cas_bucket=deps.cas_bucket,
                 cas_project=deps.cas_project,
                 secret_version="pending",
+                gateway_base_url=runtime.base_url if runtime is not None else None,
             )
         async with deps.sessions() as db, db.begin():
             await record_credential_use(db, credential_id)
-        secret = agent_secret(cli.run, provider, kind, await deps.store.get(secret_ref))
+        if runtime is not None:
+            # The CLI holds the generation's gateway key; the stored key stays there.
+            secret = runtime.key
+        else:
+            stored = await deps.store.get(secret_ref)
+            secret = agent_secret(cli.run, provider, kind, stored)
         version = await deps.secrets.ensure_secret(
             f"ge-task-qa-{session_id}-{generation}",
             json.dumps(
@@ -352,9 +375,25 @@ class TaskQaActivities:
                 execution,
             )
         finally:
-            await self.deps.secrets.delete_secret(
-                f"ge-task-qa-{session_id}-{generation}"
-            )
+            try:
+                await self._release_gateway(session_id, generation)
+            finally:
+                # A route bookkeeping error never keeps the generation's secret.
+                await self.deps.secrets.delete_secret(
+                    f"ge-task-qa-{session_id}-{generation}"
+                )
+
+    async def _release_gateway(self, session_id: str, generation: int) -> None:
+        """Revoke the generation's gateway key unless a later generation's launch,
+        which holds this lock while it mints, already replaced it."""
+        assert self.deps is not None
+        async with self.deps.sessions() as db, db.begin():
+            row = await db.get(TaskQaSession, UUID(session_id), with_for_update=True)
+            # Review (PR 1614), shown not to occur: if the newer generation never mints,
+            # its own finish (the workflow's `finally`) is current and revokes this
+            # generation's token, which `released_at` still leaves unreleased.
+            if row is None or row.generation == generation:
+                await release_route(self.deps, db, session_id)
 
     def all(self) -> list[Any]:
         """Activities registered on the control worker."""

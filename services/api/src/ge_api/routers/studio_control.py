@@ -48,15 +48,18 @@ def _job_status(job: StudioLoadJob | None) -> StudioLoadStatus:
 
 def _progress_status(view: StudioProgressView) -> StudioLoadStatus:
     """Merge live progress with the tracked job phase."""
+    job_phase = view.job.phase if view.job is not None else None
     body = StudioLoadStatus(
         state=view.state,
         error=view.job.error if view.job is not None else None,
         started_at=view.job.started_at if view.job is not None else None,
+        phase=job_phase,
     )
     if view.progress is not None:
-        body.phase = (
-            view.job.phase if view.job is not None else None
-        ) or view.progress.phase
+        # Review note: `phase` is not capped. Studio sends a short phase name (recorded
+        # probe, 2026-10-04), the response cap already bounds each read, and nothing
+        # stores it.
+        body.phase = job_phase or view.progress.phase
         body.bytes_loaded = view.progress.bytes_loaded
         body.bytes_total = view.progress.bytes_total
         body.fraction = view.progress.fraction
@@ -153,7 +156,7 @@ async def unload_endpoint_model(
 @router.get(
     "/{endpoint_id}/models/{gateway_alias}/load-progress",
     response_model=StudioLoadStatus,
-    summary="Poll an Unsloth Studio load",
+    summary="Read an Unsloth Studio load's progress",
 )
 async def endpoint_model_load_progress(
     endpoint_id: UUID,
@@ -174,9 +177,6 @@ async def endpoint_model_load_progress(
             endpoint,
             gateway_alias,
             jobs=_jobs(request),
-            sessionmaker=(
-                getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
-            ),
         )
     except EndpointNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "model not found") from exc

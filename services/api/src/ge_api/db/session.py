@@ -17,6 +17,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import datetime
+from functools import cache
 from typing import Any, Final
 
 from sqlalchemy import event, inspect, text
@@ -38,10 +39,6 @@ _engine: AsyncEngine | None = None
 _cloud_sql: CloudSqlCreator | None = None
 _sessionmaker: async_sessionmaker[AsyncSession] | None = None
 _waker: Callable[[], Awaitable[None]] | None = None
-#: Changes to these `job_submissions` columns are what the job dispatcher acts on.
-_WAKE_COLUMNS = frozenset(
-    {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
-)
 _WAKE_KEY = "ge_wake_job_dispatcher"
 _FAILED_KEY = "ge_failed_job_lines"
 
@@ -57,16 +54,33 @@ def wake_dispatcher_on_commit(session: Session) -> None:
     session.info[_WAKE_KEY] = True
 
 
+@cache
+def dispatch_wakes() -> dict[type, frozenset[str]]:
+    """The tables the job dispatcher starts workflows for, each with the columns whose
+    change it acts on; a new row always counts. A new workflow kind is one row."""
+    from ge_api.db.tables import Analysis, JobSubmission
+    from ge_api.db.tables.task_qa import TaskQaSession
+
+    return {
+        JobSubmission: frozenset(
+            {"cancel_requested_at", "workflow_run_id", "status", "available_at"}
+        ),
+        Analysis: frozenset({"status"}),
+        TaskQaSession: frozenset({"status"}),
+    }
+
+
 @event.listens_for(Session, "after_flush")
 def _note_job_changes(session: Session, _context: Any) -> None:
-    from ge_api.db.tables import JobSubmission
-
+    """Ask for a dispatcher pass after commit when a row it serves is added or moved."""
+    wakes = dispatch_wakes()
     for row in (*session.new, *session.dirty):
-        if not isinstance(row, JobSubmission):
+        columns = wakes.get(type(row))
+        if columns is None:
             continue
         state = inspect(row)
         if row in session.new or any(
-            state.attrs[name].history.has_changes() for name in _WAKE_COLUMNS
+            state.attrs[name].history.has_changes() for name in columns
         ):
             session.info[_WAKE_KEY] = True
             return

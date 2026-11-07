@@ -127,7 +127,10 @@ from ge_api.services.controlled_taxonomy_rollout import (
 from ge_api.services.controlled_taxonomy_rollout import (
     taxonomy_scope as _taxonomy_scope,
 )
-from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+from ge_api.services.cost_metrics_backfill import (
+    backfill_cache_write_tokens,
+    backfill_cost_metrics,
+)
 from ge_api.services.credential_import import import_credentials
 from ge_api.services.credentials import (
     CredentialForbidden,
@@ -593,6 +596,25 @@ def build_parser() -> argparse.ArgumentParser:
     )
     cost_backfill.add_argument(
         "--dry-run", action="store_true", help="Report without changing rows."
+    )
+    cache_writes = sub.add_parser(
+        "backfill-cache-write-tokens",
+        help="Fill null cache-write counts from retained trial metrics.",
+    )
+    cache_writes.add_argument(
+        "--batch-size",
+        type=int,
+        default=200,
+        help="Rows in one transaction (default: 200).",
+    )
+    cache_writes.add_argument(
+        "--sleep-seconds",
+        type=float,
+        default=0.5,
+        help="Pause between batches (default: 0.5).",
+    )
+    cache_writes.add_argument(
+        "--dry-run", action="store_true", help="Count rows without writing."
     )
     metrics_backfill = sub.add_parser(
         "trace-metrics-backfill",
@@ -3887,6 +3909,27 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_cache_write_backfill(args: argparse.Namespace) -> int:
+    """Pace a cache-write backfill and print its report.
+    The fields are scanned, would-update, updated, and left-unknown."""
+    if args.batch_size < 1:
+        print("error: --batch-size must be positive", file=sys.stderr)
+        return 2
+    if args.sleep_seconds < 0:
+        print("error: --sleep-seconds must be non-negative", file=sys.stderr)
+        return 2
+    async with session_scope() as session:
+        report = await backfill_cache_write_tokens(
+            session,
+            batch_size=args.batch_size,
+            sleep_seconds=args.sleep_seconds,
+            dry_run=args.dry_run,
+        )
+    for field in ("scanned", "would_update", "updated", "left_unknown"):
+        print(f"{field.replace('_', ' '):20s} {getattr(report, field)}")
+    return 0
+
+
 async def _run_display_backfill(args: argparse.Namespace) -> int:
     """Enqueue one bounded UUID page and optionally prepare queued work serially."""
     from ge_api.services.display_preparation import (
@@ -5373,6 +5416,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_job_submit(args)
         if args.command == "cost-backfill":
             return await _run_cost_backfill(args)
+        if args.command == "backfill-cache-write-tokens":
+            return await _run_cache_write_backfill(args)
         if args.command == "display-backfill":
             return await _run_display_backfill(args)
         if args.command == "trace-metrics-backfill":

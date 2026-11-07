@@ -433,8 +433,14 @@ covers:
 # Run Submission and Durable Run Groups
 
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
-contains exactly the `ALEMBIC_HEAD` in `services/api/src/ge_api/db/schema_revision.py`.
-The migration test checks that this constant names the single Alembic head.
+contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
+`services/api/src/ge_api/db/schema_revision.py` reads each script's `revision` and
+`down_revision` from `services/api/migrations` as literals, never running a script or
+following a symbolic link (a link refuses the read), and
+Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`.
+More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
+`test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
+one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
 
 ## Inline launch presentation
 
@@ -2291,7 +2297,20 @@ own-key route is unreleased, because the table is the only record of those entri
 Migration `e3a9c51f7b20` (2026-10-18) adds `gateway_login_models.cache_markers`, so an
 entry written without prompt-cache markers is rewritten on its login's next run, and
 `cost_attribution.n_cache_write_tokens`, the cache-write count a direct OpenRouter
-reconciliation priced and compares on replay.
+reconciliation priced and compares on replay. Ingest, `sync_cost_attribution` and that
+reconcile write the column from `checked_cache_writes`. NULL means the total is unknown
+(or the guard dropped it because reads plus writes exceed the input), never zero, and
+`ge_api.cli backfill-cache-write-tokens` fills only null rows that have a total.
+`job_serving_providers` (migration `b7c41e8a2d90`) stores, per job, model and
+serving provider, the gateway's call count and prompt, cache-read and
+cache-write tokens. A settle upserts those totals, so a replay does not add
+them. The rows reference the submission, so a run with no result file can
+still store them, and deleting the submission deletes the rows. A success
+that retries because the result file is missing commits those totals in
+their own transaction before that rollback. A missing spend read leaves
+stored rows. `cache_share_by_provider` reads
+the cache-read share. Past calls are not backfilled, and a run that never
+reached the gateway has no row.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries
@@ -3285,8 +3304,10 @@ An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs wh
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
-the admin's own sign-in or API key for that CLI's provider; gateway and OpenRouter routes
-are refused with the reason. `POST /analyses/launch` checks the settings, the credential's
+the admin's own sign-in or API key for that CLI's provider; platform and OpenRouter routes
+are refused with the reason. Since 2026-11-07 an API key whose provider has an own-key
+gateway row is routed through the gateway: launch freezes a `plugin_run_gateway_routes` row
+for the CLI's own model id, priced by `admit_own_key_price` as a job's own-key route is. `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
@@ -3376,13 +3397,14 @@ retries through worker restarts with no attempt cap, so a run staged across seve
 is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
 [temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
-and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+or for a gateway-routed run the key it mints for the CLI's model after writing the login's
+entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
 batch status sweep finding its launcher or payer suspended or deleted (every `poll_interval_seconds`). It cancels it
 once the analysis is no longer queued (cancelled, or already filed by another execution), then publishes credential rotations and files the
-result before deleting the secret. Retryable finish errors retain the per-run secret;
+result before revoking a gateway-routed run's key and deleting the secret. Retryable finish errors retain the per-run secret;
 terminated workflows still require the labelled-secret operator cleanup.
 If execution starts but recording its handle fails or is cancelled, the launch activity
 returns the handle and existing secret references through a typed Temporal failure.

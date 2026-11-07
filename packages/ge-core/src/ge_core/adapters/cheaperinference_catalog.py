@@ -33,7 +33,11 @@ class _Pricing(_Tolerant):
 
 
 class _Model(_Tolerant):
+    """One CheaperInference catalog model, including its vendor."""
+
     id: Annotated[str, Field(min_length=1, max_length=183)]
+    # Catalog vendor (`Anthropic`, `Alibaba`); not the platform provider id.
+    provider: str | None = None
     type: str
     endpoint: str
     context_length: Annotated[int | None, Field(ge=1, le=100_000_000)] = None
@@ -100,6 +104,7 @@ def _per_token(value: str | None) -> Decimal | None:
 def normalize_cheaperinference_catalog(
     payload: object, *, secret: str
 ) -> CheaperInferenceCatalog:
+    """Turn a catalog body into models and keep each row's vendor."""
     if contains_secret(payload, secret):
         raise ValueError("CheaperInference catalog reflected a credential")
     try:
@@ -147,6 +152,7 @@ def normalize_cheaperinference_catalog(
                     ),
                     observed_at=observed_at,
                 ),
+                vendor=item.provider,
             )
         )
     if not models:

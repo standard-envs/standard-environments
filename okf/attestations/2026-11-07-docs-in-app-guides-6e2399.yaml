@@ -1,0 +1,119 @@
+- note: "okf/architectures/harness-library.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/task-orgs.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/repo-sources.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:31Z"
+  kind: reread
+  status: pass
+  method: "Read the notes against the touched TSX components (harnesses/library.tsx, harnesses/source.tsx, harnesses/source-integration.tsx, settings/api-keys.tsx, settings/credentials-settings-section.tsx, modules/credential-vault/module.tsx, settings/organizations.tsx, settings/repositories.tsx, components/skill2env-section.tsx, modules/self-hosted-servers/module.tsx) while authoring the corresponding guides in docs_seed.json."
+  details: "Added data-docs-target and tabIndex={-1} anchors on Settings, Tasks, and Harnesses section containers; no component behavior or API contracts changed."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-120 of task-qa.md and ui-lab-consoles.md and searched for data-docs-target; the rest of both notes was not re-read because only documentation target attributes were added."
+  details: "Added data-docs-target and tabIndex={-1} attributes on settings-surface.tsx, tasks/page.tsx, skill-activations.tsx, and task-sections.tsx for in-app documentation navigation."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-07T02:05:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 1-120 of task-qa.md and ui-lab-consoles.md and searched for data-docs-target; the rest of both notes was not re-read because only documentation target attributes were added."
+  details: "Added data-docs-target and tabIndex={-1} attributes on settings-surface.tsx, tasks/page.tsx, skill-activations.tsx, and task-sections.tsx for in-app documentation navigation."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T02:33:08Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs-targets, docs-context, docs-reader, and docs_seed.json"
+  details: "Updated docs-rendering and docs-authoring for PR #1584 review fixes"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T02:33:08Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs-targets, docs-context, docs-reader, and docs_seed.json"
+  details: "Updated docs-rendering and docs-authoring for PR #1584 review fixes"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T05:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs_seed.py, docs-reader.tsx, and library.tsx"
+  details: "Addressed PR #1584 round-2 review findings and merged origin/main"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T05:26:48Z"
+  kind: reread
+  status: pass
+  method: "Read and verified against updated docs_seed.py, docs-reader.tsx, and library.tsx"
+  details: "Addressed PR #1584 round-2 review findings and merged origin/main"
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T06:14:22Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/analyze-board.md against web/src/components/analyze-board/fixtures/stored-board.json, web/src/components/analyze-board/fixtures/stored-board-parts.json, and services/api/tests/test_analyze_board.py::test_the_web_parts_fixture_is_what_the_api_splits_its_board_into"
+  details: "Regenerated stored-board-parts.json from stored-board.json so the board part carries the complete frontier field from PR #1583"
+- note: "okf/architectures/in-app-docs.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/in-app-docs.md against services/api/src/ge_api/services/docs_pages.py and services/api/src/ge_api/services/docs_seed.py"
+  details: "Updated starter guides section in in-app-docs.md for eight guides and split target migration on draft import and publish"
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-authoring.md against services/api/src/ge_api/docs_seed.json, services/api/src/ge_api/docs_seed/*.json, and services/api/src/ge_api/services/docs_seed.py"
+  details: "Added services/api/src/ge_api/docs_seed/*.json coverage and updated starter guides migration description"
+- note: "okf/architectures/docs-rendering.md"
+  by: "antigravity/docs-in-app-guides"
+  at: "2026-11-07T13:30:30Z"
+  kind: reread
+  status: pass
+  method: "Read okf/architectures/docs-rendering.md against web/src/components/docs/docs-reader.tsx and web/src/lib/docs-context.tsx"
+  details: "Added docs-reader.test.tsx and docs-context.test.tsx coverage and verified 3-level outline nesting and data-docs-scroll-root"

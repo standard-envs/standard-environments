@@ -16,6 +16,7 @@ from ge_core.runner_images import (
     prepare_before_launch,
 )
 from ge_core.runner_publications import RunnerPublicationConfigurationError
+from ge_worker.service import HOLD_RETRY
 
 
 def test_mise_worker_loads_local_admission_path(tmp_path):
@@ -109,7 +110,7 @@ async def test_local_key_fault_preserves_selected_job(
         monkeypatch.setattr(broken, "_runner_status", boundary)
         assert (await broken.poll(session, row)).status is RunStatus.RUNNING
     else:
-        assert await broken._check_runner_image(session, row) == 10
+        assert await broken._check_runner_image(session, row) == HOLD_RETRY
     assert row.status is (
         RunStatus.RUNNING if operation == "phase" else RunStatus.PENDING
     )
@@ -169,7 +170,7 @@ async def test_local_key_hold_keeps_original_policy_deadline(
             else:
                 await broken._prepared_launch_runner(row, session)
     elif operation == "prepare":
-        assert await broken._prepare_runner_image(session, row) == 10
+        assert await broken._prepare_runner_image(session, row) == HOLD_RETRY
     else:
         with pytest.raises(RunnerPreparationPending, match="selected"):
             await broken._prepared_launch_runner(row, session)

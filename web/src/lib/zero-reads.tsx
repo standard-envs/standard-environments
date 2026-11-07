@@ -4,15 +4,22 @@ import { createContext, useCallback, useContext, useEffect, useState, type React
 import type { Zero } from "@rocicorp/zero";
 
 import { schema, type Schema } from "../../../services/zero/src/schema";
+import { ZERO_PENDING, ZeroReadStartingContext, useZeroConnection, useZeroConnectionWait, useZeroWait } from "./zero-connection";
 import { ANALYSIS_FILE_PAGE, queries } from "../../../services/zero/src/queries";
 import type { BoardPart } from "@/data/analyze-board";
 import type { CampaignTask } from "@/data/campaigns-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useIdentity } from "@/lib/identity";
 
-/** A hidden tab keeps its replica, so showing it costs nothing: the largest delay `setTimeout`
- *  accepts (about 24.8 days), since Zero's timer fires at once on anything larger. */
-export const HIDDEN_TAB_DISCONNECT_MS = 2 ** 31 - 1;
+/** The largest delay `setTimeout` accepts (about 24.8 days); a timer set longer fires at once. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+/** A hidden tab keeps its replica, so showing it costs nothing: as long as Zero's timer can wait. */
+export const HIDDEN_TAB_DISCONNECT_MS = MAX_TIMEOUT_MS;
+
+// Zero's own connect deadline (CONNECT_TIMEOUT_MS, 10 s), applied to the token mint that comes before the connect.
+const TOKEN_DEADLINE_MS = 10_000;
+/** An overlay read beside REST: a pending replica changes nothing REST already shows. */
+const settled = <T,>(read: T | typeof ZERO_PENDING): T | undefined => (read === ZERO_PENDING ? undefined : read);
 const ZeroReadContext = createContext<Zero<Schema> | undefined>(undefined);
 const ZeroReadRevocationContext = createContext<number | undefined>(undefined);
 const ZeroReadInvalidationContext = createContext<(client: Zero<Schema>) => void>(() => {});
@@ -22,7 +29,7 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
   const { identity } = useIdentity();
   const userId = identity.userId;
   const cacheURL = process.env.NEXT_PUBLIC_GE_ZERO_URL;
-  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number }>({ generation: 0 });
+  const [connection, setConnection] = useState<{ generation: number; userId?: string; zero?: Zero<Schema>; revokedAt?: number; failed?: boolean }>({ generation: 0 });
   const generation = connection.generation;
   const revokedAt = connection.userId === userId ? connection.revokedAt : undefined;
   /** Reject only the currently mounted client, then reauthorize a newly constructed replica. */
@@ -38,6 +45,9 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
     let refresh: ReturnType<typeof setTimeout> | undefined;
     // A skew bumps this, so a connect() still awaiting its token stops instead of racing the retry.
     let attempt = 0;
+    // Skews so far: each retry waits twice the last (failure-only backoff), so a tab older than the
+    // server stops minting a token every 30 s, and one newer than it still connects once the server catches up.
+    let skews = 0;
     const controller = new AbortController();
     /** A schema or protocol skew drops the replica for REST and retries later; it never reloads the page. */
     const skewed = (client: Zero<Schema>) => {
@@ -46,9 +56,27 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       attempt += 1;
       if (refresh) clearTimeout(refresh);
       // Functional, so an invalidate queued in the same batch keeps its newer revocation.
-      setConnection((current) => current.zero === client ? { ...current, zero: undefined } : current);
+      setConnection((current) => current.zero === client ? { ...current, zero: undefined, failed: true } : current);
       void client.close();
-      refresh = setTimeout(() => void connect(), 30_000);
+      skews += 1;
+      refresh = setTimeout(() => void connect(), Math.min(30_000 * 2 ** (skews - 1), MAX_TIMEOUT_MS));
+    };
+    /** A sync credential from the server-owned bridge; a mint still pending at the deadline fails like a refused one. */
+    const mint = async (): Promise<string> => {
+      const deadline = new AbortController();
+      const abandon = () => deadline.abort();
+      const timer = setTimeout(abandon, TOKEN_DEADLINE_MS);
+      controller.signal.addEventListener("abort", abandon);
+      try {
+        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: deadline.signal });
+        if (!response.ok) throw new Error("Metadata sync unavailable.");
+        const payload: unknown = await response.json();
+        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+        return payload.token;
+      } finally {
+        clearTimeout(timer);
+        controller.signal.removeEventListener("abort", abandon);
+      }
     };
     /** Refresh a dedicated sync credential through the server-owned authenticated bridge. */
     const connect = async () => {
@@ -56,25 +84,23 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       /** False once this effect ends or a skew has started a newer attempt. */
       const current = () => active && mine === attempt;
       try {
-        const response = await fetch(`${API_BASE_URL}/sync/token`, { method: "POST", cache: "no-store", signal: controller.signal });
-        if (!response.ok) throw new Error("Metadata sync unavailable.");
-        const payload: unknown = await response.json();
-        if (!payload || typeof payload !== "object" || !("token" in payload) || typeof payload.token !== "string") throw new Error("Invalid metadata sync credential.");
+        const token = await mint();
         if (!current()) return;
-        if (zero) await zero.connection.connect({ auth: payload.token });
+        if (zero) await zero.connection.connect({ auth: token });
         else {
           const { Zero } = await import("@rocicorp/zero");
           if (!current()) return;
-          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: payload.token, cacheURL, kvStore: "mem",
+          const created: Zero<Schema> = new Zero({ schema, userID: userId, context: { userId }, auth: token, cacheURL, kvStore: "mem",
             hiddenTabDisconnectDelay: HIDDEN_TAB_DISCONNECT_MS, onUpdateNeeded: () => skewed(created) });
           zero = created;
           setConnection({ generation, userId, zero, revokedAt });
         }
         if (!current()) return;
-        refresh = setTimeout(() => void connect(), 4 * 60_000);
+        // A client that ran the whole interval unskewed is healthy, so the next skew starts again at 30 s.
+        refresh = setTimeout(() => { skews = 0; void connect(); }, 4 * 60_000);
       } catch {
         if (!current()) return;
-        setConnection({ generation, userId, revokedAt });
+        setConnection({ generation, userId, revokedAt, failed: true });
         if (zero) await zero.close();
         zero = undefined;
         refresh = setTimeout(() => void connect(), 30_000);
@@ -89,37 +115,52 @@ export function ZeroReadProvider({ children }: { children: ReactNode }) {
       if (zero) void zero.close();
     };
   }, [cacheURL, userId, generation, revokedAt]);
+  const mine = connection.userId === userId;
+  const starting = !!cacheURL && !!userId && revokedAt === undefined && !(mine && (connection.zero || connection.failed));
   return <ZeroReadInvalidationContext.Provider value={invalidate}><ZeroReadRevocationContext.Provider value={revokedAt}>
-    <ZeroReadContext.Provider value={connection.userId === userId ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+    <ZeroReadStartingContext.Provider value={starting}>
+      <ZeroReadContext.Provider value={mine ? connection.zero : undefined}>{children}</ZeroReadContext.Provider>
+    </ZeroReadStartingContext.Provider>
   </ZeroReadRevocationContext.Provider></ZeroReadInvalidationContext.Provider>;
 }
 
-type DisplayView = { addListener(listener: (row: unknown) => void): () => void; destroy(): void };
+type DisplayView = { addListener(listener: (row: unknown, resultType?: string) => void): () => void; destroy(): void };
 
 /** Bind display snapshots and revocation markers to one identity, resource, and replica lifecycle. */
 function useZeroDisplay(resourceKey: string | undefined, materialize: (zero: Zero<Schema>) => DisplayView, enabled: boolean) {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
+  const wait = useZeroWait(zero);
   const { identity } = useIdentity();
   const key = JSON.stringify([identity.userId, resourceKey]);
-  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; revokedAt?: number; providerRevokedAt?: number }>();
+  const [snapshot, setSnapshot] = useState<{ zero: Zero<Schema>; key: string; row: unknown; complete?: boolean; revokedAt?: number; providerRevokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !resourceKey) return;
     const view = materialize(zero);
     let active = true;
     let hadRow = false;
     let revokedAt: number | undefined;
-    const unsubscribe = view.addListener((row) => {
+    const unsubscribe = view.addListener((row, resultType) => {
       if (!active) return;
+      const complete = resultType === "complete";
       if (row) { hadRow = true; revokedAt = undefined; }
-      else if (hadRow && revokedAt === undefined) revokedAt = Date.now();
-      setSnapshot((previous) => ({ zero, key, row, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) }));
+      else if (hadRow && complete && revokedAt === undefined) revokedAt = Date.now();
+      setSnapshot((previous) => {
+        // A re-sync's partial answer keeps the row already shown, as list reads keep theirs.
+        if (!row && !complete && previous?.zero === zero && previous.key === key && previous.row) return previous;
+        return { zero, key, row, complete, providerRevokedAt, revokedAt: row ? undefined : revokedAt ?? (previous?.key === key ? previous.revokedAt : undefined) };
+      });
     });
     return () => { active = false; unsubscribe(); view.destroy(); };
   }, [zero, enabled, resourceKey, materialize, key, providerRevokedAt]);
   if (enabled && providerRevokedAt !== undefined && (!zero || snapshot?.zero !== zero || snapshot.key !== key || !snapshot.row || snapshot.providerRevokedAt !== providerRevokedAt)) return { zeroReadRevokedAt: providerRevokedAt };
   if (enabled && snapshot?.key === key && snapshot.revokedAt !== undefined) return { zeroReadRevokedAt: snapshot.revokedAt };
-  return enabled && zero && snapshot?.zero === zero && snapshot.key === key ? snapshot.row : undefined;
+  if (!enabled || !resourceKey) return undefined;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
+  const current = snapshot?.zero === zero && snapshot.key === key;
+  // A row shown stays through a reconnect; with none yet, a replica that will answer is awaited.
+  if (current && (snapshot.row || snapshot.complete)) return snapshot.row;
+  return wait ? ZERO_PENDING : undefined;
 }
 
 /** Keep a narrow metadata subscription live while allowing an absent replica to use REST. */
@@ -131,7 +172,7 @@ export function useZeroTrialDisplay(trialId: string | undefined, artifactPath: s
 /** Observe immutable task revisions while fresh workspace capabilities continue to come from REST. */
 export function useZeroTaskDisplay(taskId: string | undefined, enabled: boolean) {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.tasks.display({ taskId: taskId as string }), { ttl: 60 }), [taskId]);
-  return useZeroDisplay(taskId, materialize, enabled);
+  return settled(useZeroDisplay(taskId, materialize, enabled));
 }
 
 /** One replicated file row of an analysis. */
@@ -140,9 +181,10 @@ type FileView = { addListener(listener: (rows: unknown, resultType: string) => v
 
 /** Every file of an analysis, walked a replica page at a time; undefined until each page is
  *  complete, and a revocation marker once rows it had are taken away, so REST answers instead. */
-export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | undefined {
+export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: boolean): ZeroAnalysisFile[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
+  const wait = useZeroWait(zero);
   const [walk, setWalk] = useState<{ zero: Zero<Schema>; analysisId: string; files?: ZeroAnalysisFile[]; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !analysisId) return;
@@ -175,7 +217,8 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
         const all = pages.flatMap((page) => page?.rows ?? []);
         if (all.length) seen = true;
         if (seen && done && !all.length) setWalk({ zero, analysisId, revokedAt: Date.now() });
-        else setWalk({ zero, analysisId, files: done ? all : undefined });
+        // A re-sync's partial page keeps the last complete walk, as list reads keep their rows.
+        else setWalk((previous) => !done && previous?.zero === zero && previous.analysisId === analysisId && previous.files ? previous : { zero, analysisId, files: done ? all : undefined });
       });
     };
     open();
@@ -186,27 +229,11 @@ export function useZeroAnalysisFiles(analysisId: string | undefined, enabled: bo
   // rejected client (invalidate, failed refresh), so `!zero` answers with the marker, and
   // a completed walk under a set revokedAt comes from the reauthorized client.
   if (providerRevokedAt !== undefined && (!zero || walk?.zero !== zero || !walk.files)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero || walk?.zero !== zero || walk.analysisId !== analysisId) return undefined;
-  return walk.revokedAt !== undefined ? { zeroReadRevokedAt: walk.revokedAt } : walk.files;
-}
-
-/** Whether the replica is connected, and how many times it has connected, so a read from an earlier
- *  connection is never shown as live; an absent client is never connected. */
-function useZeroConnection(zero: Zero<Schema> | undefined): { connected: boolean; epoch: number } {
-  const [seen, setSeen] = useState<{ zero: Zero<Schema>; connected: boolean; epoch: number }>();
-  useEffect(() => {
-    if (!zero) return undefined;
-    /** Record a state, counting each move into "connected" as a new connection. */
-    const apply = (name: string) => setSeen((previous) => {
-      const same = previous?.zero === zero;
-      const connected = name === "connected";
-      const epoch = same ? previous.epoch : 0;
-      return { zero, connected, epoch: connected && !(same && previous.connected) ? epoch + 1 : epoch };
-    });
-    apply(zero.connection.state.current.name);
-    return zero.connection.state.subscribe((state) => apply(state.name));
-  }, [zero]);
-  return zero && seen?.zero === zero ? seen : { connected: false, epoch: 0 };
+  if (!analysisId) return undefined;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
+  if (walk?.zero === zero && walk.analysisId === analysisId && walk.revokedAt !== undefined) return { zeroReadRevokedAt: walk.revokedAt };
+  if (walk?.zero === zero && walk.analysisId === analysisId && walk.files) return walk.files;
+  return wait ? ZERO_PENDING : undefined;
 }
 
 /** Whether the shared replica is connected now; a list read while it is not answers from REST. */
@@ -214,13 +241,13 @@ export function useZeroConnected(): boolean {
   return useZeroConnection(useContext(ZeroReadContext)).connected;
 }
 
-/** A connected replica's rows (undefined before any arrive or while disconnected, so REST answers), then a
- *  revocation marker once a complete read has none; `open` and `pick` must be stable. */
-function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean): Row[] | { zeroReadRevokedAt: number } | undefined {
+/** The replica's rows once complete, kept through a reconnect; pending while a replica will answer; undefined (REST
+ *  answers) when none will or it answers none, unless `emptyIsPending`; a revocation once shown rows go; stable `open`, `pick`. */
+function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id: string) => FileView, pick: (row: Row) => Row, enabled: boolean, emptyIsPending = false): Row[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   const zero = useContext(ZeroReadContext);
   const providerRevokedAt = useContext(ZeroReadRevocationContext);
-  const { connected, epoch } = useZeroConnection(zero);
-  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; revokedAt?: number }>();
+  const { wait, connected, epoch } = useZeroConnectionWait(zero);
+  const [read, setRead] = useState<{ zero: Zero<Schema>; id: string; epoch: number; rows?: Row[]; complete?: boolean; revokedAt?: number }>();
   useEffect(() => {
     if (!zero || !enabled || !id || !connected) return;
     let active = true;
@@ -230,15 +257,28 @@ function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schema>, id:
       if (!active) return;
       const picked = [...(rows as Iterable<Row>)].map(pick);
       if (picked.length) seen = true;
-      if (seen && !picked.length && resultType === "complete") setRead({ zero, id, epoch, revokedAt: Date.now() });
-      else setRead({ zero, id, epoch, rows: resultType === "complete" && picked.length ? picked : undefined });
+      const complete = resultType === "complete";
+      setRead((previous) => {
+        const shown = previous?.zero === zero && previous.id === id && !!previous.rows;
+        // A re-sync's partial answer keeps the rows already shown (Open questions Q1, 2026-11-06).
+        if (!complete && shown) return previous;
+        if ((seen || shown) && !picked.length && complete) return { zero, id, epoch, complete, revokedAt: Date.now() };
+        return { zero, id, epoch, complete, rows: complete && picked.length ? picked : undefined };
+      });
     });
     return () => { active = false; view.destroy(); };
   }, [zero, enabled, id, open, pick, connected, epoch]);
   if (!enabled || !id) return undefined;
   if (providerRevokedAt !== undefined && (!zero || read?.zero !== zero || !read.rows)) return { zeroReadRevokedAt: providerRevokedAt };
-  if (!zero || !connected || read?.zero !== zero || read.id !== id || read.epoch !== epoch) return undefined;
-  return read.revokedAt !== undefined ? { zeroReadRevokedAt: read.revokedAt } : read.rows;
+  if (!zero) return wait ? ZERO_PENDING : undefined;
+  const mine = read?.zero === zero && read.id === id;
+  // Rows shown stay through a disconnect and the reconnect's re-sync, until a complete answer replaces them.
+  if (mine && read.rows) return read.rows;
+  if (!connected) return wait ? ZERO_PENDING : undefined;
+  if (!mine || read.epoch !== epoch || !read.complete) return ZERO_PENDING;
+  if (read.revokedAt !== undefined) return { zeroReadRevokedAt: read.revokedAt };
+  // A read that always has rows once replicated takes an empty first answer as the grant still on its way.
+  return emptyIsPending ? ZERO_PENDING : undefined;
 }
 
 /** The replica view of one stored board's parts. */
@@ -246,9 +286,10 @@ const openBoardParts = (zero: Zero<Schema>, boardId: string) => zero.materialize
 /** A board part's own fields, off the live row. */
 const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ part, digest, content });
 
-/** One stored Analyze board's parts through the replica. */
-export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | undefined {
-  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled);
+/** One stored Analyze board's parts through the replica; a replicated board always has parts, so an empty
+ *  first answer (measured on cold starts) waits for the grant rather than reading REST. */
+export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
+  return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, true);
 }
 
 /** One replicated campaign row: the board's header and counts. */
@@ -259,7 +300,7 @@ export type ZeroCampaignTask = CampaignTask;
 /** A campaign's live row; a missing or revoked replica leaves REST to answer. */
 export function useZeroCampaign(campaignId: string | undefined, enabled: boolean): ZeroCampaign | { zeroReadRevokedAt: number } | undefined {
   const materialize = useCallback((zero: Zero<Schema>) => zero.materialize(queries.campaigns.get({ campaignId: campaignId as string }), { ttl: 60 }), [campaignId]);
-  return useZeroDisplay(campaignId, materialize, enabled) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
+  return settled(useZeroDisplay(campaignId, materialize, enabled)) as ZeroCampaign | { zeroReadRevokedAt: number } | undefined;
 }
 
 /** The replica view of the cards on screen, keyed by their joined ids. */
@@ -269,7 +310,7 @@ const pickCampaign = (row: ZeroCampaign): ZeroCampaign => ({ ...row });
 
 /** The live rows of the cards on screen, one page at most. */
 export function useZeroCampaignCards(campaignIds: readonly string[], enabled: boolean): ZeroCampaign[] | { zeroReadRevokedAt: number } | undefined {
-  return useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled);
+  return settled(useZeroRows(campaignIds.join(",") || undefined, openCampaignCards, pickCampaign, enabled));
 }
 
 /** One replicated issue row: what changes after the REST list was read. */
@@ -281,7 +322,7 @@ const pickImprovementIssue = (row: ZeroImprovementIssue): ZeroImprovementIssue =
 
 /** The live rows of the issues on screen; REST answers while the replica has none. */
 export function useZeroImprovementIssues(issueIds: readonly string[], enabled: boolean): ZeroImprovementIssue[] | { zeroReadRevokedAt: number } | undefined {
-  return useZeroRows(issueIds.join(",") || undefined, openImprovementIssues, pickImprovementIssue, enabled);
+  return settled(useZeroRows(issueIds.join(",") || undefined, openImprovementIssues, pickImprovementIssue, enabled));
 }
 
 /** The replica view of every tile of one campaign. */
@@ -290,7 +331,7 @@ const openCampaignTasks = (zero: Zero<Schema>, campaignId: string) => zero.mater
 const pickCampaignTask = (row: ZeroCampaignTask): ZeroCampaignTask => ({ ...row });
 
 /** Every tile of a campaign in benchmark order; a campaign always holds one once it starts. */
-export function useZeroCampaignTasks(campaignId: string | undefined, enabled: boolean): ZeroCampaignTask[] | { zeroReadRevokedAt: number } | undefined {
+export function useZeroCampaignTasks(campaignId: string | undefined, enabled: boolean): ZeroCampaignTask[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(campaignId, openCampaignTasks, pickCampaignTask, enabled);
 }
 
@@ -303,7 +344,7 @@ const pickJob = ({ jobId, status, startedAt }: ZeroJob): ZeroJob => ({ jobId, st
 
 /** The live status of the runs on screen, up to the query's 100; REST answers while the replica has none. */
 export function useZeroJobs(jobIds: readonly string[], enabled: boolean): ZeroJob[] | { zeroReadRevokedAt: number } | undefined {
-  return useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled);
+  return settled(useZeroRows(jobIds.slice(0, 100).join(",") || undefined, openJobs, pickJob, enabled));
 }
 
 /** One source's stored run group row: its id and the summary REST rebuilds a group from. */
@@ -317,7 +358,7 @@ const openRunGroupList = (zero: Zero<Schema>, key: string) => {
 const pickRunGroupRow = ({ groupId, summary }: ZeroRunGroupRow): ZeroRunGroupRow => ({ groupId, summary });
 
 /** Every stored group row of a source in the REST list's order; REST answers while the replica has none. */
-export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | undefined {
+export function useZeroRunGroupList(source: { readonly kind: "dataset" | "custom"; readonly id: string }, enabled: boolean): ZeroRunGroupRow[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(JSON.stringify([source.kind, source.id]), openRunGroupList, pickRunGroupRow, enabled);
 }
 

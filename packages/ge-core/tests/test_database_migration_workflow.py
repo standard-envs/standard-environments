@@ -1,5 +1,6 @@
 import json
 import os
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -140,7 +141,33 @@ def test_migration_pins_proxy_and_verifies_repository_head() -> None:
     migrate = steps["Upgrade and verify the database"]["run"]
     assert "scripts/migrate.py" in migrate
     assert "scripts/migrations_report.py" in migrate
-    assert 'grep -F "head ${expected}, 0 pending"' in migrate
+    assert "| grep -E" in migrate
+
+
+@pytest.mark.parametrize(
+    ("tail", "verified"),
+    [
+        ("295 migrations, head d34b2c464a82, 0 pending", True),
+        ("295 migrations, head d34b2c464a82, 1 pending", False),
+        ("295 migrations, head d34b2c464a82", False),
+    ],
+)
+def test_a_migration_run_verifies_from_the_report_not_the_code(
+    tmp_path: Path, tail: str, verified: bool
+) -> None:
+    """PR 1598 review: a queued run may check out code older than its workflow, which
+    names its head another way; the report's single head with none pending is it."""
+    steps = workflow()["jobs"]["migrate"]["steps"]
+    run = next(s for s in steps if s.get("name") == "Upgrade and verify the database")
+    assert "ge_api.db.schema_revision" not in run["run"]
+    check = next(line for line in run["run"].splitlines() if "| grep -E" in line)
+    report = f"  1  applied  a1  a1.py  first\n{tail}"
+    done = subprocess.run(
+        ["bash", "-c", f"set -euo pipefail; report={shlex.quote(report)}\n{check}"],
+        capture_output=True,
+        text=True,
+    )
+    assert (done.returncode == 0) is verified
 
 
 REPO = "repos/davidbzyk/general-environments"
@@ -245,7 +272,7 @@ def test_a_failed_run_never_counts_as_applied(
 def test_a_failed_newest_run_migrates_even_with_nothing_pending(
     tmp_path: Path, main: Path, event: str
 ) -> None:
-    """last-release.sh schema holds every release after a failed newest run, so a
+    """last-release.sh schema-sha holds every release after a failed newest run, so a
     run with nothing pending must still migrate or releases would wait forever."""
     runs = [(_sha(main, "applied"), "failure"), (_sha(main, "applied"), "success")]
 

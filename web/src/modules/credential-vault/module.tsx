@@ -133,7 +133,7 @@ export default function CredentialVault({
 
   return (
     <div>
-      <header className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
+      <header data-docs-target="settings-credentials-add" tabIndex={-1} className="flex items-center gap-2.5 border-b border-border-soft px-3 py-3">
         <span className="section-label">Stored credentials</span>
         <Chip>{live.length}</Chip>
         <div className="flex-1" />
@@ -169,7 +169,7 @@ export default function CredentialVault({
       </header>
 
       {config.showTierNotice ? (
-        <p className="border-b border-border-soft bg-elev px-3 py-2 text-[11.5px] leading-relaxed text-muted">
+        <p data-docs-target="settings-credentials-gateway" tabIndex={-1} className="border-b border-border-soft bg-elev px-3 py-2 text-[11.5px] leading-relaxed text-muted">
           Your credential funds the model calls; the platform{" "}
           <b className="font-medium text-text">meters compute</b>. Runs made
           with it are recorded and receipted like any other run. Where a
@@ -207,41 +207,43 @@ export default function CredentialVault({
         />
       ) : null}
 
-      {shown.map((credential) => (
-        <CredentialRow
-          key={credential.id}
-          credential={credential}
-          taskSecretEnv={
-            options.find((option) => option.provider === credential.provider)
-              ?.taskSecretEnv ?? []
-          }
-          allowRevoke={config.allowRevoke}
-          allowEdit={config.allowEdit}
-          usage={
-            !credential.revokedAt &&
-            usageById.get(credential.id)?.fingerprint === credential.fingerprint
-              ? usageById.get(credential.id)?.usage
-              : undefined
-          }
-          checking={checking}
-          onSetDefault={() =>
-            void actions["credentials.setDefault"](credential.id)
-          }
-          onRevoke={() => void actions["credentials.revoke"](credential.id)}
-          onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
-        />
-      ))}
+      <div data-docs-target="settings-credentials-stored" tabIndex={-1}>
+        {shown.map((credential) => (
+          <CredentialRow
+            key={credential.id}
+            credential={credential}
+            taskSecretEnv={
+              options.find((option) => option.provider === credential.provider)
+                ?.taskSecretEnv ?? []
+            }
+            allowRevoke={config.allowRevoke}
+            allowEdit={config.allowEdit}
+            usage={
+              !credential.revokedAt &&
+              usageById.get(credential.id)?.fingerprint === credential.fingerprint
+                ? usageById.get(credential.id)?.usage
+                : undefined
+            }
+            checking={checking}
+            onSetDefault={() =>
+              void actions["credentials.setDefault"](credential.id)
+            }
+            onRevoke={() => void actions["credentials.revoke"](credential.id)}
+            onUpdate={(patch) => actions["credentials.update"](credential.id, patch)}
+          />
+        ))}
 
-      {shown.length === 0 && !adding ? (
-        <div className="grid place-items-center gap-2 px-3 py-10 text-center">
-          <div className="text-[24px] opacity-35">◈</div>
-          <p className="max-w-[330px] text-[12.5px] leading-relaxed text-faint">
-            No credentials stored. Add an OAuth subscription you already pay for
-            and runs cost you nothing beyond compute — no balance to top up
-            first.
-          </p>
-        </div>
-      ) : null}
+        {shown.length === 0 && !adding ? (
+          <div className="grid place-items-center gap-2 px-3 py-10 text-center">
+            <div className="text-[24px] opacity-35">◈</div>
+            <p className="max-w-[330px] text-[12.5px] leading-relaxed text-faint">
+              No credentials stored. Add an OAuth subscription you already pay for
+              and runs cost you nothing beyond compute — no balance to top up
+              first.
+            </p>
+          </div>
+        ) : null}
+      </div>
     </div>
   );
 }

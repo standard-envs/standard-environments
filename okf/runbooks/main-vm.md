@@ -400,6 +400,10 @@ process environment overrides it (Settings and `.env` do not). Each plugin ships
 `plugin.toml` and `src/`; without them Analyze reports no plugin. A plugin's skill, scripts
 or manifest is image content, so changing one releases the image.
 
+`/app` also holds `services/api/migrations` (2026-11-07), whose scripts name the schema
+head `ge_worker.schema_gate` compares with `alembic_version`; without them
+`alembic_head()` raises and the worker does not start.
+
 The Cloud Run job `ge-plugin-run` (`infra/control-plane/dev/plugin_run.tf`) runs each
 plugin analysis on the `plugin-run` image. Terraform creates it and ignores its template,
 because provider 7.33.0 has no sandbox launcher field: Deploy's apply reads the job's name
@@ -543,7 +547,9 @@ To roll back, set `DEPLOY_PAUSED=true` first, so the next merge cannot re-releas
 head being undone, then run `gh workflow run deploy.yml -f release=<sha of an earlier
 production release>`; a rollback dispatch runs while paused. It reuses that release's
 recorded digests. Every release, a merge's as well as a rollback, is refused when its
-Alembic head differs from the database's: the head at the newest migration run, which
+Alembic head differs from the database's: the head that the newest migration run's commit's
+scripts name (`last-release.sh schema-sha`, then `python -m ge_api.db.schema_revision`, which
+reads those scripts without running them, with beast's own git login), and that run
 must have succeeded, since a failed run may have committed its upgrade first
 ([approved migrations](approved-database-migrations.md)). The check also stops a
 release when a later merge's migration took the shared queue before it.
@@ -571,7 +577,7 @@ When `main` moves mid-chain:
   (`deploy_decide.py superseded`). A rollback is a dispatch and is never skipped.
 - A Migrate run whose commit `main` has moved past still migrates when no migration
   landed since (`infra/main-vm/require-migration-head.sh` compares the versions tree and
-  schema revision); GitHub queued runs 15-30 minutes on 2026-10-19 while merges landed,
+  Zero publication list); GitHub queued runs 15-30 minutes on 2026-10-19 while merges landed,
   and the exact-tip rule refused every one. A newer migration refuses it; releases then
   wait, since the newest migration run failed, until that commit's own Migrate, or a
   dispatch, migrates again and asks for approval again.

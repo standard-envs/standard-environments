@@ -2,6 +2,8 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { emitChange, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
+import { ZERO_PENDING } from "@/lib/zero-connection";
+import * as zeroReads from "@/lib/zero-reads";
 import * as api from "./run-groups-client";
 import {
   useExecutionLanes,
@@ -20,6 +22,36 @@ beforeEach(() => { vi.useFakeTimers(); installFakeEventSource(); });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("run group reads wait for their run group's changes", () => {
+  it("waits for a connected replica's answer before reading the run group page over REST", async () => {
+    const fetch = vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [], total: 0, limit: 50, offset: 0 } as unknown as api.RunGroupPage);
+    const zero = vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(ZERO_PENDING);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(view.result.current.data).toBeUndefined();
+    // The replica answered that it holds no rows for this source: REST answers once.
+    zero.mockReturnValue(undefined);
+    view.rerender();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetch).toHaveBeenCalledTimes(1);
+    view.unmount();
+  });
+
+  it("keeps the page REST filled while a reconnecting replica is pending again", async () => {
+    const page = { items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage;
+    vi.spyOn(api, "fetchRunGroups").mockResolvedValue(page);
+    const zero = vi.spyOn(zeroReads, "useZeroRunGroupList").mockReturnValue(undefined);
+    const { Wrapper } = liveWrapper();
+    const view = renderHook(() => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), { wrapper: Wrapper });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(view.result.current.data).toEqual(page);
+    zero.mockReturnValue(ZERO_PENDING);
+    view.rerender();
+    expect(view.result.current.data).toEqual(page);
+    view.unmount();
+  });
+
   it.each([
     ["the run group page", () => vi.spyOn(api, "fetchRunGroups").mockResolvedValue({ items: [working], total: 1, limit: 50, offset: 0 } as unknown as api.RunGroupPage),
       () => useRunGroups("dev-contributor", SOURCE, { limit: 50, offset: 0 }), [`run_group:${GROUP}`, "user_runs:dev-contributor"]],
