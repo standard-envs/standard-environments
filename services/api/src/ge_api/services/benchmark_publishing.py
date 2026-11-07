@@ -6,13 +6,22 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
+import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import CustomBenchmark
+from ge_api.db.tables import (
+    CustomBenchmark,
+    LeaderboardModelSettings,
+    PublicBenchmark,
+)
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.benchmark_sharing import require_approved_members
 from ge_api.services.custom_benchmarks import (
+    CustomBenchmarkConflict,
     CustomBenchmarkNotFound,
+    close_listing,
     load_owned,
+    publication_changed,
     require_live,
 )
 from ge_api.services.task_access import is_published
@@ -37,9 +46,58 @@ async def set_published(
         benchmark.published_at = datetime.now(UTC)
         benchmark.published_by = principal.user_id
     else:
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
         benchmark.visibility = "private"
         benchmark.published_at = None
         benchmark.published_by = None
+        await end_benchmark_campaigns(session, benchmark_id)
+        await close_listing(session, benchmark_id)
+    await publication_changed(session)
     await session.flush()
     await invalidate_all_share_authorization(session)
+    return benchmark
+
+
+async def set_listed(
+    session: AsyncSession, principal: Principal, benchmark_id: UUID, *, listed: bool
+) -> CustomBenchmark:
+    """List a published benchmark on the public site, or take it off; pressing List
+    again changes nothing but asks for another refresh."""
+    if not principal.is_admin:
+        raise CustomBenchmarkNotFound(f"no custom benchmark {benchmark_id}")
+    benchmark = await load_owned(session, principal, benchmark_id, for_update=True)
+    if not listed:
+        await close_listing(session, benchmark_id)
+        return benchmark
+    listing_id = await session.scalar(
+        sa.select(PublicBenchmark.listing_id).where(
+            PublicBenchmark.benchmark_id == benchmark_id
+        )
+    )
+    if listing_id is not None:
+        request_rebuilds(session, [("benchmark", benchmark_id)])
+        return benchmark
+    require_live(benchmark)
+    if not is_published(benchmark):
+        raise CustomBenchmarkConflict("publish this benchmark before listing it")
+    settings_id = await session.scalar(
+        sa.select(LeaderboardModelSettings.id).where(
+            LeaderboardModelSettings.custom_benchmark_id == benchmark_id
+        )
+    )
+    if settings_id is None:
+        raise CustomBenchmarkConflict("save its model groups before listing it")
+    session.add(
+        PublicBenchmark(
+            benchmark_id=benchmark_id,
+            settings_id=settings_id,
+            listed_by=principal.user_id,
+        )
+    )
+    await session.flush()
+    # Review (PR 1529, persist the first refresh), kept: a start that fails after this
+    # commit loses the ask, as score_projection's PR 1381 note records; the admin sees
+    # no refresh time on the listing and presses List again, which asks once more.
+    request_rebuilds(session, [("benchmark", benchmark_id)])
     return benchmark

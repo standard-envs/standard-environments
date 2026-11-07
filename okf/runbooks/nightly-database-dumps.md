@@ -90,8 +90,15 @@ Stopping a run (`launchctl kickstart -k`, logout) also stops its copy.
    run data every GCP Batch run's handle and `artifact_ref` point at (manifests, done markers,
    live transcript batches; 39,196 objects, 0.2 GiB on 2026-10-05) and exists nowhere else.
    These files are not named by their hash and some change while a run is live, so a newer cloud
-   file replaces the local one; nothing is ever deleted locally. The same free-space floor and
-   lock apply, and a failed mirror is named in the notification.
+   file replaces the local one; nothing is ever deleted locally. A running job's VM rewrites
+   `agent/live/harbor.log.tail` every time its log changes (`live_relay.py`). gcloud spends about
+   two minutes listing before it copies, so any job running during the copy replaces that file
+   after the listing. gcloud then reports `ERROR: gs://...#<generation> not found: 404.` for the
+   listed version. A newer version exists, and a later night copies the final one once the job
+   ends. An admin purge that deletes a run during the copy produces the same 404; those files
+   are gone from the cloud either way. A mirror whose only errors are these 404s therefore
+   passes, and logs how many files were replaced or removed. Any other error fails it. The same free-space floor and lock apply, and a failed
+   mirror is named in the notification.
 
 Any failure raises a macOS notification ("GE backup failed") and is logged to
 `~/Library/Logs/ge-backup.log`. There is no cloud copy of the dumps: Cloud SQL's own backups
@@ -170,6 +177,13 @@ rm -r ~/Library/Application\ Support/ge-backup
 
 ## When a night fails
 
+A failed copy writes every `ERROR` line gcloud printed to `~/Library/Logs/ge-backup.log`, then the
+last 20 lines of its output. gcloud prints each file's error mid-run, so the tail alone usually
+shows only `Copying ...` lines. Its own log under `~/.config/gcloud/logs/` never has them,
+because the worker processes that copy print errors to stderr only.
+
+- **`ERROR: gs://<bucket>/jobs%2F<job>%2F... not found: 404.` beside a passing mirror:** a
+  running job replaced that file after the listing. Nothing to do; a later night copies it.
 - **`permission denied for schema ...` from `pg_dump`:** the migrator owns a schema that
   `grant_db_dump.sql` does not cover. Extend the grant to that schema and apply it as in
   Install step 1.
@@ -219,6 +233,13 @@ Until 2026-10-04 (#533) the plan was a Cloud Run job uploading to an ARCHIVE buc
 set), and the operator chose local-only backups instead: a second cloud copy in the same
 project is not a backup. The bucket, its job, scheduler and alerts, and the `db-dump` image
 were removed.
+
+From 2026-11-02 the `jobs` mirror failed on most nights, with no error in the log. The night
+printed only the copy's last 20 lines, and the next mirror overwrote the copy log. A hand rerun on
+2026-11-06 caught the cause. A running job's VM replaced its `harbor.log.tail` between rsync's
+listing and its download, so gcloud got a 404 for the listed version. A second hand pass hit the same 404 on
+three other running jobs, so a retry would not have helped. The fix prints gcloud's `ERROR` lines
+and lets a mirror pass when its only errors are these 404s.
 
 From 2026-10-20 every database dump failed. zero-cache, switched on 2026-10-19 (#1086), creates
 its schemas in `ge` under its own login, which the dump account cannot read, and `pg_dump` takes

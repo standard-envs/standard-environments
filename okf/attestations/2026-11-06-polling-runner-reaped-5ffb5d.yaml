@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-runner-events"
+  at: "2026-11-06T12:11:04Z"
+  kind: reread
+  status: pass
+  method: "Read the Batch completion paragraph against the owned supervisor callback, status/runtime fences and the focused reused-PID and staged/runtime tests; the rest was not reread."
+  details: "A reaped owned supervisor needs no numeric PID liveness test, while runtime group and staged handoff checks remain."

@@ -95,7 +95,7 @@ describe("launchCampaignRange", () => {
     vi.stubGlobal("fetch", fetcher);
 
     await launchCampaignRange({
-      target: { datasetId: DATASET },
+      target: { source: { kind: "dataset", id: DATASET } },
       fromOrdinal: 0,
       toOrdinal: 599,
       idempotencyKey: "key",
@@ -107,6 +107,40 @@ describe("launchCampaignRange", () => {
       `/api/ge/campaigns/${CAMPAIGN}/joins`,
     ]);
     expect(bodies(fetcher)[0]).toMatchObject({ dataset_id: DATASET, from_ordinal: 0 });
+  });
+
+  it("starts a Community campaign by its custom benchmark alone", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "custom", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 9,
+      idempotencyKey: "key",
+      run: RUN,
+    });
+
+    expect(bodies(fetcher)[0]).toMatchObject({ custom_benchmark_id: DATASET, from_ordinal: 0 });
+    expect(bodies(fetcher)[0]).not.toHaveProperty("dataset_id");
+  });
+
+  it("asks to run immediately on the start piece only, since later pieces join an open campaign", async () => {
+    const fetcher = claimingFetch();
+    vi.stubGlobal("fetch", fetcher);
+
+    await launchCampaignRange({
+      target: { source: { kind: "dataset", id: DATASET } },
+      fromOrdinal: 0,
+      toOrdinal: 599,
+      idempotencyKey: "key",
+      run: RUN,
+      runImmediately: true,
+    });
+
+    const [start, join] = bodies(fetcher);
+    expect(start).toMatchObject({ dataset_id: DATASET, run_immediately: true });
+    expect(join).not.toHaveProperty("run_immediately");
   });
 
   it("reports how far a range got when the next piece is refused", async () => {
@@ -184,7 +218,7 @@ describe("launchCampaignRange", () => {
     );
 
     const launch = launchCampaignRange({
-      target: { datasetId: DATASET },
+      target: { source: { kind: "dataset", id: DATASET } },
       fromOrdinal: 0,
       toOrdinal: 9,
       idempotencyKey: "key",

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, get_args
 from uuid import UUID
@@ -14,12 +14,14 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from ge_api.db.tables import (
     Campaign,
     CampaignTask,
     CanonicalDatasetTask,
+    CustomBenchmark,
+    CustomBenchmarkTask,
     Dataset,
     JobSubmission,
     RunGroup,
@@ -44,7 +46,7 @@ from ge_api.schemas import (
 from ge_api.services.campaign_cells import open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.evaluation_config import judge_model_unnamed
+from ge_api.services.evaluation_config import campaign_judge_refusal
 from ge_api.services.harness_releases import freeze_launch_versions
 from ge_api.services.run_groups import (
     ExecutionSnapshot,
@@ -54,12 +56,12 @@ from ge_api.services.run_groups import (
     execution_snapshot,
     request_group_cancel,
 )
+from ge_api.services.task_access import public_benchmark
 from ge_api.services.visibility import campaign_readable, public_task_clause
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.model_shapes import (
     is_self_hosted_alias,
-    is_self_hosted_judge_route,
     is_self_hosted_model,
 )
 from ge_core.ports.identity import Principal
@@ -69,6 +71,9 @@ Launch = Callable[[RunGroupSubmitRequest, UUID], Awaitable[RunGroupRead]]
 
 #: A campaign still taking tasks: pledges held while it fills, launches once it runs.
 LIVE_STATUSES = ("filling", "open")
+
+#: Setup fields each pledge picks; the stored value is only the join form's default.
+_PLEDGE_OWN = frozenset({"judge"})
 
 #: Every judge selector a launch can carry, read from the accepted selector shapes.
 _JUDGE_SELECTORS = frozenset(
@@ -97,11 +102,54 @@ class CampaignDuplicate(Exception):
 
 
 @dataclass(frozen=True, slots=True)
+class CampaignSource:
+    """A campaign's benchmark: a dataset, whose members never change, or a published
+    custom one, whose members it copies at start so a later edit cannot change them."""
+
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+
+    @classmethod
+    def of(cls, row: Campaign | CampaignStartRequest) -> CampaignSource:
+        """The source a stored campaign or a start request names."""
+        return cls(row.dataset_id, row.custom_benchmark_id)
+
+    def matches(self) -> sa.ColumnElement[bool]:
+        """Campaigns on this same benchmark."""
+        if self.custom_benchmark_id is not None:
+            return Campaign.custom_benchmark_id == self.custom_benchmark_id
+        return Campaign.dataset_id == self.dataset_id
+
+    def members(self, campaign_id: UUID) -> sa.Subquery:
+        """The tasks a campaign runs, in order: `task_id`, `ordinal` and `task_name`."""
+        if self.custom_benchmark_id is None:
+            listed = sa.select(
+                CanonicalDatasetTask.task_id,
+                CanonicalDatasetTask.ordinal,
+                CanonicalDatasetTask.harbor_name.label("task_name"),
+            ).where(CanonicalDatasetTask.dataset_id == self.dataset_id)
+            return listed.subquery("members")
+        pinned = aliased(CampaignTask, name="pinned")
+        return (
+            sa.select(pinned.task_id, pinned.ordinal, pinned.task_name)
+            .where(pinned.campaign_id == campaign_id)
+            .subquery("members")
+        )
+
+    def launch_fields(self) -> dict[str, UUID | None]:
+        """The task source of each run group a join launches."""
+        return {
+            "dataset_id": self.dataset_id,
+            "custom_benchmark_id": self.custom_benchmark_id,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class _Join:
     """One range landing on one campaign, with the identity its launch must match."""
 
     campaign_id: UUID
-    dataset_id: UUID
+    source: CampaignSource
     task_total: int
     key: str
     from_ordinal: int
@@ -187,8 +235,12 @@ def _picked_setup(run: RunGroupLaunchRequest) -> dict[str, Any]:
 
 
 def _differences(locked: Mapping[str, Any], other: Mapping[str, Any]) -> list[str]:
-    """The setup fields, of those `other` has, whose values are not the locked ones."""
-    return sorted(name for name in other if locked.get(name) != other[name])
+    """The locked fields in `other` whose values differ from `locked`."""
+    return sorted(
+        name
+        for name in other
+        if name not in _PLEDGE_OWN and locked.get(name) != other[name]
+    )
 
 
 async def _refuse_unsupported(
@@ -201,10 +253,8 @@ async def _refuse_unsupported(
         raise CampaignRefused("a task draft cannot join a campaign")
     if is_self_hosted_model(model) or is_self_hosted_alias(model):
         raise CampaignRefused("a campaign cannot run on a self-hosted model")
-    if is_self_hosted_judge_route(run.env.as_mapping().get("REWARDKIT_JUDGE", "")):
-        raise CampaignRefused("a campaign cannot use a self-hosted judge")
-    if judge_model_unnamed(run.env.as_mapping()):
-        raise CampaignRefused("a campaign needs a named judge model")
+    if judge_refused := campaign_judge_refusal(run.env.as_mapping()):
+        raise CampaignRefused(judge_refused)
     if run.credential_id is None:
         raise CampaignRefused("a campaign runs on your own API key or sign-in")
     # Review finding shown invalid: this reads ownership, not a credential's health. The
@@ -225,8 +275,12 @@ async def _refuse_unsupported(
         )
 
 
-async def _public_task_total(session: AsyncSession, dataset_id: UUID) -> int:
-    """The benchmark's task count; a member that is not public refuses a campaign."""
+async def _task_total(session: AsyncSession, source: CampaignSource) -> int:
+    """The benchmark's task count: a dataset with a member that is not public, or a
+    custom benchmark that is not published and live, refuses a campaign."""
+    if source.custom_benchmark_id is not None:
+        return await _published_task_total(session, source.custom_benchmark_id)
+    dataset_id = source.dataset_id
     total, public = (
         await session.execute(
             sa.select(sa.func.count(), sa.func.count().filter(public_task_clause()))
@@ -246,6 +300,57 @@ async def _public_task_total(session: AsyncSession, dataset_id: UUID) -> int:
     if public != total:
         raise CampaignRefused("only a public benchmark can have a campaign")
     return total
+
+
+async def _published_task_total(session: AsyncSession, benchmark_id: UUID) -> int:
+    """A published custom benchmark's member count; one that is private, archived or
+    deleting answers as missing, so the refusal says nothing about it."""
+    published = await session.scalar(
+        sa.select(CustomBenchmark.benchmark_id).where(
+            CustomBenchmark.benchmark_id == benchmark_id, public_benchmark()
+        )
+    )
+    if published is None:
+        raise CampaignNotFound(f"no Community benchmark {benchmark_id}")
+    total = await session.scalar(
+        sa.select(sa.func.count())
+        .select_from(CustomBenchmarkTask)
+        .where(CustomBenchmarkTask.benchmark_id == benchmark_id)
+    )
+    if not total:
+        raise CampaignRefused("this benchmark has no tasks")
+    return total
+
+
+async def _pin(session: AsyncSession, campaign_id: UUID, benchmark_id: UUID) -> int:
+    """Copy a custom benchmark's members, in order from 0, as the campaign's open tiles,
+    in one statement; returns how many, which is the campaign's task total."""
+    # Review finding shown invalid: pins carry no per-user cap or retention. A start
+    # needs a runnable credential and submits a run group, the pin is the campaign's
+    # task list, and no cap ships without a measured reason (production's only
+    # Community benchmark pins 275 tasks).
+    ordinal = sa.func.row_number().over(order_by=CustomBenchmarkTask.ordinal) - 1
+    pinned = await session.execute(
+        insert(CampaignTask).from_select(
+            ["campaign_id", "task_id", "ordinal", "task_name", "state"],
+            sa.select(
+                sa.literal(campaign_id, sa.Uuid),
+                CustomBenchmarkTask.task_id,
+                ordinal,
+                Task.name,
+                sa.literal("open"),
+            )
+            .join(
+                Task,
+                sa.and_(
+                    Task.task_id == CustomBenchmarkTask.task_id,
+                    Task.digest == CustomBenchmarkTask.task_digest,
+                ),
+            )
+            .where(CustomBenchmarkTask.benchmark_id == benchmark_id),
+        )
+    )
+    return int(pinned.rowcount)  # type: ignore[attr-defined]
 
 
 def _this_join(join: _Join, user_id: str) -> tuple[sa.ColumnElement[bool], ...]:
@@ -275,19 +380,13 @@ async def _replay(
     )
     if group_id is None:
         return None
+    members = join.source.members(join.campaign_id)
     claimed, last = (
         await session.execute(
             sa.select(
-                sa.func.count(RunGroupJob.task_id),
-                sa.func.max(CanonicalDatasetTask.ordinal),
+                sa.func.count(RunGroupJob.task_id), sa.func.max(members.c.ordinal)
             )
-            .join(
-                CanonicalDatasetTask,
-                sa.and_(
-                    CanonicalDatasetTask.task_id == RunGroupJob.task_id,
-                    CanonicalDatasetTask.dataset_id == join.dataset_id,
-                ),
-            )
+            .join(members, members.c.task_id == RunGroupJob.task_id)
             .where(RunGroupJob.group_id == group_id)
         )
     ).one()
@@ -333,16 +432,17 @@ async def _claim(
         sa.select(User.display_name).where(User.user_id == principal.user_id)
     )
     now = datetime.now(UTC)
+    members = join.source.members(join.campaign_id)
     taken = sa.exists().where(
         CampaignTask.campaign_id == join.campaign_id,
-        CampaignTask.task_id == CanonicalDatasetTask.task_id,
+        CampaignTask.task_id == members.c.task_id,
         CampaignTask.state != "open",
     )
     fields = {
         "campaign_id": sa.literal(join.campaign_id, sa.Uuid),
-        "task_id": CanonicalDatasetTask.task_id,
-        "ordinal": CanonicalDatasetTask.ordinal,
-        "task_name": CanonicalDatasetTask.harbor_name,
+        "task_id": members.c.task_id,
+        "ordinal": members.c.ordinal,
+        "task_name": members.c.task_name,
         "state": sa.literal("claimed"),
         "contributor_user_id": sa.literal(principal.user_id),
         "contributor_ref": sa.literal(
@@ -356,12 +456,9 @@ async def _claim(
     }
     open_tasks = (
         sa.select(*fields.values())
-        .where(
-            CanonicalDatasetTask.dataset_id == join.dataset_id,
-            CanonicalDatasetTask.ordinal.between(join.from_ordinal, join.to_ordinal),
-            ~taken,
-        )
-        .order_by(CanonicalDatasetTask.ordinal)
+        .select_from(members)
+        .where(members.c.ordinal.between(join.from_ordinal, join.to_ordinal), ~taken)
+        .order_by(members.c.ordinal)
     )
     wanted = min(RUN_GROUP_SUBSET_LIMIT, join.max_tasks or RUN_GROUP_SUBSET_LIMIT)
     tasks: list[tuple[UUID, int]] = []
@@ -483,7 +580,7 @@ async def _claim_launch_bind(
     try:
         group = await launch(
             RunGroupSubmitRequest(
-                dataset_id=join.dataset_id,
+                **join.source.launch_fields(),
                 selection=RunGroupSubsetSelection(
                     mode="subset", task_ids=[task_id for task_id, _ in tasks]
                 ),
@@ -527,6 +624,7 @@ async def _reserve(
     session: AsyncSession,
     principal: Principal,
     body: CampaignStartRequest,
+    source: CampaignSource,
     *,
     provider: str,
     model: str,
@@ -538,7 +636,8 @@ async def _reserve(
     """Write the campaign as `starting` so the unique index decides who holds the setup;
     a loser lands on a live holder, with what its pick changes, or else retries."""
     campaign = Campaign(
-        dataset_id=body.dataset_id,
+        dataset_id=source.dataset_id,
+        custom_benchmark_id=source.custom_benchmark_id,
         started_by=principal.user_id,
         status="starting",
         setup={},
@@ -559,7 +658,7 @@ async def _reserve(
         holder = (
             await session.execute(
                 sa.select(Campaign.campaign_id, Campaign.status, Campaign.setup).where(
-                    Campaign.dataset_id == body.dataset_id,
+                    source.matches(),
                     Campaign.harness == harness,
                     Campaign.harness_version == version,
                     Campaign.provider == provider,
@@ -578,6 +677,24 @@ async def _reserve(
     return campaign_id
 
 
+async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Join:
+    """Pin the members as they are now and make the pin's size the task total, since an
+    edit between the count and the pin may have changed it."""
+    # Review finding shown invalid: copying before the launch's FOR SHARE lock is safe.
+    # The launch reads only the pin, so a start racing an admin edit ends as if it ran
+    # just before the edit, and the edit reaches the next campaign.
+    total = await _pin(session, join.campaign_id, benchmark_id)
+    if total == 0:
+        raise CampaignRefused("this benchmark has no tasks")
+    if total != join.task_total:
+        await session.execute(
+            sa.update(Campaign)
+            .where(Campaign.campaign_id == join.campaign_id)
+            .values(task_total=total)
+        )
+    return replace(join, task_total=total)
+
+
 async def start_campaign(
     session: AsyncSession,
     principal: Principal,
@@ -590,7 +707,8 @@ async def start_campaign(
     locked from what resolved, and a refused launch leaves no campaign behind."""
     harness, target = _launch_target(body.run)
     await _refuse_unsupported(session, principal, body.run, target)
-    task_total = await _public_task_total(session, body.dataset_id)
+    source = CampaignSource.of(body)
+    task_total = await _task_total(session, source)
     provider, model = neutral_model(harness, target)
     frozen = await freeze_launch_versions(
         session,
@@ -607,6 +725,7 @@ async def start_campaign(
         session,
         principal,
         body,
+        source,
         provider=provider,
         model=model,
         harness=harness,
@@ -616,7 +735,7 @@ async def start_campaign(
     )
     join = _Join(
         campaign_id=campaign_id,
-        dataset_id=body.dataset_id,
+        source=source,
         task_total=task_total,
         key=body.idempotency_key,
         from_ordinal=body.from_ordinal,
@@ -628,15 +747,21 @@ async def start_campaign(
         run=body.run,
     )
     try:
+        # The launch locks the published benchmark FOR SHARE, so an unpublish either
+        # waits and then ends this campaign, or commits first and the launch fails.
+        if source.custom_benchmark_id is not None:
+            join = await _pinned(session, join, source.custom_benchmark_id)
         result, setup = await _claim_launch_bind(session, join, principal, launch, None)
+        now = datetime.now(UTC)
         await session.execute(
             sa.update(Campaign)
             .where(Campaign.campaign_id == campaign_id)
             .values(
-                status="filling",
+                status="open" if body.run_immediately else "filling",
+                fired_at=now if body.run_immediately else None,
                 setup=setup,
                 reasoning_effort=setup["reasoning_effort"],
-                updated_at=datetime.now(UTC),
+                updated_at=now,
             )
         )
         await recount_campaigns(session, {campaign_id})
@@ -670,7 +795,7 @@ async def join_campaign(
         raise CampaignNotFound(f"no campaign {campaign_id}")
     join = _Join(
         campaign_id=campaign_id,
-        dataset_id=campaign.dataset_id,
+        source=CampaignSource.of(campaign),
         task_total=campaign.task_total,
         key=body.idempotency_key,
         from_ordinal=body.from_ordinal,
@@ -720,18 +845,40 @@ async def end_campaign(
         )
     if campaign.status not in LIVE_STATUSES:
         raise CampaignRefused(f"this campaign is {campaign.status}")
+    await _end(session, campaign)
+
+
+async def _end(session: AsyncSession, campaign: Campaign) -> None:
+    """Mark a live campaign ended and cancel its groups: waiting tasks stop, running
+    ones finish as public trials."""
     now = datetime.now(UTC)
     campaign.status = "ended"
     campaign.ended_at = now
     campaign.updated_at = now
     groups = await session.scalars(
         sa.select(RunGroup)
-        .where(RunGroup.campaign_id == campaign_id)
+        .where(RunGroup.campaign_id == campaign.campaign_id)
         .order_by(RunGroup.group_id)
         .with_for_update()
     )
     for group in groups:
         await request_group_cancel(session, group)
+
+
+async def end_benchmark_campaigns(session: AsyncSession, benchmark_id: UUID) -> None:
+    """End every live campaign on a custom benchmark that an unpublish, archive or
+    delete closes; the caller commits with its own change."""
+    campaigns = await session.scalars(
+        sa.select(Campaign)
+        .where(
+            Campaign.custom_benchmark_id == benchmark_id,
+            Campaign.status.in_(LIVE_STATUSES),
+        )
+        .order_by(Campaign.campaign_id)
+        .with_for_update()
+    )
+    for campaign in campaigns:
+        await _end(session, campaign)
 
 
 async def _may_end(
@@ -766,7 +913,7 @@ async def _alone_in(
 def _read(
     campaign: Campaign,
     benchmark: str,
-    org: str,
+    org: str | None,
     *,
     viewer: Principal | None = None,
 ) -> CampaignRead:
@@ -789,6 +936,19 @@ def _read(
     )
 
 
+#: A campaign's benchmark name and org; a custom benchmark has a name and no org.
+_BENCHMARK_NAME = (sa.func.coalesce(Dataset.name, CustomBenchmark.name), Dataset.org)
+
+
+def _with_benchmark(statement: sa.Select[Any]) -> sa.Select[Any]:
+    """*statement* joined to whichever benchmark each campaign runs on."""
+    return statement.outerjoin(
+        Dataset, Dataset.dataset_id == Campaign.dataset_id
+    ).outerjoin(
+        CustomBenchmark, CustomBenchmark.benchmark_id == Campaign.custom_benchmark_id
+    )
+
+
 async def list_campaigns(
     session: AsyncSession, *, limit: int, offset: int
 ) -> Page[CampaignRead]:
@@ -798,8 +958,7 @@ async def list_campaigns(
         sa.select(sa.func.count()).select_from(Campaign).where(listed)
     )
     rows = await session.execute(
-        sa.select(Campaign, Dataset.name, Dataset.org)
-        .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
+        _with_benchmark(sa.select(Campaign, *_BENCHMARK_NAME))
         .where(listed)
         .order_by(
             sa.case(
@@ -828,9 +987,9 @@ async def read_campaign(
     own groups to give tasks back through, and whether it may end the campaign."""
     row = (
         await session.execute(
-            sa.select(Campaign, Dataset.name, Dataset.org)
-            .join(Dataset, Dataset.dataset_id == Campaign.dataset_id)
-            .where(Campaign.campaign_id == campaign_id, campaign_readable())
+            _with_benchmark(sa.select(Campaign, *_BENCHMARK_NAME)).where(
+                Campaign.campaign_id == campaign_id, campaign_readable()
+            )
         )
     ).one_or_none()
     if row is None:

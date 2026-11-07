@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { readFileSync } from "node:fs";
 import type { ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -260,6 +261,33 @@ function renderTable(table: ReactElement) {
   const view = render(<QueryClientProvider client={client}>{table}</QueryClientProvider>);
   return { client, reread, ...view };
 }
+
+/** Each case's run on the wire and the five cells the public site stores for it. */
+const PUBLIC_LABELS: readonly { name: string; run: Record<string, unknown>; expected: Record<string, string> }[] = JSON.parse(
+  readFileSync("../services/api/tests/fixtures/public_run_labels.json", "utf8"),
+);
+
+/** The public site stores these cells as text, so its Python port and this table share one fixture. */
+describe("the cells the public site stores", () => {
+  it.each(PUBLIC_LABELS.map((entry) => [entry.name, entry] as const))("%s", async (_name, { run: wire, expected }) => {
+    const taskId = String(wire.task_id);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: [{
+      task_id: taskId, items: [wire], has_more: false, limit: 50, offset: 0,
+      configurations: [], grade_counts: {}, scores_updating: false, scores_stale: false,
+    }] })));
+    const items = (await runsApi.fetchTaskRunBatch([taskId], 50))!.get(taskId)!.items;
+    const table = renderTable(<CompletedRunsTable ariaLabel="Public labels" runs={items} showVersion groupRounds />);
+    const headings = within(table.container).getAllByRole("columnheader").map((heading) => heading.textContent);
+    const cells = within(table.container).getAllByRole("cell");
+    /** The text a heading's cell opens with, leaving out its expandable breakdown. */
+    const cell = (heading: string) => {
+      const found = cells[headings.indexOf(heading)];
+      return (found.querySelector("summary") ?? found).textContent;
+    };
+    expect({ model: cell("Model"), harness: cell("Harness"), reasoning: cell("Reasoning"), tokens: cell("Tokens"), cost: cell("Cost") }).toEqual(expected);
+    vi.unstubAllGlobals();
+  });
+});
 
 /** Recorded effort takes precedence when the launch configuration left it unresolved. */
 it("prefers recorded effort over an unresolved configured default", () => {

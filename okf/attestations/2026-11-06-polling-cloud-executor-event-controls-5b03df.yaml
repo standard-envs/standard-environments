@@ -1,0 +1,6 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-cloud-build-events"
+  at: "2026-11-06T11:55:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the Cloud Build paragraph against BuildEvents.handle, wait_until and executor recovery; moved twelve event-control functions unchanged into test_runner_build_executor_events.py and added matching-notice uncertain-adoption coverage. A disabled provider-wake mutant failed at the completion deadline; restored executor modules passed 74 cases. The browser, authorization and remaining conversion paragraphs were not re-read."

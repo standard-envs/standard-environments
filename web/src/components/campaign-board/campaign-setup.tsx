@@ -1,8 +1,8 @@
 import { Chip } from "@/components/ui/chip";
 import type { Campaign } from "@/data/campaigns-client";
-import { prettyBenchmarkName } from "@/lib/benchmark-name";
 import { CAMPAIGN_STATUS, reasoningLabel } from "@/lib/campaign-copy";
 import { contributorColor, contributorInitials } from "@/lib/campaign-contributor";
+import { campaignBenchmarkName } from "@/lib/campaign-target";
 import { cn } from "@/lib/utils";
 
 type SetupCampaign = Pick<
@@ -25,7 +25,7 @@ export function CampaignSetupFields({
   compact?: boolean;
 }) {
   const fields: [string, string][] = [
-    ...(compact ? [] : [["Benchmark", prettyBenchmarkName({ name: campaign.benchmark, org: campaign.benchmarkOrg })] as [string, string]]),
+    ...(compact ? [] : [["Benchmark", campaignBenchmarkName(campaign)] as [string, string]]),
     ["Model", `${campaign.provider}/${campaign.model}`],
     ["Harness", `${campaign.harness} ${campaign.harnessVersion}`],
     ["Reasoning", reasoningLabel(campaign.reasoningEffort)],

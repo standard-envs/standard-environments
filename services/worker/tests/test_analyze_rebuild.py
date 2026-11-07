@@ -281,6 +281,10 @@ async def test_a_pass_lost_with_its_worker_times_out_on_its_heartbeat() -> None:
     assert passes.heartbeat_timeouts == [timedelta(seconds=120)]
 
 
+async def _no_listing(*_args) -> None:
+    """Stand in for a benchmark that is not on the public site."""
+
+
 @pytest.mark.parametrize(("again", "checked"), [(False, 1), (True, 0)])
 async def test_a_quiet_pass_ends_on_the_watched_group_check(
     monkeypatch, again: bool, checked: int
@@ -299,6 +303,7 @@ async def test_a_quiet_pass_ends_on_the_watched_group_check(
         calls.append(args)
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
     owner = uuid4()
     found = await ActivityEnvironment().run(
         analyze_rebuild.AnalyzeRebuildActivities(None, launch).rebuild,
@@ -317,6 +322,7 @@ async def test_a_pass_heartbeats_while_it_rebuilds(monkeypatch) -> None:
         return False
 
     monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuilt)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", _no_listing)
     beats: list[tuple] = []
     environment = ActivityEnvironment()
     environment.on_heartbeat = lambda *details: beats.append(details)
@@ -404,3 +410,86 @@ async def test_a_follow_pass_that_fails_is_dropped_and_the_next_signal_runs() ->
         handle = await _signal(client, owner, [["o", "a", ["d1"]]])
         await handle.result()
     assert len(passes.calls) == 3
+
+
+@pytest.mark.parametrize(("kind", "refreshes"), [("benchmark", 1), ("dataset", 0)])
+async def test_a_benchmark_pass_refreshes_its_listing_after_its_boards(
+    monkeypatch, kind, refreshes
+) -> None:
+    """The public documents follow the app's boards, and only a benchmark has any."""
+    owner, order, sessions = uuid4(), [], object()
+
+    async def rebuild(*_args) -> bool:
+        """Record the boards' rebuild."""
+        order.append("boards")
+        return False
+
+    async def refresh(given, benchmark_id) -> None:
+        """Record the refresh and what it was given."""
+        assert (given, benchmark_id) == (sessions, owner)
+        order.append("listing")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(sessions)
+    await ActivityEnvironment().run(
+        activities.rebuild, AnalyzeRebuildInput(kind=kind, owner_id=str(owner))
+    )
+    assert order == ["boards", "listing"][: 1 + refreshes]
+
+
+async def test_a_failed_listing_refresh_still_checks_the_watched_groups(
+    monkeypatch,
+) -> None:
+    """The refresh raises for the pass's retry, and a run the check owes has started."""
+    owner, checked = uuid4(), []
+
+    async def rebuild(*_args) -> bool:
+        """Finish with no mark left."""
+        return False
+
+    async def refresh(*_args) -> None:
+        """Fail as a broken read would."""
+        raise RuntimeError("the read broke")
+
+    async def watched(kind, watched_owner) -> None:
+        """Record the check."""
+        checked.append((kind, watched_owner))
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    with pytest.raises(RuntimeError, match="the read broke"):
+        await ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    assert checked == [("benchmark", owner)]
+
+
+async def test_a_failed_watched_check_still_refreshes_the_listing(monkeypatch) -> None:
+    """A watched launch that keeps breaking raises for the retry, and the public listing
+    has refreshed first, so retries that run out leave no stale page behind."""
+    owner, refreshed = uuid4(), []
+
+    async def rebuild(*_args) -> bool:
+        """Finish with no mark left."""
+        return False
+
+    async def refresh(_sessions, refreshed_owner) -> None:
+        """Record the refresh."""
+        refreshed.append(refreshed_owner)
+
+    async def watched(*_args) -> None:
+        """Fail as a broken launch would."""
+        raise RuntimeError("the launch broke")
+
+    monkeypatch.setattr(analyze_rebuild, "rebuild_owner", rebuild)
+    monkeypatch.setattr(analyze_rebuild, "refresh_listed", refresh)
+    activities = analyze_rebuild.AnalyzeRebuildActivities(object(), watched)
+    with pytest.raises(RuntimeError, match="the launch broke"):
+        await ActivityEnvironment().run(
+            activities.rebuild,
+            AnalyzeRebuildInput(kind="benchmark", owner_id=str(owner)),
+        )
+    assert refreshed == [owner]

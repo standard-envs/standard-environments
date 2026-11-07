@@ -1,4 +1,5 @@
 import {boolean, createBuilder, createSchema, definePermissions, json, number, relationships, string, table} from '@rocicorp/zero';
+import {publicBenchmarkParts} from './public-schema.ts';
 
 const scrubOwners = table('scrubOwners').from('users').columns({
   userId: string().from('user_id'), displayScrubGeneration: number().from('display_scrub_generation'),
@@ -41,19 +42,23 @@ const runGroups = table('runGroups').from('run_groups').columns({
   totalTaskCount: number().from('total_task_count').optional(), plannedTrialCount: number().from('planned_trial_count'),
   cancelRequestedAt: number().from('cancel_requested_at').optional(), createdAt: number().from('created_at'),
 }).primaryKey('groupId');
+/** The page payload every stored-page table publishes; each table adds only its owner keys. */
+const storedPageColumns = {
+  pageId: string().from('page_id').optional(), page: json().optional(), pageOrders: json().from('page_orders').optional(),
+  scoresUpdating: boolean().from('scores_updating'), scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+};
 const leaderboardPages = table('leaderboardPages').from('analyze_group_stats').columns({
   benchmarkId: string().from('benchmark_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
-  pageId: string().from('page_id').optional(), groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'),
-  page: json().optional(), pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
-  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
+  groupPosition: number().from('group_position').optional(), isDefault: boolean().from('is_default'), ...storedPageColumns,
 }).primaryKey('benchmarkId', 'groupId', 'partitionId');
 /** A model setup's stored page columns, the same on its benchmark and dataset tables. */
-const modelPageColumns = {
-  settingsId: string().from('settings_id'), pageId: string().from('page_id').optional(), page: json().optional(),
-  pageOrders: json().from('page_orders').optional(), scoresUpdating: boolean().from('scores_updating'),
-  scoresStale: boolean().from('scores_stale'), computedAt: number().from('computed_at'),
-};
+const modelPageColumns = {settingsId: string().from('settings_id'), ...storedPageColumns};
 const modelLeaderboardPages = table('modelLeaderboardPages').from('analyze_model_stats').columns(modelPageColumns).primaryKey('settingsId');
+// A dataset group's stored page: no position or default, since a dataset page always names its group.
+const datasetLeaderboardPages = table('datasetLeaderboardPages').from('analyze_dataset_stats').columns({
+  datasetId: string().from('dataset_id'), groupId: string().from('group_id'), partitionId: string().from('partition_id'),
+  ...storedPageColumns,
+}).primaryKey('datasetId', 'groupId', 'partitionId');
 const datasetModelLeaderboardPages = table('datasetModelLeaderboardPages').from('analyze_dataset_model_stats').columns(modelPageColumns).primaryKey('settingsId');
 const analysisFiles = table('analysisFiles').from('analysis_files').columns({
   analysisId: string().from('analysis_id'), path: string(), digest: string(),
@@ -64,7 +69,8 @@ const analyzeBoardParts = table('analyzeBoardParts').from('analyze_board_parts')
 }).primaryKey('boardId', 'part');
 // Named columns only: a board shows no user id, no join key, no group and no setup document.
 const campaigns = table('campaigns').columns({
-  campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id'), status: string(),
+  campaignId: string().from('campaign_id'), datasetId: string().from('dataset_id').optional(),
+  customBenchmarkId: string().from('custom_benchmark_id').optional(), status: string(),
   harness: string(), harnessVersion: string().from('harness_version'), provider: string(), model: string(),
   reasoningEffort: string().from('reasoning_effort').optional(), taskTotal: number().from('task_total'),
   finishedCount: number().from('finished_count'), runningCount: number().from('running_count'),
@@ -86,14 +92,20 @@ const improvementIssues = table('improvementIssues').from('improvement_issues').
   issueId: string().from('issue_id'), state: string(), lastSeenAt: number().from('last_seen_at'),
   dismissedReason: string().from('dismissed_reason').optional(), dismissedAt: number().from('dismissed_at').optional(),
 }).primaryKey('issueId');
+// Named columns only: `detail` (children, Harbor aggregates, up to 170 KB) stays behind REST.
+const runGroupSummaries = table('runGroupSummaries').from('run_group_summaries').columns({
+  groupId: string().from('group_id'), datasetId: string().from('dataset_id').optional(),
+  customBenchmarkId: string().from('custom_benchmark_id').optional(), createdAt: number().from('created_at'),
+  summary: json(),
+}).primaryKey('groupId');
 const trialDisplayRelations = relationships(trialDisplay, ({many}) => ({
   currentScrubOwner: many({sourceField: ['scrubOwnerId', 'scrubGeneration'], destField: ['userId', 'displayScrubGeneration'], destSchema: scrubOwners}),
 }));
 
-export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues],
+export const schema = createSchema({enableLegacyQueries: false, enableLegacyMutators: false, tables: [scrubOwners, tasks, taskDisplay, trials, trialDisplay, jobs, runGroups, runGroupReviewEvents, leaderboardPages, datasetLeaderboardPages, modelLeaderboardPages, datasetModelLeaderboardPages, analysisFiles, analyzeBoardParts, campaigns, campaignTasks, improvementIssues, runGroupSummaries, publicBenchmarkParts],
   relationships: [trialDisplayRelations]});
 export type Schema = typeof schema;
-export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
+export type SyncContext = {userId: string; allowedTasks?: string[]; allowedTrials?: string[]; allowedJobs?: string[]; allowedGroups?: string[]; listedGroups?: string[]; allowedIssues?: string[]; allowedLeaderboardPages?: string[]; allowedAnalyses?: string[]; evidenceAnalyses?: string[]; allowedBoards?: string[]; allowedCampaigns?: string[]};
 export const zql = createBuilder(schema);
 
 declare module '@rocicorp/zero' {

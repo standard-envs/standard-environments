@@ -214,6 +214,7 @@ export const settingsLayout: LayoutConfig = {
             allowAdd: true,
             allowRevoke: true,
             allowEdit: true,
+            allowUsageCheck: true,
           },
         },
         {

@@ -93,10 +93,13 @@ def test_a_run_behind_a_newer_landing_on_main_deploys_nothing() -> None:
 def test_dependabot_keeps_the_landing_package_current() -> None:
     """Codex: dependabot watched only /web, so the deploy CLI would age silently."""
     config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text())
+    # The zero group lists /landing beside web and services/zero, and Dependabot takes
+    # a directory in one entry only, so either spelling counts.
     (landing,) = [
         u
         for u in config["updates"]
-        if u["package-ecosystem"] == "npm" and u.get("directory") == "/landing"
+        if u["package-ecosystem"] == "npm"
+        and "/landing" in [u.get("directory"), *u.get("directories", [])]
     ]
 
     assert landing["cooldown"]["default-days"] == 14

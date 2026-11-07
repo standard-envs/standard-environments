@@ -240,6 +240,16 @@ def judge_model_unnamed(env: Mapping[str, str]) -> bool:
     )
 
 
+def campaign_judge_refusal(env: Mapping[str, str]) -> str | None:
+    """Why a campaign cannot count this judge's grades: a self-hosted judge, or a CLI
+    judge with no named model, leaves its trials with no evaluation record."""
+    if is_self_hosted_judge_route(env.get("REWARDKIT_JUDGE", "")):
+        return "a campaign cannot use a self-hosted judge"
+    if judge_model_unnamed(env):
+        return "a campaign needs a named judge model"
+    return None
+
+
 def _uses_only_defaults(value: object, defaults: Mapping[str, object]) -> bool:
     if not isinstance(value, Mapping):
         return False

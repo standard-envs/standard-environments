@@ -1,0 +1,12 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T00:53:07Z"
+  kind: reread
+  status: pass
+  method: "Read the event ownership paragraphs against build_tag, parse_build_tag, build_notice, save_notice and the build executor. Producer, validator and sidecar storage share the canonical invocation/sequence tag contract; durable intent and provider identity checks are unchanged. Read the install-guide activation sequence and removed dated discovery and PR application-status prose while retaining conditional topic import. Other note sections were not re-read; no live activation, IAM change, paid build or deployment is attested."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T00:53:07Z"
+  kind: reread
+  status: pass
+  method: "Read the event ownership paragraphs against build_tag, parse_build_tag, build_notice, save_notice and the build executor. Producer, validator and sidecar storage share the canonical invocation/sequence tag contract; durable intent and provider identity checks are unchanged. Read the install-guide activation sequence and removed dated discovery and PR application-status prose while retaining conditional topic import. Other note sections were not re-read; no live activation, IAM change, paid build or deployment is attested."

@@ -737,6 +737,32 @@ async def test_a_stored_dataset_page_covers_what_its_viewers_are_checked_against
     assert (await _board(session, dataset, group)).page_id == stored.page_id
 
 
+async def test_a_private_member_task_withholds_a_stored_page_before_rebuild(
+    client, session, users
+):
+    """A visibility change takes effect before the queued board rebuild runs."""
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    (private_trial, _), _ = await _round(session, members)
+    await drain_score_queue(session)
+    stored = await _board(session, dataset, group)
+    assert private_trial in stored.page_trial_ids
+    before = await _page(client, dataset, group, READER)
+    assert before.status_code == 200, before.text
+    assert before.json()["computed_at"] is not None and before.json()["items"]
+    session.info["score_projector"] = False
+    await session.execute(
+        sa.update(Task)
+        .where(Task.task_id == members[0].task_id)
+        .values(visibility=TaskVisibility.PRIVATE)
+    )
+    response = await _page(client, dataset, group, READER)
+    assert (await _board(session, dataset, group)).page_id == stored.page_id
+    assert response.status_code == 404, response.text
+    assert str(members[0].task_id) not in response.text
+    assert str(private_trial) not in response.text
+
+
 async def test_a_viewer_who_cannot_read_a_covered_trial_reads_live_and_is_logged(
     client, session, users, caplog
 ):

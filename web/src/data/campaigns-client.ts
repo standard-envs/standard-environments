@@ -3,7 +3,7 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 
 import { ApiRequestError, requestErrorDetail } from "./client";
-import { runBody, type SubmitRunGroupInput } from "./run-groups-client";
+import { runBody, sourceField, type BenchmarkSource, type SubmitRunGroupInput } from "./run-groups-client";
 
 /** The most tasks one launch takes; a longer range goes up in pieces. */
 export const CAMPAIGN_LAUNCH_TASKS = 500;
@@ -30,9 +30,10 @@ const setupWireSchema = z.object({
 
 const campaignWireSchema = z.object({
   campaign_id: z.string().uuid(),
-  dataset_id: z.string().uuid(),
+  dataset_id: z.string().uuid().nullable(),
+  custom_benchmark_id: z.string().uuid().nullable().optional().default(null),
   benchmark: z.string(),
-  benchmark_org: z.string(),
+  benchmark_org: z.string().nullable(),
   // Review finding shown invalid: the server owns this value and hides `starting`. A strict
   // enum would fail the whole list on a new value, where a string lands it in Finished.
   status: z.string(),
@@ -129,9 +130,12 @@ export interface CampaignSetup {
 /** A campaign as a card reads it; the `viewer` fields come only from a single read. */
 export interface Campaign {
   readonly campaignId: string;
-  readonly datasetId: string;
+  /** Exactly one is set: the Library dataset or the Community benchmark it runs on. */
+  readonly datasetId: string | null;
+  readonly customBenchmarkId: string | null;
   readonly benchmark: string;
-  readonly benchmarkOrg: string;
+  /** A Library dataset's org; a Community benchmark has none. */
+  readonly benchmarkOrg: string | null;
   readonly status: string;
   readonly harness: string;
   readonly harnessVersion: string;
@@ -147,7 +151,8 @@ export interface Campaign {
   readonly publishError: string | null;
   readonly createdAt: number;
   readonly updatedAt: number;
-  /** When the last pledge filled it; null while it fills, and for one ended before it did. */
+  /** When it began running (its last pledge, or a Run immediately start); null while it
+   *  fills, and for one ended before it did. */
   readonly firedAt: number | null;
   readonly completedAt: number | null;
   readonly endedAt: number | null;
@@ -242,6 +247,7 @@ function campaignFromWire(wire: z.infer<typeof campaignWireSchema>): Campaign {
   return {
     campaignId: wire.campaign_id,
     datasetId: wire.dataset_id,
+    customBenchmarkId: wire.custom_benchmark_id,
     benchmark: wire.benchmark,
     benchmarkOrg: wire.benchmark_org,
     status: wire.status,
@@ -354,7 +360,7 @@ export async function endCampaign(campaignId: string): Promise<void> {
   await campaignReply(response);
 }
 
-/** One piece of a range; a `campaignId` joins, a `datasetId` alone starts. */
+/** One piece of a range; a `campaignId` joins, a benchmark source alone starts. */
 async function launchPiece(url: string, body: Record<string, unknown>) {
   const response = await fetch(url, {
     method: "POST",
@@ -373,11 +379,13 @@ export interface CampaignRangeResult {
 /** Launch a range one piece at a time, each with its own key so a repeat replays it; a
  *  refusal after a claim says how far the range got. Ordinals are zero-based and inclusive. */
 export async function launchCampaignRange(input: {
-  readonly target: { readonly campaignId: string } | { readonly datasetId: string };
+  readonly target: { readonly campaignId: string } | { readonly source: BenchmarkSource };
   readonly fromOrdinal: number;
   readonly toOrdinal: number;
   /** A join claims at most this many: the count its form showed. */
   readonly maxTasks?: number;
+  /** A start that fires at once; later pieces join an open campaign, which runs them. */
+  readonly runImmediately?: boolean;
   readonly idempotencyKey: string;
   readonly run: SubmitRunGroupInput["run"];
 }): Promise<CampaignRangeResult> {
@@ -396,7 +404,8 @@ export async function launchCampaignRange(input: {
         campaignId === null
           ? await launchPiece(`${API_BASE_URL}/campaigns`, {
               ...range,
-              dataset_id: "datasetId" in input.target ? input.target.datasetId : undefined,
+              ...("source" in input.target ? sourceField(input.target.source) : {}),
+              ...(input.runImmediately ? { run_immediately: true } : {}),
             })
           : await launchPiece(`${API_BASE_URL}/campaigns/${campaignId}/joins`, {
               ...range,

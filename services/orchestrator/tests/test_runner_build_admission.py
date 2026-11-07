@@ -147,6 +147,7 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
     from ge_core.config import RunnerCloudBuildSettings
     from ge_core.harbor.pin import HarborPin
     from ge_orchestrator import runner_build_executor as executor
+    from ge_orchestrator.runner_build_events import BuildEvents
     from ge_orchestrator.runner_cloud_build import GoogleCloudBuild
 
     config = RunnerCloudBuildSettings(
@@ -155,6 +156,7 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
         source_bucket="runner-source",
         toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
         service_account="build@runner-project.iam.gserviceaccount.com",
+        events_subscription_prefix="runner-events",
     )
     request = RunnerImageRequest(
         "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40
@@ -173,6 +175,9 @@ async def test_unfinished_other_invocation_cannot_start_second_cloud_build(
     monkeypatch.setattr(executor.activity, "info", lambda: info)
     monkeypatch.setattr(executor.activity, "heartbeat", lambda *_: None)
     monkeypatch.setattr(executor, "cloud_build_settings", lambda: config)
+    events = BuildEvents()
+    events.connection_changed(True)
+    monkeypatch.setattr(executor, "build_events", events)
     monkeypatch.setattr(
         executor,
         "harbor_pin",

@@ -15,8 +15,15 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, RepoBenchmark, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    PublicBenchmark,
+    RepoBenchmark,
+    Task,
+)
 from ge_api.db.tables.identity import User
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.benchmark_access import (
     benchmark_access,
     benchmark_grant,
@@ -72,6 +79,9 @@ class OwnedBenchmark:
     edit_granted: bool = False
     kept_by_repository: bool = False
     owner_name: str | None = None
+    #: When it was listed on the public site and last refreshed; admins' reads only.
+    listed_at: datetime | None = None
+    listing_refreshed_at: datetime | None = None
 
     @property
     def launch_granted(self) -> bool:
@@ -458,7 +468,18 @@ async def owned_detail(
             ).where(CustomBenchmark.benchmark_id == benchmark_id)
         )
     ).one()
-    return OwnedBenchmark(benchmark, count or 0, edit_granted, kept, owner)
+    listing = None
+    if principal.is_admin:
+        listing = (
+            await session.execute(
+                sa.select(
+                    PublicBenchmark.listed_at, PublicBenchmark.refreshed_at
+                ).where(PublicBenchmark.benchmark_id == benchmark_id)
+            )
+        ).one_or_none()
+    return OwnedBenchmark(
+        benchmark, count or 0, edit_granted, kept, owner, *(listing or (None, None))
+    )
 
 
 async def update_custom_benchmark(
@@ -474,6 +495,7 @@ async def update_custom_benchmark(
     require_live(benchmark)
     require_unpublished(benchmark, principal)
     valid = validate_fields(fields)
+    renamed = benchmark.name != valid.name
     benchmark.name = valid.name
     benchmark.description = valid.description
     benchmark.domain_keys = list(valid.domain_keys)
@@ -483,7 +505,40 @@ async def update_custom_benchmark(
     benchmark.tags = list(valid.tags)
     benchmark.updated_at = datetime.now(UTC)
     await _flush_named(session)
+    if renamed:
+        await refresh_listings(session, CustomBenchmark.benchmark_id == benchmark_id)
     return benchmark
+
+
+async def refresh_listings(
+    session: AsyncSession, where: sa.ColumnElement[bool]
+) -> None:
+    """Ask for a pass over each listing whose benchmark *where* picks: its card and task
+    list copy names and taxonomy labels that no score change rewrites."""
+    listed = await session.scalars(
+        sa.select(PublicBenchmark.benchmark_id)
+        .join(
+            CustomBenchmark,
+            CustomBenchmark.benchmark_id == PublicBenchmark.benchmark_id,
+        )
+        .where(where)
+    )
+    if owners := [("benchmark", benchmark_id) for benchmark_id in listed]:
+        request_rebuilds(session, owners)
+
+
+async def publication_changed(session: AsyncSession) -> None:
+    """Ask every listing for a pass once a benchmark opens or closes to every reader: a
+    published benchmark lends its groups' runs to any listing holding the same tasks."""
+    await refresh_listings(session, sa.true())
+
+
+async def close_listing(session: AsyncSession, benchmark_id: UUID) -> None:
+    """Take a benchmark off the public site with its stored documents; only an admin's
+    new listing brings it back."""
+    await session.execute(
+        sa.delete(PublicBenchmark).where(PublicBenchmark.benchmark_id == benchmark_id)
+    )
 
 
 async def archive_custom_benchmark(
@@ -498,8 +553,13 @@ async def archive_custom_benchmark(
     benchmark.archived_at = datetime.now(UTC)
     benchmark.updated_at = benchmark.archived_at
     if is_published(benchmark):
+        from ge_api.services.campaigns import end_benchmark_campaigns
+
         # Archiving closes the publication to every reader, as an unpublish does.
         await invalidate_all_share_authorization(session)
+        await end_benchmark_campaigns(session, benchmark_id)
+        await publication_changed(session)
+    await close_listing(session, benchmark_id)
     await session.flush()
     return benchmark
 
@@ -704,6 +764,14 @@ async def repoint_members(
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
     )
+    # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
+    # only the saver's own benchmarks pinning the old version, a few reads each, and a
+    # speed-up needs a measured slow save first (Evidence rule 4).
+    # Membership changed, as in `set_member_order`: one version left, the next joined.
+    for benchmark_id in moved:
+        benchmark = await session.get(CustomBenchmark, benchmark_id)
+        assert benchmark is not None
+        await _mark_member_boards(session, benchmark, [old.task_id, new.task_id])
 
 
 def member_rows_query(benchmark_id: UUID, principal: Principal) -> sa.Select:

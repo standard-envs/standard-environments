@@ -180,6 +180,13 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
         "messages; unset, the reconcile lists every execution",
     ),
     DeploymentSwitch(
+        "worker",
+        "build_events_recovery_topic",
+        "repairing missed runner-build notifications",
+        SwitchIntent.PROD_ONLY,
+        reason="only the deployment's worker publishes its recovery hints",
+    ),
+    DeploymentSwitch(
         "api",
         "image_liveness_via_dataset_queue",
         "image liveness probes on beast's dataset worker",

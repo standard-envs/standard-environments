@@ -42,6 +42,47 @@ VISIBILITY = (
 )
 
 
+@pytest.mark.parametrize(
+    "declaration",
+    [
+        'pytest_plugins = "scripts.lanes.rss_budget"',
+        'pytest_plugins = ["scripts.lanes.rss_budget"]',
+        'pytest_plugins = ("scripts.lanes.rss_budget",)',
+        'pytest_plugins: list[str] = ["scripts.lanes.rss_budget"]',
+    ],
+)
+def test_pytest_plugin_declarations_select_conftest_suite_after_change_and_deletion(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, declaration: str
+) -> None:
+    """A nested pytest plugin links its conftest's suite even when deleted."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    plugin = "scripts/lanes/rss_budget.py"
+    suite = "services/api/tests/flows"
+    _commit(
+        tmp_path,
+        {
+            plugin: "VALUE = 1\n",
+            f"{suite}/conftest.py": declaration + "\n",
+            f"{suite}/test_flow.py": "def test_flow(): pass\n",
+            "services/worker/tests/test_other.py": "def test_other(): pass\n",
+        },
+    )
+    monkeypatch.chdir(tmp_path)
+    for deleted in (False, True):
+        if deleted:
+            subprocess.run(["git", "rm", "-q", plugin], check=True)
+            gate._tracked_python_files.cache_clear()
+            gate._module_files.cache_clear()
+            gate._package_map.cache_clear()
+            gate._import_names.cache_clear()
+            gate._importers.cache_clear()
+            gate._pytest_plugin_importers.cache_clear()
+            gate._launcher_reads.cache_clear()
+        roots, _, _ = gate.touched_surfaces([plugin])
+        assert suite in roots
+        assert "services/worker/tests/test_other.py" not in roots
+
+
 def _mapped_repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
     """A clone whose map says only `test_rounds.py` ran `visibility.py`."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
@@ -1888,6 +1929,28 @@ def test_a_guard_that_parses_every_source_file_runs_for_each_of_them(
     assert guard in roots
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "tasks/new-case/environment/collect_report.py",
+        "tasks/new-case/steps/helper-1/workdir/setup.sh",
+    ],
+)
+def test_a_generated_eval_task_file_is_owned_by_the_generator_test(
+    tail: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generator test rebuilds every eval task and compares it, so it owns each task
+    file no test names; a new task's code is not refused as unmapped."""
+    # Joined here: naming the path in this file would alone count as an owner.
+    path = "packages/plugins/run-analysis/evals/" + tail
+    # A recorded map that names no reader for the file, as a new generated task has.
+    monkeypatch.setattr(gate, "mapped_readers", lambda path, reader_lookup=None: [])
+    monkeypatch.setattr(gate, "_mapped_source_readers", lambda path: [])
+    roots, _, unknown = gate.touched_surfaces([path])
+    assert "packages/plugins/run-analysis/tests/test_eval_generator.py" in roots
+    assert path not in unknown
+
+
 def test_another_plugin_manifest_does_not_select_the_run_analysis_tests() -> None:
     """The ge-core plugin tests load only run-analysis; task-qa's manifest skips."""
     roots, _, _ = gate.touched_surfaces(["packages/plugins/task-qa/plugin.toml"])
@@ -2228,3 +2291,38 @@ def test_package_initializer_imports_count_without_expanding_conftest_folders(
     assert unknown == []
     model, _, _ = gate.touched_surfaces(["services/api/src/ge_api/db/rows.py"])
     assert model == ["services/api/tests/test_rows.py"]
+
+
+def test_zero_sources_are_owned_by_the_npm_package() -> None:
+    """Zero source changes select the package instead of the unknown-code fallback."""
+    paths = [
+        "services/zero/src/launcher.ts",
+        "services/zero/src/publication-fingerprint.ts",
+    ]
+    _, _, unknown = gate.touched_surfaces(paths)
+    assert unknown == []
+    assert gate.node_packages(paths) == ["services/zero/"]
+
+
+def test_zero_runs_its_lockfile_types_and_isolated_tests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Zero skips install scripts and runs database tests under the shared lock."""
+    commands: list[list[str]] = []
+    monkeypatch.setattr(gate, "run", commands.append)
+    gate.run_node_packages(["services/zero/src/launcher.ts"])
+    assert commands == [
+        ["npm", "--prefix", "services/zero", "ci", "--ignore-scripts"],
+        ["npm", "--prefix", "services/zero", "run", "type-check"],
+        [
+            "uv",
+            "run",
+            "python",
+            "scripts/suite_lock.py",
+            "--",
+            "uv",
+            "run",
+            "python",
+            "scripts/run_zero_tests.py",
+        ],
+    ]

@@ -69,6 +69,7 @@ from ge_api.retry_spend import (
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
+from ge_core.credentials.usage import UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
 from ge_core.harbor.provider_support import KeyResolution
@@ -1281,9 +1282,19 @@ class CampaignRangeRequest(BaseModel):
 
 
 class CampaignStartRequest(CampaignRangeRequest):
-    """Start a campaign on a benchmark and launch the starter's own range."""
+    """Start a campaign on a dataset or a published custom benchmark, exactly one, and
+    launch the starter's own range."""
 
-    dataset_id: UUID
+    dataset_id: UUID | None = None
+    custom_benchmark_id: UUID | None = None
+    #: Fire at start: every pledge runs as it is sent instead of waiting to fill.
+    run_immediately: bool = False
+
+    @model_validator(mode="after")
+    def _one_task_source(self) -> Self:
+        """Refuses a request naming both sources or neither."""
+        require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        return self
 
 
 class CampaignJoinRequest(CampaignRangeRequest):
@@ -1307,9 +1318,12 @@ class CampaignRead(BaseModel):
     """One campaign; the reader's own fields are filled only on a single read."""
 
     campaign_id: UUID
-    dataset_id: UUID
+    #: Exactly one is set: the campaign's dataset or its published custom benchmark.
+    dataset_id: UUID | None
+    custom_benchmark_id: UUID | None = None
     benchmark: str
-    benchmark_org: str
+    #: The dataset's org; a custom benchmark has none.
+    benchmark_org: str | None
     status: str
     harness: str
     harness_version: str
@@ -1326,7 +1340,8 @@ class CampaignRead(BaseModel):
     publish_error: str | None
     created_at: datetime
     updated_at: datetime
-    #: When the last pledge filled it; null while it fills, or from before filling.
+    #: When it began running: its last pledge, or a Run immediately start; null while
+    #: it fills, or from before filling.
     fired_at: datetime | None = None
     completed_at: datetime | None
     ended_at: datetime | None
@@ -1596,6 +1611,13 @@ class RunGroupQuotaPacedRead(BaseModel):
     quota_console_url: str | None = None
 
 
+class RunGroupStockoutMarkRead(BaseModel):
+    """One zone's mark: the last time a reservation there found no stock."""
+
+    zone: str
+    observed_at: datetime
+
+
 class RunGroupStockoutRead(BaseModel):
     """Recent reservation inserts in the decided region found no stock for the
     decided shape; placement ranks those zones last while the marks are recent."""
@@ -1606,6 +1628,10 @@ class RunGroupStockoutRead(BaseModel):
     last_seen_at: datetime
     #: Seconds from this read until the oldest mark ages out, which no write marks.
     expires_in_seconds: float
+    #: Each zone's mark, so a stored read can age them out with no write.
+    # Review (#1531, keep marks out of REST) declined: each is a listed zone's
+    # observation time, platform-wide capacity data; a second stored shape would drift.
+    marks: list[RunGroupStockoutMarkRead]
 
 
 class RetainedMetricsRead(BaseModel):
@@ -1669,7 +1695,8 @@ class RunGroupRead(BaseModel):
     harbor_aggregates: list[RunGroupHarborAggregateRead]
     #: Null when the group's placement decision has a full fit, or none yet (180).
     quota_paced: RunGroupQuotaPacedRead | None = None
-    #: Null unless the decided region has recent stock-outs for the decided shape.
+    #: Null unless the decided region has recent stock-outs for the decided shape
+    #: and the group still has queued or running work.
     stockout: RunGroupStockoutRead | None = None
 
 
@@ -2370,6 +2397,10 @@ class CustomBenchmarkRead(BaseModel):
     archived_at: datetime | None
     #: When an admin published it; null while private.
     published_at: datetime | None = None
+    #: When an admin listed it on the public site, and when its documents last
+    #: refreshed; the detail read fills these for an admin, and null otherwise.
+    listed_at: datetime | None = None
+    listing_refreshed_at: datetime | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -3401,6 +3432,35 @@ class UserCredentialRead(ORMModel):
     #: The launcher's pre-filled cap for a subscription judge (442), from the
     #: same (provider, kind) registry row as the roster's credential choices.
     default_max_concurrency: int | None = None
+
+
+class UsageWindowRead(BaseModel):
+    """One plan window. `used_percent` is consumed; `remaining_percent` is left."""
+
+    label: str
+    used_percent: float
+    remaining_percent: float
+    resets_at: datetime | None = None
+
+
+class UsageBalanceRead(BaseModel):
+    """Money still available on the credential, as a decimal string."""
+
+    amount: str
+    currency: str
+    label: str
+
+
+class CredentialUsageRead(BaseModel):
+    """One credential's allowance. No field is a secret, token, or auth file."""
+
+    credential_id: UUID
+    status: UsageStatus
+    detail: str
+    windows: list[UsageWindowRead] = Field(default_factory=list)
+    balance: UsageBalanceRead | None = None
+    spent: UsageBalanceRead | None = None
+    checked_at: datetime
 
 
 class SpendLimitRead(BaseModel):

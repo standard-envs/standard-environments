@@ -230,6 +230,8 @@ from ge_api.db.tables.run_groups import (
     RunGroupPlacementDecision,
     RunGroupReviewEvent,
     RunGroupSampleOrdinal,
+    RunGroupSummary,
+    RunGroupSummaryAsk,
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
@@ -451,6 +453,8 @@ __all__ = [
     "RunGroupOperatorRetryReason",
     "RunGroupPlacementDecision",
     "RunGroupReviewEvent",
+    "RunGroupSummary",
+    "RunGroupSummaryAsk",
     "RunGroupSampleOrdinal",
     "RunGroupTarget",
     "RunGroupTask",
@@ -475,6 +479,8 @@ __all__ = [
     "PromptWorkspaceDraft",
     "PromptWorkspaceFile",
     "PromptWorkspaceView",
+    "PublicBenchmark",
+    "PublicBenchmarkPart",
     "RepoBenchmark",
     "RepoBlobObject",
     "RepoImport",
@@ -515,6 +521,7 @@ __all__ = [
     "ValidityGateResult",
     "ValidityGateRun",
     "WatchedGroup",
+    "ZeroPublicationRevision",
 ]
 
 from ge_api.db.tables.leaderboard_model_groups import (
@@ -528,6 +535,7 @@ from ge_api.db.tables.prompt_workspaces import (
     PromptWorkspaceFile,
     PromptWorkspaceView,
 )
+from ge_api.db.tables.public_benchmarks import PublicBenchmark, PublicBenchmarkPart
 from ge_api.db.tables.repo_sources import (
     GithubInstallationGrant,
     RepoBenchmark,
@@ -560,3 +568,4 @@ from ge_api.db.tables.task_qa import (
     TaskQaTurn,
 )
 from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
+from ge_api.db.tables.zero_publication import ZeroPublicationRevision

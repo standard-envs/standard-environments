@@ -132,17 +132,20 @@ the commit (see "Marks and the rebuild"). The writers:
   campaign pays one read. `follow_comparisons` runs next and writes a settled comparison's
   [measured verdicts](../strategy/ge-analyze-implementation.md), on the same terms: a
   failed one is repaired by the sweep, and a job in no comparison pays one read. A board reads
-  only trials, so a queue row marks when it is family-wide (a task's visibility or state),
-  its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a launch, an
-  agent retry or a cancel before any trial landed holds none and marks nothing. No stored
-  row is compared: a corrected judge score, which no stored outcome holds, marks like any
-  other, and a job with a trial but no real change costs one mark. A
-  family-wide row or a gone or purged job also asks for the rebuild right after the commit
-  (`_removes`), so nobody reads a removed trial on a stale board, and such a change
-  projects in its commit. `drain_queued` (the score drain) and `project_queued` (its
-  start-up pass) project queued families and mark the same way. Both first drop the rows of
-  a family with only family-wide rows and no trial or stored score row (`skip_unscored`),
-  so a new benchmark's publish projects no family; their boards are marked once as a set.
+  only trials, so a queue row marks when it is family-wide (a task row inserted, changed or
+  deleted), its job is gone or purged, or its job holds a trial (`_holds_a_trial`); a
+  launch, an agent retry or a cancel before any trial landed holds none and marks nothing.
+  No stored row is compared: a corrected judge score, which no stored outcome holds, marks
+  like any other, and a job with a trial but no real change costs one mark. A family-wide
+  row a task's change or delete queued, or a gone or purged job, is a removal (`_removes`):
+  it projects in its commit and asks for the rebuild right after it, so nobody reads a
+  removed trial on a stale board. A task insert's row (`queued_by_insert`) removes nothing,
+  so across several families it waits for the drain, which marks its boards there; until
+  2026-11-06 a publish marked and projected every family it added inside its commit. `drain_queued` (the score drain) and `project_queued` (its
+  start-up pass) project queued families and mark the same way. Both, and `project_pending`
+  before them, first drop the rows of a family with only family-wide rows and no trial or
+  stored score row (`skip_unscored`), so a new benchmark's tasks project no family; their
+  boards are marked once as a set.
 - **A group is saved.** The group save route marks the groups whose saved definition
   changed (`why = definition`) and keeps their boards, so lagging readers still find them;
   a group with no board gets a placeholder row (no document, only its mark) so the page has
@@ -218,13 +221,14 @@ two kinds:
   as the creator sees the members, over `creator_scope`: the community pool plus the
   creator's own run groups on the dataset, each attempt once.
 
-The `Community` group is the one public group no admin saves. When a campaign completes under
-one digest, `publish_campaign_group` adds its (harness, version, provider, model) to that
-group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
+The `Community` group is the one public group no admin saves. When a campaign on a Library
+dataset completes under one digest, `publish_campaign_group` adds its (harness, version,
+provider, model) to that group, found by `leaderboard_groups.system_key` so a rename keeps it; an admin's public group
 already named community is adopted. A new one spans the dataset's current tasks and versions
 and starts from the setups that already have a complete round. `analyze_stats` imports
 `dataset_groups`, so the `campaign-reconcile` sweep marks the changed group's boards, inside a
-savepoint, after the publish returns its id.
+savepoint, after the publish returns its id. A campaign on a Community custom benchmark saves no
+group, since that board pools its run groups by membership snapshot.
 
 `_refresh_dataset_group` scores a group with `score_saved_group`, the same `group_page` a
 custom benchmark's group page uses, so a dataset group compares one row per model, provider
@@ -259,15 +263,18 @@ every covered task (`viewer_reads_dataset_page`, the rule a dataset model setup 
 dataset has no run rule because its pool is the same for everyone, and a custom group's page
 reaches only its creator (`readable_group`). A reader refused by that rule reads live: this
 rule affects public and custom dataset groups on every lane, and it hides nothing, since the
-live read shows that reader what they may see. A definition mark, or a page of an older
-schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
+live read shows that reader what they may see. When a public group's saved task becomes
+private, the live read returns 404 while the old page awaits its rebuild. A definition
+mark, or a page of an older schema, also reads live. Each such read logs `leaderboard_live_read kind= owner= reason=`
 with reason `viewer`, `definition` or `schema`, on Standard's and model setups' reads too
 (`stored_leaderboard.answer_from_store`, the one path all three share). A data mark keeps
 the page, shown as updating, and asks for the rebuild. On 2026-11-06, 363 published datasets
 held 186,495 members with none non-public, so no reader sees a wider page than the stored
 one. The start-up pass marks each built board with no page once; the two dataset boards in
-production then get theirs from one rebuild each. Zero does not carry this table yet, so
-these pages reach the browser over REST.
+production then get theirs from one rebuild each. Since 2026-11-06 Zero carries this table's
+page columns (`leaderboards.datasetPage`), and `/sync/authorize` answers a page's id under the
+same rules: `readable_group`, then `viewer_reads_dataset_page`, then the board's mark. A page
+the replica has not delivered reads over REST (`okf/architectures/zero-display-sync.md`).
 
 A dataset group's board is calculated again when:
 
@@ -832,7 +839,10 @@ The pass heartbeats, so a worker killed mid-pass frees the owner's run on its
 heartbeat timeout instead of holding every later ask for the 30-minute limit. A start that fails is logged and never fails the read; the mark stays for the
 next ask. The permission pass still writes nothing to Postgres and takes no writer lock; it
 may start that idempotent workflow. A watched group's finished run asks for the same workflow
-from `drain`, and a pass with no new mark then ends on `launch_watched_groups` ("Watched groups").
+from `drain`, and a pass with no new mark then runs `launch_watched_groups` ("Watched groups").
+A benchmark's pass ends by refreshing its public listing, if it has one, in its own transaction,
+even when `launch_watched_groups` raised, and a failed refresh raises for the pass's retry
+(`refresh_listed`, "The public site's listing" in `okf/datasets/custom-benchmarks.md`).
 
 A pass over a board that did not change writes no row: `_store_board` compares the row (the
 pass loads its deferred page columns for this) and `store_parts` compares each part's digest,
@@ -1040,6 +1050,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
+- **"What the benchmark is made of" opens as a table, and its Pie chart switch draws the
+  chosen axis as a pie (2026-11-06).** The switch shows only on an axis with primaries
+  (domain and capability), where each task counts once. Every sector is a slice, plus a grey
+  "No label" slice for unlabelled tasks, so the slices sum to the board's tasks as the
+  table's shares do (`board-charts.sectorSlices`). Slices run largest first, in the table's
+  order, and take `SECTOR_HUES` by place, the charting skill's eight hues in light and dark,
+  with a stripe from the ninth slice on. The hues pass the palette checker only as
+  neighbours in that order, so a sector's colour follows its place, not the sector, and can
+  differ between boards. Slices of 4% or more carry a label, and
+  every slice is named in the legend (an HTML list under the canvas, which wraps at any
+  width) and on hover. The table's label columns are named
+  "Unsure labels" (primary label under `TAXONOMY_CONFIDENCE_BAR`, 0.75) and "Also tagged here"
+  (another sector's tasks carrying this term as a secondary at 0.90 or more), each with a "?"
+  card (`FieldHelp`, whose `enter` line is now optional). Every board kind with a Sector section.
 
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each counted configuration's errored attempts (the failed

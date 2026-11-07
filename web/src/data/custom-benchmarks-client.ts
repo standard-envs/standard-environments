@@ -97,6 +97,8 @@ export const benchmarkWireSchema = z.object({
   can_publish: z.boolean().optional(),
   locked: z.boolean().optional(),
   published_at: z.string().datetime({ offset: true }).nullable().optional(),
+  listed_at: z.string().datetime({ offset: true }).nullable().optional(),
+  listing_refreshed_at: z.string().datetime({ offset: true }).nullable().optional(),
   has_prompts: z.boolean().optional(),
   name: z.string(),
   description: z.string(),
@@ -136,6 +138,10 @@ export interface CustomBenchmark extends CustomBenchmarkFields {
   readonly locked?: boolean;
   /** When an admin published it to Community; null while private. */
   readonly publishedAt?: string | null;
+  /** When an admin listed it on the public site; shown to admins only. */
+  readonly listedAt?: string | null;
+  /** When its public documents last refreshed; null until the first pass. */
+  readonly listingRefreshedAt?: string | null;
   /** A repository keeps this benchmark and the caller may open its Prompts. */
   readonly hasPrompts?: boolean;
   readonly visibility: "private" | "public";
@@ -158,6 +164,8 @@ export function benchmarkFromWire(wire: z.infer<typeof benchmarkWireSchema>): Cu
     canPublish: wire.can_publish,
     locked: wire.locked,
     publishedAt: wire.published_at,
+    listedAt: wire.listed_at,
+    listingRefreshedAt: wire.listing_refreshed_at,
     hasPrompts: wire.has_prompts,
     name: wire.name,
     description: wire.description,
@@ -281,6 +289,21 @@ export async function setBenchmarkPublished(
     benchmarkWireSchema.parse(
       await fetchCustomBenchmarkJson(
         `/custom-benchmarks/${benchmarkId}/${published ? "publish" : "unpublish"}`,
+        { method: "POST" },
+      ),
+    ),
+  );
+}
+
+/** Lists a published benchmark on the public site, or takes it off; admins only. */
+export async function setBenchmarkListed(
+  benchmarkId: string,
+  listed: boolean,
+): Promise<CustomBenchmark> {
+  return benchmarkFromWire(
+    benchmarkWireSchema.parse(
+      await fetchCustomBenchmarkJson(
+        `/custom-benchmarks/${benchmarkId}/${listed ? "list" : "unlist"}`,
         { method: "POST" },
       ),
     ),

@@ -21,6 +21,7 @@ from ge_core.harbor.pin import HarborPin
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import RunnerPublicationConfigurationError
 from ge_orchestrator import runner_build_executor as module
+from ge_orchestrator.runner_build_events import BuildEvents
 from ge_orchestrator.runner_cloud_build import BuildIntent, GoogleCloudBuild
 
 
@@ -57,6 +58,7 @@ def config():
         source_bucket="runner-source",
         toolchain_image="registry.test/toolchain@sha256:" + "1" * 64,
         service_account="build@runner-project.iam.gserviceaccount.com",
+        events_subscription_prefix="runner-events",
     )
 
 
@@ -91,8 +93,11 @@ def context(monkeypatch, config):
         "harbor_pin",
         lambda _: HarborPin("git", None, "https://private.invalid/fork", "c" * 40),
     )
-    monkeypatch.setattr(module, "POLL_SECONDS", 0)
+    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 0, raising=False)
     monkeypatch.setattr(module, "RECONCILE_SECONDS", 0)
+    events = BuildEvents()
+    events.connection_changed(True)
+    monkeypatch.setattr(module, "build_events", events, raising=False)
     return info, hearts
 
 
@@ -352,6 +357,50 @@ async def test_cancelled_activity_cancels_exact_build_and_source(
     assert service.deleted == [(service.intent.data["source_name"], "1")]
 
 
+@pytest.mark.parametrize("initially_visible", [True, False])
+async def test_cancel_cleanup_finds_accepted_build_while_subscriber_is_down(
+    context, archive_stub, image_request, tmp_path, monkeypatch, initially_visible
+):
+    """Check the provider before waiting for an uncertain cancelled create."""
+    service = ManagedService()
+    create = service.create
+    finds = 0
+    find = service.find
+
+    async def accepted_then_cancelled(config):
+        """Accept one paid build but lose its acknowledgement to cancellation."""
+        await create(config)
+        module.build_events.connection_changed(False)
+        raise asyncio.CancelledError
+
+    async def find_once(tag):
+        """Count the cleanup's authoritative lookup without requiring a subscriber."""
+        nonlocal finds
+        finds += 1
+        if finds == 1 and not initially_visible:
+            return []
+        return await find(tag)
+
+    async def no_event_wait(operation, checkpoint, seconds):
+        """Keep the uncertainty wait after a direct lookup still finds no build."""
+        if finds != 1 or initially_visible:
+            operation.close()
+            raise AssertionError("cleanup waited before checking the provider")
+        module.build_events.connection_changed(True)
+        await operation
+
+    monkeypatch.setattr(service, "create", accepted_then_cancelled)
+    monkeypatch.setattr(service, "find", find_once)
+    monkeypatch.setattr(module, "_wait_for_event", no_event_wait)
+    with pytest.raises(asyncio.CancelledError):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert finds == (1 if initially_visible else 2) and len(service.builds) == 1
+    assert service.cancelled == ["1"]
+    assert service.deleted == [(service.intent.data["source_name"], "1")]
+
+
 async def test_accepted_config_mismatch_is_checkpointed_and_cancelled(
     context, archive_stub, image_request, tmp_path, monkeypatch
 ):
@@ -363,6 +412,27 @@ async def test_accepted_config_mismatch_is_checkpointed_and_cancelled(
         """Return an accepted service record with an unauthorized output destination."""
         build = await create(config)
         build["images"] = ["foreign.invalid/image:tag"]
+        return build
+
+    monkeypatch.setattr(service, "create", altered)
+    with pytest.raises(RuntimeError, match="differs from trusted"):
+        await module.remote_build(
+            image_request, tmp_path, {}, no_command, client=service
+        )
+    assert service.intent.data["build_id"] == "1" and service.cancelled == ["1"]
+
+
+async def test_accepted_foreign_topic_is_checkpointed_and_cancelled(
+    context, archive_stub, image_request, tmp_path, monkeypatch
+):
+    """An accepted Build cannot redirect notifications to an unowned topic."""
+    service = ManagedService()
+    create = service.create
+
+    async def altered(config):
+        """Return the accepted build with a foreign notification destination."""
+        build = await create(config)
+        build["options"]["pubsubTopic"] = "projects/foreign/topics/unowned"
         return build
 
     monkeypatch.setattr(service, "create", altered)

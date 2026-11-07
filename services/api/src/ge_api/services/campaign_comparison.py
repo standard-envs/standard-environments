@@ -10,22 +10,24 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
     Campaign,
-    CanonicalDatasetTask,
+    CustomBenchmark,
     RunGroup,
     TrialOutcome,
 )
 from ge_api.schemas import CampaignComparisonRead, CampaignComparisonRow
-from ge_api.services.campaigns import CampaignNotFound
+from ge_api.services.campaigns import CampaignNotFound, CampaignSource
+from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import campaign_readable
+from ge_core.ports.identity import Principal
 
 
 async def read_campaign_comparison(
-    session: AsyncSession, campaign_id: UUID
+    session: AsyncSession, principal: Principal, campaign_id: UUID
 ) -> CampaignComparisonRead:
-    """Each other identity's mean per ordinal, in one read of the community pool, and
-    how many pool trials share the campaign's digest from outside its groups."""
+    """Each other identity's mean per ordinal, in one read of the benchmark's pool (a
+    custom one as *principal* reads it), and outside trials of the campaign's digest."""
     campaign = await session.scalar(
         sa.select(Campaign).where(
             Campaign.campaign_id == campaign_id, campaign_readable()
@@ -33,9 +35,18 @@ async def read_campaign_comparison(
     )
     if campaign is None:
         raise CampaignNotFound(f"no campaign {campaign_id}")
-    eligible = eligible_round_trials(
-        community_scope(campaign.dataset_id), include_run_metrics=False
-    )
+    if campaign.dataset_id is not None:
+        scope = community_scope(campaign.dataset_id)
+    else:
+        benchmark = await session.get_one(CustomBenchmark, campaign.custom_benchmark_id)
+        # Review finding shown invalid: a later revision's groups count here as on the
+        # leaderboard, whose `_matching_samples` takes every group's trials by task id
+        # and digest, the campaign's own historical revision included.
+        scope = private_group_scope(
+            benchmark.benchmark_id, benchmark.owner_id, principal
+        )
+    eligible = eligible_round_trials(scope, include_run_metrics=False)
+    members = CampaignSource.of(campaign).members(campaign.campaign_id)
     own_jobs = group_job_membership(
         group_ids=sa.select(RunGroup.group_id).where(
             RunGroup.campaign_id == campaign_id
@@ -46,21 +57,13 @@ async def read_campaign_comparison(
         sa.select(
             eligible.c.config_digest,
             eligible.c.config,
-            CanonicalDatasetTask.ordinal,
+            members.c.ordinal,
             sa.func.avg(eligible.c.reward).label("mean"),
             sa.func.count().filter(outside).label("outside"),
         )
         .join(TrialOutcome, TrialOutcome.trial_id == eligible.c.trial_id)
-        .join(
-            CanonicalDatasetTask,
-            sa.and_(
-                CanonicalDatasetTask.dataset_id == campaign.dataset_id,
-                CanonicalDatasetTask.task_id == eligible.c.task_id,
-            ),
-        )
-        .group_by(
-            eligible.c.config_digest, eligible.c.config, CanonicalDatasetTask.ordinal
-        )
+        .join(members, members.c.task_id == eligible.c.task_id)
+        .group_by(eligible.c.config_digest, eligible.c.config, members.c.ordinal)
     )
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0

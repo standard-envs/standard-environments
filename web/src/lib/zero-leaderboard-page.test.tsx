@@ -11,6 +11,7 @@ const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
 vi.mock("@/lib/identity", () => ({ useIdentity: () => ({ identity: { userId: "alice" } }) }));
 vi.mock("@/lib/zero-reads", () => ({ useZeroReadClient: () => synced.zero, zeroReadQueries: { leaderboards: {
   page: (args: unknown) => args,
+  datasetPage: /** Name the dataset group table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_stats" }),
   modelPage: /** Name the benchmark model table the query reads. */ (args: object) => ({ ...args, table: "analyze_model_stats" }),
   datasetModelPage: /** Name the dataset model table the query reads. */ (args: object) => ({ ...args, table: "analyze_dataset_model_stats" }),
 } } }));
@@ -123,6 +124,25 @@ it.each([["updating", { scoresUpdating: true }], ["quiet", {}]])(
     expect(invalidate).toHaveBeenCalledTimes(1);
   });
 
+it("re-reads when stale clears while updating remains set, then ignores an updating-only change", () => {
+  const replica = pageReplica((args) => pageRow(args, { scoresUpdating: true, scoresStale: true }));
+  synced.zero = replica;
+  const client = new QueryClient();
+  const invalidate = vi.spyOn(client, "invalidateQueries").mockResolvedValue();
+  /** Wire the follower as the leaderboard panels do. */
+  function Follower() {
+    useRestFollowsStoredRow(["rest", "page"], useZeroLeaderboardPage({ benchmarkId: PAGE_BENCHMARK, sort: ["mean_score:desc", "rank:asc"] }));
+    return null;
+  }
+  render(<QueryClientProvider client={client}><Follower /></QueryClientProvider>);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true })));
+  expect(invalidate).toHaveBeenCalledTimes(1);
+  act(() => replica.publish((args) => pageRow(args, { scoresUpdating: true, scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+  act(() => replica.publish((args) => pageRow(args, { scoresStale: true })));
+  expect(invalidate).toHaveBeenCalledTimes(2);
+});
+
 it("re-reads REST once when the first stored row arrives after REST answered a page Zero cannot cut", () => {
   const replica = pageReplica(() => undefined);
   synced.zero = replica;
@@ -234,6 +254,27 @@ it("treats a lost connection as a revocation: no old page, fresh REST", () => {
 it("refuses a row for another benchmark or group than the one asked for", () => {
   synced.zero = pageReplica((args) => ({ ...pageRow(args), benchmarkId: "22222222-2222-4222-8222-222222222222" }));
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  expect(out().ids).toBeUndefined();
+});
+
+const DATASET = "33333333-3333-4333-8333-333333333333";
+const DATASET_GROUP = "44444444-4444-4444-8444-444444444444";
+/** A dataset group's stored row as `analyze_dataset_stats` replicates it, for the group a read names. */
+const datasetRow = (args: { datasetId?: string; groupId?: string | null }) => {
+  const row: Record<string, unknown> = { ...pageRow({ benchmarkId: PAGE_BENCHMARK, groupId: args.groupId ?? null, partitionId: null }) };
+  delete row.benchmarkId;
+  return { ...row, datasetId: args.datasetId };
+};
+
+it("draws a dataset group's page from its stored row, reading the dataset table, and refuses another group's", () => {
+  const replica = pageReplica((args) => datasetRow(args as never));
+  synced.zero = replica;
+  render(<Probe input={{ datasetId: DATASET, groupId: DATASET_GROUP }} />);
+  expect(out().ids).toEqual(groupPage.items.map((row) => row.rank));
+  expect(replica.requests).toEqual([{ datasetId: DATASET, groupId: DATASET_GROUP, partitionId: null, table: "analyze_dataset_stats" }]);
+  cleanup();
+  synced.zero = pageReplica((args) => ({ ...datasetRow(args as never), groupId: "55555555-5555-4555-8555-555555555555" }));
+  render(<Probe input={{ datasetId: DATASET, groupId: DATASET_GROUP }} />);
   expect(out().ids).toBeUndefined();
 });
 

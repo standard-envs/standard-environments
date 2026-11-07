@@ -3248,11 +3248,19 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("leaderboard_model_groups", "definition"),
         ("leaderboard_model_settings", "definition"),
         ("plugin_settings", "agent_options"),
+        # A public page's stored documents are read whole by the public site.
+        ("public_benchmark_parts", "value"),
+        # Part names to build hashes, read and replaced whole by the refresh.
+        ("public_benchmarks", "source_digests"),
         ("repo_import_tasks", "review_snapshot"),
         ("repo_import_trees", "manifest"),
         ("repo_import_trees", "tree"),
         ("repo_imports", "allow_globs"),
         ("repo_imports", "review_settings"),
+        # A group's calculated read is stored whole; SQL filters on the relational
+        # source columns beside it, never this JSON.
+        ("run_group_summaries", "detail"),
+        ("run_group_summaries", "summary"),
         ("run_group_tasks", "review_snapshot"),
         ("run_groups", "launch_request"),
         ("skill2env_generations", "candidates"),

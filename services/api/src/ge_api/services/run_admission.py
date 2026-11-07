@@ -9,6 +9,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import Skill2EnvTaskOrigin, Task
 from ge_api.schemas import RunAdmission, RunReadinessRead
 from ge_api.services.owner_trust import TRUSTABLE_VISIBILITY, author_scoped_tasks
@@ -86,7 +87,8 @@ async def run_readiness(
         origin.task_id: origin
         for origin in await session.scalars(
             sa.select(Skill2EnvTaskOrigin).where(
-                Skill2EnvTaskOrigin.task_id.in_([task.task_id for task in tasks])
+                Skill2EnvTaskOrigin.task_id
+                == sa.any_(uuid_array(task.task_id for task in tasks))
             )
         )
     }

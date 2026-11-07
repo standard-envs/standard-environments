@@ -4,8 +4,8 @@ import { expect, it } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, graderName, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
-import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View } from "./board-charts";
-import { PALETTE } from "./board-theme";
+import { curveLine, curves, frontierScatter, outliers, spread, taskDifficulty, stacked, headToHead, judgeCases, judgeDumbbell, lengthBias, linesByTask, metricRows, outcomes, rankChart, ranked, taskCorr, taskGrid, taskQuality, tick, type Option, type View, sectorPie, type SectorAxis } from "./board-charts";
+import { PALETTE, SECTOR_HUES } from "./board-theme";
 import stored from "./fixtures/stored-board.json";
 
 const ATTACK = `<img src=x onerror="alert(1)">`;
@@ -1172,4 +1172,20 @@ it("draws length bias one series per run group, in each group's colour", () => {
   const series = built.opt.series as { name: string; data: number[][]; itemStyle: { color: string } }[];
   expect(series.map((s) => [s.name, s.data.length])).toEqual([[v.m.label[a], 2], [v.m.label[b], 1]]);
   expect(series[0].itemStyle.color).not.toEqual(series[1].itemStyle.color);
+});
+
+it("draws every sector of an axis as a slice in the board's order, stripes the ninth on and names small slices on hover only", () => {
+  const v = view();
+  // Sector terms as `analyze_sectors` stores them: largest first, so the hues run in their validated order.
+  const term = (key: string, tasks: number) => ({ key, label: key, tasks, thin: tasks < 5, task_keys: [], low_confidence: 2, also: 1 });
+  const sizes = [40, 20, 12, 9, 6, 4, 3, 2, 2, 1];
+  const axis: SectorAxis = { axis: "domain", primaries: true, unlabelled: 1, overall_order: [], cells: [], marks: [], ranks: [], balanced: [],
+    terms: sizes.map((n, i) => term(`s${i}`, n)) };
+  const [series] = sectorPie(v, axis).opt.series as { data: { name: string; value: number; label: { show: boolean }; itemStyle: { color: string; decal?: unknown } }[] }[];
+  expect(series.data.map((d) => d.name)).toEqual([...sizes.map((_, i) => `s${i}`), "No label"]);
+  expect(series.data.map((d) => d.itemStyle.color)).toEqual([...SECTOR_HUES.light, SECTOR_HUES.light[0], SECTOR_HUES.light[1], T.grey]);
+  expect(series.data.map((d) => d.itemStyle.decal !== undefined)).toEqual([...Array(8).fill(false), true, true, false]);
+  // 100 tasks: 4 or more is labelled on the slice.
+  expect(series.data.map((d) => d.label.show)).toEqual([true, true, true, true, true, true, false, false, false, false, false]);
+  expect(tooltipHtml(sectorPie(v, axis).opt)).toContain("Unsure labels");
 });

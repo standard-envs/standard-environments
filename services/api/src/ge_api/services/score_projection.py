@@ -645,11 +645,13 @@ async def project_changes(
 
 
 async def _removes(session: AsyncSession, rows: Sequence[Any]) -> bool:
-    """Whether queue rows may remove or hide data: a family-wide row (a task's
-    visibility or state) or a job gone or purged; its rebuild starts at once."""
-    jobs = {row.job_id for row in rows}
-    if None in jobs:
+    """Whether queue rows may remove or hide data: a family-wide row a task's change
+    or delete queued, or a job gone or purged; its rebuild starts at once."""
+    if any(row.job_id is None and not row.queued_by_insert for row in rows):
         return True
+    jobs = {row.job_id for row in rows if row.job_id is not None}
+    if not jobs:
+        return False
     alive = await session.scalars(
         sa.select(JobSubmission.job_id).where(
             JobSubmission.job_id == sa.any_(uuid_array(jobs)),
@@ -812,16 +814,20 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     digests = await project_changes(
                         session, [(org, name, row.job_id) for row in rows]
                     )
-                    removes = await _removes(session, rows)
+                    # A removal or any family-wide row marks the family's boards, an
+                    # insert's too: it only waits for the drain, a board still reads it.
+                    marks_family = await _removes(session, rows) or any(
+                        row.job_id is None for row in rows
+                    )
                     owners = (
                         await mark_family_boards(session, {(org, name)})
-                        if removes or await _holds_a_trial(session, rows)
+                        if marks_family or await _holds_a_trial(session, rows)
                         else []
                     )
                     jobs = {row.job_id for row in rows if row.job_id}
                     watched = (
                         []
-                        if removes
+                        if marks_family
                         else await finished_watched_owners(session, {(org, name)}, jobs)
                     )
                     # Review (PR 1381), kept: a start that fails after this commit
@@ -833,7 +839,7 @@ async def drain(session: AsyncSession, queued: Sequence[Any]) -> int:
                     # 14 saved groups, at most 6 on a benchmark (2026-11-06), and a cap
                     # needs a measured reason.
                     if asked := {*owners, *watched}:
-                        ended = not removes and await run_finished(session, jobs)
+                        ended = not marks_family and await run_finished(session, jobs)
                         request_rebuilds(session, asked, run_finished=ended)
                     # A scored trial only signals: the stored cells follow after the
                     # commit, off the scoring transaction, and may lag it.
@@ -883,6 +889,7 @@ QUEUE_COLUMNS = (
     ScoreRefreshQueue.task_org,
     ScoreRefreshQueue.task_name,
     ScoreRefreshQueue.job_id,
+    ScoreRefreshQueue.queued_by_insert,
 )
 
 

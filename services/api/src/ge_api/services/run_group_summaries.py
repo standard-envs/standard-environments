@@ -1,0 +1,371 @@
+"""One stored row per run group: kept current off the job's commit, read by REST.
+
+Triggers append an ask in the writing commit, and one worker consumer recalculates each
+asked group with `_run_group_reads`, the only calculator of a group's numbers.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from contextlib import suppress
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import RunGroup, RunGroupSummary, RunGroupSummaryAsk
+from ge_api.schemas import RunGroupRead, RunGroupStockoutMarkRead
+from ge_api.services.run_groups import (
+    RunGroupNotFound,
+    _run_group_reads,
+    canonical_run_group_digest,
+    evidence_readable_group_ids,
+    group_list_filters,
+    stockout_read,
+)
+from ge_api.services.worker_wakes import wait_for_change, worker_wakes
+from ge_core.gcp_batch.placement import STOCKOUT_TTL_SECONDS
+from ge_core.ports.identity import Principal
+from ge_core.ports.runner import RunStatus
+
+logger = logging.getLogger(__name__)
+
+#: The worker wake a new ask sends, on the channel every live change uses.
+SUMMARY_SUBJECT = "queue:run-group-summaries"
+#: One pass costs up to 676 ms over a 32 ms link (2026-11-06), and 5 s was the old
+#: list timer, so a group recalculates at most this often through a run.
+SPACING_SECONDS = 5
+#: A failed pass's first retry waits this long, doubling to 30 s while it keeps failing.
+FIRST_BACKOFF_SECONDS = 1.0
+#: Up to 170 KB a group, so these stay out of the row a list would publish.
+DETAIL_FIELDS = frozenset({"children", "harbor_aggregates"})
+#: Bump when what `_run_group_reads`, `_parts` or `_collapsed_facts` computes changes
+#: with no change to the read model, so worker start refills every stored row.
+CALCULATION_VERSION = 3
+
+
+def _without_prose(schema: Any) -> Any:
+    """A JSON schema with its descriptions and titles removed, so a docstring edit
+    leaves stored rows current."""
+    if isinstance(schema, dict):
+        return {
+            key: _without_prose(value)
+            for key, value in schema.items()
+            if not (key in ("description", "title") and isinstance(value, str))
+        }
+    if isinstance(schema, list):
+        return [_without_prose(value) for value in schema]
+    return schema
+
+
+#: What a row was written for; a reader calculates a row of any other, and worker start
+#: asks for it.
+SHAPE = canonical_run_group_digest(
+    [CALCULATION_VERSION, _without_prose(RunGroupRead.model_json_schema())]
+)
+#: Advisory lock class: one recalculation of a group at a time across workers.
+_LOCK_CLASS = 1525
+
+
+def _lock_key(group_id: UUID) -> tuple[int, sa.ColumnElement[int]]:
+    """The advisory lock a group's stored row is written under."""
+    return _LOCK_CLASS, sa.func.hashtext(str(group_id))
+
+
+# Review (#1531, unread derived flags) does not hold: Zero publishes `summary`, not
+# `detail`, so PR 3 of the zero-first-reads plan reads these two for collapsed rows.
+def _collapsed_facts(read: RunGroupRead) -> dict[str, bool]:
+    """What a collapsed row derives from `children`, so it renders without `detail`."""
+    progress = read.progress
+    retried = any(
+        child.current_job_id not in (None, child.job_id) for child in read.children
+    )
+    return {
+        "has_nonterminal_child": any(
+            child.status in (RunStatus.PENDING, RunStatus.RUNNING)
+            for child in read.children
+        ),
+        "has_analyzable_slots": retried
+        or read.attempts.complete_count > 0
+        or progress.cancelled_count == 0
+        or progress.succeeded_count
+        + progress.failed_count
+        + progress.queued_count
+        + progress.running_count
+        > 0,
+    }
+
+
+def _parts(read: RunGroupRead) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Split a read into `summary` and `detail`; clock-derived fields are never stored,
+    so a stockout keeps only its marks and a reader derives the rest."""
+    summary = read.model_dump(mode="json", exclude=set(DETAIL_FIELDS))
+    if read.stockout is not None:
+        summary["stockout"] = read.stockout.model_dump(
+            mode="json", include={"machine_type", "region", "marks"}
+        )
+        # A Zero reader ages the marks itself, so the row says how long a mark lives.
+        summary["stockout"]["ttl_seconds"] = STOCKOUT_TTL_SECONDS
+    summary.update(_collapsed_facts(read))
+    return summary, read.model_dump(mode="json", include=set(DETAIL_FIELDS))
+
+
+async def store_run_group(
+    session: AsyncSession, group: RunGroup, read: RunGroupRead
+) -> None:
+    """Write *read* when it differs from the stored row; a pass that changes nothing
+    writes nothing, so `computed_at` moves only when the numbers do."""
+    summary, detail = _parts(read)
+    source = [
+        str(group.dataset_id),
+        str(group.custom_benchmark_id),
+        group.submitted_by,
+        group.owner_only,
+        group.created_at.isoformat(),
+    ]
+    digest = canonical_run_group_digest([SHAPE, source, summary, detail])
+    row = await session.get(RunGroupSummary, group.group_id, populate_existing=True)
+    if row is not None and row.digest == digest:
+        return
+    if row is None:
+        row = RunGroupSummary(group_id=group.group_id)
+        session.add(row)
+    row.dataset_id = group.dataset_id
+    row.custom_benchmark_id = group.custom_benchmark_id
+    row.submitted_by = group.submitted_by
+    row.owner_only = group.owner_only
+    row.created_at = group.created_at
+    row.summary = summary
+    row.detail = detail
+    row.digest = digest
+    row.shape = SHAPE
+    row.computed_at = sa.func.now()
+    await session.flush()
+
+
+async def store_answer(session: AsyncSession, read: RunGroupRead) -> RunGroupRead:
+    """Store what a control route answers, so the actor's next read shows their change;
+    the ask it leaves settles a pass that finished while the route calculated."""
+    await session.execute(
+        sa.select(sa.func.pg_advisory_xact_lock(*_lock_key(read.group_id)))
+    )
+    await store_run_group(session, await session.get_one(RunGroup, read.group_id), read)
+    session.add(RunGroupSummaryAsk(group_id=read.group_id))
+    await session.commit()
+    return read
+
+
+async def refresh_group(session: AsyncSession, group_id: UUID) -> bool:
+    """Recalculate a group and clear the asks it answers, in the caller's transaction;
+    False when another worker holds the group, leaving its asks for the next pass."""
+    if not await session.scalar(
+        sa.select(sa.func.pg_try_advisory_xact_lock(*_lock_key(group_id)))
+    ):
+        return False
+    # Read first and delete by id: an ask committing during the pass stays for the next.
+    asks = list(
+        await session.scalars(
+            sa.select(RunGroupSummaryAsk.ask_id).where(
+                RunGroupSummaryAsk.group_id == group_id
+            )
+        )
+    )
+    group = await session.get(RunGroup, group_id, populate_existing=True)
+    if group is not None:
+        [read] = await _run_group_reads(session, (group,))
+        await store_run_group(session, group, read)
+    await session.execute(
+        sa.delete(RunGroupSummaryAsk).where(
+            RunGroupSummaryAsk.ask_id
+            == sa.any_(sa.literal(asks, sa.ARRAY(sa.BigInteger)))
+        )
+    )
+    return True
+
+
+async def drain_asks(
+    factory: async_sessionmaker[AsyncSession],
+) -> tuple[bool, bool]:
+    """Recalculate every asked group once, each in its own commit; returns whether any
+    group was asked and whether one failed, whose asks stay for the retry."""
+    async with factory() as session:
+        groups = list(
+            await session.scalars(sa.select(RunGroupSummaryAsk.group_id).distinct())
+        )
+    failed = False
+    for group_id in groups:
+        try:
+            async with factory() as session, session.begin():
+                await refresh_group(session, group_id)
+        except Exception:  # noqa: BLE001 -- one group must not hold up the others
+            logger.exception("run group summary pass failed group=%s", group_id)
+            failed = True
+    return bool(groups), failed
+
+
+async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:
+    """Ask for every group with no row or a row of an older shape, in one statement."""
+    stale = (
+        sa.select(RunGroup.group_id)
+        .outerjoin(RunGroupSummary, RunGroupSummary.group_id == RunGroup.group_id)
+        .where(
+            sa.or_(RunGroupSummary.group_id.is_(None), RunGroupSummary.shape != SHAPE)
+        )
+    )
+    async with factory() as session, session.begin():
+        await session.execute(
+            sa.insert(RunGroupSummaryAsk).from_select(["group_id"], stale)
+        )
+
+
+async def run_group_summaries(
+    factory: async_sessionmaker[AsyncSession], stop: asyncio.Event
+) -> None:
+    """Serve each ask as it commits, leaving one gap after a pass that did work; asks
+    outstanding at start or after a reconnect are drained with no new event."""
+    backoff = FIRST_BACKOFF_SECONDS
+    started = False
+    with worker_wakes.subscription([SUMMARY_SUBJECT]) as changed:
+        while not stop.is_set():
+            changed.clear()
+            rest = None
+            if worker_wakes.available:
+                try:
+                    if not started:
+                        await ask_for_stale_rows(factory)
+                        started = True
+                    worked, failed = await drain_asks(factory)
+                    if failed:
+                        rest, backoff = backoff, min(30.0, backoff * 2)
+                    else:
+                        backoff = FIRST_BACKOFF_SECONDS
+                        rest = SPACING_SECONDS if worked else None
+                except Exception:  # noqa: BLE001 -- retry a failed database operation
+                    logger.exception("run group summary queue unavailable")
+                    rest, backoff = backoff, min(30.0, backoff * 2)
+            if rest is None:
+                await wait_for_change(changed, stop, None)
+            else:
+                await _rest(stop, rest)
+
+
+async def _rest(stop: asyncio.Event, seconds: float) -> None:
+    """Wait out a gap or a backoff; asks arriving meanwhile share the pass after it."""
+    with suppress(TimeoutError):
+        await asyncio.wait_for(stop.wait(), seconds)
+
+
+def _stored_read(
+    group_id: UUID, stored: RunGroupSummary | None, now: datetime
+) -> RunGroupRead | None:
+    """The read a row holds as of *now*, or None for the caller to calculate."""
+    if stored is None:
+        logger.warning("run_group_live_read group=%s reason=missing", group_id)
+        return None
+    if stored.shape != SHAPE:
+        logger.warning("run_group_live_read group=%s reason=shape", group_id)
+        return None
+    # Review (#1531, a non-object summary breaks reads) does not hold: `store_run_group`
+    # is the only writer and stores a validated `RunGroupRead` dump, always an object,
+    # and an older read model already reads live through the SHAPE check above.
+    summary = dict(stored.summary)
+    stockout = summary.pop("stockout", None)
+    try:
+        return RunGroupRead.model_validate(
+            {
+                **summary,
+                **stored.detail,
+                "stockout": stockout
+                and stockout_read(
+                    stockout["machine_type"],
+                    stockout["region"],
+                    [
+                        RunGroupStockoutMarkRead.model_validate(mark)
+                        for mark in stockout["marks"]
+                    ],
+                    now,
+                ),
+            }
+        )
+    except (KeyError, TypeError, ValidationError):
+        logger.warning("run_group_live_read group=%s reason=schema", group_id)
+        return None
+
+
+def _joined(*extra: Any) -> sa.Select[Any]:
+    """Each group with its stored row and the database clock its marks age on."""
+    return sa.select(RunGroup, RunGroupSummary, sa.func.now(), *extra).outerjoin(
+        RunGroupSummary, RunGroupSummary.group_id == RunGroup.group_id
+    )
+
+
+async def _reads(
+    session: AsyncSession, rows: Sequence[sa.Row[Any]]
+) -> list[RunGroupRead]:
+    """Each row's stored read, in order; a group with no usable row is calculated."""
+    reads: dict[UUID, RunGroupRead] = {}
+    missing: list[RunGroup] = []
+    for row in rows:
+        group, stored, now = row[0], row[1], row[2]
+        read = _stored_read(group.group_id, stored, now)
+        if read is None:
+            missing.append(group)
+        else:
+            reads[group.group_id] = read
+    for read in await _run_group_reads(session, tuple(missing)):
+        reads[read.group_id] = read
+    return [reads[row[0].group_id] for row in rows]
+
+
+async def read_stored_run_group(
+    session: AsyncSession, group_id: UUID, principal: Principal
+) -> RunGroupRead:
+    """Read a group's stored row for anyone who may read the group."""
+    rows = (
+        await session.execute(
+            _joined()
+            .where(RunGroup.group_id == group_id)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if not rows or group_id not in await evidence_readable_group_ids(
+        session, (rows[0][0],), principal
+    ):
+        raise RunGroupNotFound(f"no run group {group_id}")
+    return (await _reads(session, rows))[0]
+
+
+async def list_run_groups(
+    session: AsyncSession,
+    principal: Principal,
+    *,
+    dataset_id: UUID | None,
+    custom_benchmark_id: UUID | None = None,
+    limit: int,
+    offset: int,
+) -> tuple[list[RunGroupRead], int]:
+    """List authorized groups and their total for a dataset or private benchmark, in
+    one statement over the stored rows."""
+    filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
+    rows = (
+        await session.execute(
+            _joined(sa.func.count().over())
+            .where(*filters)
+            .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
+            .limit(limit)
+            .offset(offset)
+            .execution_options(populate_existing=True)
+        )
+    ).all()
+    if rows:
+        return await _reads(session, rows), rows[0][3]
+    # A page past the end returns no row to carry the total.
+    total = await session.scalar(
+        sa.select(sa.func.count()).select_from(RunGroup).where(*filters)
+    )
+    return [], total or 0

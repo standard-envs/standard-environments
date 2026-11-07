@@ -20,6 +20,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only, selectinload
 
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     CanonicalDatasetTask,
     CustomBenchmark,
     CustomBenchmarkTask,
@@ -88,7 +90,7 @@ from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import config_agent_entries
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import authoritative_trial, rerunnable_trial
-from ge_api.services.visibility import runnable_to
+from ge_api.services.visibility import campaign_readable, runnable_to
 from ge_core.config import retired_lane_refusal
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.models.credential import CredentialRole, provider_display_name
@@ -849,14 +851,27 @@ async def _locked_run_group(session: AsyncSession, group_id: UUID) -> RunGroup |
     )
 
 
-def _runnable_retry_task(principal: Principal, task_id: Any) -> sa.ColumnElement[bool]:
-    """Authorize the execution's task independently of its historical source job."""
-    return (
+def _runnable_retry_task(
+    principal: Principal, task_id: Any, campaign_id: UUID | None = None
+) -> sa.ColumnElement[bool]:
+    """Authorize the execution's task independently of its historical source job; a
+    live campaign's pinned task also retries for its joiners, as it first launched."""
+    runnable = (
         sa.select(1)
         .where(Task.task_id == task_id, runnable_to(principal))
         .correlate_except(Task)
         .exists()
     )
+    if campaign_id is None:
+        return runnable
+    pinned = sa.exists().where(
+        CampaignTask.campaign_id == campaign_id,
+        CampaignTask.task_id == task_id,
+        Campaign.campaign_id == campaign_id,
+        Campaign.status.in_(("filling", "open")),
+        campaign_readable(),
+    )
+    return sa.or_(runnable, pinned)
 
 
 async def _can_run_again(
@@ -919,7 +934,9 @@ async def read_run_group_operator_retry_state(
     pending = (
         awaiting_automatic_retry() if group.cancel_requested_at is None else sa.false()
     )
-    runnable = _runnable_retry_task(principal, RunGroupAttemptExecution.task_id)
+    runnable = _runnable_retry_task(
+        principal, RunGroupAttemptExecution.task_id, group.campaign_id
+    )
     failed_retryable = sa.and_(_operator_retry_candidates(group), runnable)
     void_rerun = sa.and_(
         RunGroupAttemptCurrentExecution.slot_id.in_(
@@ -1886,7 +1903,7 @@ async def _create_run_group_attempt_replacement(
         regrade is None
         and not grader_regrade
         and not await session.scalar(
-            sa.select(_runnable_retry_task(principal, slot.task_id))
+            sa.select(_runnable_retry_task(principal, slot.task_id, group.campaign_id))
         )
     ):
         raise RunGroupRefused("current task access does not allow a new agent attempt")

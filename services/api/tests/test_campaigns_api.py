@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     CampaignTask,
     CanonicalDatasetTask,
     Contributor,
+    JobEnv,
     JobSubmission,
     RunGroup,
     RunGroupJob,
@@ -41,6 +42,7 @@ from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services import campaigns as campaigns_service
 from ge_api.services.campaigns import (
     CampaignRefused,
+    CampaignSource,
     _claim,
     _Join,
     _reserve,
@@ -57,6 +59,11 @@ from ge_core.ports.runner import RunStatus
 
 race_database = concurrency.race_database
 ADMIN = "dev-admin"
+#: A named judge other than the task default the starter's launch keeps.
+OWN_JUDGE = {
+    "REWARDKIT_JUDGE": "claude-code",
+    "REWARDKIT_MODEL": "claude-haiku-4-5-20251001",
+}
 _DRAFT = {"draft_id": str(uuid4()), "expected_revision_id": str(uuid4())}
 SETUP_FIELDS = {
     "harness",
@@ -79,7 +86,6 @@ LOCKED_LAUNCH_FIELDS = {
     "model_effort",
     "continue_until_budget",
     "n_attempts",
-    "env",
     "sandbox",
     "harness_versions",
 }
@@ -90,6 +96,7 @@ OWN_LAUNCH_FIELDS = {
     "automatic_retry",
     "compaction",
     "credential_id",
+    "env",
     "estimated_usd",
     "gateway",
     "judge_credential_id",
@@ -206,6 +213,69 @@ async def test_the_setup_holds_only_its_named_fields(
     assert campaign.setup["n_attempts"] == 1
 
 
+async def test_a_start_that_runs_immediately_fires_as_it_starts(
+    client, session, users, fake_catalogs
+) -> None:
+    """Ticked, the starter's range runs now, with open tasks still left to pledge."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+
+    started = await client.post(
+        "/campaigns",
+        json=_range(run, 0, 1, "start", dataset_id=dataset_id, run_immediately=True),
+        headers=as_user(USER),
+    )
+
+    assert started.status_code == 202, started.text
+    campaign = await _campaign_row(session, started.json())
+    assert campaign.status == "open"
+    assert campaign.fired_at is not None
+    assert campaign.claimed_count == 2 < campaign.task_total
+
+
+async def test_a_join_brings_its_own_named_judge(
+    client, session, users, fake_catalogs
+) -> None:
+    """Each pledge picks its judge, which the round leaves out of its identity."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+    judged = {**await _other_run(client, session, run), "env": OWN_JUDGE}
+
+    joined = await client.post(
+        f"/campaigns/{started['campaign_id']}/joins",
+        json=_range(judged, 2, 3, "join"),
+        headers=as_user(OTHER),
+    )
+
+    assert joined.status_code == 202, joined.text
+    rows = await session.execute(
+        sa.select(JobEnv.name, JobEnv.value)
+        .join(RunGroupJob, RunGroupJob.job_id == JobEnv.job_id)
+        .where(RunGroupJob.group_id == UUID(joined.json()["group_id"]))
+        .distinct()
+    )
+    assert dict(rows.all()) == OWN_JUDGE
+
+
+async def test_a_duplicate_start_on_another_judge_differs_in_nothing(
+    client, session, users, fake_catalogs
+) -> None:
+    """A judge is the pledger's own, so a second start on another lands with no
+    difference to name."""
+    dataset_id, run = await _bench(client, session, fake_catalogs)
+    started = await _start(client, dataset_id, run)
+
+    duplicate = await client.post(
+        "/campaigns",
+        json=_range({**run, "env": OWN_JUDGE}, 2, 3, "second", dataset_id=dataset_id),
+        headers=as_user(USER),
+    )
+
+    assert duplicate.status_code == 409, duplicate.text
+    detail = duplicate.json()["detail"]
+    assert detail["campaign_id"] == started["campaign_id"]
+    assert detail["differences"] == []
+
+
 async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
     session, users, monkeypatch
 ) -> None:
@@ -223,6 +293,7 @@ async def test_a_holder_gone_by_the_lookup_is_a_refusal_not_a_crash(
             session,
             Principal(user_id=USER, role=Role.CONTRIBUTOR),
             body,
+            CampaignSource(dataset_id=body.dataset_id),
             provider="openai",
             model="gpt-5.4-mini",
             harness="codex",
@@ -509,17 +580,22 @@ async def test_a_start_refuses_a_benchmark_that_is_not_public(
     assert "public benchmark" in refused.json()["detail"]
 
 
-async def test_a_custom_benchmark_cannot_start_a_campaign(
-    client, session, users, fake_catalogs
+@pytest.mark.parametrize("named", ["both", "neither"])
+async def test_a_start_names_exactly_one_benchmark(
+    client, session, users, fake_catalogs, named
 ) -> None:
-    """The start body has no custom benchmark field, so the request cannot name one."""
+    """A start runs on a dataset or a custom benchmark, so naming both or neither is
+    refused before anything is written."""
     dataset_id, run = await _bench(client, session, fake_catalogs)
+    sources = (
+        {"dataset_id": dataset_id, "custom_benchmark_id": str(uuid4())}
+        if named == "both"
+        else {}
+    )
 
     refused = await client.post(
         "/campaigns",
-        json=_range(
-            run, 0, 1, "start", dataset_id=dataset_id, custom_benchmark_id=str(uuid4())
-        ),
+        json=_range(run, 0, 1, "start", **sources),
         headers=as_user(USER),
     )
 
@@ -680,7 +756,7 @@ def _race_join(
     """One range of a racing campaign under its own key."""
     return _Join(
         campaign_id=campaign_id,
-        dataset_id=dataset_id,
+        source=CampaignSource(dataset_id=dataset_id),
         task_total=5,
         key=key,
         from_ordinal=first,

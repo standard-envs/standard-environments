@@ -1225,6 +1225,48 @@ describe("useVault", () => {
     expect(client.getQueryData(queryKeys.credentials("dev-reviewer"))).toBeDefined();
   });
 
+  it("returns usage rows and reads the credential list again", async () => {
+    const loads = vi.spyOn(api, "fetchCredentials").mockResolvedValue([
+      {
+        id: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        provider: "openrouter",
+        kind: "api_key",
+        health: "unknown" as const,
+        label: "router",
+        fingerprint: "metadata",
+        hint: "sk-or-v1…safe",
+        credentialSource: "byo_api_key",
+        isDefault: false,
+        usable: true,
+        createdAt: "2026-08-24T12:00:00Z",
+      },
+    ]);
+    const reported = [
+      {
+        credentialId: "d13b3791-bba3-4ba8-a328-ad21f0696510",
+        status: "ok" as const,
+        detail: "",
+        windows: [],
+        checkedAt: "2026-11-06T13:00:00Z",
+      },
+    ];
+    vi.spyOn(api, "checkCredentialUsage").mockResolvedValue(reported);
+    const { Wrapper } = wrapper({ gcTime: Infinity });
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+    const before = loads.mock.calls.length;
+
+    let rows: unknown;
+    await act(async () => {
+      rows = await mounted.result.current.actions["credentials.checkUsage"]?.();
+    });
+
+    expect(rows).toEqual(reported);
+    await waitFor(() => expect(loads.mock.calls.length).toBeGreaterThan(before));
+  });
+
   it("never places registration secret variables in the TanStack mutation cache", async () => {
     vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
     vi.spyOn(api, "addCredential").mockResolvedValue({

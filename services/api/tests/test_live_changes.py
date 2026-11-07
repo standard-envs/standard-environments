@@ -29,6 +29,8 @@ from ge_api.services import live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
+from ge_api.services.run_group_summaries import store_run_group
+from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_core.ports.identity import Role
@@ -404,6 +406,52 @@ async def test_a_run_list_hears_a_run_appear_finish_and_go(isolated_engine) -> N
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
 
 
+async def test_a_run_list_hears_a_stage_move_but_not_a_status_move(
+    isolated_engine,
+) -> None:
+    """`job_stage` fires when the columns a stage chip reads move, and stays silent on
+    a status move, which Zero carries to the list with no read."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    job = _job("owner")
+    update = sa.update(JobSubmission).where(JobSubmission.job_id == job.job_id)
+    stage = f"job_stage:{job.job_id}"
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        writer.add(job)
+        await writer.commit()
+        assert stage not in await _sent(writer, heard)
+
+        await writer.execute(update.values(status=RunStatus.RUNNING))
+        await writer.commit()
+        assert stage not in await _sent(writer, heard)
+
+        await writer.execute(update.values(wait_reason="capacity"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        await writer.execute(update.values(external_ref="batch/projects/p/jobs/j"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        # An active row also shows a cancel request and its last error from REST.
+        await writer.execute(update.values(cancel_requested_at=sa.func.now()))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        await writer.execute(update.values(last_error="waiting for Temporal"))
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+        # A finish brings the row's final REST fields; `user_runs` tells only its owner.
+        await writer.execute(
+            update.values(status=RunStatus.SUCCEEDED, finished_at=sa.func.now())
+        )
+        await writer.commit()
+        assert (await _sent(writer, heard)).count(stage) == 1
+
+
 def test_a_run_lists_columns_are_ones_a_listed_row_hears() -> None:
     """`user_runs` narrows `job:` and `run_group:`, so a column it names that they miss
     would change a list while a row on it heard nothing."""
@@ -461,6 +509,27 @@ async def test_a_run_list_hears_a_group_appear_shrink_and_go(isolated_engine) ->
         )
         await writer.commit()
         assert (await _sent(writer, heard)).count("user_runs:owner") == 1
+
+
+async def test_a_moved_stored_row_tells_the_pages_that_read_it(isolated_engine) -> None:
+    """A page re-reads on the job's commit, before the pass moves the row, so the row's
+    own write brings it the new numbers; a pass that changes nothing sends nothing."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.commit()
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        group = await _custom_run_group(writer, "owner")
+        await _sent(writer, heard)
+        [read] = await _run_group_reads(writer, (group,))
+
+        await store_run_group(writer, group, read)
+        sent = await _sent(writer, heard)
+        assert sent.count(f"run_group:{group.group_id}") == 1
+        assert sent.count("user_runs:owner") == 1
+
+        await store_run_group(writer, group, read)
+        assert await _sent(writer, heard) == []
 
 
 async def test_deleting_a_source_wakes_its_owners_import_pages(isolated_engine):
@@ -568,6 +637,8 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
         [
             f"job:{mine.job_id}",
             f"job:{theirs.job_id}",
+            f"job_stage:{mine.job_id}",
+            f"job_stage:{theirs.job_id}",
             f"user:{users['contributor']}",
             f"user:{users['reviewer']}",
             f"user_runs:{users['contributor']}",
@@ -583,6 +654,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
     )
     assert allowed == {
         f"job:{mine.job_id}",
+        f"job_stage:{mine.job_id}",
         f"user:{users['contributor']}",
         f"user_runs:{users['contributor']}",
         "scores",

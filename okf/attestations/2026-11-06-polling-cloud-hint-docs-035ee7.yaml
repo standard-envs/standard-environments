@@ -1,0 +1,12 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T07:31:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build notification paragraphs against runner_build_events and runner_build_executor. Corrected sidecar acknowledgement and duplicate-cache claims; confirmed registered-owner wake coalescing and durable-intent authority. Other note sections were not re-read; no live provider activation is attested."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-polling-cloud-build-events"
+  at: "2026-11-06T07:31:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Cloud Build notification paragraphs against runner_build_events and runner_build_executor. Corrected sidecar acknowledgement and duplicate-cache claims; confirmed registered-owner wake coalescing and durable-intent authority. Other note sections were not re-read; no live provider activation is attested."

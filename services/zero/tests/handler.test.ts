@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {isDeepStrictEqual} from 'node:util';
+import {MAX_REQUEST_BYTES} from '../src/body.ts';
 import {handleRequest} from '../src/handler.ts';
-import {pageKey} from '../src/queries.ts';
+import {pageKey, queries} from '../src/queries.ts';
 
 const taskId = '00000000-0000-4000-8000-000000000001';
 const deniedId = '00000000-0000-4000-8000-000000000002';
@@ -377,3 +378,163 @@ for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'an
     requireScalar((await other.json()).queries[0].ast, 'page_id', 'IN', []);
   });
 }
+
+test('a source list forwards its selection and filters to the endpoint\'s list grant, 300 ids included', async () => {
+  const datasetId = '00000000-0000-4000-8000-0000000000aa';
+  const listed = Array.from({length: 300}, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`);
+  let forwarded: unknown;
+  const response = await handleRequest(request('runGroups.forSource', {datasetId}), 'https://api.example.test',
+    async (_input, init) => {
+      forwarded = JSON.parse(String(init?.body));
+      // A single-group grant must not widen the list: only `run_group_list` fills it.
+      return Response.json({user_id: 'verified-account', pages: [],
+        allowed: [...listed.map(id => ({kind: 'run_group_list', id})), {kind: 'run_group', id: deniedId}]});
+    });
+  assert.equal(response.status, 200);
+  assert.deepEqual(forwarded, {resources: [], group_lists: [{datasetId}]});
+  const ast: QueryAST = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'run_group_summaries');
+  requireScalar(ast, 'dataset_id', '=', datasetId);
+  requireAuthorization(ast, 'group_id', 'run_group_list', listed);
+});
+
+test('a dataset page is the one row the endpoint allowed, named by its dataset and group', async () => {
+  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId, groupId: deniedId}), 'https://api.example.test', async (_url, init) => {
+    assert.deepEqual(JSON.parse(String(init?.body)).pages, [{datasetId: taskId, groupId: deniedId, partitionId: null}]);
+    return Response.json({user_id: 'verified-account', allowed: [],
+      pages: [{datasetId: taskId, groupId: deniedId, partitionId: null, page_id: pageId}]});
+  });
+  assert.equal(response.status, 200);
+  const ast = (await response.json()).queries[0].ast;
+  assert.equal(ast.table, 'analyze_dataset_stats');
+  requireScalar(ast, 'dataset_id', '=', taskId);
+  requireScalar(ast, 'group_id', '=', deniedId);
+  requireScalar(ast, 'page_id', 'IN', [pageId]);
+});
+
+test('a dataset page without its group is refused before authorization', async () => {
+  const response = await handleRequest(request('leaderboards.datasetPage', {datasetId: taskId}), 'https://api.example.test',
+    async () => assert.fail('authorization must not be called'));
+  assert.equal(response.status, 400);
+});
+
+test('a source list naming both sources, or neither, is refused before authorization', async () => {
+  for (const args of [{}, {datasetId: taskId, customBenchmarkId: taskId}]) {
+    const response = await handleRequest(request('runGroups.forSource', args), 'https://api.example.test',
+      async () => assert.fail('authorization must not be called'));
+    assert.equal(response.status, 400);
+  }
+});
+
+/** A fetch that fails the test if anything calls it. */
+const noCall: typeof fetch = async () => assert.fail('a signed-out request must never reach the API');
+const SIGNED_OUT = '';
+
+/** Every private query name, read from the tree itself so a new one is covered at once. */
+function privateNames(): string[] {
+  return Object.entries(queries).filter(([key]) => key !== '~').flatMap(([namespace, entries]) =>
+    Object.keys(entries).filter(key => key !== '~').map(key => `${namespace}.${key}`));
+}
+
+const listing = '11111111-1111-4111-8111-111111111111';
+
+/** The answer Zero gets for a signed-out request. */
+async function publicAnswer(name: string, args?: unknown): Promise<{queries: {ast: QueryAST}[]; userID?: unknown}> {
+  const body = ['transform', [{id: 'q1', name, args: args === undefined ? [] : [args]}]];
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: JSON.stringify(body)}), 'http://authorize', noCall);
+  assert.equal(response.status, 200);
+  return await response.json() as {queries: {ast: QueryAST}[]; userID?: unknown};
+}
+
+/** The transformed query Zero would run for a signed-out request. */
+async function publicAst(name: string, args?: unknown): Promise<QueryAST> {
+  return (await publicAnswer(name, args)).queries[0].ast;
+}
+
+test('a signed-out request reads every listing\'s card and nothing else', async () => {
+  const ast = await publicAst('publicBenchmark.cards');
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'part', '=', 'card');
+});
+
+test('a signed-out request reads one listing\'s page and no runs', async () => {
+  const ast = await publicAst('publicBenchmark.page', {listing});
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
+  requireScalar(ast, 'part', 'NOT LIKE', 'runs:%');
+});
+
+test('a signed-out answer names no user, matching a connection that gave none', async () => {
+  assert.equal((await publicAnswer('publicBenchmark.cards')).userID, null);
+});
+
+test('a signed-out request reads one chunk of one listing\'s runs', async () => {
+  const ast = await publicAst('publicBenchmark.runs', {listing, chunk: 2});
+  assert.equal(ast.table, 'public_benchmark_parts');
+  requireScalar(ast, 'listing_id', '=', listing);
+  requireScalar(ast, 'part', '=', 'runs:2');
+});
+
+test('every public query reads only the public table', async () => {
+  for (const [name, args] of [['publicBenchmark.cards', undefined], ['publicBenchmark.page', {listing}], ['publicBenchmark.runs', {listing, chunk: 0}]] as const) {
+    const text = JSON.stringify(await publicAst(name, args));
+    assert.deepEqual([...text.matchAll(/"table":"([^"]+)"/g)].map(match => match[1]), ['public_benchmark_parts']);
+  }
+});
+
+test('every private query is refused signed out, and Python is never asked', async () => {
+  const names = privateNames();
+  assert.ok(names.length >= 10, 'the private tree must be read, not empty');
+  for (const name of names) {
+    const response = await handleRequest(request(name, {taskId}, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 401, name);
+  }
+});
+
+test('a signed-out request naming a public and a private query is refused whole', async () => {
+  const body = ['transform', [{id: 'q1', name: 'publicBenchmark.page', args: []},
+    {id: 'q2', name: 'tasks.get', args: [{taskId}]}]];
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: JSON.stringify(body)}), 'http://authorize', noCall);
+  assert.equal(response.status, 401);
+});
+
+test('an empty transform stays connected, so revalidation does not drop a visitor', async () => {
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: '["transform",[]]'}), 'http://authorize', noCall);
+  assert.equal(response.status, 200);
+});
+
+test('a runs chunk outside the expected shape is refused', async () => {
+  for (const args of [{}, {chunk: 0}, {listing: 'x', chunk: 0}, {listing, chunk: -1}, {listing, chunk: 1.5}, {listing, chunk: '1'}, {listing, chunk: 1, extra: true}, {listing, chunk: 2 ** 60}]) {
+    const response = await handleRequest(request('publicBenchmark.runs', args, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 400, JSON.stringify(args));
+  }
+});
+
+test('a page query outside the expected shape is refused', async () => {
+  for (const args of [{}, {part: 'runs:0'}, {listing: 'x'}, {listing, extra: true}]) {
+    const response = await handleRequest(request('publicBenchmark.page', args, SIGNED_OUT), 'http://authorize', noCall);
+    assert.equal(response.status, 400, JSON.stringify(args));
+  }
+});
+
+test('a cards query carrying arguments is refused', async () => {
+  const response = await handleRequest(request('publicBenchmark.cards', {listing}, SIGNED_OUT), 'http://authorize', noCall);
+  assert.equal(response.status, 400);
+});
+
+test('a signed-out body that is not a query request is refused as unauthorized', async () => {
+  for (const body of ['not json', '{}', '["other",[]]']) {
+    const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body}), 'http://authorize', noCall);
+    assert.equal(response.status, 401, body);
+  }
+});
+
+test('a signed-out body over the limit is refused before it is parsed', async () => {
+  const response = await handleRequest(new Request('http://localhost/query', {method: 'POST', body: 'x'.repeat(MAX_REQUEST_BYTES + 1)}), 'http://authorize', noCall);
+  assert.equal(response.status, 413);
+});
+
+test('a signed-in request cannot name a public query', async () => {
+  const response = await handleRequest(request('publicBenchmark.page', {}), 'http://authorize', authorize());
+  assert.equal(response.status, 400);
+});

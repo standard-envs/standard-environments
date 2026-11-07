@@ -4262,8 +4262,15 @@
             "type": "string"
           },
           "benchmark_org": {
-            "title": "Benchmark Org",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Benchmark Org"
           },
           "campaign_id": {
             "format": "uuid",
@@ -4306,10 +4313,29 @@
             "title": "Created At",
             "type": "string"
           },
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "ended_at": {
             "anyOf": [
@@ -4484,12 +4510,31 @@
       },
       "CampaignStartRequest": {
         "additionalProperties": false,
-        "description": "Start a campaign on a benchmark and launch the starter's own range.",
+        "description": "Start a campaign on a dataset or a published custom benchmark, exactly one, and\nlaunch the starter's own range.",
         "properties": {
+          "custom_benchmark_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Benchmark Id"
+          },
           "dataset_id": {
-            "format": "uuid",
-            "title": "Dataset Id",
-            "type": "string"
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dataset Id"
           },
           "from_ordinal": {
             "minimum": 0.0,
@@ -4505,6 +4550,11 @@
           "run": {
             "$ref": "#/components/schemas/RunGroupLaunchRequest-Input"
           },
+          "run_immediately": {
+            "default": false,
+            "title": "Run Immediately",
+            "type": "boolean"
+          },
           "to_ordinal": {
             "minimum": 0.0,
             "title": "To Ordinal",
@@ -4515,8 +4565,7 @@
           "from_ordinal",
           "to_ordinal",
           "idempotency_key",
-          "run",
-          "dataset_id"
+          "run"
         ],
         "title": "CampaignStartRequest",
         "type": "object"
@@ -7324,6 +7373,63 @@
         "title": "CredentialSource",
         "type": "string"
       },
+      "CredentialUsageRead": {
+        "description": "One credential's allowance. No field is a secret, token, or auth file.",
+        "properties": {
+          "balance": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "checked_at": {
+            "format": "date-time",
+            "title": "Checked At",
+            "type": "string"
+          },
+          "credential_id": {
+            "format": "uuid",
+            "title": "Credential Id",
+            "type": "string"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "spent": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UsageBalanceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "status": {
+            "$ref": "#/components/schemas/UsageStatus"
+          },
+          "windows": {
+            "items": {
+              "$ref": "#/components/schemas/UsageWindowRead"
+            },
+            "title": "Windows",
+            "type": "array"
+          }
+        },
+        "required": [
+          "credential_id",
+          "status",
+          "detail",
+          "checked_at"
+        ],
+        "title": "CredentialUsageRead",
+        "type": "object"
+      },
       "CustomBenchmarkCreate": {
         "additionalProperties": false,
         "description": "A new benchmark's identity, and the caller's own versions it starts with.",
@@ -7508,6 +7614,30 @@
             "default": false,
             "title": "Has Prompts",
             "type": "boolean"
+          },
+          "listed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listed At"
+          },
+          "listing_refreshed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Listing Refreshed At"
           },
           "locked": {
             "default": false,
@@ -25272,6 +25402,26 @@
         "title": "RunGroupResultRecoveryRead",
         "type": "object"
       },
+      "RunGroupStockoutMarkRead": {
+        "description": "One zone's mark: the last time a reservation there found no stock.",
+        "properties": {
+          "observed_at": {
+            "format": "date-time",
+            "title": "Observed At",
+            "type": "string"
+          },
+          "zone": {
+            "title": "Zone",
+            "type": "string"
+          }
+        },
+        "required": [
+          "zone",
+          "observed_at"
+        ],
+        "title": "RunGroupStockoutMarkRead",
+        "type": "object"
+      },
       "RunGroupStockoutRead": {
         "description": "Recent reservation inserts in the decided region found no stock for the\ndecided shape; placement ranks those zones last while the marks are recent.",
         "properties": {
@@ -25287,6 +25437,13 @@
           "machine_type": {
             "title": "Machine Type",
             "type": "string"
+          },
+          "marks": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupStockoutMarkRead"
+            },
+            "title": "Marks",
+            "type": "array"
           },
           "region": {
             "title": "Region",
@@ -25305,7 +25462,8 @@
           "region",
           "zones",
           "last_seen_at",
-          "expires_in_seconds"
+          "expires_in_seconds",
+          "marks"
         ],
         "title": "RunGroupStockoutRead",
         "type": "object"
@@ -32399,6 +32557,76 @@
         "title": "UploadTargetRead",
         "type": "object"
       },
+      "UsageBalanceRead": {
+        "description": "Money still available on the credential, as a decimal string.",
+        "properties": {
+          "amount": {
+            "title": "Amount",
+            "type": "string"
+          },
+          "currency": {
+            "title": "Currency",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "amount",
+          "currency",
+          "label"
+        ],
+        "title": "UsageBalanceRead",
+        "type": "object"
+      },
+      "UsageStatus": {
+        "description": "Whether a click learned an allowance, or why it did not.",
+        "enum": [
+          "ok",
+          "unavailable",
+          "unsupported"
+        ],
+        "title": "UsageStatus",
+        "type": "string"
+      },
+      "UsageWindowRead": {
+        "description": "One plan window. `used_percent` is consumed; `remaining_percent` is left.",
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "remaining_percent": {
+            "title": "Remaining Percent",
+            "type": "number"
+          },
+          "resets_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resets At"
+          },
+          "used_percent": {
+            "title": "Used Percent",
+            "type": "number"
+          }
+        },
+        "required": [
+          "label",
+          "used_percent",
+          "remaining_percent"
+        ],
+        "title": "UsageWindowRead",
+        "type": "object"
+      },
       "UserCredentialCreate": {
         "description": "Register one provider credential.\n\nNamed `UserCredential*` rather than `Credential*` because `CredentialIn`\nabove is a catalog app's *declaration* that it needs an env var -- a\ndifferent thing entirely, and the one collision worth spelling out.\n\n`secret` is write-only and appears in no response model in this file. That\nis checkable rather than promised: nothing named `secret` exists on\n`UserCredentialRead`, and a test asserts the registered value does not\nappear as a substring of any response body.",
         "properties": {
@@ -38376,6 +38604,49 @@
         ]
       }
     },
+    "/custom-benchmarks/{benchmark_id}/list": {
+      "post": {
+        "description": "Shows its card, leaderboard, tasks and graded runs to any visitor.",
+        "operationId": "listBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "List a published benchmark on the public site (admins)",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
     "/custom-benchmarks/{benchmark_id}/prompts": {
       "get": {
         "description": "Skill folders and template files at the imported commit, and each task's\ninstruction, with the workspace's edits marked.",
@@ -39599,6 +39870,49 @@
           }
         },
         "summary": "Append Benchmark Tasks",
+        "tags": [
+          "custom-benchmarks"
+        ]
+      }
+    },
+    "/custom-benchmarks/{benchmark_id}/unlist": {
+      "post": {
+        "description": "Removes it and its stored documents from every open page.",
+        "operationId": "unlistBenchmark",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomBenchmarkRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "No custom benchmark with this id that the caller owns"
+          },
+          "409": {
+            "description": "The benchmark is archived or the change conflicts"
+          },
+          "422": {
+            "description": "A field names a value the benchmark cannot hold"
+          }
+        },
+        "summary": "Take a benchmark off the public site (admins)",
         "tags": [
           "custom-benchmarks"
         ]
@@ -51000,6 +51314,32 @@
           }
         },
         "summary": "Refresh a live provider model catalog now, ahead of its TTL",
+        "tags": [
+          "settings"
+        ]
+      }
+    },
+    "/settings/credentials/usage": {
+      "post": {
+        "description": "One click for every live credential. Nothing is stored and no secret returns.",
+        "operationId": "checkUserCredentialUsage",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CredentialUsageRead"
+                  },
+                  "title": "Response Checkusercredentialusage",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Check allowance on your own live credentials",
         "tags": [
           "settings"
         ]
