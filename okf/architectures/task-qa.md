@@ -503,7 +503,9 @@ keeps its snapshot without them until its evidence selection changes.
 Handoffs read canonical membership without usage-receipt enrichment;
 legacy and saved-group leaderboards keep their normal page usage summaries.
 Both paths retain their shared row and byte budgets. Revision or attempt drift
-refuses the handoff instead of substituting scope. A grouping change refuses it too. Analyze stores
+refuses the handoff instead of substituting scope. A group whose page is Building (its build
+has not stored rows yet) is refused with 409 "This Analyze group is still building; select
+evidence once rows appear", on Standard and Model groups alike (2026-11-07). A grouping change refuses it too. Analyze stores
 with each handoff the grouping the viewer chose; it stays in the browser and is never sent. Once a
 private benchmark's chosen grouping moves and the handoff's rows no longer fit it, the handoff is
 refused ("Open Analyze to resolve…"). A Standard handoff Analyze saved as its fallback while Model

@@ -1843,7 +1843,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   serve([member(1)]);
   identityStore.setIdentity(identityStore.PRESETS.admin);
   const fetchLeaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
-    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   renderDetail();
   const tab = await screen.findByRole("tab", { name: "Leaderboard" });
@@ -1859,7 +1859,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
 it("opens the Leaderboard deep link for a benchmark owner", async () => {
   serve([member(1)]);
   vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
-    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+    items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   renderDetail("leaderboard");
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
@@ -1872,7 +1872,7 @@ it("refreshes an open leaderboard when its watched run settles", async () => {
     serve([member(1)]);
     const groups = vi.spyOn(runGroupsApi, "fetchRunGroups").mockResolvedValue(groupPage([runGroupWith(1)]));
     const leaderboard = vi.spyOn(leaderboardApi, "fetchBenchmarkLeaderboard").mockResolvedValue({
-      items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
+      items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
     });
     renderDetail("leaderboard");
     await screen.findByText(/No configuration has completed/);
@@ -1898,7 +1898,7 @@ it("lets a running leaderboard read finish when the first group read is already 
   renderDetail("leaderboard");
   await waitFor(() => expect(leaderboard).toHaveBeenCalledTimes(1));
   await act(async () => { finishGroups(groupPage([runGroupWith(0)])); });
-  await act(async () => { finishLeaderboard({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false }); });
+  await act(async () => { finishLeaderboard({ items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false }); });
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(leaderboard).toHaveBeenCalledTimes(1);
 });

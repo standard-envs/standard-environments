@@ -1,6 +1,6 @@
 import { BOARD_READ, BOARD_STATUS, FIRST, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
@@ -11,6 +11,7 @@ import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
 import storedParts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import { labelFor } from "@/components/analyze-board/board-model";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import groupsSummary from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 
@@ -61,6 +62,28 @@ it("draws the stored board from its replicated parts and redraws it when a part 
   await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
   expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
   expect(pageReads()).toHaveLength(0);
+});
+
+/** A replicated board whose parts are still coming waits for them with no fixed delay, however large. */
+it("waits for a replicated board's parts past any delay and draws them, reading no board over REST", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+    window.history.replaceState(null, "", "/?view=analyze");
+    synced.zero = pageReplica((args) => pageRow(args, { total: 81 }));
+    synced.publishBoard(BOARD_STATUS.board_id, ZERO_PENDING);
+    vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValueOnce({ ...BOARD_STATUS, replicated: true } as never);
+    mount("custom");
+    await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1));
+    await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+    expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+    act(() => synced.publishBoard(BOARD_STATUS.board_id, storedParts));
+    fireEvent.click(await screen.findByRole("button", { name: "+ Add run group" }));
+    expect(screen.getByRole("checkbox", { name: labelFor(storedBoard.configurations[0]) })).toBeInTheDocument();
+    expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 /** A refresh may rewrite only the task list (a case key filled in), leaving the board-wide part as it was. */
