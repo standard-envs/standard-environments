@@ -630,6 +630,73 @@ describe("StudioLoadForm progress sampling", () => {
     expect(onLoaded).toHaveBeenCalled();
     expect(streamSubjects()).toEqual([]);
   });
+
+  it("keeps a load running when a sampled read and its retries all fail, and samples again", async () => {
+    const down = new Error("api restarting");
+    const onLoadProgress = vi
+      .fn()
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockResolvedValueOnce({ ...idleStatus("loading"), phase: "mmap", fraction: 0.5 })
+      .mockResolvedValueOnce(idleStatus("loaded"));
+    const { onLoaded } = await loading(onLoadProgress);
+    await pass(2_000 + 7_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(4);
+    expect(screen.queryByText("api restarting")).toBeNull();
+    expect(onLoaded).not.toHaveBeenCalled();
+    expect(streamSubjects()).not.toEqual([]);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(5);
+    expect(screen.getByRole("status")).toHaveTextContent("mmap · 50%");
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(6);
+    expect(onLoaded).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a settings wait running when a sampled read and its retries all fail", async () => {
+    vi.useFakeTimers();
+    const base = model();
+    const onController = vi.fn();
+    const onLoaded = vi.fn();
+    const down = new Error("api restarting");
+    const onLoadProgress = vi
+      .fn()
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockRejectedValueOnce(down)
+      .mockResolvedValueOnce(idleStatus("loading"))
+      .mockResolvedValueOnce(idleStatus("loaded"));
+    renderLive(
+      <StudioLoadForm
+        endpointId={ENDPOINT_ID}
+        model={model({ loaded: true, loadOptions: { ...base.loadOptions!, settings: {
+          cache_type_kv: "q8_0", speculative_type: "off", gpu_memory_mode: "auto",
+          llama_extra_args: ["--flash-attn", "on"],
+        } } })}
+        onLoad={vi.fn()} onUnload={vi.fn()} onLoadProgress={onLoadProgress}
+        onLoaded={onLoaded} onController={onController}
+      />,
+    );
+    let settled = false;
+    const applied = onController.mock.lastCall![0].apply() as Promise<void>;
+    const outcome = applied
+      .then(() => "resolved", (error: Error) => error.message)
+      .finally(() => { settled = true; });
+    await pass(0);
+    await pass(2_000 + 7_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(5);
+    expect(settled).toBe(false);
+    expect(onLoaded).not.toHaveBeenCalled();
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(6);
+    await pass(2_000);
+    expect(onLoadProgress).toHaveBeenCalledTimes(7);
+    expect(await outcome).toBe("resolved");
+  });
 });
 
 describe("StudioLoadForm unload failure (PR 409 finding 4)", () => {

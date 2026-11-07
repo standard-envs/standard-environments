@@ -250,6 +250,15 @@ export function StudioLoadForm({
   const rereadRef = useRef<(() => void) | null>(null);
   // True while a progress read (retries included) is under way, so the sampler never stacks one on it.
   const readingRef = useRef(false);
+  // Marks the one read the sampler starts: its final failure means the API is unreachable, not that the load failed.
+  const sampledRef = useRef(false);
+
+  /** Whether the read starting now is the sampler's; clears the mark so the next read is not. */
+  function takeSampled() {
+    const sampled = sampledRef.current;
+    sampledRef.current = false;
+    return sampled;
+  }
 
   /** Stop every wait on this model's load: the progress follow and a settings wait. */
   function stopFollowing() {
@@ -257,6 +266,7 @@ export function StudioLoadForm({
     followStopRef.current?.();
     followStopRef.current = null;
     rereadRef.current = null;
+    sampledRef.current = false;
     settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
     settingsWaitRef.current = null;
   }
@@ -288,17 +298,22 @@ export function StudioLoadForm({
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
   const visible = useDocumentVisible();
-  // Sample a running load while its tab is visible: one read per period, timed from the last reply.
+  // Review note: Code rule 10 bars timed reads; the owner approved this one on 2026-11-07. Studio
+  // pushes no progress, so a visible form reads a running load one period after each reply, and
+  // stops when the load ends, the tab hides or the form unmounts (`polling-allowed: sampling` above).
   useEffect(() => {
     if (!loading || !visible) return;
     const timer = setTimeout(() => {
-      if (!readingRef.current) rereadRef.current?.();
+      const reread = rereadRef.current;
+      if (readingRef.current || !reread) return;
+      sampledRef.current = true;
+      reread();
     }, PROGRESS_SAMPLE_MS);
     return () => clearTimeout(timer);
   }, [loading, visible, replies]);
 
   /** Re-read a running load's progress and reconcile terminal model identity changes. */
-  function readProgress(token: number): Promise<void> {
+  function readProgress(token: number, sampled = false): Promise<void> {
     return readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
       .then(async (next) => {
         if (followTokenRef.current !== token) return;
@@ -323,6 +338,11 @@ export function StudioLoadForm({
       })
       .catch((error: unknown) => {
         if (followTokenRef.current !== token) return;
+        // A sample that cannot reach the API leaves the load running and samples again.
+        if (sampled) {
+          setReplies((count) => count + 1);
+          return;
+        }
         stopFollowing();
         setStatus(
           idleStatus(
@@ -341,10 +361,11 @@ export function StudioLoadForm({
     stopFollowing();
     const token = followTokenRef.current;
     const follow = oneAtATime(async () => {
+      const sampled = takeSampled();
       if (followTokenRef.current !== token) return;
       readingRef.current = true;
       try {
-        await readProgress(token);
+        await readProgress(token, sampled);
       } finally {
         readingRef.current = false;
       }
@@ -450,20 +471,29 @@ export function StudioLoadForm({
       // re-reading on each change it records to the viewer's endpoints.
       if (next?.state === "loading") {
         setStatus(next);
+        let latest = next;
         const wait = new AbortController();
         settingsWaitRef.current = wait;
         next = await readUntil(live, {
           subjects: endpointsSubject ? [endpointsSubject] : [],
           read: async () => {
+            const sampled = takeSampled();
             readingRef.current = true;
             try {
               const read = await readWithRetries(
                 () => onLoadProgress(endpointId, model.gatewayAlias),
                 () => token !== followTokenRef.current,
               );
-              if (read?.state === "loading" && token === followTokenRef.current) setStatus(read);
+              if (read?.state === "loading" && token === followTokenRef.current) {
+                latest = read;
+                setStatus(read);
+              }
               return read;
             } catch (error) {
+              if (sampled && token === followTokenRef.current) {
+                setReplies((count) => count + 1);
+                return latest;
+              }
               if (token === followTokenRef.current) await onLoaded();
               throw error;
             } finally {
