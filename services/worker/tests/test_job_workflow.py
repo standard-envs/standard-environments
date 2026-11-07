@@ -658,7 +658,8 @@ def _dispatch_activities(fake: FakeDispatch) -> list[object]:
 async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass() -> (
     None
 ):
-    """A cancel sets its row's look, so the due-look pass replaces cancel delivery."""
+    """A cancel sets its row's look, so the due-look pass replaces cancel delivery.
+    One pass runs at start and one per wake, each in the same order."""
     fake = FakeDispatch()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dispatch-test-{uuid4()}"
@@ -675,15 +676,42 @@ async def test_the_dispatcher_runs_start_admit_and_due_looks_in_order_each_pass(
                 task_queue=queue,
             )
             await env.sleep(timedelta(seconds=65))
-            await handle.signal(JobDispatcherWorkflow.wake)
-            await env.sleep(timedelta(seconds=1))
+            for _ in range(2):
+                await handle.signal(JobDispatcherWorkflow.wake)
+                await env.sleep(timedelta(seconds=1))
             await handle.terminate()
     each = ["start", "admit", "plugins", "task-qa", "awaiters", "due"]
-    assert len(fake.passes) >= 3 * len(each)
-    assert all(
-        fake.passes[i : i + len(each)] == each
-        for i in range(0, len(fake.passes) - len(each) + 1, len(each))
-    )
+    assert fake.passes == each * 3
+
+
+async def test_the_patched_dispatcher_runs_no_pass_without_a_wake_or_a_stored_deadline() -> (  # noqa: E501
+    None
+):
+    """Ten minutes with nothing stored and no wake: the one start-up pass, no timer."""
+    fake = FakeDispatch()
+    async with await WorkflowEnvironment.start_time_skipping() as env:
+        queue = f"dispatch-idle-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=_dispatch_activities(fake),
+        ):
+            handle = await env.client.start_workflow(
+                JobDispatcherWorkflow.run,
+                DispatcherInput(pass_seconds=30),
+                id=f"job-dispatcher-{uuid4()}",
+                task_queue=queue,
+            )
+            await env.sleep(timedelta(minutes=10))
+            idle = len(fake.passes)
+            history = await handle.fetch_history()
+            await handle.signal(JobDispatcherWorkflow.wake)
+            await env.sleep(timedelta(seconds=1))
+            woken = len(fake.passes)
+            await handle.terminate()
+    timers = [e for e in history.events if e.HasField("timer_started_event_attributes")]
+    assert (idle, woken, timers) == (6, 12, [])
 
 
 @workflow.defn(name="JobDispatcherWorkflow", sandboxed=False)
@@ -747,11 +775,9 @@ async def test_a_dispatcher_started_before_the_plugin_pass_takes_it_up() -> None
     assert "due" in fake.passes
 
 
-async def test_a_look_due_before_the_next_pass_runs_the_due_pass_alone_on_time() -> (
-    None
-):
-    """Pass every 30 s, one look due in 7 s: the due pass runs alone at 7 s, then the
-    full pass at 30 s, so a backoff fires within a second of its due time."""
+async def test_a_stored_look_still_wakes_its_due_rows_alone_on_time() -> None:
+    """One look due in 7 s: the due pass runs alone at 7 s, within a second of its due
+    time, and no full pass follows at 30 s."""
     fake = FakeDispatch()
     fake.next_looks = [7.0, None]
     async with await WorkflowEnvironment.start_time_skipping() as env:
@@ -770,16 +796,16 @@ async def test_a_look_due_before_the_next_pass_runs_the_due_pass_alone_on_time()
             )
             await env.sleep(timedelta(seconds=35))
             await handle.terminate()
-    assert fake.passes[:8] == [
-        "start", "admit", "plugins", "task-qa", "awaiters", "due", "due", "start"
+    assert fake.passes == [
+        "start", "admit", "plugins", "task-qa", "awaiters", "due", "due"
     ]  # fmt: skip
-    first, alone, full = fake.due_at[:3]
+    first, alone = fake.due_at[:2]
     assert timedelta(seconds=6) <= alone - first <= timedelta(seconds=8)
-    assert timedelta(seconds=29) <= full - first <= timedelta(seconds=32)
 
 
 async def test_a_look_that_keeps_failing_never_shortens_the_sleep() -> None:
-    """The due pass reports only future looks: with none, the next pass is 30 s off."""
+    """The due pass reports only future looks: with none, the dispatcher sleeps until
+    a wake, however long, and the wake runs one full pass."""
     fake = FakeDispatch()
     async with await WorkflowEnvironment.start_time_skipping() as env:
         queue = f"dispatch-quiet-{uuid4()}"
@@ -796,10 +822,11 @@ async def test_a_look_that_keeps_failing_never_shortens_the_sleep() -> None:
                 task_queue=queue,
             )
             await env.sleep(timedelta(seconds=65))
+            quiet = fake.passes.count("due")
+            await handle.signal(JobDispatcherWorkflow.wake)
+            await env.sleep(timedelta(seconds=1))
             await handle.terminate()
-    assert fake.passes.count("due") == 3
-    gaps = [b - a for a, b in zip(fake.due_at, fake.due_at[1:], strict=False)]
-    assert all(gap >= timedelta(seconds=29) for gap in gaps)
+    assert (quiet, fake.passes.count("due")) == (1, 2)
 
 
 async def test_a_recorded_history_still_replays() -> None:
@@ -828,6 +855,111 @@ async def test_a_history_recorded_with_timed_waits_still_replays() -> None:
     history = WorkflowHistory.from_json("job-timed-waits", recorded.read_text())
 
     await Replayer(workflows=[JobWorkflow]).replay_workflow(history)
+
+
+async def test_a_dispatcher_recorded_on_main_before_this_change_still_replays() -> None:
+    """Passes recorded from main's dispatcher (c7fc30cee) on a local server, with its
+    three patch markers and 30 s waits: the wake-only dispatcher replays them."""
+    from pathlib import Path
+
+    from temporalio.client import WorkflowHistory
+    from temporalio.worker import Replayer
+
+    recorded = (
+        Path(__file__).parent / "data" / "dispatcher_before_reconcile_wake_history.json"
+    )
+    history = WorkflowHistory.from_json("dispatcher-recorded", recorded.read_text())
+
+    await Replayer(workflows=[JobDispatcherWorkflow]).replay_workflow(history)
+
+
+@workflow.defn(name="JobDispatcherWorkflow", sandboxed=False)
+class _DispatcherBeforeWake:
+    """The dispatcher as deployed at c7fc30cee: due-look passes, a 30 s timed wait."""
+
+    def __init__(self) -> None:
+        self._woken = False
+
+    @workflow.signal
+    def wake(self) -> None:
+        """A row changed."""
+        self._woken = True
+
+    @workflow.run
+    async def run(self, request: DispatcherInput) -> None:
+        """Every pass in order behind the three markers, then wait `pass_seconds`."""
+        import contextlib
+
+        assert workflow.patched("plugin-run-pass")
+        assert workflow.patched("task-qa-pass")
+        assert workflow.patched("due-look-pass")
+        while True:
+            self._woken = False
+            for name in (
+                "dispatch_start_workflows",
+                "dispatch_admit",
+                "dispatch_start_plugin_runs",
+                "dispatch_task_qa",
+                "dispatch_start_awaiters",
+                "dispatch_wake_due",
+            ):
+                await workflow.execute_activity(
+                    name, start_to_close_timeout=timedelta(seconds=30)
+                )
+            with contextlib.suppress(TimeoutError):
+                await workflow.wait_condition(
+                    lambda: self._woken,
+                    timeout=timedelta(seconds=request.pass_seconds),
+                )
+
+
+async def test_a_dispatcher_running_the_old_shape_continues_as_new_into_the_wake_shape() -> (  # noqa: E501
+    None
+):
+    """The run live at deploy has not decided `reconcile-wake-v1`: it continues as new
+    at its next wake-up, and the new run stops passing every second."""
+    import asyncio
+
+    fake = FakeDispatch()
+    activities = _dispatch_activities(fake)
+    async with await WorkflowEnvironment.start_local() as env:
+        queue = f"dispatch-wake-upgrade-{uuid4()}"
+        workflow_id = f"job-dispatcher-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[_DispatcherBeforeWake],
+            activities=activities,
+        ):
+            first = await env.client.start_workflow(
+                "JobDispatcherWorkflow",
+                DispatcherInput(pass_seconds=1),
+                id=workflow_id,
+                task_queue=queue,
+            )
+            while fake.passes.count("admit") < 3:
+                await asyncio.sleep(0.1)
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[JobDispatcherWorkflow],
+            activities=activities,
+            max_cached_workflows=0,
+        ):
+            handle = env.client.get_workflow_handle(workflow_id)
+            continued = False
+            for _ in range(100):
+                if (await handle.describe()).run_id != first.result_run_id:
+                    continued = True
+                    break
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(1.5)
+            settled = len(fake.passes)
+            await asyncio.sleep(3.5)
+            quiet = len(fake.passes)
+            await handle.terminate()
+    assert continued
+    assert settled == quiet
 
 
 async def test_a_dispatcher_recorded_before_due_looks_still_replays() -> None:

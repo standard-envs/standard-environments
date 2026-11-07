@@ -33,6 +33,7 @@ from ge_worker.task_qa import task_qa_workflow_id
 from ge_worker.workflows.payloads import (
     AwaiterInput,
     AwaiterOutcome,
+    DispatcherInput,
     JobInput,
     JobLook,
     JobState,
@@ -100,7 +101,33 @@ def boundary[**P, T](fn: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]
 
 
 #: Housekeeping sweeps that signal workflows, so they run on the activities.
-_ACTIVITY_SWEEPS = frozenset({"reconcile_orphans", "sweep_batch_status"})
+_ACTIVITY_SWEEPS = frozenset(
+    {
+        "reconcile_orphans",
+        "retry_held_preparation",
+        "sweep_batch_status",
+        "wake_dispatcher",
+    }
+)
+
+
+async def start_dispatcher(
+    client: Client,
+    temporal: TemporalSettings,
+    heartbeat_seconds: float,
+    *,
+    wake: bool = False,
+) -> None:
+    """Start the deployment's one dispatcher or join the running one; *wake* also
+    signals it, so a missing dispatcher and a lost signal both end in a pass."""
+    await client.start_workflow(
+        "JobDispatcherWorkflow",
+        DispatcherInput(heartbeat_seconds=heartbeat_seconds),
+        id=temporal.dispatcher_workflow_id,
+        task_queue=temporal.control_task_queue,
+        id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+        start_signal="wake" if wake else None,
+    )
 
 
 def _cleared(
@@ -312,8 +339,7 @@ class JobActivities:
     @boundary
     async def start_awaiters(self) -> int:
         """Start the awaiter of each build this deployment's rows wait on that has
-        none, so a worker restart never strands a build's waiters, and wake the one
-        held row of each image identity to try its registry or Temporal again."""
+        none, so a worker restart never strands a build's waiters."""
         async with self._service.sessionmaker() as session:
             builds = (
                 await session.execute(
@@ -351,9 +377,7 @@ class JobActivities:
                 return False
             return True
 
-        started = await _fan_out(builds, start)
-        await self._wake(await self._service.held_preparation_heads())
-        return started
+        return await _fan_out(builds, start)
 
     @activity.defn(name="preparation_await")
     @boundary
@@ -544,6 +568,17 @@ class JobActivities:
         return delivered, await _fan_out(rows, wake)
 
     # -- scheduled housekeeping -------------------------------------------------
+
+    async def wake_dispatcher(self) -> None:
+        """Nudge the dispatcher, starting it if gone: the recovery for a lost wake."""
+        await start_dispatcher(
+            self._client, self._temporal, self._service.heartbeat_seconds, wake=True
+        )
+
+    async def retry_held_preparation(self) -> int:
+        """Wake the oldest held row of each runner-image identity to try its registry
+        or Temporal again; a policy change wakes them sooner."""
+        return await self._wake(await self._service.held_preparation_heads())
 
     async def reconcile_orphans(self) -> int:
         """Release this deployment's rows whose workflow is gone, a page at a time;

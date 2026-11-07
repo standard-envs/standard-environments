@@ -10,7 +10,15 @@ from uuid import uuid4
 
 import pytest
 from temporalio import workflow
-from temporalio.client import Client
+from temporalio.client import (
+    Client,
+    Schedule,
+    ScheduleActionStartWorkflow,
+    ScheduleIntervalSpec,
+    ScheduleOverlapPolicy,
+    SchedulePolicy,
+    ScheduleSpec,
+)
 from temporalio.service import RPCError
 from temporalio.testing import WorkflowEnvironment
 from temporalio.worker import UnsandboxedWorkflowRunner, Worker
@@ -19,8 +27,14 @@ from ge_api.db.tables import JobSubmission
 from ge_core.config import TemporalSettings
 from ge_core.ports.runner import RunStatus
 from ge_worker.activities import JobActivities, job_workflow_id
-from ge_worker.schedules import ensure_schedules, housekeeping, schedule_id
+from ge_worker.schedules import (
+    Sweep,
+    ensure_schedules,
+    housekeeping,
+    reconcile_input,
+)
 from ge_worker.settings import WorkerSettings
+from ge_worker.workflows.housekeeping import HousekeepingInput
 
 #: The host queue a test worker resolved at startup.
 HOST_QUEUE = "ge-runs-local-test"
@@ -54,8 +68,45 @@ async def _exists(client: Client, sid: str) -> bool:
     return True
 
 
-async def test_starting_twice_leaves_one_schedule_per_row(temporal) -> None:
+def _legacy_schedule(sweep: Sweep, task_queue: str, deployment: str) -> Schedule:
+    """The per-row Schedule built at c7fc30cee (`schedules.py:88-101`): a
+    `HousekeepingWorkflow` on the sweep's own interval."""
+    return Schedule(
+        action=ScheduleActionStartWorkflow(
+            "HousekeepingWorkflow",
+            HousekeepingInput(method=sweep.method, heartbeat_seconds=120.0),
+            id=f"housekeeping-{sweep.schedule_id}.{deployment}",
+            task_queue=task_queue,
+        ),
+        spec=ScheduleSpec(intervals=[ScheduleIntervalSpec(every=sweep.every)]),
+        policy=SchedulePolicy(overlap=ScheduleOverlapPolicy.SKIP),
+    )
+
+
+async def _make_legacy(client: Client, rows, deployment: str, *, bare: bool = False):
+    """Create a per-row Schedule for each of *rows* and wait until listing sees them,
+    since cleanup can only remove what it can see."""
+    ids = []
+    for sweep in rows:
+        sid = sweep.schedule_id if bare else f"{sweep.schedule_id}.{deployment}"
+        await client.create_schedule(
+            sid, _legacy_schedule(sweep, "ge-runs-control", deployment)
+        )
+        ids.append(sid)
+    for _ in range(100):
+        if set(ids) <= await _schedule_ids(client):
+            break
+        await asyncio.sleep(0.1)
+    return ids
+
+
+async def test_a_deployment_has_one_reconcile_schedule_and_its_old_housekeeping_schedules_are_deleted(  # noqa: E501
+    temporal,
+) -> None:
+    """Sixteen per-row Schedules became one: startup deletes the old ones and a second
+    startup leaves exactly the one reconcile."""
     settings = WorkerSettings(reconcile_interval_seconds=300)
+    legacy = await _make_legacy(temporal.client, housekeeping(settings), PROD)
     await ensure_schedules(
         temporal.client, "ge-runs-control", settings, deployment=PROD
     )
@@ -63,75 +114,53 @@ async def test_starting_twice_leaves_one_schedule_per_row(temporal) -> None:
         temporal.client, "ge-runs-control", settings, deployment=PROD
     )
 
-    rows = housekeeping(settings)
-    assert await _schedule_ids(temporal.client) == {
-        schedule_id(row, PROD) for row in rows
-    }
-    described = await temporal.client.get_schedule_handle(
-        "credential-refresh.prod"
-    ).describe()
-    assert described.schedule.spec.intervals[0].every == timedelta(seconds=300)
+    assert await _exists(temporal.client, "reconcile.prod")
+    for sid in legacy:
+        assert not await _exists(temporal.client, sid), sid
+    described = await temporal.client.get_schedule_handle("reconcile.prod").describe()
+    assert described.schedule.action.workflow == "ReconcileWorkflow"
+    assert described.schedule.spec.intervals[0].every == timedelta(seconds=10)
 
 
-async def test_a_disabled_estate_sweep_is_never_scheduled(temporal) -> None:
+async def test_a_changed_poll_interval_moves_the_one_schedule_to_the_new_tick(
+    temporal,
+) -> None:
+    """Schedules outlive the process: a settings change updates the one in place."""
     await ensure_schedules(
         temporal.client,
         "ge-runs-control",
-        WorkerSettings(reconcile_interval_seconds=0),
+        WorkerSettings(poll_interval_seconds=10),
+        deployment=PROD,
+    )
+    await ensure_schedules(
+        temporal.client,
+        "ge-runs-control",
+        WorkerSettings(poll_interval_seconds=20),
         deployment=PROD,
     )
 
-    assert "remote-lane-reconcile.prod" not in await _schedule_ids(temporal.client)
+    described = await temporal.client.get_schedule_handle("reconcile.prod").describe()
+    assert described.schedule.spec.intervals[0].every == timedelta(seconds=20)
 
 
-async def test_legacy_cli_listing_schedule_is_removed(temporal, monkeypatch) -> None:
-    """Delete a listed legacy schedule without testing search-index propagation."""
-    from temporalio.api.schedule.v1 import ScheduleListEntry
-    from temporalio.client import (
-        ScheduleActionStartWorkflow,
-        ScheduleListActionStartWorkflow,
-        ScheduleListDescription,
-        ScheduleListSchedule,
-        ScheduleListState,
+def test_a_disabled_estate_sweep_is_never_a_row_of_the_reconcile() -> None:
+    """A row the settings turn off is not in the tick's input, so it never starts."""
+    on = reconcile_input(
+        housekeeping(WorkerSettings(reconcile_interval_seconds=300)), PROD, 120.0
+    )
+    off = reconcile_input(
+        housekeeping(WorkerSettings(reconcile_interval_seconds=0)), PROD, 120.0
     )
 
-    from ge_worker.schedules import Sweep, _schedule
+    assert "reconcile_remote_lanes" in {row.method for row in on.rows}
+    assert "reconcile_remote_lanes" not in {row.method for row in off.rows}
 
+
+async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
+    """The retired 30-second CLI listing Schedule is deleted by the same cleanup."""
     legacy = Sweep("cli-model-listing", timedelta(seconds=30), "list_cli_models")
-    await temporal.client.create_schedule(
-        "cli-model-listing.prod", _schedule(legacy, "control", 120, PROD)
-    )
-    description = await temporal.client.get_schedule_handle(
-        "cli-model-listing.prod"
-    ).describe()
-    action = description.schedule.action
-    assert isinstance(action, ScheduleActionStartWorkflow)
-    entry = ScheduleListDescription(
-        id=description.id,
-        schedule=ScheduleListSchedule(
-            action=ScheduleListActionStartWorkflow(workflow=action.workflow),
-            spec=description.schedule.spec,
-            state=ScheduleListState(
-                note=description.schedule.state.note,
-                paused=description.schedule.state.paused,
-            ),
-        ),
-        info=None,
-        typed_search_attributes=description.typed_search_attributes,
-        search_attributes=description.search_attributes,
-        data_converter=description.data_converter,
-        raw_entry=ScheduleListEntry(schedule_id=description.id),
-    )
+    await _make_legacy(temporal.client, [legacy], PROD)
 
-    async def listed_entries():
-        """Provide the listed shape only after the real schedule is describable."""
-        yield entry
-
-    async def list_visible():
-        """Give cleanup the provider's list result without waiting on its index."""
-        return listed_entries()
-
-    monkeypatch.setattr(temporal.client, "list_schedules", list_visible)
     await ensure_schedules(
         temporal.client, "control", WorkerSettings(), deployment=PROD
     )
@@ -142,44 +171,16 @@ async def test_legacy_cli_listing_schedule_is_removed(temporal, monkeypatch) -> 
     )
 
 
-async def test_a_sweep_the_settings_disable_is_removed(temporal) -> None:
-    """Schedules outlive the process that made them; a row gone from
-    `housekeeping(settings)` must not keep firing on its old cadence."""
-    await ensure_schedules(
-        temporal.client,
-        "ge-runs-control",
-        WorkerSettings(reconcile_interval_seconds=300),
-        deployment=PROD,
-    )
-    assert "remote-lane-reconcile.prod" in await _schedule_ids(temporal.client)
-
-    disabled = WorkerSettings(reconcile_interval_seconds=0)
-    await ensure_schedules(
-        temporal.client, "ge-runs-control", disabled, deployment=PROD
-    )
-
-    assert await _schedule_ids(temporal.client) == {
-        schedule_id(row, PROD) for row in housekeeping(disabled)
-    }
-
-
-async def test_two_deployments_on_one_server_keep_their_own_sweeps(temporal) -> None:
-    """Ten developers' stacks on one namespace each run their own sweeps; one
+async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) -> None:
+    """Ten developers' stacks on one namespace each run their own reconcile; one
     stack's startup never deletes another's, and pre-deployment ones go."""
     settings = WorkerSettings(reconcile_interval_seconds=300)
+    # A Schedule from before deployments existed fires at a queue nobody polls.
+    bare = [Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials")]
+    await _make_legacy(temporal.client, bare, PROD, bare=True)
     await ensure_schedules(
         temporal.client, "ge-runs-control.prod", settings, deployment=PROD
     )
-    # A Schedule from before deployments existed fires at a queue nobody polls.
-    legacy = await temporal.client.get_schedule_handle(
-        "credential-refresh.prod"
-    ).describe()
-    await temporal.client.create_schedule("credential-refresh", legacy.schedule)
-    # Listing is eventually consistent; the sweep can only remove what it can see.
-    for _ in range(50):
-        if "credential-refresh" in await _schedule_ids(temporal.client):
-            break
-        await asyncio.sleep(0.1)
     await ensure_schedules(
         temporal.client,
         "ge-runs-control.local-djb",
@@ -188,11 +189,10 @@ async def test_two_deployments_on_one_server_keep_their_own_sweeps(temporal) -> 
     )
 
     assert not await _exists(temporal.client, "credential-refresh")
-    for row in housekeeping(settings):
-        assert await _exists(temporal.client, schedule_id(row, PROD))
-        assert await _exists(temporal.client, schedule_id(row, "local-djb"))
+    assert await _exists(temporal.client, "reconcile.prod")
+    assert await _exists(temporal.client, "reconcile.local-djb")
     described = await temporal.client.get_schedule_handle(
-        "orphan-reconcile.local-djb"
+        "reconcile.local-djb"
     ).describe()
     assert described.schedule.action.task_queue == "ge-runs-control.local-djb"
 

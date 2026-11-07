@@ -13,6 +13,7 @@ with workflow.unsafe.imports_passed_through():
     from ge_worker.workflows.payloads import DispatcherInput
 
 _PASS_TIMEOUT = timedelta(minutes=10)
+# polling-allowed: event-batch JobDispatcherWorkflow._until_next_look stored look_at
 #: A look due within this is woken together with the next, so the loop never spins.
 _MIN_LOOK_WAIT = 1.0
 _RETRY = RetryPolicy(
@@ -63,6 +64,10 @@ class JobDispatcherWorkflow:
                 names.extend(("dispatch_start_awaiters", WAKE_DUE_PASS))
             elif not workflow.unsafe.is_replaying():
                 workflow.continue_as_new(request)
+            # The reconcile's `dispatcher-wake` row replaces the 30 s fallback pass.
+            wake_only = workflow.patched("reconcile-wake-v1")
+            if not wake_only and not workflow.unsafe.is_replaying():
+                workflow.continue_as_new(request)
             next_look: float | None = None
             for name in names:
                 result = await self._run(name, request)
@@ -70,6 +75,9 @@ class JobDispatcherWorkflow:
                     next_look = result
             if workflow.info().is_continue_as_new_suggested():
                 workflow.continue_as_new(request)
+            if wake_only:
+                await self._until_next_look(request, next_look)
+                continue
             if due_looks:
                 await self._until_next_pass(request, next_look)
                 continue
@@ -87,6 +95,20 @@ class JobDispatcherWorkflow:
             heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
             retry_policy=_RETRY,
         )
+
+    async def _until_next_look(
+        self, request: DispatcherInput, next_look: float | None
+    ) -> None:
+        """Wait for a wake, running the due pass alone at each stored look before it."""
+        while not self._woken:
+            wait = None
+            if next_look is not None:
+                wait = timedelta(seconds=max(next_look, _MIN_LOOK_WAIT))
+            with contextlib.suppress(TimeoutError):
+                await workflow.wait_condition(lambda: self._woken, timeout=wait)
+            if self._woken:
+                return
+            next_look = await self._run(WAKE_DUE_PASS, request)
 
     async def _until_next_pass(
         self, request: DispatcherInput, next_look: float | None

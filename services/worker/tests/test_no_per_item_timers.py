@@ -18,6 +18,9 @@ ALLOWED = {
     "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_pass": (
         "the batched pass sleeping to the earliest due row across all of them"
     ),
+    "workflows/dispatcher.py:JobDispatcherWorkflow._until_next_look": (
+        "waits for a wake or the earliest stored `look_at`/`due_at` across all rows"
+    ),
     "workflows/job_workflow.py:JobWorkflow._legacy_pause": (
         "replay only: histories started before `TIMERLESS_WAITS`"
     ),

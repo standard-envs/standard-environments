@@ -72,8 +72,10 @@ class ControlLease:
         requests: Mapping[str, tuple[str, str]],
         *,
         retain: Sequence[str] = (),
-    ) -> None:
-        """Publish on the live SQL session holding this deployment lease."""
+    ) -> bool:
+        """Publish on the live SQL session holding this deployment lease; True when a
+        selected identity was added, replaced or removed."""
+        changed = False
         async with self._session_lock:
             if self.connection.is_closed() or self.key != lease_key(deployment):
                 raise ControlLeaseLost("runner policy requires its live control lease")
@@ -101,6 +103,7 @@ class ControlLease:
                     identity = preparation_identity(workflow_id, reference)
                     if current.get(environment) == identity:
                         continue
+                    changed = True
                     await self.connection.execute(
                         "INSERT INTO runner_preparation_policies "
                         "(deployment, environment, preparation_identity, "
@@ -119,12 +122,14 @@ class ControlLease:
                         workflow_id,
                         reference,
                     )
-                await self.connection.execute(
+                removed = await self.connection.execute(
                     "DELETE FROM runner_preparation_policies WHERE deployment = $1 "
                     "AND NOT (environment = ANY($2::text[]))",
                     deployment,
                     [*requests, *retain],
                 )
+                changed = changed or removed != "DELETE 0"
+        return changed
 
     async def release(self) -> None:
         if self._watch is not None:

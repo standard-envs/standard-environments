@@ -214,15 +214,15 @@ Every evaluation job (`harbor_run`, `validity_gate`, `trial_analyze`,
 `image_build`) runs as one `JobWorkflow` with id `job-<job_id>`. A singleton
 `JobDispatcherWorkflow` per deployment (id `job-dispatcher.<deployment>`) starts those workflows, delivers
 cancellation, and admits capacity. Its start pass skips any row on a lane the deployment's allowlist
-(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping runs as Temporal Schedules.
+(`GE_RUNNER__ALLOWED_LANES`) leaves out, so the row stays unowned. Housekeeping is a registry of rows that one `reconcile.<deployment>` Schedule runs (see Schedules).
 The deployment's control queue also serves `RepoImportWorkflow` (id `repo-import-<import_id>`), which the API
 starts per repository import to read its task folders one activity each (`okf/architectures/repo-imports.md`).
 It also serves `PluginRunWorkflow` (id `plugin-run/<analysis_id>`, 2026-10-11): an in-app plugin analysis is no
 job, so the dispatcher's pass `dispatch_start_plugin_runs` (behind `workflow.patched("plugin-run-pass")`, so
 running dispatcher histories replay) starts one per queued analysis its own deployment launched
 (`analyses.deployment`), so stacks sharing Cloud SQL on separate Temporals never both start it. It stages, launches the Cloud Run job, then
-looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`; older histories replay
-the 30 s pause in `_legacy_pause`): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
+looks at the execution once per `wake` signal with no timer of its own (`plugin-run-timerless-v1`, now a deprecated
+patch marker; the 30 s pause of older histories was deleted): the execution's `/Jobs.RunJob` audit entry on `ge-run-events`, the reconcile's
 execution listing, a status change on its `analyses` row or the batch status sweep finding its launcher or payer gone
 sets `look_at`, and the dispatcher's wake pass or the sweep signals it. It then retries finish with its secret intact until hand-back and filing
 succeed, before deleting the secret (`okf/architectures/run-submission.md`). Staging
@@ -333,7 +333,7 @@ A pending bootstrap-image lane row needs a completed preparation marker matching
 
 The stored preparation identity includes the full configured runner reference. Explicit reference rotation invalidates queued proof; an unchanged reference keeps its exact digest even if its mutable tag moves. Actual Temporal build identities stay unchanged for publication deduplication. Missing policy blocks preparation and admission without discarding retained proof.
 
-Queued rows share one preparation verdict per deployment, workflow identity and runner digest (`preparation_builds`, migration `20261030_preparation_builds`, since 2026-10-30). At start the control worker records a verdict for each configured runner-image lane's current contract (`prepare_runner_images`): ready with its verified digest, or a build started. A PENDING row reads that verdict and never probes: a ready verdict gives it the digest and it goes on to admission; a building one registers it as a waiter, and it waits on `wake` with no due time. Each dispatcher pass starts the `PreparationAwaiterWorkflow` (id `await-<build id>`, `USE_EXISTING`) of every build still building. The awaiter waits for the build's result, settles the verdict and wakes every waiter in one update (`settle_preparation`). It restarts a failed attempt after a 2-minute backoff and shows that attempt's error as the waiting rows' `last_error`. A launch that finds its verified digest missing from the registry deletes that verdict and the row's digest, so the row prepares again; a registry it cannot read keeps the exact digest within the 45-minute budget, whose failure names the last reasons it saw. A queued look that must try again (the registry or Temporal unreachable with no verdict yet, an exact digest it cannot read, worker policy not selected) holds its row with no due time (`runner_image_held_at`). Each dispatcher pass wakes only the oldest held row of each image identity (`held_preparation_heads`); when that row's look ends its hold, one UPDATE wakes the rest of its group and clears their holds. A RUNNING phase boundary still probes its image afresh. No probe result is cached in a worker process, and rejected candidates never change the shared adapter.
+Queued rows share one preparation verdict per deployment, workflow identity and runner digest (`preparation_builds`, migration `20261030_preparation_builds`, since 2026-10-30). At start the control worker records a verdict for each configured runner-image lane's current contract (`prepare_runner_images`): ready with its verified digest, or a build started. A PENDING row reads that verdict and never probes: a ready verdict gives it the digest and it goes on to admission; a building one registers it as a waiter, and it waits on `wake` with no due time. Each dispatcher pass starts the `PreparationAwaiterWorkflow` (id `await-<build id>`, `USE_EXISTING`) of every build still building. The awaiter waits for the build's result, settles the verdict and wakes every waiter in one update (`settle_preparation`). It restarts a failed attempt after a 2-minute backoff and shows that attempt's error as the waiting rows' `last_error`. A launch that finds its verified digest missing from the registry deletes that verdict and the row's digest, so the row prepares again; a registry it cannot read keeps the exact digest within the 45-minute budget, whose failure names the last reasons it saw. A queued look that must try again (the registry or Temporal unreachable with no verdict yet, an exact digest it cannot read, worker policy not selected) holds its row with no due time (`runner_image_held_at`). A look returns `HOLD_RETRY` (`service.py`) when only a retry can end its wait. The `held-preparation-retry` registry row (every 30 s) wakes only the oldest held row of each image identity (`held_preparation_heads`), and a runner policy that commits as changed (`ControlLease.publish_runner_policy` returns true) marks those heads due at once; ordinary dispatcher passes wake none. When a head's look ends its hold, one UPDATE wakes the rest of its group and clears their holds. The one numeric image wait left is `PREPARATION_RETRY_SECONDS` (10 s), the one-shot failure backoff of a launch that met a pending image. A RUNNING phase boundary still probes its image afresh. No probe result is cached in a worker process, and rejected candidates never change the shared adapter.
 
 RUNNING GCP rows paused for runner preparation occupy no global VM slot when the active phase has no Batch job or reservation. Admission counts overlapping quota and preparation holds once, while run-group concurrency continues to count the RUNNING trial. A live job or unreleased reservation still occupies capacity.
 
@@ -355,13 +355,17 @@ quota or placement ceiling, a runner that gave no answer. The dispatcher's `disp
 pass signals `wake` to each owned row whose `look_at` or `due_at` has come, clears each
 delivered value unless a newer one landed meanwhile, and returns the seconds to the earliest
 future one. A row another transaction holds keeps its value for the next pass, since waiting
-on a job's transaction would stall every dispatcher pass behind it. `_until_next_pass` sleeps until then or until the next 30 s pass, whichever comes
-first, and a failed signal keeps its value for the next pass. `JobWorkflow._wait` arms its due
+on a job's transaction would stall every dispatcher pass behind it. The dispatcher holds no timer of its own (patch `reconcile-wake-v1`): after a pass,
+`_until_next_look` waits for a `wake` signal or the earliest stored deadline, when it runs
+only the due pass, and a failed signal keeps its value for the next wake. `JobWorkflow._wait` arms its due
 time and then waits on `wake` with no timeout. An `after_commit` listener in
 `ge_api.db.session` still signals the dispatcher when a row is added or changed, so a pass runs
 at once; it waits for the outermost commit, since a released savepoint also fires `after_commit`,
-only the outermost rollback drops it, and a lost signal costs one 30 s pass. Histories from before `TIMERLESS_WAITS` replay
-through `_legacy_pause`. Every activity heartbeats, and its heartbeat timeout
+and only the outermost rollback drops it. Its table registry (`dispatch_wakes`) names `job_submissions`,
+plugin-run `analyses` and `task_qa_sessions` (a new row, or a changed `status`), and the two
+`preparation_builds` inserts ask for the same wake directly (`wake_dispatcher_on_commit`). A lost signal
+costs at most one `dispatcher-wake` row (30 s), which signals the dispatcher or starts it when it is gone.
+`TIMERLESS_WAITS` is a deprecated marker: histories from before it no longer replay. Every activity heartbeats, and its heartbeat timeout
 (`GE_WORKER_ACTIVITY_HEARTBEAT_SECONDS`, default 120) is how a dead worker's step moves to
 another process. `services/worker/tests/test_no_per_item_timers.py` lists every timer left in
 the worker with the reason it is allowed.
@@ -402,13 +406,12 @@ stops a paid VM and must not wait on another worker, and it also stops at the te
 so a cancelled run's ingest goes to `job_terminalize` too. `job_launch` and
 `job_recover_launch` stop at the same proof when a cancel or a recovered handle finds the
 run already ended. `phases.phase_of` therefore ranks
-terminal proof above a cancel request: a run that ended has no VM left to stop. The legacy
-`job_poll` loop of older histories still finishes in line.
+terminal proof above a cancel request: a run that ended has no VM left to stop.
 
 `Settings.job_temporal` (`TemporalSettings.for_deployment`) derives the shared,
 control, score and finish queues, the dispatcher id and the score drain id from
-`Settings.deployment`, and each
-housekeeping Schedule is `<sweep>.<deployment>`, so any number of stacks (ten
+`Settings.deployment`, and the reconcile Schedule is `reconcile.<deployment>` (its row
+workflows `housekeeping-<row>.<deployment>`), so any number of stacks (ten
 developers and prod) can share one namespace with every run, pass and sweep kept
 to its own stack; a startup deletes only its own stale Schedules and the
 pre-deployment unsuffixed ones. A job workflow started on an old unsuffixed queue
@@ -453,7 +456,22 @@ purpose: both stacks share one Batch estate.
 
 ## Schedules
 
-`schedules.housekeeping(settings)` lists them: gateway-route sweep (which also deletes the
+One Schedule per deployment, `reconcile.<deployment>`, runs every housekeeping row. It fires
+every tick (the finest row, `batch-status-sweep` at 10 s by default, never under Temporal's one
+second) with overlap policy skip and starts `ReconcileWorkflow` with the rows as payload
+(`ReconcileRow(row id, every_ticks, method)`; `every_ticks` rounds down, so a row never runs
+less often than asked). The tick reads no database: it takes its slot from the Schedule's
+nominal start time (`TemporalScheduledStartTime`, else the workflow's start), starts each row
+with `slot % every_ticks == 0` as a `HousekeepingWorkflow` child (id
+`housekeeping-<row>.<deployment>`, parent close policy abandon) and ends without awaiting any.
+A row still running refuses its second start and is skipped, as its own Schedule skipped it, so
+a slow row never delays another. With default settings that is 18,456 workflow executions a day
+before and 32,568 after: the 8,640 ticks, the same children, two new 30 s rows and one retired
+5-minute row. An owner who needs lost-notice recovery adds a `Sweep(row id, cadence, method)`
+line to `schedules.housekeeping` and a `JobService` method (or one on `JobActivities` named in
+`_ACTIVITY_SWEEPS`); a test fails when a method does not resolve.
+
+`schedules.housekeeping(settings)` lists the rows: gateway-route sweep (which also deletes the
 gateway entries of revoked own-key logins and of replaced keys, `sweep_stale_login_models`), log-context
 purge, credential refresh and remote-lane reconcile (both every
 `reconcile_interval_seconds`; reconcile is not scheduled at 0; since 2026-10-30 the reconcile
@@ -461,8 +479,10 @@ also wakes rows whose Batch job changed with no event received, logging `batch e
 for the `ge/missed_events` metric when the change is over `EVENT_DELIVERY_SECONDS` (120 s) old on
 a stack reading that subscription, and running creation-runner rows such as skill2env), the batch
 status sweep
-(`batch-status-sweep`, every `poll_interval_seconds`, below), task-runtime
-index, image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
+(`batch-status-sweep`, every `poll_interval_seconds`, below), the dispatcher nudge
+(`dispatcher-wake`, every 30 s: `wake_dispatcher` starts the dispatcher if it is gone and signals
+it, the recovery for a lost wake), the held runner-image retry (`held-preparation-retry`, every
+30 s: `retry_held_preparation`), image-build progress recovery, automatic-retry sweep (every minute, for a source whose own `job_finish`
 skipped it while a sibling held its run group; each
 job's `job_finish` evaluates its own retry), campaign reconcile (`campaign-reconcile`, every
 five minutes, the only timer campaigns use: repairs tiles a drain missed or whose retry
@@ -479,8 +499,11 @@ harness-version freeze pins the newest npm release, and the round registry
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
 5 minutes), which runs `ask_for_score_drain` to restart a drain whose start was lost
-(`okf/runbooks/worker-loop.md`). Overlap policy is skip. Startup deletes any
-housekeeping Schedule no row names, so a sweep the settings turn off stops.
+(`okf/runbooks/worker-loop.md`). Startup deletes every per-row `HousekeepingWorkflow`
+Schedule of its deployment (and the unsuffixed pre-deployment ones), and a sweep the settings
+turn off is not in the tick's payload, so it stops. The task-runtime index sweep is retired:
+import stamps `runtime_index_revision`, and a revision bump runs `ge-ingest task-runtime-backfill`
+(`okf/runbooks/dataset-image-readiness.md`).
 CLI listings use a control-worker consumer only when `cli_model_listing_enabled`
 is true. It subscribes to `queue:cli-model-listing` on the private
 `ge_worker_queues` channel before reading `user_cli_models.requested`, drains
@@ -494,8 +517,8 @@ Claims select eligible JSON requests before the row limit, retain `SKIP LOCKED`,
 ten-minute leases and the two-attempt timeout, and keep the existing credential
 refresh, revocation, secret-rotation and last-good-list rules. No stored-list TTL
 scan runs. Startup removes the retired 30-second CLI Schedule; `list_cli_models`
-remains callable for existing housekeeping histories. The dispatcher's periodic
-full pass and other schedules remain pending conversion.
+remains callable for existing housekeeping histories. The dispatcher's periodic full pass
+is gone: the registry rows are the one bounded recovery reconcile Code rule 10 allows.
 The `human-review-repair` sweep runs `prepare_human_reviews` every minute to recover
 pending display preparation in bounded batches; it does not change a job outcome.
 It takes only tasks with a job finished after their `review_prepared_at`, a retry
@@ -696,8 +719,8 @@ retain their existing configuration.
 
 The deployment dispatcher also starts `TaskQaWorkflow` for queued conversations.
 A generation-fenced capability authorizes the Cloud Run plugin job's broker calls.
-The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`;
-older histories replay the 30-second pause in `_legacy_pause`). The execution's audit entry on `ge-run-events`,
+The workflow looks at the execution once per `wake` signal, with no timer of its own (`task-qa-timerless-v1`,
+a deprecated marker now). The execution's audit entry on `ge-run-events`,
 the reconcile's execution listing, a status or generation change on the session row, or the batch status
 sweep finding its access gone (`session_revoked`: owner, credential or plugin settings) sets `look_at`. It stops revoked runtimes and cleans its secret;
 late generations cannot update their replacement. Native checkpoints allow a new
@@ -705,7 +728,7 @@ generation after the ten-minute idle timeout. See [Task QA](task-qa.md).
 
 ## Compute usage metering (2026-10-18)
 
-One housekeeping Schedule joins the table where `usage_close_enabled` is set: `usage-close` (`close_usage_attempts`), every 6 hours with the usual SKIP overlap policy. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
+One registry row joins the table where `usage_close_enabled` is set: `usage-close` (`close_usage_attempts`), every 6 hours, skipped while its previous run is open. The bill import and the usage split are not Schedules: the `ge-billing` Cloud Run job runs them (`compute-usage-metering.md`).
 
 
 ## Long job steps outlast Batch's longest job

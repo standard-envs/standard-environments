@@ -3,6 +3,7 @@
 import asyncio
 
 from ge_core.ports.runner import RunStatus
+from ge_worker.service import HOLD_RETRY
 
 pytest_plugins = ["test_worker_runner_preparation"]
 
@@ -28,7 +29,7 @@ async def test_running_recovered_image_awaits_a_fresh_probe(preparation):
         await entered.wait()
         assert not caller.done()
         release.set()
-        assert await caller == 10
+        assert await caller == HOLD_RETRY
         assert runner._probe_mock.await_count == 1
         assert job.runner_image_digest == digest
         assert job.runner_image_run_id == "exact"

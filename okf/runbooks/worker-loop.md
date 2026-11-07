@@ -376,7 +376,6 @@ removed least recently used first, and never one a pending or running job's
 The claim path's `prepare_task_job` materialises those overlays beside the bundles. `evict_bundles` renames a directory aside before
 deleting it and puts it back when a launch reused it after the scan; a hit that
 finds its directory gone rebuilds it. A filesystem error is logged and the launch goes on.
-The runtime index sweep calls `backfill_task_runtime` without a bundle root.
 
 ## Start and inspect
 
@@ -398,8 +397,8 @@ It serves the task queues in `GE_WORKER_SERVES` (default all six: `ge-runs.<depl
 on the `imports` worker, capped at `GE_WORKER_MAX_CONCURRENT_IMPORTS` (default 100, raised as imports grow),
 so they never take the control worker's slots (TM-29). Settings refuse an import queue that equals the run, control, host or dataset queue, before and after the deployment suffix. The control worker still registers the import
 workflow, so an import started there before the split finishes. All of it runs on `GE_TEMPORAL__ENDPOINT` and
-namespace, and on the control queue it creates or updates the Schedules
-(`schedules.housekeeping`; the list is in temporal-orchestration.md, including the
+namespace, and on the control queue it creates or updates the one `reconcile.<deployment>`
+Schedule and deletes the per-row ones (`schedules.housekeeping` is the registry it runs; the list is in temporal-orchestration.md, including the
 weekly vault orphan sweep `secret-gc`, `GE_WORKER_SECRET_GC_INTERVAL_SECONDS`, 0
 disables, the hourly `harness-release-sync` (npm, plus GitHub releases for antigravity-cli),
 `GE_WORKER_HARNESS_RELEASE_SYNC_INTERVAL_SECONDS`, 0 disables, and the five-minute `round-registry`,
@@ -424,7 +423,7 @@ earliest actual expiry; database failures and row contention back off from one t
 30 seconds. Claims keep ten-minute leases, two attempts and existing credential
 refresh and write fences. Startup removes the retired `cli-model-listing`
 Schedule; its activity method remains for old workflow histories. No stored-model
-TTL scan is added, and the dispatcher's full-pass timer remains pending conversion.
+TTL scan is added; the dispatcher's full-pass timer is gone (it waits for a wake or a stored deadline).
 CLI queue integration checks observe the committed notice and real claim before
 releasing the writer. An existing-row request test drains earlier notices through
 a committed marker before checking the request update's notice and claim. One
@@ -441,14 +440,14 @@ and after a failed group it rests one to 30 seconds, doubling, with new asks wai
 for either rest.
 
 A job held on an image publish has `wait_reason='image_publish'` and sits in
-the PREPARE phase. New histories call `job_prepare_once` for one look at the
+the PREPARE phase. Each look (`job_prepare_wait`) reads the
 dataset's images workflow (`images_workflow_id(<org>)` of the task or draft,
 its latest run). While the publish runs, the activity records it as `building` in
 `preparation_builds` and the workflow waits on `wake` with no due time, until the build's
 awaiter releases every row waiting on it. A Temporal outage during that look still sets a
-due time of `retry_backoff_seconds`. Pre-patch histories replay the legacy `job_prepare`
-activity, which makes recurring looks and sleeps between them inside the activity.
-The replay boundary is `runner-preparation-single-look-v1`.
+due time of `retry_backoff_seconds`. The pre-timerless `job_prepare`, `job_prepare_once` and
+`job_poll` activities (looks and sleeps inside the activity) were deleted once no execution
+that used them was open.
 A finished publish remaps the job's images, and the job then waits for capacity; when
 that publish began before the job was submitted and an image is still unmapped, it is
 started again under the same ceiling. A failed publish fails the job with the activity's
@@ -633,11 +632,14 @@ the `alembic downgrade` below on a current stack. Cutover is one stop-and-adopt 
 Rollback:
 1. Stop the new worker; `alembic downgrade 466a1b2c3d4e`.
 2. Terminate only the job workflows, so dataset workflows on the same server keep
-   running, then pause each `HousekeepingWorkflow` Schedule listed in `schedules.py`:
+   running, then pause the deployment's `reconcile.<deployment>` Schedule:
    ```
-   temporal workflow terminate --query "ExecutionStatus='Running' AND WorkflowType IN ('JobWorkflow','JobDispatcherWorkflow','HousekeepingWorkflow')"
-   temporal schedule toggle --pause --schedule-id <id>
+   temporal workflow terminate --query "ExecutionStatus='Running' AND WorkflowType IN ('JobWorkflow','JobDispatcherWorkflow','HousekeepingWorkflow','ReconcileWorkflow')"
+   temporal schedule toggle --pause --schedule-id reconcile.<deployment>
    ```
+   The old worker recreates its per-row Schedules at start. `reconcile.<deployment>` starts
+   a workflow type the old worker does not register, so pause it first and delete it once
+   the old worker is up.
 3. Start the old worker. The downgrade already returned reservations that were
    admitted but never launched to the old reclaim path (an expired lease on each
    `temporal` row RUNNING without a handle), and it rebuilt a waiting job's

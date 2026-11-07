@@ -90,6 +90,25 @@ class DispatcherInput:
     heartbeat_seconds: float = 120.0
 
 
+@dataclass(frozen=True)
+class ReconcileRow:
+    """One registry row: its id, how many ticks apart it runs, and its method."""
+
+    row_id: str
+    every_ticks: int
+    method: str
+
+
+@dataclass(frozen=True)
+class ReconcileInput:
+    """What a deployment's one reconcile Schedule hands each tick."""
+
+    tick_seconds: float
+    deployment: str
+    rows: list[ReconcileRow]
+    heartbeat_seconds: float = 120.0
+
+
 __all__ = [
     "AwaiterInput",
     "AwaiterOutcome",
@@ -99,4 +118,6 @@ __all__ = [
     "JobState",
     "JobStep",
     "Phase",
+    "ReconcileInput",
+    "ReconcileRow",
 ]
