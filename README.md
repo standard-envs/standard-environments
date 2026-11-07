@@ -277,7 +277,9 @@ so another actor's push starts no release.
 Keep exactly one Alembic head. The code expects the single head of
 `services/api/migrations` (`alembic_head()` in `ge_api/db/schema_revision.py` reads
 it from the scripts), and the worker refuses to start when the database is on a
-different revision.
+different revision. A new migration also writes its revision to
+`services/api/migrations/HEAD`; the failing test names the value, and two migration PRs
+off one head conflict there.
 
 When the owner account merges a migration and Build images on `main` succeeds,
 `migrate-database.yml` upgrades the development database on its own, unless the

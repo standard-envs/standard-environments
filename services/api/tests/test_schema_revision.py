@@ -27,8 +27,8 @@ def _revision(versions: Path, revision: str, parent: str | None) -> None:
     )
 
 
-def test_a_new_migration_moves_the_head_with_no_other_edit(tmp_path: Path) -> None:
-    """Adding a migration file is the whole change: nothing else names the head."""
+def test_a_new_migration_moves_the_head(tmp_path: Path) -> None:
+    """The head comes from the scripts alone: a new migration file moves it."""
     for name, chain in (("one", ["a1"]), ("two", ["a1", "b2"])):
         parent = None
         for revision in chain:
@@ -37,6 +37,15 @@ def test_a_new_migration_moves_the_head_with_no_other_edit(tmp_path: Path) -> No
 
     assert alembic_head(tmp_path / "one") == "a1"
     assert alembic_head(tmp_path / "two") == "b2"
+
+
+def test_the_head_file_names_the_scripts_head() -> None:
+    """`migrations/HEAD` repeats the scripts' head, so two migration PRs made off one
+    head conflict on it instead of both merging and leaving two heads (Q3)."""
+    migrations = REPO / "services/api/migrations"
+    head = alembic_head(migrations)
+    written = (migrations / "HEAD").read_text().strip()
+    assert written == head, f"write {head} to services/api/migrations/HEAD"
 
 
 def test_two_heads_are_refused(tmp_path: Path) -> None:

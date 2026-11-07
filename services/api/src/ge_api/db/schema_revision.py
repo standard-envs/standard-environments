@@ -1,5 +1,5 @@
 """The schema revision this code expects: the single head of the Alembic scripts it
-ships with, read from those scripts (never run) so a migration needs no second edit."""
+ships with, read from them (never run); `migrations/HEAD` repeats it so PRs conflict."""
 
 from __future__ import annotations
 
