@@ -387,6 +387,15 @@ def test_brief_asks_for_the_decisive_difference_from_the_graders_own_files(api, 
     # Review (Greptile, PR 1571): a grader can score zero with no rationale ("empty findings list").
     assert "an empty rationale" not in text
     assert "A missing rationale is not that evidence on its own" in text
+    # Contrast QA (2026-11-06): owners and limits on certainty the 0.18.0 reports missed.
+    # Review (Codex, PR 1594): a non-agent owner needs evidence; with none the brief says unknown.
+    assert "owns the miss when you can quote the wording that admits that value" in text
+    assert "otherwise say the output does not name it" in text and "most likely failed" not in text
+    # Review (Codex, PR 1594): a form the task asked for is the agent's to meet.
+    assert "a form of the output the task's text never asked for" in text
+    assert "kept an attempt from acting" in text and "the harness owns it" in text
+    assert "made that part easy to miss" in text
+    assert "Name a failing test or check only when the grader's output names it" in text
 
 
 def test_digest_of_an_execution_whose_download_failed_says_so(api, out, capsys):

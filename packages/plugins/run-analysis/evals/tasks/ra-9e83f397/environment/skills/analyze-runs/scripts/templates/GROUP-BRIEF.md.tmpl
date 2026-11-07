@@ -35,7 +35,9 @@ report was written from:
      rule out the harness or reasoning setting: the same model under another harness or setting
      is a different result. A task that every configuration fails the same way points at the task
      or its grader. Compare the configurations and keep their numbers apart. Write "none" when no
-     task ran on more than one configuration.
+     task ran on more than one configuration. With a few attempts per configuration, do not call
+     a setting's effect settled, even when their rewards do not overlap: say what the attempts
+     suggest and that more attempts would settle it.
    - `## Cost and time`: from the "Cost, tokens and time" table and the task table's agent
      minutes and cost: which targets and tasks cost the most or ran longest, what drove it (input
      tokens, the cached share, output and thinking tokens, agent minutes), and whether the reward

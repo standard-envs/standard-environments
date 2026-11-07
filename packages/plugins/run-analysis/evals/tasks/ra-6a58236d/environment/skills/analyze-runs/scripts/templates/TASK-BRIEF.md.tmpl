@@ -71,7 +71,18 @@ its name starts with `draft-`; the scripts move it to its final name.
      without writing one.
    - When attempts give the same wrong answer, compare it arithmetically with the expected value
      the grader's output states (ratio, offset, unit, denominator, base). One shared wrong value
-     points at the task's wording or its key.
+     points at the task's wording or its key: the task or its key owns the miss when you can quote
+     the wording that admits that value. Different models giving it supports that, never proves it.
+   - When a check fails on a form of the output the task's text never asked for (letter case,
+     spacing, the text of a prompt, a format), the grader owns it: name the form the check
+     expected. A form the task asked for is the agent's to meet.
+   - When the harness's run mode kept an attempt from acting (no command run on the live system,
+     only files describing the work, a tool it never offered), the harness owns it.
+   - When a lower attempt dropped one part of a multi-part request, say whether the task's
+     wording made that part easy to miss (asked for only as a means, or implied): a contributing
+     task issue beside the agent's miss.
+   - Name a failing test or check only when the grader's output names it; otherwise say the
+     output does not name it.
    - Name the checks that passed in some attempts and failed in others: they decide the spread.
    - Say who owns each difference: the agent, its harness, the task, the grader or the platform.
      Call a task or grader fault one plainly, with its evidence, so no one reads it as the agent's.

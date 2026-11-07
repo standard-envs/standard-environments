@@ -70,6 +70,10 @@ def test_group_briefs_compare_configurations_and_the_master_names_broken_tasks(a
     groups = [p.read_text() for p in (out / "briefs").glob("group-*.md")]
     assert groups and all("## Same task, other configurations" in g for g in groups)
     assert "no broken task is read as a model weakness" in master
+    # Contrast QA (2026-11-06): a few overlapping attempts do not settle a setting's effect.
+    # Review (Codex, PR 1594): rewards that do not overlap can still separate by chance.
+    settled = "do not call a setting's effect settled, even when their rewards do not overlap"
+    assert all(settled in " ".join(g.split()) for g in groups)
 
 
 def test_metrics_exist_before_the_briefs_and_the_master_may_open_every_report_file(analyzed, out, capsys):
