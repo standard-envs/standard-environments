@@ -66,6 +66,7 @@ from ge_api.db.tables import (
     JobProviderPhase,
     JobSandboxImage,
     JobSubmission,
+    PluginRunGatewayRoute,
     PreparationBuild,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptSlot,
@@ -315,6 +316,7 @@ from ge_worker.metering import (
 )
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
+from ge_worker.plugin_runs import plugin_gateway_route
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
@@ -6238,9 +6240,58 @@ class JobService:
             logger.warning("human review sweep failed (%s)", type(exc).__name__)
             return 0
 
+    async def _sweep_ended_plugin_routes(
+        self, session: AsyncSession, limit: int
+    ) -> int:
+        """Retry up to *limit* revokes of plugin-run and conversation keys whose finish
+        could not revoke them; a failed retry waits out a backoff like a job's."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None or limit <= 0:
+            return 0
+        # Any gateway, as the job sweep: the lifecycle revokes through retired ones too.
+        query = sa.select(PluginRunGatewayRoute).where(
+            PluginRunGatewayRoute.ended_at.is_not(None),
+            PluginRunGatewayRoute.released_at.is_(None),
+        )
+        # Review (PR 1614), edge case: another deployment's route this worker cannot
+        # release backs off 300 s and leaves the query, so takes budget once per window.
+        if self._gateway_release_backoff:
+            query = query.where(
+                PluginRunGatewayRoute.run_id.notin_(list(self._gateway_release_backoff))
+            )
+        routes = list(
+            await session.scalars(
+                query.order_by(PluginRunGatewayRoute.ended_at)
+                .limit(limit)
+                .with_for_update(skip_locked=True)
+            )
+        )
+
+        async def revoke(route: PluginRunGatewayRoute) -> None:
+            """Revoke one ended route's key, or back it off after a failure."""
+            try:
+                await lifecycle.release(plugin_gateway_route(route))
+            except Exception as exc:  # noqa: BLE001 -- retried after its backoff
+                self._gateway_release_backoff[route.run_id] = time.monotonic() + 300
+                logger.warning(
+                    "gateway key for run %s still not revoked: %s",
+                    route.run_id,
+                    shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
+                )
+                return
+            route.released_at = datetime.now(UTC)
+
+        # Concurrent, as the job sweep, so an outage holds the batch's locks once.
+        await asyncio.gather(*(revoke(route) for route in routes))
+        return len(routes)
+
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
+            # Both route kinds share one per-tick release budget; job routes go first.
+            swept += await self._sweep_ended_plugin_routes(
+                session, self._settings.max_gateway_releases_per_tick - swept
+            )
             lifecycle = self._services.gateway_route_lifecycle
             if lifecycle is not None:
                 # Entries of revoked logins and replaced keys leave the gateway here.

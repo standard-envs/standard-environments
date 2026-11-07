@@ -1,6 +1,7 @@
 """Conversation generations are isolated from other workers and container leases."""
 
 import contextlib
+import dataclasses
 import json
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
@@ -14,15 +15,23 @@ import sqlalchemy as sa
 from test_plugin_run_activities import (
     ADMIN,
     LAUNCHER,
+    FakeGateway,
     FakeJobs,
     FakeSecrets,
     _deps,
+    _route,
     _seed,
 )
 from test_plugin_run_activities import sessions as sessions
 from test_plugin_run_activities import store as store
 
-from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    PluginRunGatewayRoute,
+    PluginSettings,
+    User,
+    UserCredential,
+)
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_worker import task_qa as task_qa_module
@@ -848,3 +857,130 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
             await handle.result()
 
     assert fake.calls[-1] == "finish:exit 1"
+
+
+async def test_a_failed_route_release_still_deletes_the_generation_secret(
+    sessions, store, tmp_path
+) -> None:
+    """A database error releasing the route never leaves the generation's secret,
+    which holds its key, behind."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    gateway, secrets = FakeGateway(), FakeSecrets()
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), secrets),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+    launched = await activities.launch(str(session_id), 1)
+
+    async def broken(_session_id: str, _generation: int) -> None:
+        """Stand in for a release whose database call fails."""
+        raise RuntimeError("database unavailable")
+
+    activities._release_gateway = broken  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="database unavailable"):
+        await activities.finish(str(session_id), 1, launched, "")
+
+    assert f"ge-task-qa-{session_id}-1" in secrets.deleted
+
+
+class _PeakSessions:
+    """A session factory that records how many sessions were open at once."""
+
+    def __init__(self, sessions) -> None:  # noqa: ANN001
+        """Wrap *sessions*, starting with none open."""
+        self._sessions, self.open, self.peak = sessions, 0, 0
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        """Pass anything else through to the wrapped factory."""
+        return getattr(self._sessions, name)
+
+    @contextlib.asynccontextmanager
+    async def __call__(self):  # noqa: ANN204
+        """Open a session, counting it while it stays open."""
+        async with self._sessions() as db:
+            self.open += 1
+            self.peak = max(self.peak, self.open)
+            try:
+                yield db
+            finally:
+                self.open -= 1
+
+
+async def test_a_generations_release_holds_one_connection(
+    sessions, store, tmp_path
+) -> None:
+    """The finish's route release runs in the session that holds the conversation's
+    lock, so concurrent finishes never wait on the pool for a second connection."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+    await activities.launch(str(session_id), 1)
+    peak = _PeakSessions(sessions)
+    activities.deps = dataclasses.replace(deps, sessions=peak)
+
+    await activities._release_gateway(str(session_id), 1)
+
+    assert peak.peak == 1 and len(gateway.released) == 1
+
+
+async def test_each_generation_runs_on_its_own_gateway_key_and_only_the_last_revokes(
+    sessions, store, tmp_path
+):
+    """A gateway-routed conversation hands each generation a freshly minted key in
+    its secret; a superseded generation's finish leaves the newer key alone."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    gateway, jobs, secrets = FakeGateway(), FakeJobs(), FakeSecrets()
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+
+    first = await activities.launch(str(session_id), 1)
+    async with sessions() as db, db.begin():
+        row = await db.get(TaskQaSession, session_id)
+        row.generation, row.status = 2, "starting"
+    second = await activities.launch(str(session_id), 2)
+    handed = [
+        json.loads(secrets.versions[f"ge-task-qa-{session_id}-{n}"][0])["credential"]
+        for n in (1, 2)
+    ]
+    await activities.finish(str(session_id), 1, first, "")
+
+    assert handed == ["sk-run-key", "sk-run-key"]
+    orders = [
+        SessionOrder.model_validate_json(env[SESSION_ORDER_ENV]) for env, _ in jobs.runs
+    ]
+    assert [order.gateway_base_url for order in orders] == [
+        "https://gateway.example"
+    ] * 2
+    assert len(gateway.prepared) == 2 and gateway.released == []
+    await activities.finish(str(session_id), 2, second, "")
+    ((released,),) = [gateway.released]
+    assert released.key_alias == f"ge-job-{session_id}"
+    async with sessions() as db:
+        route = await db.get(PluginRunGatewayRoute, session_id)
+    assert route is not None and route.released_at is not None

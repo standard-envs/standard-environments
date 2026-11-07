@@ -27,6 +27,7 @@ async def test_named_files_use_worker_credentials(monkeypatch, pool_size):
             bucket="shared-cas", project="storage-project", http_pool_size=pool_size
         ),
         gcpbatch=SimpleNamespace(worker_service_account="worker@example.com"),
+        cheaperinference_byok_enabled=False,
     )
     worker = SimpleNamespace(
         plugin_run_project="execution-project",
@@ -36,7 +37,12 @@ async def test_named_files_use_worker_credentials(monkeypatch, pool_size):
     )
     deps = await build_plugin_run_deps(
         worker,
-        SimpleNamespace(settings=settings, secrets=Mock(), storage=Mock()),
+        SimpleNamespace(
+            settings=settings,
+            secrets=Mock(),
+            storage=Mock(),
+            gateway_route_lifecycle=None,
+        ),
         Mock(),
         Mock(),
     )

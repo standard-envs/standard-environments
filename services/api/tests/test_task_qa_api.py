@@ -9,11 +9,17 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
-from test_plugin_runs_api import ADMIN, CODEX_PICK, NATIVE_PICKS, _credential
+from test_plugin_runs_api import (
+    ADMIN,
+    CODEX_PICK,
+    NATIVE_PICKS,
+    _credential,
+    _with_gateway,
+)
 from test_repo_imports_api import repo as repo  # noqa: F401 -- fixture
 from test_task_tree_api import _published_task
 
-from ge_api.db.tables import TaskDraft
+from ge_api.db.tables import PluginRunGatewayRoute, TaskDraft
 from ge_api.db.tables.task_qa import (
     BENCHMARK_PICKS,
     TaskQaEvent,
@@ -1503,3 +1509,27 @@ async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
         approved.experiment["approved_request"]["runs"][1]["task_drafts"]
         == spec["task_drafts"]
     )
+
+
+async def test_an_api_key_conversation_freezes_a_gateway_route_on_its_session(
+    client, session, api_app, qa, monkeypatch
+):
+    """Where the gateway is set up, a conversation on an API key is routed through it
+    like a plugin run, keyed on its session; without one it keeps the key direct."""
+    direct, context = qa
+    _with_gateway(api_app, monkeypatch)
+
+    response = await client.post(
+        "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
+    )
+
+    assert response.status_code == 201, response.text
+    session_id = UUID(response.json()["session_id"])
+    route = await session.get(PluginRunGatewayRoute, session_id)
+    assert route is not None
+    assert (route.cli_model, route.key_alias, route.token_id) == (
+        "gpt-6-luna",
+        f"ge-job-{session_id}",
+        None,
+    )
+    assert await session.get(PluginRunGatewayRoute, UUID(direct["session_id"])) is None

@@ -208,6 +208,7 @@ async def serve(settings: WorkerSettings) -> None:
             services,
             run_reads(services, get_api_settings()),
             sessionmaker,
+            service.model_catalogs,
         )
         # The reconcile lists this job's executions to catch an end no event reported.
         service.cloud_run_jobs = plugin_deps.jobs if plugin_deps is not None else None

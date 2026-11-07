@@ -7,7 +7,8 @@ import io
 import json
 import os
 import zipfile
-from datetime import timedelta
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
 import pytest
@@ -16,9 +17,11 @@ from test_analyses_api import OWNER, STRANGER, _custom_run_group, _job
 from test_dataset_reads_api import two_publications  # noqa: F401  (fixture)
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis, JobSubmission
+from ge_api.db.tables import Analysis, JobSubmission, PluginRunGatewayRoute
 from ge_api.services import plugin_runs
+from ge_api.services.jobs import OwnKeyPrice
 from ge_api.testing import as_user
+from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.ports.runner import RunStatus
 
 ADMIN = "dev-admin"
@@ -1677,3 +1680,86 @@ async def test_the_legacy_round_route_lists_every_published_report_by_default(
 
     assert listed.status_code == 200, listed.text
     assert len(listed.json()) == 51
+
+
+class _GatewayLifecycle:
+    """The gateway lifecycle as launch admission reads it: its id and key names."""
+
+    gateway_id = "gateway-test"
+
+    def secret_ref(self, job_id: UUID) -> str:
+        """Where a run's key will be kept, as the real lifecycle names it."""
+        return f"gateway-secret:{job_id}"
+
+
+def _with_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
+    """A deployment with the gateway set up; a key's live price is the jobs suites'
+    concern (`admit_own_key_price`), so here it is fixed."""
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": True}
+        ),
+        gateway_route_lifecycle=_GatewayLifecycle(),
+    )
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        """A fresh price for any model the key names."""
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=1e-6,
+            output_cost_per_token=4e-6,
+            cache_read_input_token_cost=1e-7,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.openai.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=None,  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr(plugin_runs, "admit_own_key_price", price)
+
+
+async def test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """Where the gateway is set up, a run on an API key is routed through it: the key
+    serves the CLI's own model id from the login's one entry for that model."""
+    credential_id = await _set_up(client)
+    _with_gateway(api_app, monkeypatch)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    launched = await _launch(client, group_id=group_id)
+
+    assert launched.status_code == 201, launched.text
+    analysis_id = UUID(launched.json()["analysis_id"])
+    route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None
+    assert (route.model, route.cli_model, route.protocol, route.upstream_model) == (
+        "openai/gpt-6-luna",
+        "gpt-6-luna",
+        "openai_compatible",
+        "openai/gpt-6-luna",
+    )
+    assert route.deployment_alias == login_deployment_alias(
+        UUID(credential_id), "openai/gpt-6-luna"
+    )
+    assert (route.key_alias, route.secret_ref, route.token_id) == (
+        f"ge-job-{analysis_id}",
+        f"gateway-secret:{analysis_id}",
+        None,
+    )
+
+
+async def test_a_launch_where_no_gateway_is_set_up_keeps_the_key_direct(
+    client, session, users
+) -> None:
+    """With no gateway in this deployment the run takes the key itself, as before."""
+    await _set_up(client)
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    launched = await _launch(client, group_id=group_id)
+
+    assert launched.status_code == 201, launched.text
+    analysis_id = UUID(launched.json()["analysis_id"])
+    assert await session.get(PluginRunGatewayRoute, analysis_id) is None

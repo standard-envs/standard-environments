@@ -129,6 +129,8 @@ argv = ["--print", "--verbose", "--output-format", "stream-json", "--permission-
 effort = ["--effort", "{effort}"]
 api_key_env = "ANTHROPIC_API_KEY"
 signin_env = "CLAUDE_CODE_OAUTH_TOKEN"
+# A gateway key serves only the run's model, so every model Claude reaches for is pinned to it.
+gateway_env = { ANTHROPIC_MODEL = "{model}", ANTHROPIC_DEFAULT_OPUS_MODEL = "{model}", ANTHROPIC_DEFAULT_SONNET_MODEL = "{model}", ANTHROPIC_DEFAULT_HAIKU_MODEL = "{model}", CLAUDE_CODE_SUBAGENT_MODEL = "{model}" }
 traces = [".claude/projects/**/*.jsonl"]
 harbor_agent = "claude-code"
 harbor_logs = "sessions/projects/plugin"
