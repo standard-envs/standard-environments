@@ -74,6 +74,13 @@ def _pair(mode: str, rep: int, prompt: int, cached: int) -> list[dict]:
     return rows
 
 
+def test_one_matched_repeat_is_not_a_pasteable_marker_row() -> None:
+    """One finished pair is not an explicit-only recommendation."""
+    records = _records("kimi_k2_thinking.jsonl")
+    assert probe.classify(records).cls != "explicit-only"
+    assert "cache_marker_models" not in probe.report(records, pinned=True)
+
+
 def test_classify_gemini_3_7_flash_is_explicit_only() -> None:
     """0% unmarked to 100% marked, both served by Google."""
     result = probe.classify(_records("gemini_3_7_flash.jsonl"))
@@ -82,8 +89,14 @@ def test_classify_gemini_3_7_flash_is_explicit_only() -> None:
 
 
 def test_classify_kimi_k2_thinking_is_explicit_only_without_a_write_price() -> None:
-    """Marked reads without a catalog write price, so the price rule would miss it."""
-    result = probe.classify(_records("kimi_k2_thinking.jsonl"))
+    """Two marked reads without a write price, so the price rule would miss it."""
+    records = [
+        *_pair("unmarked", 0, 1000, 0),
+        *_pair("system", 0, 1000, 900),
+        *_pair("unmarked", 1, 1000, 0),
+        *_pair("system", 1, 1000, 900),
+    ]
+    result = probe.classify(records)
     assert result.cls == "explicit-only"
     assert result.write_priced is False
 

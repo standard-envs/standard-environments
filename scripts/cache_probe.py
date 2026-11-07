@@ -600,7 +600,8 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
     elif any(left.provider != right.provider for left, right in pairs):
         cls = "provider-confound"
     elif (
-        unmarked
+        len(pairs) >= MIN_HURTS_REPEATS
+        and unmarked
         and marked
         and all(item.share < EXPLICIT_FLOOR for item in unmarked)
         and all(item.share >= EXPLICIT_MARKED_MIN for item in marked)
