@@ -86,3 +86,10 @@
   status: pass
   method: "Re-read the plugin-runs bullet against activate_gateway (re-price on stale price or replaced key), _live_secret_refs and _SECRET_OWNER_WRITTEN (credentials.py), and _sweep_ended_plugin_routes/sweep_gateway_routes (worker service.py). Other sections not re-read."
   details: "Re-price on a replaced key; unminted plugin routes own no material for migration; the reconcile revokes concurrently, on any gateway, within the shared per-tick budget."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-runs-through-gateway"
+  at: "2026-11-07T21:16:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read step 4 against _check_route and freeze_gateway_route in services/api/src/ge_api/services/plugin_runs.py: only the CLI's own provider key is admitted; the rest of the note was not re-read this round."
+  details: "Launch step now says only a key for the CLI's own provider is routed, and keys from other providers are still refused at settings save."

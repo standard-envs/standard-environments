@@ -40,7 +40,7 @@ from ge_worker.plugin_runs import (
     PluginRunDeps,
     Seen,
     activate_gateway,
-    release_gateway,
+    release_route,
 )
 
 logger = logging.getLogger(__name__)
@@ -390,7 +390,7 @@ class TaskQaActivities:
             # its own finish (the workflow's `finally`) is current and revokes this
             # generation's token, which `released_at` still leaves unreleased.
             if row is None or row.generation == generation:
-                await release_gateway(self.deps, session_id)
+                await release_route(self.deps, db, session_id)
 
     def all(self) -> list[Any]:
         """Activities registered on the control worker."""

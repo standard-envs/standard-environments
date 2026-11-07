@@ -2403,6 +2403,36 @@ async def test_a_route_frozen_before_a_gateway_cutover_mints_on_the_new_gateway(
     )
 
 
+async def test_a_lapsed_key_on_a_retired_gateway_does_not_hold_the_route(
+    sessions, store, tmp_path
+) -> None:
+    """A key past its lifetime whose revoke never reached the retired gateway is no
+    longer live, so the route still moves to this gateway."""
+    from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    async with sessions() as session, session.begin():
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route.gateway_id = "https://retired-gateway.example"
+        route.secret_ref = f"retired-secret:{analysis_id}"
+        route.minted_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    await PluginRunActivities(deps).launch(
+        str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+    )
+
+    async with sessions() as session:
+        route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route.gateway_id == gateway.gateway_id and len(gateway.prepared) == 1
+
+
 async def test_a_direct_runs_order_leaves_the_gateway_field_out(
     sessions, store, tmp_path
 ) -> None:

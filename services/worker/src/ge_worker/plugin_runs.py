@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeGuard
 from uuid import UUID
 
@@ -66,6 +66,7 @@ from ge_core.adapters.cloud_run_jobs import (
     ExecutionView,
     LaunchRecorder,
 )
+from ge_core.adapters.litellm_proxy import VIRTUAL_KEY_DAYS
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
@@ -715,10 +716,10 @@ async def activate_gateway(
     if lifecycle is None:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
     if route.gateway_id != lifecycle.gateway_id:
-        if route.minted_at is not None and route.released_at is None:
+        if _key_is_live(route):
             raise PluginRunUnavailable("the run's key is still live on another gateway")
         # No live key holds the route to its old gateway (a cutover since it was
-        # frozen), so its next key is minted on this one.
+        # frozen, or its last key lapsed), so its next key is minted on this one.
         route.gateway_id = lifecycle.gateway_id
         route.secret_ref = lifecycle.secret_ref(route.run_id)
     if upstream is None:
@@ -810,28 +811,43 @@ def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:
     )
 
 
+def _key_is_live(route: PluginRunGatewayRoute) -> bool:
+    """Whether the route's last minted key is unreleased and inside its lifetime."""
+    return (
+        route.minted_at is not None
+        and route.released_at is None
+        and route.minted_at > datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS)
+    )
+
+
 async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
     """Mark a gateway-routed run ended and revoke its key; a failed revoke is logged
     and retried by the worker's reconcile, which sweeps ended, unreleased routes."""
     async with deps.sessions() as session, session.begin():
-        route = await session.get(
-            PluginRunGatewayRoute, UUID(run_id), with_for_update=True
+        await release_route(deps, session, run_id)
+
+
+async def release_route(
+    deps: PluginRunDeps, session: AsyncSession, run_id: str
+) -> None:
+    """`release_gateway` inside the caller's transaction, so a caller already holding
+    a connection never waits on the pool for a second one."""
+    route = await session.get(PluginRunGatewayRoute, UUID(run_id), with_for_update=True)
+    if route is None or route.released_at is not None:
+        return
+    route.ended_at = datetime.now(UTC)
+    if deps.gateway is None:
+        return
+    try:
+        await deps.gateway.release(plugin_gateway_route(route))
+    except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
+        logger.warning(
+            "gateway key for run %s not revoked: %s",
+            run_id,
+            scrub(f"{type(exc).__name__}: {exc}")[:300],
         )
-        if route is None or route.released_at is not None:
-            return
-        route.ended_at = datetime.now(UTC)
-        if deps.gateway is None:
-            return
-        try:
-            await deps.gateway.release(plugin_gateway_route(route))
-        except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
-            logger.warning(
-                "gateway key for run %s not revoked: %s",
-                run_id,
-                scrub(f"{type(exc).__name__}: {exc}")[:300],
-            )
-            return
-        route.released_at = datetime.now(UTC)
+        return
+    route.released_at = datetime.now(UTC)
 
 
 async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:

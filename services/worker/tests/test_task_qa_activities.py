@@ -859,6 +859,53 @@ async def test_task_qa_reports_a_failed_execution_after_one_wake() -> None:
     assert fake.calls[-1] == "finish:exit 1"
 
 
+class _PeakSessions:
+    """A session factory that records how many sessions were open at once."""
+
+    def __init__(self, sessions) -> None:  # noqa: ANN001
+        self._sessions, self.open, self.peak = sessions, 0, 0
+
+    def __getattr__(self, name: str):  # noqa: ANN204
+        return getattr(self._sessions, name)
+
+    @contextlib.asynccontextmanager
+    async def __call__(self):  # noqa: ANN204
+        async with self._sessions() as db:
+            self.open += 1
+            self.peak = max(self.peak, self.open)
+            try:
+                yield db
+            finally:
+                self.open -= 1
+
+
+async def test_a_generations_release_holds_one_connection(
+    sessions, store, tmp_path
+) -> None:
+    """The finish's route release runs in the session that holds the conversation's
+    lock, so concurrent finishes never wait on the pool for a second connection."""
+    session_id = await seed_conversation(sessions, store)
+    async with sessions() as db:
+        analysis_id = await db.scalar(sa.select(Analysis.analysis_id))
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway, run_id=session_id)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+    activities = TaskQaActivities(
+        deps, None, "test", "qa-test", "https://api.example.test", sessions
+    )
+    await activities.launch(str(session_id), 1)
+    peak = _PeakSessions(sessions)
+    activities.deps = dataclasses.replace(deps, sessions=peak)
+
+    await activities._release_gateway(str(session_id), 1)
+
+    assert peak.peak == 1 and len(gateway.released) == 1
+
+
 async def test_each_generation_runs_on_its_own_gateway_key_and_only_the_last_revokes(
     sessions, store, tmp_path
 ):
