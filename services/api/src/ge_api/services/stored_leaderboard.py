@@ -30,7 +30,7 @@ from ge_api.schemas import (
     LeaderboardGroupsSummary,
 )
 from ge_api.services.analyze_parts import marks_of, serves_stored_page
-from ge_api.services.analyze_rebuild import Owner, start_rebuilds
+from ge_api.services.analyze_rebuild import Owner, request_rebuilds, start_rebuilds
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import saved_groups, visible_run_scope
@@ -263,9 +263,41 @@ async def _flagged_row(
     return None if row is None else (row, flags)
 
 
-def _reads_live(owner: Owner, reason: str) -> None:
+def reads_live(owner: Owner, reason: str) -> None:
     """Log why a read that could have come from the store is computed live."""
     logger.info("leaderboard_live_read kind=%s owner=%s reason=%s", *owner, reason)
+
+
+def building_page[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
+    model: type[PageT], owner: Owner, reason: str, **identity: Any
+) -> PageT:
+    """An empty page marked Building and logged; it reads no evidence (KD2). The stored
+    page arrives over Zero, or by a re-read when the owner's `leaderboard:` fires."""
+    logger.info("leaderboard_building kind=%s owner=%s reason=%s", *owner, reason)
+    empty: dict[str, list[Any]] = {
+        "items": [],
+        "incomplete": [],
+        "revisions": [],
+        "unresolved_group_ids": [],
+    }
+    return model.model_validate(
+        {"total": 0, "revision": "", **empty, **identity, "building": True}
+    )
+
+
+async def _build_pending(
+    session: AsyncSession,
+    table: Any,
+    rows: Sequence[sa.ColumnElement[bool]],
+    owner: Owner,
+) -> bool:
+    """Whether a build will store this page, asking the owner's pass when so: a board of
+    *rows* is marked, as a save's placeholder is; no row means a rebuild left none."""
+    boards = list(await session.scalars(sa.select(table.board_id).where(*rows)))
+    pending = bool(boards) and bool(await marks_of(session, boards))
+    if pending:
+        request_rebuilds(session, [owner])
+    return pending
 
 
 async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPage)](
@@ -280,26 +312,28 @@ async def answer_from_store[PageT: (BenchmarkLeaderboardPage, LeaderboardModelPa
     offset: int,
     limit: int,
 ) -> PageT | None:
-    """A stored row's page sorted and cut for this read, asking for any marked rebuild;
-    None, logged, when a viewer, a changed definition or an old schema reads live."""
+    """A stored row's page cut for this read, asking for any marked rebuild; Building
+    while a changed definition rebuilds; None, logged, for a viewer or an old schema."""
     if not readable:
-        _reads_live(owner, "viewer")
+        reads_live(owner, "viewer")
         return None
     marks = await marks_of(session, [stored.board_id])
     if marks:
         start_rebuilds([owner])
-        # A mark of a changed definition: the stored page is the old selection.
-        if not serves_stored_page(marks[stored.board_id][1]):
-            _reads_live(owner, "definition")
-            return None
     try:
         page = model.model_validate(stored.page)
     except ValidationError:
         # Review finding (PR 1382, request a rebuild on an invalid page) does not hold:
         # the page models ignore unknown fields, so only a breaking page-schema change
         # fails here, and the page reads live until its next build.
-        _reads_live(owner, "schema")
+        reads_live(owner, "schema")
         return None
+    # A mark of a changed definition: the stored page is the old selection.
+    if marks and not serves_stored_page(marks[stored.board_id][1]):
+        identity = page.model_dump(include={"benchmark_id", "group_id", "partition_id"})
+        return building_page(
+            model, owner, "definition", **identity, limit=limit, offset=offset
+        )
     updating, stale = flags
     rows: list[Any] = page.items
     return page.model_copy(
@@ -326,17 +360,43 @@ async def stored_leaderboard_page(
     offset: int,
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
-    """The stored page sorted and cut for this read; None when the live computation
-    must answer (revision, no stored page, or a viewer who cannot see it all)."""
+    """The stored page cut for this read; Building while its build runs; None, logged,
+    when the live computation answers (KD2: revision, preview or narrower viewer)."""
+    owner: Owner = ("benchmark", benchmark.benchmark_id)
     if revision is not None or group_id is None:
+        reads_live(owner, "revision" if revision is not None else "no_group")
         return None
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
+        reads_live(owner, "preview")
         return None
-    found = await _flagged_row(
-        session, AnalyzeGroupStats, _selected(benchmark, group_id, partition_id)
-    )
+    selection = _selected(benchmark, group_id, partition_id)
+    found = await _flagged_row(session, AnalyzeGroupStats, selection)
     if found is None or (coverage := coverage_of(found[0])) is None:
+        # Any partition when none is named: a save's placeholder is not the default.
+        rows = (
+            AnalyzeGroupStats.benchmark_id == benchmark.benchmark_id,
+            AnalyzeGroupStats.group_id == group_id,
+            AnalyzeGroupStats.partition_id == partition_id
+            if partition_id
+            else sa.true(),
+        )
+        # Review finding (PR 1597, live for a narrower viewer) does not hold: with no
+        # page there is no coverage to judge, Building is for every viewer (U10), and
+        # the build's `leaderboard:` wake re-reads into `answer_from_store`, which sends
+        # a viewer narrower than the stored page to live.
+        if await _build_pending(session, AnalyzeGroupStats, rows, owner):
+            return building_page(
+                BenchmarkLeaderboardPage,
+                owner,
+                "missing",
+                benchmark_id=benchmark.benchmark_id,
+                group_id=group_id,
+                partition_id=partition_id,
+                limit=limit,
+                offset=offset,
+            )
+        reads_live(owner, "unstored")
         return None
     row, flags = found
     return await answer_from_store(
@@ -344,7 +404,7 @@ async def stored_leaderboard_page(
         row,
         await viewer_may_read_stored_page(session, principal, benchmark, coverage),
         BenchmarkLeaderboardPage,
-        ("benchmark", benchmark.benchmark_id),
+        owner,
         flags,
         sort=sort,
         offset=offset,
@@ -363,22 +423,39 @@ async def stored_dataset_page(
     offset: int,
     limit: int,
 ) -> BenchmarkLeaderboardPage | None:
-    """A dataset group's stored page sorted and cut for this read; None when the live
-    computation must answer. A group has one partition: naming another finds no row."""
+    """A dataset group's stored page cut for this read; Building while its build runs;
+    None, logged, when the live computation answers. A group has one partition."""
+    owner: Owner = ("dataset", dataset_id)
+    group = (
+        AnalyzeDatasetStats.dataset_id == dataset_id,
+        AnalyzeDatasetStats.group_id == group_id,
+    )
+    selection = (
+        *group,
+        AnalyzeDatasetStats.partition_id == partition_id if partition_id else sa.true(),
+    )
     found = await _flagged_row(
         session,
         AnalyzeDatasetStats,
         (
-            AnalyzeDatasetStats.dataset_id == dataset_id,
-            AnalyzeDatasetStats.group_id == group_id,
-            AnalyzeDatasetStats.partition_id == partition_id
-            if partition_id
-            else sa.true(),
+            *selection,
             AnalyzeDatasetStats.page.is_not(None),
             AnalyzeDatasetStats.page_id.is_not(None),
         ),
     )
     if found is None or (coverage := coverage_of(found[0])) is None:
+        if await _build_pending(session, AnalyzeDatasetStats, selection, owner):
+            return building_page(
+                BenchmarkLeaderboardPage,
+                owner,
+                "missing",
+                benchmark_id=dataset_id,
+                group_id=group_id,
+                partition_id=partition_id,
+                limit=limit,
+                offset=offset,
+            )
+        reads_live(owner, "unstored")
         return None
     row, flags = found
     return await answer_from_store(
@@ -386,7 +463,7 @@ async def stored_dataset_page(
         row,
         await viewer_reads_dataset_page(session, principal, coverage),
         BenchmarkLeaderboardPage,
-        ("dataset", dataset_id),
+        owner,
         flags,
         sort=sort,
         offset=offset,

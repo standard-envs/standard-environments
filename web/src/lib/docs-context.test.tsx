@@ -1,11 +1,20 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { createRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
+import { DOCS_TARGETS, docsTargetHostsPath } from "./docs-targets";
+import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
+import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
+import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
 
 const push = vi.fn();
 const navigation = vi.hoisted(/** Create the context test state. */ () => ({ pathname: "/benchmarks" }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), usePathname: /** Return the mocked pathname. */ () => navigation.pathname, useRouter: /** Return the mocked router. */ () => ({ push }) }));
+vi.mock("@/data/hooks", /** Stub the credentials vault hook for SettingsSurface integration tests. */ () => ({ useVault: /** Return a loading vault state. */ () => ({ resources: {}, actions: {}, isLoading: true, error: null }) }));
+vi.mock("@/data/profile-hooks", /** Stub profile hooks for SettingsSurface integration tests. */ () => ({ useProfile: /** Return a loading profile state. */ () => ({ data: undefined, isLoading: true, error: null }), useWriteProfile: /** Return an idle profile mutation state. */ () => ({ isPending: false, error: null, reset: vi.fn(), mutate: vi.fn() }) }));
 
 /** Expose the context and an ordinary stateful app action. */
 function Workspace({ qaOpen = false, runOpen = false }: { qaOpen?: boolean; runOpen?: boolean }) {
@@ -480,4 +489,150 @@ it.each(["selected", "direct"])('preserves a real output link after a %s whole-g
   fireEvent.click(screen.getByText("Close guide"));
   expect(window.location.hash).toBe("#output-direct-answer-md");
   expect(new URL(window.location.href).searchParams.has("docs")).toBe(false);
+});
+
+it("pushes the target href when revealing a section on the same pathname with a different query parameter", /** Switch real SettingsSurface sections when revealing a query-scoped target on /settings. */ async () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile");
+  /** Trigger a reveal of the credentials section while mounted alongside SettingsSurface. */
+  function SectionSwitchWorkspace({ section }: { section: "profile" | "credentials" }) {
+    const docs = useDocs();
+    return <div>
+      <button onClick={/** Reveal the credentials section in Settings. */ () => docs.showInApp("settings-credentials")}>Reveal credentials</button>
+      <SettingsSurface section={section} />
+    </div>;
+  }
+  const view = render(<DocsProvider><SectionSwitchWorkspace section="profile" /></DocsProvider>);
+  expect(document.querySelector('[data-docs-target="settings-profile"]')).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "API keys" })).toHaveAttribute("data-docs-follow-target", "settings-api-keys");
+  fireEvent.click(screen.getByText("Reveal credentials"));
+  expect(push).toHaveBeenCalledWith("/settings?section=credentials");
+  window.history.replaceState(null, "", "/settings?section=credentials");
+  view.rerender(<DocsProvider><SectionSwitchWorkspace section="credentials" /></DocsProvider>);
+  await waitFor(/** Wait for the revealed SettingsSurface credentials pane to receive focus. */ () => expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus());
+});
+
+it("resolves a visible section target with hostPaths as opening context when Docs opens", /** Open Docs at the active section binding even when the target has no contextNotice. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=api-keys");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  try {
+    render(<DocsProvider><div data-docs-workspace data-docs-target="settings"><Workspace /><div data-docs-target="settings-api-keys">API keys section</div></div></DocsProvider>);
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("settings-api-keys");
+  } finally {
+    rects.mockRestore();
+  }
+});
+
+it("prefers the task section matching ?view= or intersecting the scroll viewport when opening Docs", /** Choose the focused or visible task subsection instead of the first DOM section. */ () => {
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example?view=runs");
+  const rects = vi.spyOn(Element.prototype, "getClientRects").mockReturnValue([{ width: 10, height: 10 }] as unknown as DOMRectList);
+  try {
+    const view = render(
+      <DocsProvider>
+        <div data-testid="task-definition-scroll" data-docs-scroll-root>
+          <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
+          <section data-task-section="runs" data-docs-target="tasks-runs">Runs</section>
+          <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
+        </div>
+        <Workspace />
+      </DocsProvider>,
+    );
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("tasks-runs");
+    view.unmount();
+    localStorage.clear();
+
+    window.history.replaceState(null, "", "/tasks/example");
+    render(
+      <DocsProvider>
+        <div data-testid="task-definition-scroll" data-docs-scroll-root>
+          <section data-task-section="instruction" data-docs-target="tasks-instruction">Instruction</section>
+          <section data-task-section="gate" data-docs-target="tasks-gate">Gate</section>
+        </div>
+        <Workspace />
+      </DocsProvider>,
+    );
+    const scroller = screen.getByTestId("task-definition-scroll");
+    const instruction = screen.getByText("Instruction");
+    const gate = screen.getByText("Gate");
+    vi.spyOn(scroller, "getBoundingClientRect").mockReturnValue({ top: 0, bottom: 500, height: 500 } as DOMRect);
+    vi.spyOn(instruction, "getBoundingClientRect").mockReturnValue({ top: -400, bottom: -50, height: 350 } as DOMRect);
+    vi.spyOn(gate, "getBoundingClientRect").mockReturnValue({ top: 100, bottom: 350, height: 250 } as DOMRect);
+    fireEvent.click(screen.getByText("Docs"));
+    expect(screen.getByTestId("context-target")).toHaveTextContent("tasks-gate");
+  } finally {
+    rects.mockRestore();
+  }
+});
+
+it("connects seeded guide targets to registered DOCS_TARGETS and reveals real TaskPageSection anchors", /** Verify seed bindings match DOCS_TARGETS and focus rendered TaskPageSection targets. */ async () => {
+  const seedRoot = resolve(process.cwd(), "../services/api/src/ge_api");
+  const paths = JSON.parse(readFileSync(resolve(seedRoot, "docs_seed.json"), "utf8")) as string[];
+  const seed = paths.map(/** Load each per-guide seed file from the manifest. */ (entry) => JSON.parse(readFileSync(resolve(seedRoot, entry), "utf8")) as {
+    slug: string;
+    blocks: Array<{ id: string; type: string }>;
+    targets?: Array<{ key: string; block_id: string | null }>;
+  });
+  const registeredKeys = new Set<string>(DOCS_TARGETS.map(/** Extract each registered target key. */ (target) => target.key));
+  for (const guide of seed) {
+    const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
+    for (const target of guide.targets ?? []) {
+      expect(registeredKeys.has(target.key)).toBe(true);
+      if (target.block_id) expect(blockIds.has(target.block_id)).toBe(true);
+    }
+  }
+
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example");
+  const root = createRef<HTMLDivElement>();
+  /** Render real TaskPageSection components and a reveal trigger. */
+  function RealTaskSections() {
+    const docs = useDocs();
+    return (
+      <div ref={root}>
+        <button onClick={/** Reveal the Runs section. */ () => docs.showInApp("tasks-runs")}>Reveal runs</button>
+        <button onClick={/** Reveal the list-only My tasks table from a detail page. */ () => docs.showInApp("tasks-table")}>Reveal task table</button>
+        <TaskPageSection id="instruction" label="Instruction" root={root}>Instruction content</TaskPageSection>
+        <TaskPageSection id="runs" label="Runs" root={root}>Runs content</TaskPageSection>
+      </div>
+    );
+  }
+  render(<DocsProvider><RealTaskSections /></DocsProvider>);
+  fireEvent.click(screen.getByText("Reveal runs"));
+  await waitFor(/** Wait for the real TaskPageSection to receive focus. */ () => expect(screen.getByRole("region", { name: "Runs" })).toHaveFocus());
+  fireEvent.click(screen.getByText("Reveal task table"));
+  expect(push).toHaveBeenCalledWith("/tasks");
+});
+
+it("opens a collapsed details disclosure when revealing harnesses-integration and maps /harnesses/versions to harnesses-mine", /** Expand closed details targets on reveal and treat saved private versions as My harnesses hosts. */ async () => {
+  expect(docsTargetHostsPath("harnesses-mine", "/harnesses/versions/v1")).toBe(true);
+  expect(docsTargetHostsPath("harnesses-mine", "/harnesses/aider")).toBe(false);
+  expect(docsTargetHostsPath("harnesses-source", "/harnesses/versions/v1")).toBe(false);
+  expect(docsTargetHostsPath("harnesses-source", "/harnesses/aider")).toBe(true);
+  expect(docsTargetHostsPath("harnesses-integration", "/harnesses/versions/v1")).toBe(false);
+  expect(docsTargetHostsPath("harnesses-integration", "/harnesses/aider")).toBe(true);
+
+  navigation.pathname = "/harnesses/aider";
+  window.history.replaceState(null, "", "/harnesses/aider");
+  /** Render the real SourceIntegration disclosure and a reveal button. */
+  function HarnessIntegrationWorkspace() {
+    const docs = useDocs();
+    return (
+      <div>
+        <button onClick={/** Reveal the integration details disclosure. */ () => docs.showInApp("harnesses-integration")}>Reveal integration</button>
+        <SourceIntegration />
+      </div>
+    );
+  }
+  render(<DocsProvider><HarnessIntegrationWorkspace /></DocsProvider>);
+  const details = document.querySelector<HTMLDetailsElement>('[data-docs-target="harnesses-integration"]')!;
+  expect(details.open).toBe(false);
+  fireEvent.click(screen.getByText("Reveal integration"));
+  await waitFor(/** Wait for the real SourceIntegration disclosure to open and receive focus. */ () => {
+    expect(details.open).toBe(true);
+    expect(details).toHaveFocus();
+  });
 });

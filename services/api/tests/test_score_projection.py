@@ -639,12 +639,22 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
         )
     )
 
+    pages = run_path(
+        str(
+            Path(__file__).parents[1]
+            / "migrations/versions/20261107_live_leaderboard_pages.py"
+        )
+    )
+
     def round_trip(connection):
         """Downgrade, record a failed family the old way, upgrade again."""
         with Operations.context(MigrationContext.configure(connection)):
             # The live-change triggers watch the queue's failed_at, which the
             # revision under test drops, so they come off first and go back last.
             live["downgrade"]()
+            # The later leaderboard-wake revision comes off before the stored-page
+            # one and goes back after it, as a real downgrade orders them.
+            pages["downgrade"]()
             # The comparison triggers this revision repoints exist only below the
             # stored-page revision, which dropped them.
             stored["downgrade"]()
@@ -658,6 +668,7 @@ async def test_the_migration_keeps_a_failed_family_stale_in_the_queue(isolated_e
             )
             revision["upgrade"]()
             stored["upgrade"]()
+            pages["upgrade"]()
             live["upgrade"]()
         return connection.execute(
             sa.text(

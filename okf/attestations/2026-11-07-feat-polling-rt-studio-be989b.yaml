@@ -1,0 +1,105 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:36Z"
+  kind: reread
+  status: pass
+  method: "Rewrote each Studio load-progress passage against studio_control.py (progress, _read_live, _clear_lease_with_backoff, _set_wait_text), studio-load-form.tsx (PROGRESS_SAMPLE_MS sampler, useDocumentVisible) and 20261107_drop_studio_progress.py. Searched each body for _follow_loads, follower, Refresh progress, studio_load_ columns, clear_pending and _ADOPTED_LEASE: only live-events.md names the dropped columns, once, as dropped. The rest of each note was not re-read."
+  details: "The progress route reads Studio when asked and stores nothing; the form samples it every 2 s while its tab is visible and a load runs; the follower and its four stored columns are gone."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:36Z"
+  kind: reread
+  status: pass
+  method: "Rewrote each Studio load-progress passage against studio_control.py (progress, _read_live, _clear_lease_with_backoff, _set_wait_text), studio-load-form.tsx (PROGRESS_SAMPLE_MS sampler, useDocumentVisible) and 20261107_drop_studio_progress.py. Searched each body for _follow_loads, follower, Refresh progress, studio_load_ columns, clear_pending and _ADOPTED_LEASE: only live-events.md names the dropped columns, once, as dropped. The rest of each note was not re-read."
+  details: "The progress route reads Studio when asked and stores nothing; the form samples it every 2 s while its tab is visible and a load runs; the follower and its four stored columns are gone."
+- note: "okf/research/local-model-server-facts.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:36Z"
+  kind: reread
+  status: pass
+  method: "Rewrote each Studio load-progress passage against studio_control.py (progress, _read_live, _clear_lease_with_backoff, _set_wait_text), studio-load-form.tsx (PROGRESS_SAMPLE_MS sampler, useDocumentVisible) and 20261107_drop_studio_progress.py. Searched each body for _follow_loads, follower, Refresh progress, studio_load_ columns, clear_pending and _ADOPTED_LEASE: only live-events.md names the dropped columns, once, as dropped. The rest of each note was not re-read."
+  details: "The progress route reads Studio when asked and stores nothing; the form samples it every 2 s while its tab is visible and a load runs; the follower and its four stored columns are gone."
+- note: "okf/runbooks/connect-self-hosted-server.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:37Z"
+  kind: reread
+  status: pass
+  method: "Read the Unsloth Studio paragraph and Option A steps 1 to 5 (lines 69 to 110) and searched the body for poll, progress, every 2, percent and loading: no passage says how a running load's progress updates, so nothing changes. The rest was not re-read."
+  details: "studio-load-form.tsx now samples a running load every 2 s while its tab is visible; this note makes no claim about it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, a8d41f6c0e92, Studio and load progress: its one revision sentence names the revision the documentation migration landed on, not the current head, and nothing describes Studio load progress. Not read otherwise."
+  details: "schema_revision.py moves ALEMBIC_HEAD to a8d41f6c0e92 and live-events.md rewrites its Studio passage; nothing this note describes changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, a8d41f6c0e92 and 5cf673671c48: it names the constant generically and 5cf673671c48 as the spend-limit drop, both still true; no passage names the current head. Not read otherwise."
+  details: "schema_revision.py moves ALEMBIC_HEAD to a8d41f6c0e92 (drops the Studio progress columns); nothing this note describes changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, a8d41f6c0e92 and 5cf673671c48: no hit, so no passage names the runtime revision. Not read otherwise."
+  details: "schema_revision.py moves ALEMBIC_HEAD to a8d41f6c0e92 (drops the Studio progress columns); nothing these notes describe changed."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body of each for ALEMBIC_HEAD, schema_revision, schema revision, Alembic head, a8d41f6c0e92 and 5cf673671c48: no hit, so no passage names the runtime revision. Not read otherwise."
+  details: "schema_revision.py moves ALEMBIC_HEAD to a8d41f6c0e92 (drops the Studio progress columns); nothing these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for ALEMBIC_HEAD, schema_revision, Alembic head, a8d41f6c0e92, loadProgress, load-progress, polls it and hooks.ts: no hit. Not read otherwise."
+  details: "schema_revision.py moves ALEMBIC_HEAD to a8d41f6c0e92 and hooks.ts rewords a comment on loadProgress; nothing this note describes changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: hooks.ts changes only a comment on loadProgress. Searched the body of each for loadProgress, load-progress, load progress, polls it, once the poll and hooks.ts: the only hit is run-outcome-classification naming withRecordedVersion, a different hook. Not read otherwise."
+  details: "hooks.ts rewords one comment about Studio load progress; nothing these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/polling-rt-studio"
+  at: "2026-11-07T06:11:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: hooks.ts changes only a comment on loadProgress. Searched the body of each for loadProgress, load-progress, load progress, polls it, once the poll and hooks.ts: the only hit is run-outcome-classification naming withRecordedVersion, a different hook. Not read otherwise."
+  details: "hooks.ts rewords one comment about Studio load progress; nothing these notes describe changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:10:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form paragraphs against web/src/components/studio-load-form.tsx (readProgress, the sampler effect, the settings-wait read) after review round 1; other sections were read by lane S earlier in this PR."
+  details: "A read the 2 s sample started keeps the load running when it fails after its retries; only a read a change notice started gives up. The relay note no longer says the form never reads on a timer."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:10:53Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form paragraphs against web/src/components/studio-load-form.tsx (readProgress, the sampler effect, the settings-wait read) after review round 1; other sections were read by lane S earlier in this PR."
+  details: "A read the 2 s sample started keeps the load running when it fails after its retries; only a read a change notice started gives up. The relay note no longer says the form never reads on a timer."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:28:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form and lease-clear paragraphs against studio-load-form.tsx (outageContinues, both read paths) and services/studio_control.py _clear_lease_with_backoff after Codex round 1; other sections unchanged since the previous stamp."
+  details: "Sampled-read failures keep a load running for up to two minutes, then give up; the lease-clear backoff never sleeps past the lease."
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "claude/feat-polling-rt-studio"
+  at: "2026-11-07T15:28:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Studio load-form and lease-clear paragraphs against studio-load-form.tsx (outageContinues, both read paths) and services/studio_control.py _clear_lease_with_backoff after Codex round 1; other sections unchanged since the previous stamp."
+  details: "Sampled-read failures keep a load running for up to two minutes, then give up; the lease-clear backoff never sleeps past the lease."

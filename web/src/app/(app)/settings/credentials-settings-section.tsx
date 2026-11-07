@@ -21,7 +21,7 @@ export function CredentialsSettingsSection() {
 
   return (
     <div className="mx-auto max-w-3xl p-4">
-      <p className="mb-4 text-[13px] leading-relaxed text-muted">
+      <p data-docs-target="settings-credentials-runtime" tabIndex={-1} className="mb-4 text-[13px] leading-relaxed text-muted">
         Credentials you store here are delivered only through the provider path
         selected for a run and are never written into a bundle, image, or
         trajectory. Nothing you store is readable back through this page, the

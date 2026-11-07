@@ -531,7 +531,7 @@ export function Workbench({
               task.toml
             </Button>
           </div>
-          <div ref={definitionPane} data-testid="task-definition-scroll" className="min-h-0 flex-1 overflow-y-auto">
+          <div ref={definitionPane} data-testid="task-definition-scroll" data-docs-scroll-root className="min-h-0 flex-1 overflow-y-auto">
             <TaskPageSection id="instruction" label="Instruction" root={definitionPane} focused={openView === "instruction"}>
               {ownsPrivately ? <Skill2EnvTaskHistory taskId={taskId} userId={identity.userId} onRunsDeleted={onRunsDeleted} /> : null}
               {run.job && sourceJobTerminal ? <TaskSuggestions jobId={run.job.id} taskId={taskId} /> : null}

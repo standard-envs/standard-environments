@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "@/lib/api-base";
+import { refusalDelay } from "@/lib/stream-backoff";
 import { requestErrorDetail } from "./client";
 
 export interface QaEvidenceFilter {
@@ -178,6 +179,7 @@ export function qaStream(
   let closed = false;
   let lastSequence = cursor;
   let retry: ReturnType<typeof setTimeout> | undefined;
+  let refusals = 0;
   let stream: EventSource;
   /** Reopen an HTTP-closed connection from the last successfully applied event. */
   function connect() {
@@ -185,13 +187,17 @@ export function qaStream(
     stream = new EventSource(
       `${API_BASE_URL}/task-qa/sessions/${sessionId}/stream?after=${lastSequence}`,
     );
-    stream.onopen = () => onConnection(true);
+    stream.onopen = () => {
+      refusals = 0;
+      onConnection(true);
+    };
     stream.onerror = () => {
       onConnection(false);
       if (stream.readyState === EventSource.CLOSED && !closed) {
         stream.close();
         clearTimeout(retry);
-        retry = setTimeout(connect, 2000);
+        retry = setTimeout(connect, refusalDelay(refusals));
+        refusals += 1;
       }
     };
     stream.addEventListener("unavailable", () => {

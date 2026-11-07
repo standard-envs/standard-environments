@@ -171,8 +171,13 @@ run "config_updates_roll_the_gateway_revision" {
   assert {
     condition = one([
       for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
-      volume.secret[0].items[0].version if volume.name == "config"
-    ]) == google_secret_manager_secret_version.config.version
-    error_message = "The gateway revision must pin its config version so config edits restart LiteLLM."
+      one([for item in volume.secret[0].items : item.version if item.path == "config.yaml"])
+      if volume.name == "config"
+      ]) == google_secret_manager_secret_version.config.version && one([
+      for volume in google_cloud_run_v2_service.gateway.template[0].volumes :
+      one([for item in volume.secret[0].items : item.version if item.path == "strip_provider_headers.py"])
+      if volume.name == "config"
+    ]) == google_secret_manager_secret_version.header_filter.version
+    error_message = "The gateway revision must pin its config and header-filter versions so either edit restarts LiteLLM."
   }
 }

@@ -123,7 +123,7 @@ Cloud SQL database (shared mode) is a deliberate trade, not isolation: it is wha
 makes real benchmarks, credentials, and harness registry rows available to the
 branch. The cost is schema coupling. The worker's
 `assert_database_schema_current` raises `DatabaseSchemaMismatch` before polling
-when `alembic_version` differs from its own `ALEMBIC_HEAD`, so the moment a
+when `alembic_version` differs from the head of its own migration scripts, so the moment a
 branch applies its migration, every other worktree's worker refuses that
 database until it carries the same head. Either accept that only one branch's
 worker runs at a time, or give a schema-changing branch isolated mode

@@ -433,8 +433,14 @@ covers:
 # Run Submission and Durable Run Groups
 
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
-contains exactly the `ALEMBIC_HEAD` in `services/api/src/ge_api/db/schema_revision.py`.
-The migration test checks that this constant names the single Alembic head.
+contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
+`services/api/src/ge_api/db/schema_revision.py` reads each script's `revision` and
+`down_revision` from `services/api/migrations` as literals, never running a script or
+following a symbolic link (a link refuses the read), and
+Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`.
+More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
+`test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
+one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
 
 ## Inline launch presentation
 
@@ -2291,7 +2297,10 @@ own-key route is unreleased, because the table is the only record of those entri
 Migration `e3a9c51f7b20` (2026-10-18) adds `gateway_login_models.cache_markers`, so an
 entry written without prompt-cache markers is rewritten on its login's next run, and
 `cost_attribution.n_cache_write_tokens`, the cache-write count a direct OpenRouter
-reconciliation priced and compares on replay.
+reconciliation priced and compares on replay. Ingest, `sync_cost_attribution` and that
+reconcile write the column from `checked_cache_writes`. NULL means the total is unknown
+(or the guard dropped it because reads plus writes exceed the input), never zero, and
+`ge_api.cli backfill-cache-write-tokens` fills only null rows that have a total.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

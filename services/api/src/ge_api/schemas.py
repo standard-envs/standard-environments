@@ -4340,6 +4340,13 @@ class BenchmarkLeaderboardPage(Page[BenchmarkLeaderboardRow]):
         default=None,
         description="When the stored page was calculated; absent for a live read.",
     )
+    building: bool = Field(
+        default=False,
+        description=(
+            "No stored page yet and its build is asked for; the page arrives over "
+            "Zero or on the `leaderboard:` live subject."
+        ),
+    )
     #: Every row a live build scored and the task keys it scored over, for round
     #: completion; empty on a stored page and never serialized. Review 1444: both
     #: `_row_gap` callers read a live build, and a stored page's empty lists would only

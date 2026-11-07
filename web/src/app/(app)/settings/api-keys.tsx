@@ -42,7 +42,7 @@ export function ApiKeys() {
 
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
-      <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
+      <p data-docs-target="settings-api-keys-cli" tabIndex={-1} className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Keys for the <code>se</code> command line: <code>se auth --url {"<site>"}/api/ge</code>, then{" "}
         <code>se push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
         keys; do that here.
@@ -50,7 +50,7 @@ export function ApiKeys() {
 
       {/* Keys exist for `se push`, which only an account that can write may use. */}
       {canWrite ? (
-      <section className="surface-card space-y-3 p-4">
+      <section data-docs-target="settings-api-keys-create" tabIndex={-1} className="surface-card space-y-3 p-4">
         <h2 className="text-[12.5px] font-medium">Create a key</h2>
         <div className="flex flex-wrap items-end gap-4 text-[12px]">
           <label className="grid gap-1">
@@ -103,7 +103,7 @@ export function ApiKeys() {
       </section>
       ) : null}
 
-      <section className="surface-card space-y-2 p-4">
+      <section data-docs-target="settings-api-keys-revoke" tabIndex={-1} className="surface-card space-y-2 p-4">
         <h2 className="text-[12.5px] font-medium">Your keys</h2>
         {keys.isLoading ? <p className="text-[11.5px] text-faint">Loading…</p> : null}
         {keys.data && live.length === 0 ? <p className="text-[11.5px] text-faint">No active keys.</p> : null}

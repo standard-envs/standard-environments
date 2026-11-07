@@ -8,7 +8,7 @@ from alembic import command
 from sqlalchemy.orm import Session
 from test_migrations import _alembic_config
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import Analysis, SkillOverlay, User
 from ge_api.testing import temporary_migrated_database
 from ge_core.ports.identity import Role
@@ -67,7 +67,7 @@ def test_refinement_downgrade_preserves_ordinary_override_analysis(database_url)
                 # The refused downgrade rolls back whole: the schema stays at head.
                 assert (
                     conn.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                    == ALEMBIC_HEAD
+                    == alembic_head()
                 )
                 conn.execute(
                     sa.text("DELETE FROM analyses WHERE analysis_id=:id"),

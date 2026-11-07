@@ -17,12 +17,19 @@ import { STUDIO_LOAD_HELP, type LoadFieldHelp } from "@/lib/studio-load-help";
 
 // Retries of one failed progress read, after 1, 2 and 4 s, before giving up.
 const MAX_PROGRESS_FAILURES = 3;
+// Studio exposes progress only as a snapshot, so a running load is read again this long after each reply.
+const PROGRESS_SAMPLE_MS = 2_000;
+// A deploy restart keeps the API away about a minute (2026-11-02 boot rerun), so sampled
+// reads failing for twice that end the load the way a change notice's failed read does.
+const SAMPLE_OUTAGE_MS = 120_000;
+// polling-allowed: sampling StudioLoadForm Studio exposes progress only as a snapshot, sampled only while a viewer watches a running load
 // Mirrors StudioLoadRequest (services/api schemas): 32 entries, 200 chars each.
 const MAX_EXTRA_ARGS = 32;
 const MAX_EXTRA_ARG_CHARS = 200;
 const ACTION_UNAVAILABLE = "Loading is not available in this view.";
 const IDLE_MESSAGE = "Load is no longer tracked; refresh the server to re-check.";
 
+// polling-allowed: retry readWithRetries failure-only backoff of 1, 2 and 4 s, three retries
 /** Run `read`, retrying a failed attempt after 1, 2 and 4 s unless `stopped()`; only a
  *  failed request is retried, so an unchanged load is never re-read on a timer. */
 function readWithRetries<T>(read: () => Promise<T>, stopped: () => boolean, retries = MAX_PROGRESS_FAILURES, delayMs = 1_000): Promise<T> {
@@ -148,6 +155,17 @@ export interface StudioLoadFormProps {
   readonly onActiveChange?: (active: boolean) => void;
 }
 
+/** Whether the document is visible, following the Page Visibility API. */
+function useDocumentVisible(): boolean {
+  const [visible, setVisible] = useState(() => typeof document === "undefined" || document.visibilityState !== "hidden");
+  useEffect(() => {
+    const onChange = () => setVisible(document.visibilityState !== "hidden");
+    document.addEventListener("visibilitychange", onChange);
+    return () => document.removeEventListener("visibilitychange", onChange);
+  }, []);
+  return visible;
+}
+
 /** Edit one Studio load request and report verified completion. */
 export function StudioLoadForm({
   endpointId,
@@ -211,7 +229,14 @@ export function StudioLoadForm({
     (set: (value: string) => void) =>
     (event: { target: { value: string } }) =>
       set(event.target.value);
-  const [status, setStatus] = useState<StudioLoadStatus | null>(null);
+  const [status, setStatusState] = useState<StudioLoadStatus | null>(null);
+  // Counts replies, so the sampler waits a full period after each one even when two replies are equal.
+  const [replies, setReplies] = useState(0);
+  /** Keep a reply and count it. */
+  const setStatus = (next: StudioLoadStatus | null) => {
+    setStatusState(next);
+    setReplies((count) => count + 1);
+  };
   const [unloading, setUnloading] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const live = useLiveEvents();
@@ -224,12 +249,37 @@ export function StudioLoadForm({
   const followTokenRef = useRef(0);
   // Ends a settings wait, and its live subscription, when following stops.
   const settingsWaitRef = useRef<AbortController | null>(null);
+  // Reads progress once more as a change would, set by whichever wait is running.
+  const rereadRef = useRef<(() => void) | null>(null);
+  // True while a progress read (retries included) is under way, so the sampler never stacks one on it.
+  const readingRef = useRef(false);
+  // Marks the one read the sampler starts: its final failure means the API is unreachable, not that the load failed.
+  const sampledRef = useRef(false);
+  // When sampled reads began failing in a row; a read that lands clears it.
+  const outageSinceRef = useRef<number | null>(null);
+
+  /** Whether the read starting now is the sampler's; clears the mark so the next read is not. */
+  function takeSampled() {
+    const sampled = sampledRef.current;
+    sampledRef.current = false;
+    return sampled;
+  }
+
+  /** Whether sampled reads have been failing for less than `SAMPLE_OUTAGE_MS`. */
+  function outageContinues() {
+    const now = Date.now();
+    outageSinceRef.current ??= now;
+    return now - outageSinceRef.current < SAMPLE_OUTAGE_MS;
+  }
 
   /** Stop every wait on this model's load: the progress follow and a settings wait. */
   function stopFollowing() {
     followTokenRef.current += 1;
     followStopRef.current?.();
     followStopRef.current = null;
+    rereadRef.current = null;
+    sampledRef.current = false;
+    outageSinceRef.current = null;
     settingsWaitRef.current?.abort(new Error("Settings editor changed during load."));
     settingsWaitRef.current = null;
   }
@@ -260,12 +310,27 @@ export function StudioLoadForm({
     onActiveChangeRef.current?.(loading);
   }, [loading]);
   useEffect(() => () => onActiveChangeRef.current?.(false), []);
+  const visible = useDocumentVisible();
+  // Review note: Code rule 10 bars timed reads; the owner approved this one on 2026-11-07. Studio
+  // pushes no progress, so a visible form reads a running load one period after each reply, and
+  // stops when the load ends, the tab hides or the form unmounts (`polling-allowed: sampling` above).
+  useEffect(() => {
+    if (!loading || !visible) return;
+    const timer = setTimeout(() => {
+      const reread = rereadRef.current;
+      if (readingRef.current || !reread) return;
+      sampledRef.current = true;
+      reread();
+    }, PROGRESS_SAMPLE_MS);
+    return () => clearTimeout(timer);
+  }, [loading, visible, replies]);
 
   /** Re-read a running load's progress and reconcile terminal model identity changes. */
-  function readProgress(token: number): Promise<void> {
+  function readProgress(token: number, sampled = false): Promise<void> {
     return readWithRetries(() => onLoadProgress(endpointId, model.gatewayAlias), () => followTokenRef.current !== token)
       .then(async (next) => {
         if (followTokenRef.current !== token) return;
+        outageSinceRef.current = null;
         if (!next) {
           stopFollowing();
           setStatus(idleStatus("failed", ACTION_UNAVAILABLE));
@@ -287,6 +352,11 @@ export function StudioLoadForm({
       })
       .catch((error: unknown) => {
         if (followTokenRef.current !== token) return;
+        // A sample that cannot reach the API leaves the load running, for up to SAMPLE_OUTAGE_MS.
+        if (sampled && outageContinues()) {
+          setReplies((count) => count + 1);
+          return;
+        }
         stopFollowing();
         setStatus(
           idleStatus(
@@ -304,12 +374,18 @@ export function StudioLoadForm({
   function startFollowing(since: number) {
     stopFollowing();
     const token = followTokenRef.current;
-    if (live && endpointsSubject) {
-      const follow = oneAtATime(async () => {
-        if (followTokenRef.current === token) await readProgress(token);
-      });
-      followStopRef.current = live.add([endpointsSubject], follow, since);
-    }
+    const follow = oneAtATime(async () => {
+      const sampled = takeSampled();
+      if (followTokenRef.current !== token) return;
+      readingRef.current = true;
+      try {
+        await readProgress(token, sampled);
+      } finally {
+        readingRef.current = false;
+      }
+    });
+    rereadRef.current = follow;
+    if (live && endpointsSubject) followStopRef.current = live.add([endpointsSubject], follow, since);
   }
 
   /** Submit the standalone editor and reconcile successful or failed terminal loads. */
@@ -409,21 +485,34 @@ export function StudioLoadForm({
       // re-reading on each change it records to the viewer's endpoints.
       if (next?.state === "loading") {
         setStatus(next);
+        let latest = next;
         const wait = new AbortController();
         settingsWaitRef.current = wait;
         next = await readUntil(live, {
           subjects: endpointsSubject ? [endpointsSubject] : [],
           read: async () => {
+            const sampled = takeSampled();
+            readingRef.current = true;
             try {
               const read = await readWithRetries(
                 () => onLoadProgress(endpointId, model.gatewayAlias),
                 () => token !== followTokenRef.current,
               );
-              if (read?.state === "loading" && token === followTokenRef.current) setStatus(read);
+              outageSinceRef.current = null;
+              if (read?.state === "loading" && token === followTokenRef.current) {
+                latest = read;
+                setStatus(read);
+              }
               return read;
             } catch (error) {
+              if (sampled && token === followTokenRef.current && outageContinues()) {
+                setReplies((count) => count + 1);
+                return latest;
+              }
               if (token === followTokenRef.current) await onLoaded();
               throw error;
+            } finally {
+              readingRef.current = false;
             }
           },
           done: (read) => read?.state !== "loading",
@@ -432,6 +521,9 @@ export function StudioLoadForm({
           cancelled: () => token !== followTokenRef.current,
           since,
           signal: wait.signal,
+          onReread: (run) => {
+            if (token === followTokenRef.current) rereadRef.current = run;
+          },
         });
       }
       if (token !== followTokenRef.current) throw new Error("Settings editor changed during load.");

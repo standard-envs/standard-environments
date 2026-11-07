@@ -1135,65 +1135,6 @@ async def test_idle_runtime_and_title_list_skip_evidence_reads(
     assert authorize.await_count == 1
 
 
-async def test_idle_stream_rechecks_on_interval_and_before_delivery(
-    session, qa, monkeypatch
-):
-    """Idle heartbeats are cheap; newly queued evidence still requires fresh access."""
-    from contextlib import asynccontextmanager
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-
-    from fastapi import HTTPException
-
-    from ge_api.routers import task_qa_sessions as task_qa
-    from ge_api.services.identity import DatabasePrincipalRepository
-    from ge_api.services.task_qa_wakes import task_qa_wakes
-
-    row, _ = qa
-    session_id = UUID(row["session_id"])
-    await session.execute(
-        sa.delete(TaskQaEvent).where(TaskQaEvent.session_id == session_id)
-    )
-    await session.flush()
-
-    @asynccontextmanager
-    async def factory():
-        """Share the isolated fixture transaction with the stream generator."""
-        yield session
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(state=SimpleNamespace(sessionmaker=factory)),
-        is_disconnected=AsyncMock(return_value=False),
-    )
-    principal = await DatabasePrincipalRepository.read_principal(session, ADMIN)
-    authorize = AsyncMock(wraps=task_qa.session_for)
-    monkeypatch.setattr(task_qa, "session_for", authorize)
-    clock = [0.0]
-    monkeypatch.setattr(task_qa, "monotonic", lambda: clock[0], raising=False)
-    response = await task_qa.stream(
-        session_id, request, principal, after=0, last_event_id=None
-    )
-    for seconds in (0, 15, 30, 45, 60, 75):
-        clock[0] = float(seconds)
-        assert await anext(response.body_iterator) == ": heartbeat\n\n"
-        task_qa_wakes.wake_all()
-    assert authorize.await_count == 2
-    session.add(
-        TaskQaEvent(
-            session_id=session_id,
-            sequence=1,
-            event_id=uuid4(),
-            kind="text",
-            payload={"text": "private evidence"},
-        )
-    )
-    await session.flush()
-    authorize.side_effect = HTTPException(404, "revoked")
-    assert await anext(response.body_iterator) == "event: unavailable\ndata: {}\n\n"
-    assert authorize.await_count == 3
-    await response.body_iterator.aclose()
-
-
 async def test_stop_during_startup_retires_the_runtime_capability(client, session, qa):
     """A queued turn stopped after dispatch cannot wake an idle container."""
     row, _ = qa

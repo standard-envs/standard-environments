@@ -12,6 +12,12 @@ covers:
   - "web/src/components/docs/docs-blocks.tsx"
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
+  - "web/src/components/docs/docs-reader.tsx"
+  - "web/src/components/docs/docs-reader.test.tsx"
+  - "web/src/components/docs/docs-default-guide.test.tsx"
+  - "web/src/lib/docs-context.tsx"
+  - "web/src/lib/docs-context.test.tsx"
+  - "web/src/lib/docs-targets.ts"
   - "web/src/components/account-scoped-shell.tsx"
 ---
 
@@ -55,8 +61,13 @@ and suspend the command palette. Focus wraps among visible modal controls,
 including disclosure summaries.
 Navigation starts open and its manual collapse state is saved locally. Search,
 hierarchy, section links and ordinary inline guide links remain in the pane;
-modified link clicks retain browser behavior and section links preserve the current
-workspace query. Fragment-only article links select their passage without overwriting
+deeper headings nest under the preceding higher-level section heading in the tree
+outline, selecting a hidden child guide or subsection expands its collapsed
+ancestors, selecting a guide or section reveals its bound app target (preferring
+a mounted target when multiple targets bind the same section, skipping
+permission-gated targets unavailable to the viewer, and walking enclosing ancestor
+headings from nearest parent outward for unbound subsections), modified link clicks
+retain browser behavior and section links preserve the current workspace query. Fragment-only article links select their passage without overwriting
 an app-owned fragment. A hierarchy error is shown as an error, not an empty catalog.
 Historical guide URLs highlight the
 current guide in the tree. Switching guides returns the reader
@@ -82,7 +93,11 @@ own paper palette and receives published live updates.
 ## Following app context
 
 Scroll to selection is opt-in. Registered targets connect controls and guide
-passages in both directions. On opening, a visible contextual control takes precedence
+passages in both directions through the tree and inline links without a separate
+per-target button row at the bottom of the article. When revealing a target on
+the current route whose `href` carries a different query string (such as
+`/settings?section=...`), the provider pushes the target URL before focusing its
+control. On opening, a visible contextual control takes precedence
 over its generic route, using the last focused or clicked control when available.
 With Follow enabled, reopening after focusing a different contextual control selects
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
@@ -106,4 +121,6 @@ add browser history entries; automatic following replaces them. Disabling Follow
 cancels its pending reveals but keeps explicitly requested reveals.
 
 The operator client validates the private starter-guide import response, including
-created pages and existing page IDs for the editor handoff.
+created pages and existing page IDs for the editor handoff. Integration tests in
+`docs-default-guide.test.tsx` verify default landing selection, follow-mode
+route and passage transitions, browser history restoration and fragment preservation.

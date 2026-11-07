@@ -1,6 +1,7 @@
 "use client";
 
 import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
@@ -41,6 +42,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
     );
   }
   const data = query.data!;
+  if (data.building) return <section aria-label="Overall leaderboard" className="space-y-4 p-4">{settings}<p role="status">{BUILDING_PAGE}</p></section>;
 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
