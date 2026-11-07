@@ -23,6 +23,8 @@ chains require manual review.
 
 Escaped command characters are normalized before command lookup; leading literal
 redirections retain command position, including quoted operands and descriptor copies.
+Physical line continuations and quoted newlines retain command context; arithmetic
+`for` headers accept compact spelling and a directly following `do`.
 
 Quoted arguments and heredoc data are masked while executable command substitutions
 and supported shell-stdin heredocs remain visible. Literal YAML command blocks start
@@ -38,3 +40,5 @@ remain integration responsibilities. A missing candidate does not prove the abse
 of polling; dynamic syntax and unsupported shell grammar require manual review.
 Backtick substitutions, concatenated quoted command words and process substitutions
 remain manual review boundaries.
+Execution prefixes such as exec, nice, nohup, timeout and sudo, including their option
+operands, require manual review; ONBUILD and HEALTHCHECK require configuration composition.

@@ -390,3 +390,48 @@ def test_shell_runtime_resolves_literal_wait_commands(command):
         ["/bin/sh", "-c", source], check=True, capture_output=True, text=True
     )
     assert result.stdout == "called:1\n"
+
+
+@pytest.mark.parametrize(
+    "source,count",
+    [
+        ("for((i=0;i<1;i++)); do sleep 1; done", 1),
+        ("for ((i=0;i<1;i++)) do sleep 1; done", 1),
+        ("for((i=0;i<1;i++)) do sleep 1; done", 1),
+        ("while :; do docker run img \\\n sleep 10; done", 0),
+        ("while :; do sl\\\neep 1; done", 1),
+        ('while :; do echo "continued\\\nargument" sleep 1; done', 0),
+        ('while :; do echo "multiline\nargument" sleep 1; done', 0),
+        ("while :; do echo 'multiline\nargument' sleep 1; done", 0),
+    ],
+)
+def test_shell_physical_lines_keep_command_context(source, count):
+    """Shell continuations and quoted newlines do not start argument commands."""
+    assert sum(shell_sites("scripts/example.sh", source).values()) == count
+
+
+@pytest.mark.parametrize("header", ["for((i=0;i<1;i++));", "for ((i=0;i<1;i++))"])
+def test_bash_arithmetic_loop_headers_execute(header):
+    """Prove both arithmetic loop spellings with one harmless iteration."""
+    result = subprocess.run(
+        ["/bin/bash", "-c", f'{header} do printf "called\\n"; done'],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    assert result.stdout == "called\n"
+
+
+@pytest.mark.parametrize("wrapper", ["exec", "nice", "nohup", "timeout 5", "sudo"])
+def test_unmodeled_shell_prefixes_require_manual_review(wrapper):
+    """Keep execution-prefix inference outside this literal command contract."""
+    assert not shell_sites("scripts/example.sh", f"while :; do {wrapper} sleep 1; done")
+
+
+@pytest.mark.parametrize(
+    "instruction", ["ONBUILD RUN", "HEALTHCHECK --interval=10s CMD"]
+)
+def test_deferred_and_health_docker_instructions_require_composition(instruction):
+    """Later configuration composition owns health probes and deferred builds."""
+    source = f"{instruction} while :; do sleep 1; done"
+    assert not docker_shell_sites("images/Dockerfile", source)

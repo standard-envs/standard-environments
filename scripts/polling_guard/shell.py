@@ -19,12 +19,16 @@ def mask_shell(source: str, *, words: bool = False) -> str:
     offset = 0
     while offset < len(source):
         char = source[offset]
+        if words and quote and char == "\n":
+            masked[offset] = " "
         if quote == "'":
             if char == quote:
                 quote = ""
         elif char == "\\":
-            if not quote and offset + 1 < len(source) and source[offset + 1] != "\n":
+            if not quote and offset + 1 < len(source):
                 masked[offset : offset + 2] = source[offset : offset + 2]
+            elif words and source[offset + 1 : offset + 2] == "\n":
+                masked[offset + 1] = " "
             offset += 2
             continue
         elif source.startswith("$((", offset):
@@ -199,7 +203,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             + re.sub(r"[^\n]", " ", shell[function.start() : end + 1])
             + shell[end + 1 :]
         )
-    shell = re.sub(r"\\\n", " ", shell)
+    shell = re.sub(r"\\\n", "", shell)
     called: set[str] = set()
     command = True
     command_options = False
@@ -233,9 +237,10 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
             command_options = True
         elif not word.startswith("-"):
             command_options = False
-        if word in {"while", "until", "for", "select"} or word.startswith("for "):
+        arithmetic_for = re.match(r"for\s*\(\(", word) is not None
+        if word in {"while", "until", "for", "select"} or arithmetic_for:
             depth += 1
-            command = word in {"while", "until"}
+            command = word in {"while", "until"} or arithmetic_for
             continue
         if word == "done":
             depth = max(0, depth - 1)
@@ -254,7 +259,7 @@ def shell_sites(path: str, source: str, symbol: str = "<shell>") -> Counter[Site
 
 
 def docker_shell_sites(path: str, source: str) -> Counter[Site]:
-    """Scan shell-form Docker commands without reading exec-form arguments."""
+    """Scan literal RUN/CMD/ENTRYPOINT shell commands and RUN heredocs."""
     # Custom Docker escape directives require manual review; only backslash is joined.
     sites: Counter[Site] = Counter()
     source = re.sub(r"(?m)^[ \t]*#[^\n]*\n", "", source)
