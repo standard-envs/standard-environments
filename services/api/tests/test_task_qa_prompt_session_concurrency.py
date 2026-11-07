@@ -48,7 +48,9 @@ async def test_qa_github_transport_has_no_open_request_transaction(
         monkeypatch.setattr(transport, "handler", recording)
         args = (principal, db, api_app.state.github_app, bundle_storage)
         if operation == "create":
-            result = await routes.start_session(QaCreate(benchmark_id=benchmark), *args)
+            result = await routes.start_session(
+                QaCreate(benchmark_id=benchmark), *args, api_app.state.services, None
+            )
         elif operation == "read":
             result = await routes.read_session(UUID(row["session_id"]), *args)
         elif operation == "update":
@@ -201,7 +203,10 @@ async def test_picked_prompts_change_after_discovery_requires_reload(
             args = (principal, request_db, api_app.state.github_app, bundle_storage)
             if operation == "create":
                 return await routes.start_session(
-                    QaCreate(benchmark_id=benchmark), *args
+                    QaCreate(benchmark_id=benchmark),
+                    *args,
+                    api_app.state.services,
+                    None,
                 )
             if operation == "update":
                 return await routes.update_context(

@@ -648,6 +648,9 @@ class PluginRunActivities:
                     raise RuntimeError(
                         "plugin execution is still stopping; retry finish"
                     )
+            # The execution has stopped, so its gateway key is done: a rotation or
+            # filing failure below retries finish but never keeps the key alive.
+            await release_gateway(deps, analysis_id)
             # Closed before any delete path below: usage outlives the analysis (R20).
             await close_cloud_run(
                 deps.sessions, deps.jobs, plugin_run_attempt_key(analysis_id), execution
@@ -687,7 +690,6 @@ class PluginRunActivities:
             completed = True
         finally:
             if completed:
-                await release_gateway(deps, analysis_id)
                 await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
         await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)

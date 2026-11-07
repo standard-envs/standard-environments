@@ -2482,6 +2482,37 @@ async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
     assert route.ended_at is not None and route.released_at is None
 
 
+async def test_a_stopped_runs_key_is_revoked_even_when_filing_fails(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """Once the execution has stopped its key is revoked, so a rotation or filing
+    failure that retries finish never keeps the key alive meanwhile."""
+    from ge_worker import plugin_runs as plugin_runs_module
+
+    analysis_id = await _seed(sessions, store)
+    gateway = FakeGateway()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    async def unavailable(*_args, **_kwargs):  # noqa: ANN002, ANN003, ANN202
+        """Secret Manager down while filing."""
+        raise OSError("secret manager unavailable")
+
+    monkeypatch.setattr(plugin_runs_module, "read_plugin_result", unavailable)
+
+    with pytest.raises(OSError, match="secret manager unavailable"):
+        await PluginRunActivities(deps).finish(
+            str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+        )
+
+    ((released,),) = [gateway.released]
+    assert released.key_alias == f"ge-job-{analysis_id}"
+
+
 async def test_a_run_deleted_while_it_executes_still_has_its_gateway_key_revoked(
     sessions, store, tmp_path
 ) -> None:
