@@ -2301,6 +2301,12 @@ reconciliation priced and compares on replay. Ingest, `sync_cost_attribution` an
 reconcile write the column from `checked_cache_writes`. NULL means the total is unknown
 (or the guard dropped it because reads plus writes exceed the input), never zero, and
 `ge_api.cli backfill-cache-write-tokens` fills only null rows that have a total.
+`job_serving_providers` (migration `b7c41e8a2d90`) stores, per job, model and
+serving provider, the gateway's call count and prompt, cache-read and
+cache-write tokens. A settle upserts those totals, so a replay does not add
+them, and deleting the job deletes the rows. `cache_share_by_provider` reads
+the cache-read share. Past calls are not backfilled, and a run that never
+reached the gateway has no row.
 
 The same submission freezes the model's sampling (2026-10-04):
 the fields of `SelfHostedAliasFacts.sampling` that the route's protocol carries

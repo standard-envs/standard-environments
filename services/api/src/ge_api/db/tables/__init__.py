@@ -198,6 +198,7 @@ from ge_api.db.tables.leaderboard_groups import LeaderboardGroup, WatchedGroup
 from ge_api.db.tables.ledger import (
     LEDGER_APPEND_ONLY_TRIGGER,
     CostAttribution,
+    JobServingProvider,
     LedgerEntry,
 )
 from ge_api.db.tables.market import (
@@ -368,6 +369,7 @@ __all__ = [
     "ComputeUsageClose",
     "ComputeUsageMeasurement",
     "CostAttribution",
+    "JobServingProvider",
     "Dataset",
     "DatasetPrivateApp",
     "DatasetPrivateAppCredential",

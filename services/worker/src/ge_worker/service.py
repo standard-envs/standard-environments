@@ -121,6 +121,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     lane_output_storage_for,
 )
+from ge_api.services.job_serving_providers import record_job_serving_providers
 from ge_api.services.jobs import (
     IMAGE_PUBLISH_WAIT_CEILING,
     WORKER_LOCAL_ENVIRONMENTS,
@@ -4065,6 +4066,7 @@ class JobService:
                     await session.get(DraftRevisionRun, job.job_id) is None
                 )
             model_identity = _route_model_identity(job.gateway_route)
+            gateway_usage = await self._gateway_usage(job)
             ingested = await ingest_job_result(
                 session,
                 job.job_id,
@@ -4089,13 +4091,14 @@ class JobService:
                     if job.kind == HARBOR_RUN_KIND and not resolve_task_by_digest
                     else None
                 ),
-                gateway_usage=await self._gateway_usage(job),
+                gateway_usage=gateway_usage,
                 model_catalogs=self._model_catalogs,
                 canonical_model_name=model_identity[0] if model_identity else None,
                 canonical_model_provider=(
                     model_identity[1] if model_identity else None
                 ),
             )
+            await record_job_serving_providers(session, job.job_id, gateway_usage)
         except FileNotFoundError as exc:
             if current.status is RunStatus.SUCCEEDED:
                 error = f"harbor reported success but wrote no result: {exc}"

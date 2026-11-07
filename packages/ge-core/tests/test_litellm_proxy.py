@@ -571,7 +571,10 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
         "store_model_in_db": True,
         "forward_client_headers_to_llm_api": True,
     }
-    assert config["litellm_settings"]["callbacks"] == ["strip_provider_headers.handler"]
+    assert config["litellm_settings"]["callbacks"] == [
+        "strip_provider_headers.handler",
+        "ge_callbacks.proxy_handler_instance",
+    ]
 
 
 def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
@@ -818,6 +821,139 @@ async def test_key_usage_is_none_when_the_proxy_returns_no_log_list() -> None:
             base_url="http://127.0.0.1:4000", master_key="sk-master-secret", http=http
         )
         assert await client.key_usage("abc") is None
+
+
+def _spend_fixture(name: str) -> dict[str, object]:
+    """One spend row LiteLLM built, not a hand-written stand-in."""
+    path = Path(__file__).parent / "fixtures" / name
+    loaded = json.loads(path.read_text())
+    if not isinstance(loaded, dict):
+        raise AssertionError(f"{name} is not an object")
+    return loaded
+
+
+def _usage_transport(rows: list[object]) -> httpx.MockTransport:
+    """A spend-log response of exactly `rows`."""
+
+    def respond(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=rows)
+
+    return httpx.MockTransport(respond)
+
+
+async def _key_usage(rows: list[object]):
+    """What key_usage returns for a spend log of exactly `rows`."""
+    async with httpx.AsyncClient(transport=_usage_transport(rows)) as http:
+        client = LiteLlmProxyClient(
+            base_url="http://127.0.0.1:4000",
+            master_key="sk-master-secret",
+            http=http,
+        )
+        return await client.key_usage("hashed-token")
+
+
+async def test_key_usage_groups_rows_by_model_and_serving_provider() -> None:
+    """Two providers of one model stay separate, and the job total includes both."""
+    wafer = _spend_fixture("spend_row_fixture_acompletion.json")
+    crusoe = _spend_fixture("spend_row_fixture_anthropic_messages.json")
+    metadata = crusoe["metadata"]
+    assert isinstance(metadata, dict)
+    metadata["spend_logs_metadata"] = {"served_by": "Crusoe"}
+    usage = await _key_usage([wafer, crusoe])
+
+    assert usage is not None
+    assert (usage.requests, usage.prompt_tokens, usage.completion_tokens) == (
+        2,
+        10000,
+        2,
+    )
+    assert [
+        (
+            item.model,
+            item.provider,
+            item.calls,
+            item.prompt_tokens,
+            item.cached_tokens,
+            item.cache_write_tokens,
+        )
+        for item in usage.providers
+    ] == [
+        (
+            "openrouter/deepseek/deepseek-v4-flash",
+            "Crusoe",
+            1,
+            5000,
+            4800,
+            0,
+        ),
+        (
+            "openrouter/deepseek/deepseek-v4-flash",
+            "Wafer",
+            1,
+            5000,
+            4800,
+            0,
+        ),
+    ]
+
+
+async def test_key_usage_counts_unstamped_rows_in_totals_but_not_in_providers() -> None:
+    """A row with no serving provider still counts, and gets no provider group."""
+    stamped = _spend_fixture("spend_row_fixture_acompletion.json")
+    usage = await _key_usage(
+        [
+            stamped,
+            {
+                "model": "openrouter/openai/gpt-4.1",
+                "prompt_tokens": 100,
+                "completion_tokens": 1,
+                "spend": 0.0,
+                "metadata": {},
+            },
+        ]
+    )
+
+    assert usage is not None
+    assert (usage.requests, usage.prompt_tokens) == (2, 5100)
+    assert [item.provider for item in usage.providers] == ["Wafer"]
+    assert usage.providers[0].calls == 1
+
+
+async def test_key_usage_reads_cached_and_write_tokens_from_the_usage_object() -> None:
+    """Cache read and write counts come from prompt_tokens_details, summed per group."""
+    usage = await _key_usage(
+        [
+            _spend_fixture("spend_row_fixture_acompletion.json"),
+            _spend_fixture("spend_row_fixture_anthropic_messages.json"),
+        ]
+    )
+
+    assert usage is not None
+    assert len(usage.providers) == 1
+    group = usage.providers[0]
+    assert (group.provider, group.calls, group.prompt_tokens) == ("Wafer", 2, 10000)
+    assert (group.cached_tokens, group.cache_write_tokens) == (9600, 0)
+
+
+async def test_key_usage_cached_tokens_are_none_when_a_row_does_not_report_them() -> (
+    None
+):
+    """One row that omits a cache count makes that count unknown for the group."""
+    first = _spend_fixture("spend_row_fixture_acompletion.json")
+    second = _spend_fixture("spend_row_fixture_anthropic_messages.json")
+    metadata = second["metadata"]
+    assert isinstance(metadata, dict)
+    usage_object = metadata["usage_object"]
+    assert isinstance(usage_object, dict)
+    details = usage_object["prompt_tokens_details"]
+    assert isinstance(details, dict)
+    del details["cached_tokens"]
+    usage = await _key_usage([first, second])
+
+    assert usage is not None
+    assert len(usage.providers) == 1
+    assert usage.providers[0].cached_tokens is None
+    assert usage.providers[0].cache_write_tokens == 0
 
 
 def _pricing_payload() -> dict[str, object]:

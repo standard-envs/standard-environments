@@ -7932,3 +7932,105 @@ async def test_a_task_secret_revoked_before_the_launch_fence_is_not_submitted(
 
     assert runner.submissions == []
     assert "no longer available" in (job.last_error or "")
+
+
+async def test_settle_records_serving_providers_once_across_a_replay(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    """Settle stores provider totals once; a replay does not add them."""
+    from ge_api.db.tables import JobServingProvider
+    from ge_core.ports.gateway_route import ProviderUsage
+    from ge_core.ports.model_gateway import ModelTarget
+
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    lifecycle.usage_value = GatewayUsage(
+        requests=2,
+        prompt_tokens=10000,
+        completion_tokens=2,
+        spend_usd=0.0,
+        providers=(
+            ProviderUsage(
+                model="openrouter/deepseek/deepseek-v4-flash",
+                provider="Wafer",
+                calls=2,
+                prompt_tokens=10000,
+                cached_tokens=9600,
+                cache_write_tokens=0,
+            ),
+        ),
+    )
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "serving-provider",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        label="serving provider judge",
+        secret="sk-serving-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="serving-provider-test",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+    )
+    await session.commit()
+    await drive(service)
+    runner.status_value = RunStatus.SUCCEEDED
+    await drive(service)
+
+    async def stored():
+        """The serving-provider rows this settle wrote for the job."""
+        return (
+            await session.scalars(
+                sa.select(JobServingProvider)
+                .where(JobServingProvider.job_id == job.job_id)
+                .execution_options(populate_existing=True)
+            )
+        ).all()
+
+    rows = await stored()
+    assert [
+        (
+            row.provider,
+            row.calls,
+            row.prompt_tokens,
+            row.cached_tokens,
+            row.cache_write_tokens,
+        )
+        for row in rows
+    ] == [("Wafer", 2, 10000, 9600, 0)]
+
+    job.status = RunStatus.RUNNING
+    job.finished_at = None
+    await session.commit()
+    await drive(service)
+
+    assert [
+        (
+            row.provider,
+            row.calls,
+            row.prompt_tokens,
+            row.cached_tokens,
+            row.cache_write_tokens,
+        )
+        for row in await stored()
+    ] == [("Wafer", 2, 10000, 9600, 0)]

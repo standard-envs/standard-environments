@@ -1,0 +1,54 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:51Z"
+  kind: reread
+  status: pass
+  method: "Read the new Serving provider section, the runbook callbacks mount, and the run-submission job_serving_providers sentences against ServingProviderStamp, key_usage, record_job_serving_providers, migration b7c41e8a2d90 and the Cloud Run secret, volume, mount and PYTHONPATH. The Prompt caching section was not rewritten. The rest of each note was not re-read."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:51Z"
+  kind: reread
+  status: pass
+  method: "Read the new Serving provider section, the runbook callbacks mount, and the run-submission job_serving_providers sentences against ServingProviderStamp, key_usage, record_job_serving_providers, migration b7c41e8a2d90 and the Cloud Run secret, volume, mount and PYTHONPATH. The Prompt caching section was not rewritten. The rest of each note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:51Z"
+  kind: reread
+  status: pass
+  method: "Read the new Serving provider section, the runbook callbacks mount, and the run-submission job_serving_providers sentences against ServingProviderStamp, key_usage, record_job_serving_providers, migration b7c41e8a2d90 and the Cloud Run secret, volume, mount and PYTHONPATH. The Prompt caching section was not rewritten. The rest of each note was not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_serving_providers, served_by and cost_attribution. None describes the new table. Not re-read; they are named because run-submission.md gained that paragraph."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_serving_providers, served_by and cost_attribution. None describes the new table. Not re-read; they are named because run-submission.md gained that paragraph."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_serving_providers, served_by and cost_attribution. None describes the new table. Not re-read; they are named because run-submission.md gained that paragraph."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_serving_providers, served_by and cost_attribution. None describes the new table. Not re-read; they are named because run-submission.md gained that paragraph."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for job_serving_providers, served_by and cost_attribution. None describes the new table. Not re-read; they are named because run-submission.md gained that paragraph."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:29:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for job_serving_providers and the expected-table list. The only test_migrations hit is the source list. Not re-read; the test gained one category B table name."
