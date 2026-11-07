@@ -247,9 +247,8 @@ async def import_task_metadata(
     """Resolve, check and (with *apply*) store every record in the JSONL at *path*."""
     report = MetadataImportReport()
     semaphore = asyncio.Semaphore(concurrency)
-    seen: set[UUID] = (
-        set()
-    )  # one row per version per run, so an upsert never repeats a key
+    # One row per version per run, so an upsert never repeats a key.
+    seen: set[UUID] = set()
     seen_records: set[tuple[str, str]] = set()
 
     async def current_sha(target: _Target) -> tuple[str | None, str]:
@@ -266,6 +265,8 @@ async def import_task_metadata(
         for reason in invalid:
             report.add("invalid", reason)
         known, targets = await _resolve(session, records) if records else (set(), {})
+        # End the read transaction: the bundle reads below can take minutes.
+        await session.rollback()
         matched: list[tuple[_Record, _Target]] = []
         for record in records:
             key = (record.dataset, record.task)
@@ -340,4 +341,6 @@ async def import_task_metadata(
                 )
             )
             await session.commit()
+        else:
+            await session.rollback()  # a dry or empty chunk holds nothing open
     return report

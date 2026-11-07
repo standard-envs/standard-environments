@@ -72,4 +72,6 @@ records, so an interrupted run keeps what it finished and a re-run reports
 those as `unchanged`.
 
 Run it like the taxonomy rollout: from a merged checkout, dry run first. The
-command reads task bundles from the configured object storage.
+command reads task bundles from the configured object storage, outside any
+database transaction: each batch's lookup ends before its bundles are read, and
+a dry run commits nothing and leaves nothing open.

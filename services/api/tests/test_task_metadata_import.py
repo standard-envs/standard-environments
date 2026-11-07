@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import json
+from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 import sqlalchemy as sa
-from harbor_dataset_test_support import session_scope_for
 
 from ge_api import cli
 from ge_api.db.schema_revision import ALEMBIC_HEAD
@@ -194,13 +194,50 @@ def _write(path: Path, *records: dict | str) -> Path:
 
 
 async def _run(session, storage, path: Path, **kwargs):
-    """One import of *path*."""
+    """One import of *path*, after committing the fixtures as a publisher would."""
+    await session.commit()
     return await import_task_metadata(session, storage, path, **kwargs)
+
+
+async def test_no_transaction_is_held_while_bundles_are_read(
+    session, users, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """Bundle reads run with no open transaction, and a dry run leaves none behind."""
+    ((_, sha),) = await _published_tasks(
+        session, bundle_storage, tmp_path, root="bench-t", source_task_ids=("t1",)
+    )
+    open_during_reads: list[bool] = []
+    real = task_metadata_import._instruction_sha256
+
+    async def watched(storage, archive_digest):
+        """The real bundle read, noting whether a transaction is open around it."""
+        open_during_reads.append(session.in_transaction())
+        return await real(storage, archive_digest)
+
+    monkeypatch.setattr(task_metadata_import, "_instruction_sha256", watched)
+    path = _write(tmp_path / "m.jsonl", _record("bench-t", "t1", sha))
+
+    report = await _run(session, bundle_storage, path, apply=False)
+
+    assert report.as_json()["written"] == 1
+    assert open_during_reads == [False]
+    assert not session.in_transaction()
+
+
+def _plain_scope(session):
+    """Like production's `session_scope`: a plain session the import may end."""
+
+    @asynccontextmanager
+    async def scope(*_args, **_kwargs):
+        """Yield the test session with no savepoint around it."""
+        yield session
+
+    return scope
 
 
 async def _document(session, task: Task) -> TaskMetadataDocument | None:
     """The stored document for *task*, read fresh from the database."""
-    task_id = task.task_id
+    task_id = sa.inspect(task).identity[0]  # the import expired the loaded objects
     session.expire_all()
     return await session.get(TaskMetadataDocument, task_id)
 
@@ -554,7 +591,8 @@ async def test_the_command_prints_and_writes_the_report(
     )
     path = _write(tmp_path / "m.jsonl", _record("bench-g", "t1", sha))
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: bundle_storage)
-    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
+    monkeypatch.setattr(cli, "session_scope", _plain_scope(session))
+    await session.commit()  # published rows are committed before an import runs
     out = tmp_path / "report.json"
 
     code = await cli._run_task_metadata_import(
@@ -582,7 +620,8 @@ async def test_the_command_exits_nonzero_when_a_record_fails(
         _record("bench-h", "t2", sha),
     )
     monkeypatch.setattr(cli, "build_object_storage", lambda _settings: bundle_storage)
-    monkeypatch.setattr(cli, "session_scope", session_scope_for(session))
+    monkeypatch.setattr(cli, "session_scope", _plain_scope(session))
+    await session.commit()  # published rows are committed before an import runs
 
     code = await cli._run_task_metadata_import(
         cli.build_parser().parse_args(["task-metadata-import", "--input", str(path)])
