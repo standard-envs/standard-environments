@@ -29,3 +29,10 @@
   status: pass
   method: "Reread the combined Prompt caching paragraph against cache_control_points, gateway_login_models._cache_markers, and openrouter_sync._registration. The rest of the note was not reread."
   details: "Own-key logins pass the stored write price and no vendor. The OpenRouter catalog sync passes the catalog write price and registers one exact row per model."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:11:46Z"
+  kind: reread
+  status: pass
+  method: "Reread the combined Prompt caching paragraph against _login_registration and openrouter_sync. The rest of the note was not reread."
+  details: "Own-key Google stays system-only, and the catalog sync still registers one exact row per model."
