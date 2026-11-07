@@ -545,14 +545,26 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
             assert "cache_control_injection_points" not in params
         else:
             assert params["cache_control_injection_points"] == rule
-        if fnmatchcase(model.provider_model_id, "claude-*"):
+        own_key = fnmatchcase(
+            model.provider_model_id, "claude-*"
+        ) or model.provider_model_id in {"qwen3.5-flash", "qwen3.7-flash"}
+        route = _login_route(
+            CredentialProvider.CHEAPERINFERENCE,
+            f"cheaperinference/{model.provider_model_id}",
+        )
+        if own_key:
             assert cheaper.cache_control_points(model.provider_model_id) == rule
-            assert _cache_markers(
-                _login_route(
-                    CredentialProvider.CHEAPERINFERENCE,
-                    f"cheaperinference/{model.provider_model_id}",
-                )
-            )
+            assert _cache_markers(route)
+        elif (model.vendor or "").lower() == "alibaba":
+            assert cheaper.cache_control_points(model.provider_model_id) is None
+            assert not _cache_markers(route)
+    seen = {model.provider_model_id for model in catalog.models}
+    assert {"qwen3.5-flash", "qwen3.7-flash"} <= seen
+    assert any(
+        model.provider_model_id not in {"qwen3.5-flash", "qwen3.7-flash"}
+        and (model.vendor or "").lower() == "alibaba"
+        for model in catalog.models
+    )
 
     gateway = PLATFORM_GATEWAY_PROVIDERS["deepseek"]
     provider = MODEL_PROVIDERS["deepseek"]

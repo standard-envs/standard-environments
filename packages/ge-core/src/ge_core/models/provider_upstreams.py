@@ -57,8 +57,8 @@ class ProviderUpstream:
     #: Appended to ``api_base`` for the provider's model listing; ``None`` when the
     #: gateway cannot list it (an own-key row then gets no listing adapter).
     catalog_path: str | None = None
-    #: Model-id globs whose upstream reads its prompt cache only when the request
-    #: marks it (probes 2026-10-18 and 2026-10-22); the rest cache on their own.
+    #: Model-id globs that need markers. A write price or a catalog vendor can
+    #: mark a model that matches none of these (probes 2026-10-18, 2026-11-07).
     cache_marker_models: tuple[str, ...] = ()
     #: True when this catalog's cache-write price is set only on models that
     #: need markers.
