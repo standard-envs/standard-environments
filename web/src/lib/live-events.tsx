@@ -273,6 +273,11 @@ export function useLiveSubjects(subjects: readonly (string | false | null | unde
   }, [live, signature]);
 }
 
+/** Re-read *queryKey* once the owner's leaderboard page is stored, while the page it holds is Building. */
+export function useBuildingWake(page: { readonly building?: boolean } | undefined, ownerId: string, queryKey: QueryKey): void {
+  useLiveSubjects([page?.building && liveSubject.leaderboard(ownerId)], queryKey);
+}
+
 /** The tab's live stream, for code that subscribes outside a component's lifetime. */
 export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);
@@ -395,6 +400,8 @@ export const liveSubject = {
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
   skill2env: (id: string | null | undefined) => (id ? `skill2env:${id}` : null),
+  /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
+  leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
   scores: "scores",
   pipelines: "pipelines",
   /** Any change to a published benchmark, or its unpublish. */

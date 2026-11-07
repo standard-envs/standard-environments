@@ -246,7 +246,19 @@ nothing sends nothing.
 | `docs_drafts` | none | Admin and Dev operators: documentation draft changes |
 | `pipelines` | none | any signed-in viewer: the pipelines page lists every run |
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished |
+| `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
+
+Migration `20261107_live_leaderboard_pages` sends `leaderboard:<id>` when a leaderboard build
+finishes: a trigger on `analyze_board_parts` fires when a board's mark (part `["stale"]`) is
+deleted and looks up its owner in the stored-page tables (`analyze_group_stats`,
+`analyze_dataset_stats`, `analyze_model_stats`, `analyze_dataset_model_stats`), and a trigger
+on each of those tables fires when a row is deleted (a build that stores nothing, for
+unavailable tasks or runs or no active owner, deletes it, and its mark with it). A save's
+marked placeholder sends nothing. A leaderboard answered Building waits on it and reads its page once more
+(`okf/architectures/analyze-board.md`). Its kind is `open_id`, which `readable_subjects`
+admits for any viewer when the key parses as a row id; the subject carries no content, so it
+shows only that some page of that owner was rebuilt. An `open` kind admits no key at all.
 
 Migration `20261106_live_user_runs` adds one function, `live_user_runs()`, which sends
 `user_runs:<submitted_by>`. Its registry, `USER_RUN_TABLES`, triggers it on insert and delete in
@@ -662,9 +674,10 @@ authorization and durable evidence rules.
   hook proves revocation and token expiry take effect without client cooperation, and
   durable Analyze-board demand plus shared recovery retries rebuild starts lost before
   the hook can observe them.
-  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min and retries failed,
-  skewed or revoked connections after 30 s. Those are credential renewal, failure
-  backoff and recovery waits; classify them by expiry and retry behavior, not as blind
+  `web/src/lib/zero-reads.tsx` renews its sync credential after 4 min, retries failed or
+  revoked connections after 30 s and skewed ones after 30 s, then 60, doubling up to the
+  longest delay a timer takes (back to 30 once a client runs a whole refresh unskewed), and gives each token mint Zero's own 10 s connect
+  deadline. Those are credential renewal, failure backoff, one-shot deadline and recovery waits; classify them by expiry and retry behavior, not as blind
   reads of unchanged application state.
 - `infra/main-vm/ge-release.sh` reads the release object every 30 s, and
   `infra/main-vm/set-release.sh` reads its generation-bound guest report every 5 s. The

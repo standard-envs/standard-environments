@@ -7,6 +7,8 @@ import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
+import { useBuildingWake } from "@/lib/live-events";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { BenchmarkFreshness } from "./benchmark-freshness";
@@ -152,6 +154,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     evidenceSnapshot, evidenceSnapshot,
   );
   useRestFollowsStoredRow(restKey, live);
+  useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);
@@ -235,7 +238,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
         {editing && choices && <ModelGroupEditor key={`${audience}:${editing.key}`} settings={choices} accessGeneration={access.generation} evidenceGeneration={JSON.stringify([evidenceGeneration, live.updatedAt ?? 0])} canEdit={canEdit} initialGroup={draftGroup ?? (editing.create ? newModelGroup(choices) : undefined)} missingGroup={missingGroup} benchmarkId={benchmarkId} ownerKind={ownerKind} audience={audience} onSaved={refresh} onClose={closeEditor} onReload={reloadEditor} />}
       </ModelGroupManager>
     </>}
-    {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data && <>
+    {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void query.refetch()}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
       {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups sort={sort} setSort={setSort} /> : NO_GROUPS}

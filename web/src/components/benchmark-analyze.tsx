@@ -1,7 +1,8 @@
 "use client";
 
 import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useBuildingWake, useLiveSubjects } from "@/lib/live-events";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -534,11 +535,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
+  const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
   const modelPage = useQuery({
-    queryKey: [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"],
+    queryKey: modelPageKey,
     queryFn: ({ signal }) => fetchModelGroupPage(ownerKind, source.id, grouping.audience, 0, [], signal),
     enabled: modelRows, refetchOnWindowFocus: false,
   });
+  useBuildingWake(modelRows ? modelPage.data : undefined, source.id, modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
   // Task QA and GE Analyze name a model group by its id; the stored board names one by a short key, its saved name and `group_id`.
@@ -550,6 +553,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  // A Building page's rows are not stored yet, so the list says Building instead of "No graded attempts".
+  const rowsBuilding = custom && !!rowsPage?.building;
   const runList = useQuery({ queryKey: ["analyze-candidates", identity.userId, source, capabilities.isAdmin], queryFn: ({ signal }) => candidates(source, signal, identity.userId, capabilities.isAdmin), enabled: !custom && workspace === "analysis" });
   const groupRows = useMemo(() => modelRows ? modelPage.data && rowCandidates({ grouping: "models", page: modelPage.data })
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
@@ -824,7 +829,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false }
     {(custom || boardWorkspace) && !modelRows && !modelDeciding && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
     {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
-    {standardList && list.data?.length === 0 ? <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
+    {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
+      : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
     {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId} onView={(id) => setViewed({ id, key: comparisonKey })} onLaunched={/** Load the launched history before recomputing row reports. */ async () => { await client.invalidateQueries({ queryKey: ["analyses", identity.userId, "target"] }); void client.invalidateQueries({ queryKey: ["analyze-metrics", identity.userId] }); }} picks={Object.fromEntries(flat.map((c) => [c.id, pickedFor(picked, c.id)]))} onPick={(id, analysisId) => { setViewed({ id, key: comparisonKey }); pick(id, analysisId); }} launchable={new Set((analyzeRows ? flat.filter((c) => c.children !== undefined).map(withOwner) : available).filter((c) => c.launchable).map((c) => c.id))} rows={list.data ?? []} filter={filter} />

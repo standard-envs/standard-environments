@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ApiRequestError } from "@/data/client";
 
-import { LiveEvents, LiveEventsProvider, readUntil, useLiveSubjects } from "./live-events";
+import { LiveEvents, LiveEventsProvider, readUntil, useBuildingWake, useLiveSubjects } from "./live-events";
 import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "./live-events.test-support";
 
 /** Wait one microtask, the tick in which `LiveEvents` reopens its stream. */
@@ -653,5 +653,29 @@ describe("LiveEventsProvider", () => {
     await waitFor(() => expect(streamSubjects()).toEqual(["user:me"]));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(read).toHaveBeenCalledTimes(shown + 2);
+  });
+});
+
+describe("useBuildingWake", () => {
+  beforeEach(() => installFakeEventSource());
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it("re-reads a Building page when its owner's page is stored, and listens no longer once it is not", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    // Building until the third read: the first, the stream's ready re-read, then the wake.
+    const read = vi.fn(async () => ({ building: read.mock.calls.length < 3 }));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    );
+    renderHook(() => {
+      const page = useQuery({ queryKey: ["board"], queryFn: read });
+      useBuildingWake(page.data, "b1", ["board"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["leaderboard:b1"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    emitChange(["leaderboard:b1"]);
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(streamSubjects()).toEqual([]));
   });
 });

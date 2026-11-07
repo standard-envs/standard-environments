@@ -8,7 +8,7 @@ import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables.identity import (
     Identity,
     IdentityDeletion,
@@ -299,7 +299,7 @@ def test_migration_refuses_to_erase_deletion_tombstones(tombstone_migration_data
         with engine.connect() as connection:
             assert (
                 connection.scalar(sa.text("SELECT version_num FROM alembic_version"))
-                == ALEMBIC_HEAD
+                == alembic_head()
             )
             assert (
                 connection.scalar(

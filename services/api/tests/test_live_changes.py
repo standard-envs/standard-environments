@@ -23,9 +23,16 @@ from test_analysis_deletion_api import _analysis
 from test_trial_stream_invalidation import _FakeListenerConnection, _wait_until
 
 import ge_api.services.task_share_invalidation as invalidation_module
-from ge_api.db.tables import CustomBenchmark, JobSubmission, RunGroup, User
+from ge_api.db.tables import (
+    AnalyzeGroupStats,
+    CustomBenchmark,
+    JobSubmission,
+    RunGroup,
+    User,
+)
 from ge_api.routers import live as live_router
-from ge_api.services import live_changes
+from ge_api.schemas import BenchmarkLeaderboardPage
+from ge_api.services import analyze_parts, live_changes
 from ge_api.services.activity import PLUGIN_USE_SOURCES
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subjects
@@ -359,6 +366,91 @@ async def test_a_published_benchmarks_changes_wake_community_lists(isolated_engi
             assert await asyncio.wait_for(heard.get(), timeout=5) == "community"
 
 
+async def test_a_finished_leaderboard_build_wakes_a_page_waiting_on_it(
+    isolated_engine,
+):
+    """A Building page waits on `leaderboard:<owner>`: a marked placeholder sends
+    nothing; a build clearing the mark sends it, new page or not, as a delete does."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    async with factory() as seed:
+        seed.add(User(user_id="owner", role=Role.CONTRIBUTOR, display_name="Owner"))
+        await seed.flush()
+        benchmark = CustomBenchmark(
+            owner_id="owner",
+            name="leaderboard-live",
+            domain_keys=["software_computing"],
+            capability_keys=["coding_software_maintenance"],
+            taxonomy_version="v1",
+        )
+        seed.add(benchmark)
+        await seed.commit()
+    page = BenchmarkLeaderboardPage(
+        items=[],
+        total=0,
+        limit=50,
+        offset=0,
+        benchmark_id=benchmark.benchmark_id,
+        revision="sha256:" + "0" * 64,
+        revisions=[],
+        incomplete=[],
+        unresolved_group_ids=[],
+    ).model_dump(mode="json")
+    woke = [f"leaderboard:{benchmark.benchmark_id}"]
+    async with _heard(isolated_engine) as heard, factory() as writer:
+        row = AnalyzeGroupStats(
+            benchmark_id=benchmark.benchmark_id,
+            group_id=uuid4(),
+            partition_id="",
+            trial_ids=[],
+            run_group_ids=[],
+        )
+        writer.add(row)
+        await writer.flush()
+        await analyze_parts.mark_boards(
+            writer, [row.board_id], analyze_parts.DEFINITION
+        )
+        assert await _sent(writer, heard) == []
+
+        async def build(stored: Any) -> list[str]:
+            """Clear the board's mark with *stored* as its page, as a build commits."""
+            (digest, _why) = (await analyze_parts.marks_of(writer, [row.board_id]))[
+                row.board_id
+            ]
+            row.page = stored
+            assert await analyze_parts.clear_mark(writer, row.board_id, digest)
+            return await _sent(writer, heard)
+
+        assert await build(page) == woke
+        # A changed definition that leaves the page as it was writes no page column.
+        await analyze_parts.mark_boards(
+            writer, [row.board_id], analyze_parts.DEFINITION
+        )
+        assert await _sent(writer, heard) == []
+        assert await build(dict(page)) == woke
+        # A rebuild that finds the group unavailable deletes its row instead.
+        await writer.delete(row)
+        await writer.flush()
+        assert await _sent(writer, heard) == woke
+        triggers = await writer.execute(
+            sa.text(
+                "SELECT tgname, tgrelid::regclass::text FROM pg_trigger "
+                "WHERE tgname LIKE 'live_leaderboard_%'"
+            )
+        )
+        assert set(triggers.tuples()) == {
+            ("live_leaderboard_built", "analyze_board_parts"),
+            *(
+                ("live_leaderboard_gone", table)
+                for table in (
+                    "analyze_group_stats",
+                    "analyze_dataset_stats",
+                    "analyze_model_stats",
+                    "analyze_dataset_model_stats",
+                )
+            ),
+        }
+
+
 async def test_a_purge_names_its_job_and_owner(isolated_engine):
     """A purge or owned-run delete stamps `purged_at`; open run lists drop that row."""
     factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
@@ -671,8 +763,10 @@ async def test_a_queued_analysis_is_heard_by_whoever_may_read_it(session, users)
 
 
 async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> None:
-    """Own job, own id and the open kinds pass; another's job, id or junk drop."""
+    """Own job, own id, the open kinds and an `open_id` kind's row id pass; another's
+    job, id, an `open_id` subject with no or a malformed id, or junk drop."""
     mine, theirs = _job(users["contributor"]), _job(users["reviewer"])
+    board = uuid4()
     session.add_all([mine, theirs])
     await session.flush()
     viewer = await DatabasePrincipalRepository.read_principal(
@@ -694,6 +788,9 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
             "scores",
             "pipelines",
             "community",
+            f"leaderboard:{board}",
+            "leaderboard",
+            "leaderboard:not-a-uuid",
             "scores:extra",
             "job:not-a-uuid",
             "campaign:" + str(uuid4()),
@@ -708,6 +805,7 @@ async def test_a_viewer_hears_only_subjects_they_may_read(session, users) -> Non
         "scores",
         "pipelines",
         "community",
+        f"leaderboard:{board}",
     }
 
 

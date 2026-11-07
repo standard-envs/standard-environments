@@ -5,6 +5,7 @@ import { pageKey } from "../../../services/zero/src/queries";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { groupChangedAt, pageForRead, ROW_HOLD_MS, useRestFollowsStoredRow, useZeroLeaderboardPage, type ZeroPageInput } from "./zero-leaderboard-page";
 import { PAGE_BENCHMARK, pageReplica, pageRow } from "./zero-leaderboard-page.test-support";
+import { ZeroReadStartingContext } from "./zero-connection";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
 const synced = vi.hoisted(() => ({ zero: undefined as unknown }));
@@ -241,13 +242,52 @@ it("ends the hold at once when the connection drops: a held row is still a revoc
   expect(out().freshAfter).toBe(true);
 });
 
-it("treats a lost connection as a revocation: no old page, fresh REST", () => {
+it("keeps the page it was showing through a reconnect and reads no REST meanwhile (Q1)", () => {
   const replica = pageReplica((args) => pageRow(args));
   synced.zero = replica;
   render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
   act(() => replica.disconnect());
+  expect(out().ids).toBeDefined();
+  expect(out().fallback).toBe(false);
+  // The reconnect's re-sync answers partially first; that is not the row going away.
+  act(() => replica.publish(() => undefined, "unknown"));
+  act(() => replica.reconnect());
+  expect(out().ids).toBeDefined();
+  act(() => replica.publish((args) => pageRow(args, { calculation: 2 })));
+  expect(out().computed).toBe(new Date(2000).toISOString());
+});
+
+it("waits for a connected replica's answer with no fixed delay, then reads REST once it answers none", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica(() => undefined);
+  replica.publish(() => undefined, "unknown");
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(out().fallback).toBe(false);
+  act(() => replica.publish(() => undefined, "complete"));
   expect(out().ids).toBeUndefined();
-  expect(out().freshAfter).toBe(true);
+  expect(out().fallback).toBe(true);
+});
+
+it("waits through the replica's first connect attempt and reads REST once an attempt fails", () => {
+  vi.useFakeTimers();
+  const replica = pageReplica(() => undefined);
+  replica.connecting();
+  synced.zero = replica;
+  render(<Probe input={{ benchmarkId: PAGE_BENCHMARK }} />);
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(out().fallback).toBe(false);
+  act(() => replica.connecting("ConnectTimeout"));
+  expect(out().fallback).toBe(true);
+});
+
+it("waits while the provider is still starting the replica, and reads REST when none is coming", () => {
+  vi.useFakeTimers();
+  const view = render(<ZeroReadStartingContext.Provider value><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
+  act(() => { vi.advanceTimersByTime(10_000); });
+  expect(out().fallback).toBe(false);
+  view.rerender(<ZeroReadStartingContext.Provider value={false}><Probe input={{ benchmarkId: PAGE_BENCHMARK }} /></ZeroReadStartingContext.Provider>);
   expect(out().fallback).toBe(true);
 });
 
