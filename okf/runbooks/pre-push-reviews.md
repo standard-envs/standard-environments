@@ -162,8 +162,15 @@ mode and hand the lock to a queued run after every active chunk has ended. No
 test processes from the two runs overlap.
 Each admitted turn starts a batch before yielding again, so requeued holders
 cannot exchange the lock without running tests. The recording uses the same handoff.
-The clone admission lock still spans its entire gate, so this handoff helps
-waiting host-suite commands and other clones, not pushes queued in that clone.
+The hook's chunked pytest stage also hands over the clone: `clone_gate` leaves the
+queue and lock descriptors open and their numbers in `GE_PRE_PUSH_CLONE_FDS`, the classifier
+passes them to that one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, and
+the child checks they still name the files at PATH. A push queued behind the gate holds
+`ge-prepush.lock.turn` while it waits, so after the active chunks end the runner releases
+the suite lock and the clone, lets that push take its turn, and retakes the clone and then
+the suite lock; it stops with "push again" if the lock file was replaced or a legacy
+gate now owns it. Contract, static and web stages, a runner started without those
+descriptors, and legacy hooks keep the clone for their whole command.
 The default budget is unchanged. A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
@@ -251,6 +258,13 @@ holds the full-suite lock and hands it to any queued gate between chunks
 through `sys.monitoring`, which source files' functions each test file started,
 its collection included, so a function run while a test file is collected counts
 that file as a reader.
+
+An interrupted recording resumes: after each chunk that passes, `ge-coverage-map-resume.json`
+beside the map keeps what its test files called. It is valid only for the same commit,
+platform, Python, `pyproject.toml`, `uv.lock` and recorder code, and anything else deletes it.
+The next `record` skips those files, and the map (format version 2, with the recording's
+provenance; a version-1 reader refuses it) is written once, after the whole plan, so an
+interrupted run leaves the last map unchanged.
 
 A machine that should refresh its map on a schedule installs a timer itself. On
 Linux, a user service running `sh -c 'git -C <clone> fetch origin main && make -C <clone>

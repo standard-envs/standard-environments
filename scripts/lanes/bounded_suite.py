@@ -27,7 +27,7 @@ from typing import Protocol
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.suite_lock import SuiteLock, make_gate_temp_dir
+from scripts.suite_lock import CloneLease, HeldLocks, SuiteLock, make_gate_temp_dir
 
 
 @dataclass(frozen=True)
@@ -587,9 +587,11 @@ def run(
     cwd: Path | None = None,
     environment: dict[str, str] | None = None,
     lock: Lock | None = None,
+    on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes with *python* in *cwd*, printing each
-    as it ends; 1 when a test failed, and any other ending stops the run."""
+    as it ends; 1 when a test failed, and any other ending stops the run. Each chunk
+    ends in *on_chunk_exit*, once its descendants are gone and its status is known."""
     environment = dict(os.environ if environment is None else environment)
     if "PYTEST_ADDOPTS" in environment:
         environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
@@ -661,6 +663,8 @@ def run(
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
                 sys.stdout.write(log.read_text(errors="replace"))
                 sys.stdout.flush()
+                if on_chunk_exit is not None:
+                    on_chunk_exit(chunk, code)
                 if code == OVER_BUDGET and len(chunk) > 1:
                     # A file at a time may fit the share the whole chunk outgrew.
                     print("bounded-suite: running its files one at a time", flush=True)
@@ -686,12 +690,13 @@ def run(
 
 
 def main() -> int:
-    """`BUDGET [--suite-lock] TARGET... [-- PYTEST_ARGS...]`: run bounded chunks."""
+    """`BUDGET [--suite-lock [--clone-lock PATH]] TARGET... [-- PYTEST_ARGS...]`:
+    run bounded chunks, yielding the locks held to any run queued behind."""
     argv = sys.argv[1:]
     if not argv or argv[0] not in BUDGETS:
         print(
             f"usage: bounded_suite.py {{{','.join(BUDGETS)}}} "
-            "[--suite-lock] TARGET... [-- ARGS]"
+            "[--suite-lock [--clone-lock PATH]] TARGET... [-- ARGS]"
         )
         return 2
     try:
@@ -701,6 +706,9 @@ def main() -> int:
         return 2
     locked = len(argv) > 1 and argv[1] == "--suite-lock"
     rest = argv[2:] if locked else argv[1:]
+    clone_path = None
+    if locked and rest[:1] == ["--clone-lock"] and len(rest) > 1:
+        clone_path, rest = rest[1], rest[2:]
     split = rest.index("--") if "--" in rest else len(rest)
     targets, pytest_args = rest[:split], rest[split + 1 :]
     enter(budget)
@@ -717,11 +725,15 @@ def main() -> int:
         return run(planned, budget, pytest_args)
     os.environ["TMPDIR"] = make_gate_temp_dir()
     suite = SuiteLock()
+    clone = CloneLease.inherited(clone_path) if clone_path else None
     try:
         suite.acquire()
-        return run(planned, budget, pytest_args, lock=suite)
+        lock = HeldLocks(suite, clone) if clone else suite
+        return run(planned, budget, pytest_args, lock=lock)
     finally:
         suite.close()
+        if clone:
+            clone.close()
 
 
 if __name__ == "__main__":
