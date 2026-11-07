@@ -19,3 +19,10 @@
   status: pass
   method: "Read the polling guard section against javascript.py and worker.mjs after review; other architecture sections were not reverified."
   details: "Confirm complete manual ranges for omitted Astro script bodies."
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-parser"
+  at: "2026-11-07T01:01:42Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section, common lexical keys, JavaScript adapter, parser worker and focused tests against the review fixes; other architecture sections and application implementations were not reread."
+  details: "Record explicit Astro fragment boundaries, self-closing script manual ranges and bounded shared lexical keys."

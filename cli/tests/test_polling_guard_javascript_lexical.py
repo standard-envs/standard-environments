@@ -449,6 +449,105 @@ def test_astro_template_expression_has_server_context() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    "path", ["landing/src/layouts/Post.astro", "landing/src/components/Chart.astro"]
+)
+def test_real_astro_markup_expressions_parse(path: str) -> None:
+    """Real Astro comments and expressions with nested JSX parse as TSX."""
+    root = Path(__file__).resolve().parents[2]
+    source = (root / path).read_bytes().decode()
+    result = analyze(source, "astro")
+    assert result.fragments
+    assert len(result.full_code) == len(source)
+
+
+def test_astro_spread_expression_preserves_executable_offsets() -> None:
+    """Spread arguments are executable expressions, including on script tags."""
+    source = "<Widget {...makeProps(setInterval(run, 1))} /><script {...getAttrs()} />"
+    result = analyze(source, "astro")
+    for expression in ("makeProps(setInterval(run, 1))", "getAttrs()"):
+        assert result.executable.index(expression) == source.index(expression)
+    assert result.manual
+
+
+def test_astro_comment_only_and_nested_markup_expressions() -> None:
+    """Comment-only containers are skipped while markup-bearing expressions parse."""
+    source = "<main>{/* comment */}{items.map(x => <span>{run(x)}</span>)}</main>"
+    result = analyze(source, "astro")
+    assert result.full_code.index("run(x)") == source.index("run(x)")
+    assert "comment" not in result.executable
+
+
+@pytest.mark.parametrize(
+    "opening", ["<script />", "<script type={kind} set:html={code} />"]
+)
+def test_astro_self_closing_executable_or_dynamic_script_is_manual(
+    opening: str,
+) -> None:
+    """Self-closing executable and dynamic script forms require review."""
+    result = analyze(opening, "astro")
+    assert any(opening[span.start : span.end] == opening for span in result.manual)
+
+
+@pytest.mark.parametrize("outer", ["outer", "poll"])
+def test_named_function_expression_self_binding_and_inner_shadow(outer: str) -> None:
+    """A function resolves its own name unless an inner parameter shadows it."""
+    source = (
+        f"const {outer} = function poll() {{ setTimeout(poll, 1); "
+        "((poll) => setTimeout(poll, 2))(other); };"
+    )
+    result = analyze(source, "js")
+    owner = next(owner for owner in result.owners if owner.symbol == outer)
+    reference = next(
+        ref for ref in result.references if ref.start == source.index("poll, 1")
+    )
+    assert reference.definitions
+    assert any((d.start, d.end) == owner.self_binding for d in reference.definitions)
+    assert not result.is_shadowed(owner, "poll", source.index("setTimeout"))
+    assert result.is_shadowed(
+        owner, "poll", source.index("setTimeout", source.index("setTimeout") + 1)
+    )
+
+
+def test_named_expression_self_reference_runtime() -> None:
+    """A local callback spy observes the named function without starting a timer."""
+    source = (
+        "const setTimeout = (fn) => console.log(fn.name); "
+        "const poll = function tick() { setTimeout(tick, 1); }; poll();"
+    )
+    result = subprocess.run(
+        ["node", "-e", source], check=True, capture_output=True, text=True
+    )
+    assert result.stdout == "tick\n"
+
+
+def test_inline_type_annotations_do_not_look_like_runtime_code() -> None:
+    """Inline type-only names are masked without hiding runtime initializers."""
+    source = (
+        "const poll: { refetchInterval: number } = value; "
+        "function run(x: pollInterval): refetchInterval { return x; }"
+    )
+    result = analyze(source, "ts")
+    assert "refetchInterval" not in result.full_code
+    assert "pollInterval" not in result.full_code
+    assert result.full_code.index("return x") == source.index("return x")
+    assert len(result.full_code) == len(source)
+
+
+@pytest.mark.parametrize("mode", ["jsx", "tsx"])
+def test_explicit_jsx_modes_accept_markup(mode: Mode) -> None:
+    """JSX-specific syntax is accepted in the two JSX modes."""
+    source = "const view = <Widget value={run()} />;"
+    assert "run()" in analyze(source, mode).full_code
+
+
+@pytest.mark.parametrize("mode", ["js", "ts"])
+def test_explicit_non_jsx_modes_reject_markup(mode: Mode) -> None:
+    """Selecting plain JS or TS does not silently admit JSX."""
+    with pytest.raises(ParserError):
+        analyze("const view = <Widget value={run()} />;", mode)
+
+
 def test_utf16_and_crlf_are_mapped_to_python_offsets() -> None:
     """Astral characters before and inside Astro code do not shift Python spans."""
     source = (

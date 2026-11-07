@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, NamedTuple
 
-from scripts.polling_guard.common import CONFIG_NAMES
+from scripts.polling_guard.common import JAVASCRIPT_LITERAL_KEYS
 
 Mode = Literal["js", "jsx", "ts", "tsx", "astro"]
 _MODES = {"js", "jsx", "ts", "tsx", "astro"}
@@ -75,6 +75,7 @@ class JavaScriptOwner(NamedTuple):
     names: tuple[str, ...]
     binding: tuple[int, int] | None
     context: str
+    self_binding: tuple[int, int] | None = None
 
 
 class ManualSpan(NamedTuple):
@@ -131,30 +132,26 @@ class LexicalAnalysis:
             for binding in scope.bindings:
                 if binding.name != name:
                     continue
-                return not (
-                    owner.binding
-                    and any(
-                        (definition.start, definition.end) == owner.binding
-                        for definition in binding.definitions
-                    )
+                return not any(
+                    (definition.start, definition.end)
+                    in (owner.binding, owner.self_binding)
+                    for definition in binding.definitions
                 )
         return False
 
 
-def _maps(source: str) -> tuple[dict[int, int], dict[int, int]]:
-    """Map valid UTF-16 and UTF-8 boundaries to original Python offsets."""
-    utf16 = {0: 0}
-    utf8 = {0: 0}
+def _map_offsets(source: str, encoding: Literal["utf16", "utf8"]) -> dict[int, int]:
+    """Map parser UTF-16 or diagnostic UTF-8 boundaries to Python offsets."""
+    positions = {0: 0}
     units = 0
-    byte_offset = 0
     for offset, char in enumerate(source, 1):
-        if 0xD800 <= ord(char) <= 0xDFFF:
-            raise ParserError("Source contains an unpaired Unicode surrogate")
-        units += 2 if ord(char) > 0xFFFF else 1
-        byte_offset += len(char.encode("utf-8"))
-        utf16[units] = offset
-        utf8[byte_offset] = offset
-    return utf16, utf8
+        units += (
+            (2 if ord(char) > 0xFFFF else 1)
+            if encoding == "utf16"
+            else len(char.encode("utf-8"))
+        )
+        positions[units] = offset
+    return positions
 
 
 def _position(offset: Any, positions: dict[int, int]) -> int:
@@ -200,10 +197,10 @@ def _definitions(items: Any, positions: dict[int, int]) -> tuple[Definition, ...
 def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
     """Convert one worker result without discarding manual or diagnostic status."""
     source = document.source
-    utf16, utf8 = _maps(source)
     if "error" in item:
         error = item["error"]
         diagnostics = error.get("diagnostics", [])
+        utf8 = _map_offsets(source, "utf8") if diagnostics else {}
         details = []
         for diagnostic in diagnostics:
             for label in diagnostic.get("labels", []):
@@ -215,6 +212,7 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
             f"{document.path}: {error.get('message', 'parse failed')}{suffix}"
         )
 
+    utf16 = _map_offsets(source, "utf16")
     spans = [(span["kind"], *_range(span, utf16)) for span in item["spans"]]
     code_mask = [(start, end) for _, start, end in spans]
     comment_mask = [(start, end) for kind, start, end in spans if kind == "comment"]
@@ -240,6 +238,12 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
             if binding is None
             else (_position(binding[0], utf16), _position(binding[1], utf16))
         )
+        self_binding = owner.get("selfBinding")
+        converted_self = (
+            None
+            if self_binding is None
+            else (_position(self_binding[0], utf16), _position(self_binding[1], utf16))
+        )
         owners.append(
             JavaScriptOwner(
                 start,
@@ -248,6 +252,7 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
                 tuple(owner["names"]),
                 converted,
                 owner["context"],
+                converted_self,
             )
         )
     scopes = []
@@ -296,13 +301,14 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
             raise ParserError(
                 f"{document.path}: unsupported syntax mode {document.mode!r}"
             )
-        _maps(document.source)
+        if any(0xD800 <= ord(char) <= 0xDFFF for char in document.source):
+            raise ParserError("Source contains an unpaired Unicode surrogate")
     expected_node = (_ROOT / ".nvmrc").read_text().strip()
     payload = json.dumps(
         {
             "version": 1,
             "nodeVersion": expected_node,
-            "configNames": list(CONFIG_NAMES),
+            "configNames": list(JAVASCRIPT_LITERAL_KEYS),
             "documents": [
                 {"path": item.path, "source": item.source, "mode": item.mode}
                 for item in documents

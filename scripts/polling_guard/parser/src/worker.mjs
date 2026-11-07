@@ -47,30 +47,36 @@ function ownerFor(node, parent, base) {
     binding = node.id.range;
     names.push(symbol);
   }
+  const selfBinding = node.type === "FunctionExpression" && node.id?.range
+    ? node.id.range.map((offset) => base + offset) : null;
+  if (selfBinding && !names.includes(node.id.name)) names.push(node.id.name);
   if (!symbol || !node.body?.range) return null;
   return {
     symbol, names,
     start: base + node.body.range[0], end: base + node.body.range[1],
-    binding: binding ? binding.map((offset) => base + offset) : null,
+    binding: binding ? binding.map((offset) => base + offset) : null, selfBinding,
   };
 }
 
 /** Parse one JavaScript fragment and return spans, owners and lexical bindings. */
 function parseFragment(parser, source, file, base, configNames, context) {
+  const jsx = /\.(jsx|tsx)$/i.test(file);
   const parsed = parser.parseForESLint(source, {
     filePath: file, range: true, loc: true, tokens: true, comment: true,
     sourceType: "module", ecmaVersion: "latest",
-    ecmaFeatures: { jsx: /\.(jsx|tsx)$/i.test(file) },
+    ecmaFeatures: { jsx },
   });
   const spans = [];
   const owners = [];
   const references = [];
+  /** Add a parser-owned span translated into document offsets. */
   const add = (kind, range) => spans.push({ kind, start: base + range[0], end: base + range[1] });
   for (const comment of parsed.ast.comments) add("comment", comment.range);
 
   /** Visit parser-owned child nodes, never following parent links. */
   function walk(node, parent) {
     if (!node || typeof node.type !== "string") return;
+    if (!jsx && node.type.startsWith("JSX")) throw new Error(`JSX is not supported in ${file}`);
     if (node.type === "JSXText") add("jsx", node.range);
     if (node.type === "TemplateElement") add("template", node.range);
     if (node.type === "Literal" && (typeof node.value === "string" || node.regex)) {
@@ -81,7 +87,7 @@ function parseFragment(parser, source, file, base, configNames, context) {
         add("quote", [node.range[1] - 1, node.range[1]]);
       } else add(node.regex ? "regex" : "string", node.range);
     }
-    if (node.type === "TSInterfaceDeclaration" || node.type === "TSTypeAliasDeclaration") add("type", node.range);
+    if (["TSInterfaceDeclaration", "TSTypeAliasDeclaration", "TSTypeAnnotation"].includes(node.type)) add("type", node.range);
     if (["FunctionDeclaration", "FunctionExpression", "ArrowFunctionExpression"].includes(node.type)) {
       const owner = ownerFor(node, parent, base);
       if (owner) owners.push({ ...owner, context });
@@ -136,7 +142,7 @@ function astroFragments(ast, source) {
   /** Record an embedded server expression once, avoiding nested duplicate spans. */
   function expression(node) {
     const part = node.expression;
-    if (part && typeof part.start === "number" && part.end > part.start) {
+    if (part && part.type !== "JSXEmptyExpression" && typeof part.start === "number" && part.end > part.start) {
       fragments.push({ start: part.start, end: part.end, context: "server-expression" });
     }
   }
@@ -146,10 +152,10 @@ function astroFragments(ast, source) {
     if (!node || typeof node !== "object") return;
     if (Array.isArray(node)) { node.forEach(visit); return; }
     if (node.type === "JSXExpressionContainer") { expression(node); return; }
+    if (node.type === "JSXSpreadAttribute") { expression({ expression: node.argument }); return; }
     const opening = node.type === "JSXElement" ? node.openingElement : null;
     if (opening?.name?.name === "script") {
-      for (const attr of opening.attributes || []) visit(attr.value);
-      if (opening.selfClosing) return;
+      for (const attr of opening.attributes || []) visit(attr);
       const attrs = opening.attributes || [];
       const types = attrs.filter((attr) => attr.type === "JSXAttribute" && attr.name?.name === "type");
       if (attrs.some((attr) => attr.type !== "JSXAttribute") || types.length > 1) {
@@ -207,7 +213,8 @@ function parseDocument(parser, astro, document, configNames) {
     const prefix = fragment.context === "server-expression" ? "(" : "";
     const suffix = prefix ? ")" : "";
     try {
-      const part = parseFragment(parser, prefix + body + suffix, "fragment.ts", fragment.start - prefix.length, configNames, fragment.context);
+      const file = fragment.context === "server-expression" ? "fragment.tsx" : "fragment.ts";
+      const part = parseFragment(parser, prefix + body + suffix, file, fragment.start - prefix.length, configNames, fragment.context);
       part.scopes = part.scopes.map((scope) => ({ ...scope,
         start: Math.max(fragment.start, scope.start), end: Math.min(fragment.end, scope.end) }));
       for (const key of ["spans", "owners", "scopes", "references"]) aggregate[key].push(...part[key]);
@@ -234,7 +241,7 @@ async function main() {
   }
   const parser = await import("@typescript-eslint/parser");
   const astro = await import("@astrojs/compiler-rs");
-  const configNames = new Set(["refetchInterval", ...request.configNames]);
+  const configNames = new Set(request.configNames);
   const documents = request.documents.map((document) => {
     try { return parseDocument(parser, astro, document, configNames); }
     catch (error) { return { path: document.path, mode: document.mode,

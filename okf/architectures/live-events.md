@@ -442,7 +442,10 @@ rule on its own.
 or Astro sources to one finite worker. The worker returns lexical masks, owners,
 bindings, references and executable Astro fragments at original Python offsets.
 Comments-only and full-code views serve different configuration readers. Unknown
-Astro script types and dynamic attributes are manual-review ranges; parse errors,
+Astro script types, dynamic attributes and self-closing executable scripts are
+manual-review ranges. Astro frontmatter and individual server expressions are
+parsed as separate fragments, so references between them require manual review;
+the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly. The
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling.
