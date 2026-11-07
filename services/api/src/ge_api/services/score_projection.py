@@ -727,16 +727,22 @@ async def skip_unscored(session: AsyncSession, queued: Sequence[Any]) -> list[An
     from ge_api.services.analyze_rebuild import request_follows, request_rebuilds
     from ge_api.services.analyze_stats import mark_family_boards
 
-    skipped = await unscored_families(session, queued)
-    if not skipped:
+    try:
+        async with session.begin_nested():
+            skipped = await unscored_families(session, queued)
+            if not skipped:
+                return list(queued)
+            await _dequeue(
+                session,
+                [r.queue_id for r in queued if (r.task_org, r.task_name) in skipped],
+            )
+            if owners := await mark_family_boards(session, skipped):
+                request_rebuilds(session, owners)
+                request_follows(session, owners, {family: set() for family in skipped})
+    except Exception as exc:
+        # A failed skip undoes only itself; every row goes on to the projection.
+        logger.warning("score skip failed type=%s error=%s", type(exc).__name__, exc)
         return list(queued)
-    await _dequeue(
-        session,
-        [row.queue_id for row in queued if (row.task_org, row.task_name) in skipped],
-    )
-    if owners := await mark_family_boards(session, skipped):
-        request_rebuilds(session, owners)
-        request_follows(session, owners, {family: set() for family in skipped})
     return [row for row in queued if (row.task_org, row.task_name) not in skipped]
 
 

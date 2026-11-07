@@ -200,6 +200,28 @@ async def test_the_drain_drops_new_unscored_families_in_one_pass(
     assert calls == [] and await _queue(factory) == []
 
 
+async def test_a_failed_skip_keeps_the_commit_that_queued_it(world, monkeypatch):
+    """A board mark that fails while skipping a new family never undoes the task write;
+    the family's row is left marked failed, as a failed projection leaves it."""
+    from ge_api.services import analyze_stats
+
+    factory, _tasks, _group_row = world
+
+    async def timed_out(*_args, **_kwargs):
+        """Fail as a board row's lock timeout would."""
+        raise RuntimeError("lock timeout")
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", timed_out)
+    (added,) = _new_tasks(1)
+    async with factory() as writer:
+        writer.add(added)
+        await writer.commit()
+
+    async with factory() as check:
+        assert await check.get(Task, added.task_id) is not None
+    assert [row.failed_at is not None for row in await _queue(factory)] == [True]
+
+
 async def test_a_task_removal_across_families_projects_in_its_commit(world, asks):
     """Deleting task rows may hide results, so it never waits for the drain."""
     factory, _tasks, _group_row = world
