@@ -1,7 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
 import { LeaderboardGrouping } from "./leaderboard-model-groups";
 
@@ -29,19 +31,21 @@ const page = { items: [row], total: 1, limit: 50, offset: 0, revision: "sha256:t
 const stored = (settingsId: string) => ({ settingsId, page, pageId: SETUP, pageOrders: {}, scoresUpdating: false, scoresStale: false, computedAt: 1000 });
 
 /** Mount a leaderboard whose reads answer as the API does, remembering Model groups for this viewer. */
-function mount({ replica = pageReplica(() => stored(SETUP)), opening = { audience: "custom", settings_ids: { custom: SETUP } } as object, saved = summary as object, ownerKind = "custom" as "custom" | "dataset" } = {}) {
+function mount({ replica = pageReplica(() => stored(SETUP)), opening = { audience: "custom", settings_ids: { custom: SETUP } } as object, saved = summary as object, ownerKind = "custom" as "custom" | "dataset", answer = page as object, live = false } = {}) {
   synced.zero = replica;
   localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, "models");
-  const answers = { saved, choicesStatus: 200 };
+  const answers = { saved, choicesStatus: 200, page: answer };
   const fetch = vi.fn(async (url: string) => {
     const path = String(url);
     const body = path.endsWith("/default") ? opening : path.includes("/summary") ? answers.saved
-      : path.includes("/settings") ? { ...summary, ...choices } : page;
+      : path.includes("/settings") ? { ...summary, ...choices } : answers.page;
     return new Response(JSON.stringify(body), { status: path.includes("/settings") ? answers.choicesStatus : 200 });
   });
   vi.stubGlobal("fetch", fetch);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(<QueryClientProvider client={client}><LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} canEdit standard={<p>Standard</p>} /></QueryClientProvider>);
+  const grouping = <LeaderboardGrouping benchmarkId={ID} devUserId="owner" ownerKind={ownerKind} canEdit standard={<p>Standard</p>} />;
+  if (live) installFakeEventSource();
+  render(live ? <LiveQueryProvider client={client}>{grouping}</LiveQueryProvider> : <QueryClientProvider client={client}>{grouping}</QueryClientProvider>);
   /** The calls so far to a path ending, or a page read when none is named. */
   const reads = (suffix?: string) => fetch.mock.calls.map(([url]) => String(url)).filter((url) => {
     const path = url.split("?")[0];
@@ -130,6 +134,17 @@ it("falls back to one REST read past the boundary, and a row arriving later read
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
   expect(reads()).toHaveLength(1);
   expect(reads("/summary")).toHaveLength(1);
+});
+
+it("shows Building for a setup with no stored page, and reads its page again once the build's subject fires", async () => {
+  const { reads, answers } = mount({ replica: pageReplica(() => undefined), answer: { ...page, items: [], total: 0, building: true }, live: true });
+  await screen.findByText(BUILDING_PAGE);
+  expect(screen.queryByRole("table", { name: "Ranked configurations" })).toBeNull();
+  await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
+  answers.page = page;
+  await act(async () => { emitChange([`leaderboard:${ID}`]); });
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(reads()).toHaveLength(2);
 });
 
 it("reads the setup again when the row arriving later was computed after the setup was read", async () => {

@@ -135,34 +135,29 @@ def test_a_github_api_error_is_not_read_as_no_release(
     assert done.stdout == ""
 
 
-def _migrations(tmp_path: Path, runs: list[tuple[int, str, str, str]]) -> None:
-    """The migrate job's Deployments, newest first: (id, sha, state, head at sha)."""
+def _migrations(tmp_path: Path, runs: list[tuple[int, str, str]]) -> None:
+    """The migrate job's Deployments, newest first: (id, sha, state)."""
     repo = "repos/davidbzyk/general-environments"
     _api(
         tmp_path,
         f"{repo}/deployments",
-        [{"id": id_, "sha": sha, "task": "deploy"} for id_, sha, _, _ in runs],
+        [{"id": id_, "sha": sha, "task": "deploy"} for id_, sha, _ in runs],
     )
-    for id_, sha, state, head in runs:
+    for id_, _, state in runs:
         _api(tmp_path, f"{repo}/deployments/{id_}/statuses", [{"state": state}])
-        (tmp_path / "api" / f"contents_{sha}.py").write_text(
-            f'"""The schema revision this code expects."""\n\nALEMBIC_HEAD = "{head}"\n'
-        )
 
 
-def test_the_database_head_is_the_last_applied_migrations(
+def test_the_database_holds_the_last_applied_commits_migrations(
     github: dict[str, str], tmp_path: Path
 ) -> None:
-    """Review of layer 3: a rollback is judged against the database, which a
-    migration can move while the release after it fails."""
-    _migrations(
-        tmp_path, [(21, "a" * 40, "success", "h2"), (20, "b" * 40, "success", "h1")]
-    )
+    """Review of layer 3: a rollback is judged against the database, which a migration
+    can move while the release after it fails; that commit's scripts name its head."""
+    _migrations(tmp_path, [(21, "a" * 40, "success"), (20, "b" * 40, "success")])
 
-    done = _last(github, "schema")
+    done = _last(github, "schema-sha")
 
     assert done.returncode == 0, done.stderr
-    assert done.stdout.strip() == "h2"
+    assert done.stdout.strip() == "a" * 40
 
 
 def test_after_a_failed_migration_run_the_database_head_is_unknown(
@@ -170,11 +165,9 @@ def test_after_a_failed_migration_run_the_database_head_is_unknown(
 ) -> None:
     """PR 527 review: migrate.py can commit the upgrade and the job still fail in the
     report that follows, so the last success no longer names the database head."""
-    _migrations(
-        tmp_path, [(21, "b" * 40, "failure", "h3"), (20, "a" * 40, "success", "h2")]
-    )
+    _migrations(tmp_path, [(21, "b" * 40, "failure"), (20, "a" * 40, "success")])
 
-    done = _last(github, "schema")
+    done = _last(github, "schema-sha")
 
     assert done.returncode == 1
     assert done.stdout == ""

@@ -13,7 +13,6 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api import cli
-from ge_api.db.schema_revision import ALEMBIC_HEAD
 from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
@@ -31,15 +30,17 @@ GENERATOR = {"plugin": "0.1.6", "model": "claude-haiku-5-5", "prompt_sha256": "a
 MIGRATION = Path("services/api/migrations/versions/20261106_task_metadata_documents.py")
 
 
-def test_the_migration_is_the_head_and_cascades_from_tasks() -> None:
-    """The documents migration is the recorded head and ties rows to task versions."""
+def test_the_migration_follows_its_parent_and_cascades_from_tasks() -> None:
+    """The documents migration follows its parent and ties rows to task versions."""
     spec = importlib.util.spec_from_file_location("task_metadata_documents", MIGRATION)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     source = MIGRATION.read_text(encoding="utf-8")
 
-    assert module.revision == ALEMBIC_HEAD
+    # Its parent is the durable claim: which revision is the head moves with every
+    # migration, and test_exactly_one_alembic_head owns that (test_migrations.py).
+    assert module.down_revision == "9f3d7a2c4e61"
     assert '"task_metadata_documents"' in source and 'ondelete="CASCADE"' in source
 
 

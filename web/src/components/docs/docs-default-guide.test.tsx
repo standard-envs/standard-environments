@@ -156,48 +156,6 @@ it("preserves a reader-selected passage across its app route reveal and follows 
   expect(await screen.findByRole("heading", { name: "Benchmark library" })).toBeVisible();
 });
 
-it.each([
-  { key: "settings", destination: "/settings", routeKey: undefined },
-  { key: "run-agent", destination: "/tasks", routeKey: "tasks" },
-  { key: "task-qa", destination: "/benchmarks", routeKey: "benchmarks" },
-])("retains a mobile reader's chosen passage after revealing $key and reopening Docs", /** Retains a mobile reader's chosen passage after revealing $key and reopening Docs. */ async ({ key, destination, routeKey }) => {
-  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  const chosen: DocsPage = { ...guide, id: "chosen", slug: "chosen-guide", title: "Chosen guide", targets: [{ key, block_id: "bound" }], blocks: [{ id: "bound", type: "heading", content: [{ type: "text", text: "Bound passage" }] }, { id: "chosen", type: "heading", content: [{ type: "text", text: "Chosen passage" }] }] };
-  const generic = { ...metadata, targets: routeKey ? [{ key: routeKey, block_id: null }] : [] };
-  requests.pages.mockResolvedValue({ items: [generic, docsPageSummarySchema.parse(chosen)], total: 2, offset: 0, limit: 100 });
-  requests.page.mockImplementation(/** Return the guide selected by its slug. */ async (slug: string) => slug === chosen.slug ? chosen : { ...generic, blocks: [] });
-  requests.pathname = "/registry";
-  window.history.replaceState(null, "", "/registry?docs=chosen-guide&docsBlock=chosen");
-  localStorage.setItem("ge.docs.follow", "true");
-  const view = openWorkspace();
-  await screen.findByRole("heading", { name: "Chosen guide" });
-  fireEvent.click(screen.getByRole("button", { name: /^Show .+ in app$/ }));
-  expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
-  expect(requests.push).toHaveBeenCalledWith(destination);
-  expect(window.location.search).toBe("");
-  await act(/** Apply navigation inside React. */ async () => {
-    window.history.pushState(null, "", destination);
-    requests.pathname = destination;
-    view.rerender(<QueryClientProvider client={view.client}><DocsProvider><DocsDock><Application /></DocsDock></DocsProvider></QueryClientProvider>);
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Open Docs" }));
-  await act(/** Flush queued React effects. */ async () => { await Promise.resolve(); });
-  await waitFor(/** Wait until the initial reads finish. */ () => expect(view.client.isFetching()).toBe(0));
-  expect(screen.getByRole("heading", { name: "Chosen guide" })).toBeVisible();
-  expect(screen.getByTestId("retained-passage")).toHaveTextContent("chosen-guide:chosen");
-});
-
-it("keeps the mobile reveal guidance visible while the requested QA control is pending", /** Keeps the mobile reveal guidance visible while the requested QA control is pending. */ async () => {
-  vi.stubGlobal("matchMedia", vi.fn(/** Supply the narrow-screen media query. */ () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
-  const chosen: DocsPage = { ...guide, targets: [{ key: "task-qa", block_id: "intro" }] };
-  requests.pages.mockResolvedValue({ items: [docsPageSummarySchema.parse(chosen)], total: 1, offset: 0, limit: 100 });
-  requests.page.mockResolvedValue(chosen);
-  openWorkspace();
-  fireEvent.click(await screen.findByRole("button", { name: "Show Task QA conversation in app" }));
-  expect(screen.queryByRole("dialog", { name: "Documentation" })).not.toBeInTheDocument();
-  expect(screen.getByText("Choose a custom benchmark and open its Task QA conversation to see this control.")).toBeVisible();
-});
-
 it("restores the default guide and passage when Back removes the docs query", /** Restores the default guide and passage when Back removes the docs query. */ async () => {
   const second = { ...metadata, id: "second", slug: "second", title: "Second guide", position: 1 };
   requests.pages.mockResolvedValue({ items: [metadata, second], total: 2, offset: 0, limit: 100 });

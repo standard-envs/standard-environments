@@ -32,7 +32,7 @@ export function SkillActivations() {
     }
   }
   return (
-    <section className="rounded border border-border-soft p-4 text-sm">
+    <section data-docs-target="settings-skill-revisions-reset" tabIndex={-1} className="rounded border border-border-soft p-4 text-sm">
       <h2 className="font-semibold">Your private skill revisions</h2>
       <p>
         Plugin revisions apply to your launches. Benchmark revisions are an

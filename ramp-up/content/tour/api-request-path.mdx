@@ -121,28 +121,27 @@ Gotchas: `openapi.json` documents only 202 and 422 for `createJob`, so generated
 flowchart TD
     T["1. db/tables/jobs.py<br/>add Mapped column on JobSubmission :263"]
     M["2. migrations/versions/YYYYMMDD_name.py<br/>revision, down_revision = current head,<br/>upgrade() + downgrade()"]
-    H["3. db/schema_revision.py<br/>ALEMBIC_HEAD = new revision id"]
-    Q["4. schemas.py<br/>JobSubmitRequest :701 (input)<br/>JobSubmissionRead :1654 (output)"]
-    S["5. services/jobs.py submit_task_job :3000<br/>new keyword arg, write it on JobSubmission(...)"]
-    RT["6. routers/jobs.py<br/>create_job :242 passes body.field<br/>_read :134 copies job.field"]
-    O["7. services/api/openapi.json<br/>python services/api/scripts/export_openapi.py"]
-    TS["8. tests<br/>test_jobs_api.py + migration tests"]
-    W["9. web/src/data/client.ts<br/>jobWireSchema :148 + startRun :676<br/>(hand-written zod, not generated)"]
-    K["10. okf/ notes the diff touches,<br/>attested with ge-okf attest"]
+    Q["3. schemas.py<br/>JobSubmitRequest :701 (input)<br/>JobSubmissionRead :1654 (output)"]
+    S["4. services/jobs.py submit_task_job :3000<br/>new keyword arg, write it on JobSubmission(...)"]
+    RT["5. routers/jobs.py<br/>create_job :242 passes body.field<br/>_read :134 copies job.field"]
+    O["6. services/api/openapi.json<br/>python services/api/scripts/export_openapi.py"]
+    TS["7. tests<br/>test_jobs_api.py + migration tests"]
+    W["8. web/src/data/client.ts<br/>jobWireSchema :148 + startRun :676<br/>(hand-written zod, not generated)"]
+    K["9. okf/ notes the diff touches,<br/>attested with ge-okf attest"]
     X["Also if the field should show in run lists:<br/>RunRead schemas.py:3872 + services/runs.py run_read :414"]
-    T --> M --> H --> Q --> S --> RT --> O --> TS --> W --> K
+    T --> M --> Q --> S --> RT --> O --> TS --> W --> K
     RT -.-> X
     classDef gate fill:#fde8e8,stroke:#c0392b;
-    class M,H,O gate
+    class M,O gate
 ```
 
-*The ordered file list. Red nodes are the three contract gates that fail if you forget them.*
+*The ordered file list. Red nodes are the two contract gates that fail if you forget them.*
 
 Pick the variant first:
 
 | You want | Touch |
 | --- | --- |
-| A value only the **worker** needs | table + migration + `ALEMBIC_HEAD` + `submit_task_job` (+ worker). Skip schemas and `openapi.json`. |
+| A value only the **worker** needs | table + migration + `submit_task_job` (+ worker). Skip schemas and `openapi.json`. |
 | Something the **caller sends** | add to `JobSubmitRequest` (optional with a default, since `extra="forbid"` and old clients exist) → `create_job` passes `body.x` → `submit_task_job(x=...)` → row. |
 | Something the **caller reads** | column → `JobSubmissionRead` (`schemas.py:1654`) → `_read` (`routers/jobs.py:134`). |
 | Also shown in the **runs list** | also `RunRead` (`schemas.py:3872`) and `services/runs.py run_read` (`:414`). CLAUDE.md Code rule 8 (parity). |
@@ -151,7 +150,7 @@ Details that bite:
 
 - Give a `NOT NULL` column a `server_default` so existing rows migrate without a backfill.
 - If the field is part of the job's *intent*, add it to `_incompatible_active_fields` (`services/jobs.py:2672`), otherwise a replay with a different value silently returns the old job.
-- `ALEMBIC_HEAD` in `db/schema_revision.py:3` must equal your new revision: the worker refuses to start against a database whose revision differs, and `test_runtime_schema_revision_is_the_single_alembic_head` fails until you do.
+- The migration file is the only place its revision is named: the worker's schema gate compares the database with `alembic_head()` (`db/schema_revision.py`), which reads the single head of `migrations/versions`, and refuses to start against a database whose revision differs. Keep one head: set `down_revision` to the current head (`test_exactly_one_alembic_head`).
 - Re-export the contract with `python services/api/scripts/export_openapi.py` and commit `services/api/openapi.json`. Editing a route **docstring** also changes that file.
 - Precedent to copy: commit `58856c675` ("155: add stage-aware run recovery") for `failure_retryable`; the simplest column-only migration is `migrations/versions/20261012_job_graded_in_place.py`.
 - The web side is hand-written zod, not generated from `openapi.json`: see [the next page](/tour/web-data-layer).
@@ -162,7 +161,7 @@ A scratch revision `c0ffee000001` (adds nullable `job_submissions.rampup_note TE
 
 <Cast src="/media/api-request-path/migration-roundtrip.cast" rows={30} />
 
-*Press play. Watch for: `heads` moves to the scratch revision; `ALEMBIC_HEAD` is now stale; `--sql` previews the DDL inside `BEGIN; ... COMMIT;`; the worker's schema gate says `REFUSES TO START -> database schema mismatch: code=b7e1a6c93f20 database=c0ffee000001`; `alembic check` reports `remove_column` until the ORM has the column; `downgrade -1` removes it.*
+*Press play. Watch for: `heads` moves to the scratch revision; the code's expected head is now stale (captured before 2026-11-07, when the code named it in a hand-kept `ALEMBIC_HEAD`; `alembic_head()` now reads it from the scripts); `--sql` previews the DDL inside `BEGIN; ... COMMIT;`; the worker's schema gate says `REFUSES TO START -> database schema mismatch: code=b7e1a6c93f20 database=c0ffee000001`; `alembic check` reports `remove_column` until the ORM has the column; `downgrade -1` removes it.*
 
 ![Terminal capture of the scratch Alembic round trip](/media/api-request-path/term-migration.png)
 
@@ -170,7 +169,7 @@ A scratch revision `c0ffee000001` (adds nullable `job_submissions.rampup_note TE
 
 The migration suite, run for real on a private DB: `test_exactly_one_alembic_head`, `test_runtime_schema_revision_is_the_single_alembic_head`, `test_schema_matches_models`, `test_migration_round_trips` (downgrade to base, upgrade to head), `test_no_downgrade_commits_part_way`: **5 passed in 16.45s**.
 
-Workflow for a real migration: edit the ORM; write the migration by hand or `alembic revision --autogenerate -m ...` and **read** the result (autogenerate can miss server defaults, enums and `postgresql_where` indexes); `upgrade head`; `downgrade -1`; `upgrade head`; `alembic check`; bump `ALEMBIC_HEAD`; `make contracts-schema`. Downgrades must stay in one transaction (no `autocommit_block`).
+Workflow for a real migration: edit the ORM; write the migration by hand or `alembic revision --autogenerate -m ...` and **read** the result (autogenerate can miss server defaults, enums and `postgresql_where` indexes); `upgrade head`; `downgrade -1`; `upgrade head`; `alembic check`; `make contracts-schema`. Downgrades must stay in one transaction (no `autocommit_block`).
 
 <Callout type="warning">
 `ApiSettings.required_database_url()` has no default, so Alembic uses whatever `GE_API_DATABASE_URL` or `.env` says. In a real checkout with a `.env`, check the URL before any Alembic command, and use your own `ge_test_<ticket>` database.
@@ -202,9 +201,9 @@ cd services/api
 export GE_API_DATABASE_URL=postgresql+asyncpg://ge:ge@127.0.0.1:5432/ge_test_rampup   # local only; use your own ge_test_ name
 python -m alembic -c alembic.ini upgrade head
 python -m alembic -c alembic.ini current        # -> <revision> (head)
-grep ALEMBIC_HEAD src/ge_api/db/schema_revision.py   # the same <revision>
+python -m ge_api.db.schema_revision                 # the same <revision>
 python -m alembic -c alembic.ini heads          # one line
 python -m alembic -c alembic.ini check          # -> No new upgrade operations detected.
 ```
 
-You should see the outputs in the comments, with `current` printing the same revision as `ALEMBIC_HEAD` (it was `b7e1a6c93f20` when this page was captured; later migrations move it) (the `alembic check` run also prints a harmless SQLAlchemy "Computed default" UserWarning first). Then, on a branch: add `rampup_note: Mapped[str | None]` to `JobSubmission`, write the migration, bump `ALEMBIC_HEAD`, add `rampup_note: str | None = None` to `JobSubmissionRead` and copy it in `_read`. `export_openapi.py` should then add a `rampup_note` property (`anyOf string/null`) under `JobSubmissionRead`, and `alembic check` should print `No new upgrade operations detected.`
+You should see the outputs in the comments, with `current` printing the same revision as `python -m ge_api.db.schema_revision` (it was `b7e1a6c93f20` when this page was captured; later migrations move it) (the `alembic check` run also prints a harmless SQLAlchemy "Computed default" UserWarning first). Then, on a branch: add `rampup_note: Mapped[str | None]` to `JobSubmission`, write the migration, add `rampup_note: str | None = None` to `JobSubmissionRead` and copy it in `_read`. `export_openapi.py` should then add a `rampup_note` property (`anyOf string/null`) under `JobSubmissionRead`, and `alembic check` should print `No new upgrade operations detected.`

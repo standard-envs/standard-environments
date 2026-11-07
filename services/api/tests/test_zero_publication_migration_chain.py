@@ -12,7 +12,7 @@ from alembic import command
 from alembic.script import ScriptDirectory
 from test_migrations import _alembic_config
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables import Base
 from ge_api.testing import _create_database, _drop
 
@@ -55,9 +55,11 @@ def test_fresh_cli_head_upgrades_to_publication_without_losing_prior_schema(
         config = _alembic_config(url)
         scripts = ScriptDirectory.from_config(config)
         # The marker sits in the one chain; later revisions (PR 1529's) follow it.
-        chain = {step.revision for step in scripts.walk_revisions("base", ALEMBIC_HEAD)}
+        chain = {
+            step.revision for step in scripts.walk_revisions("base", alembic_head())
+        }
         assert "b32e4c81a709" in chain
-        assert scripts.get_heads() == [ALEMBIC_HEAD]
+        assert scripts.get_heads() == [alembic_head()]
         revision = scripts.get_revision("b32e4c81a709")
         assert (
             Path(revision.path).resolve()

@@ -271,9 +271,12 @@ its starting revision and requires explicit review before using a newer revision
 
 ## Starter guides
 
-Operators can import seven checked-in guides as private drafts. The transaction
+Operators can import eight checked-in guides as private drafts. The transaction
 serializes imports, preserves existing pages and published slug aliases, and never
-publishes automatically. Existing contextual bindings remain with their owners;
-conflicting preset bindings are omitted. One page matching multiple starter slugs
-causes a conflict response before any guide is created. Its response identifies
-created and existing pages.
+publishes automatically. When a legacy `tasks-and-harnesses` guide exists, import
+retires the split `tasks` and `harnesses` target bindings from its draft revision,
+and publishing the replacement `tasks` or `harnesses` guide transfers the matching
+published binding from the legacy guide's published revision. Other existing
+contextual bindings remain with their owners; conflicting preset bindings are
+omitted. One page matching multiple starter slugs causes a conflict response
+before any guide is created. Its response identifies created and existing pages.

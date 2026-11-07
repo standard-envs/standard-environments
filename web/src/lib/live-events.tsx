@@ -273,6 +273,11 @@ export function useLiveSubjects(subjects: readonly (string | false | null | unde
   }, [live, signature]);
 }
 
+/** Re-read *queryKey* once the owner's leaderboard page is stored, while the page it holds is Building. */
+export function useBuildingWake(page: { readonly building?: boolean } | undefined, ownerId: string, queryKey: QueryKey): void {
+  useLiveSubjects([page?.building && liveSubject.leaderboard(ownerId)], queryKey);
+}
+
 /** The tab's live stream, for code that subscribes outside a component's lifetime. */
 export function useLiveEvents(): LiveEvents | null {
   return useContext(LiveEventsContext);
@@ -343,12 +348,14 @@ export type ReadUntilOptions<T> = {
   readonly cancelled: () => boolean;
   readonly since: number;
   readonly signal?: AbortSignal;
+  /** Called once with a function that reads one more time, through the same gate, as a change would. */
+  readonly onReread?: (run: () => void) => void;
 };
 
 /** Read again on each change to the subjects (and once the stream confirms it listens)
  *  until `done` or `cancelled()` holds; reject at a set deadline or on abort. */
 export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<T>): Promise<T> {
-  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal } = options;
+  const { subjects, read, done, deadlineMs, timeout, cancelled, since, signal, onReread } = options;
   return new Promise<T>((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
     let settled = false;
@@ -370,6 +377,7 @@ export function readUntil<T>(live: LiveEvents | null, options: ReadUntilOptions<
         finish(() => reject(error));
       }
     });
+    onReread?.(attempt);
     signal?.addEventListener("abort", aborted, { once: true });
     const deadline = deadlineMs === null ? undefined : setTimeout(() => finish(() => reject(timeout())), deadlineMs);
     const stop = live?.add(subjects, attempt, since);
@@ -392,6 +400,8 @@ export const liveSubject = {
   listings: (id: string | null | undefined) => (id ? `listings:${id}` : null),
   repoImports: (id: string | null | undefined) => (id ? `repo_imports:${id}` : null),
   skill2env: (id: string | null | undefined) => (id ? `skill2env:${id}` : null),
+  /** Fires when a benchmark's or dataset's leaderboard page is stored; a Building page waits on it. */
+  leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
   scores: "scores",
   pipelines: "pipelines",
   /** Any change to a published benchmark, or its unpublish. */

@@ -7,10 +7,12 @@ import dataclasses
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from pathlib import Path
 
 import httpx
 import pytest
 
+from ge_core.config import get_settings
 from ge_core.credentials.usage import (
     _MAX_AMOUNT_DIGITS,
     _MAX_CURRENCY,
@@ -529,6 +531,7 @@ async def test_anthropic_oauth_uses_the_stored_token_with_the_agent_sdk(
     assert env["CLAUDE_CODE_OAUTH_TOKEN"] == TOKEN
     assert env["ANTHROPIC_API_KEY"] == ""
     assert env["CLAUDE_CONFIG_DIR"] == cwd
+    assert Path(cwd).is_relative_to(get_settings().cli_home_root.resolve())
     assert read.windows[0].label == "5h"
     assert read.windows[0].remaining_percent == 94
     assert TOKEN not in str(dataclasses.asdict(read))

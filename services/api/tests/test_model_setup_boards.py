@@ -469,6 +469,37 @@ async def test_a_setup_whose_build_stores_no_page_reads_live_and_stays_unmarked(
     assert await stored_setup(session, context.row) is None
 
 
+async def test_a_never_built_setup_answers_building_and_asks_its_rebuild(
+    session, users, monkeypatch
+):
+    """KD2: a setup with no stored page scores nothing; its page says Building and asks
+    the owner's pass, whose stored page then answers."""
+    from ge_api.services import analyze_rebuild
+
+    _, context = await _setup(session, "benchmark")
+    await session.execute(
+        sa.delete(AnalyzeModelStats).where(
+            AnalyzeModelStats.settings_id == context.row.id
+        )
+    )
+    context.row.computed_at = None
+    await session.flush()
+    asked: list[tuple[str, object]] = []
+    monkeypatch.setattr(
+        analyze_rebuild, "request_rebuilds", lambda _s, owners: asked.extend(owners)
+    )
+
+    async def scores_nothing(*_args, **_kwargs):
+        """Fail the read if it scores evidence live."""
+        raise AssertionError("a Building read scored evidence")
+
+    monkeypatch.setattr(groups, "score_samples", scores_nothing)
+    page = await groups.model_group_page(session, context)
+    assert page.building and page.items == [] and page.total == 0
+    assert page.benchmark_id == context.owner.owner_id
+    assert asked == [("benchmark", context.owner.owner_id)]
+
+
 async def test_a_standard_group_save_leaves_dataset_model_setups_unmarked(
     session, users
 ):

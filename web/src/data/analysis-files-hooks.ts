@@ -3,6 +3,7 @@
 import { useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroAnalysisFiles } from "@/lib/zero-reads";
 
 import { analysisFilesQuery } from "./analysis-queries";
@@ -20,11 +21,11 @@ export function useAnalysisFiles(userId: string | undefined, analysisId: string,
       : undefined,
     [synced],
   );
-  const revokedAt = synced && !Array.isArray(synced) ? synced.zeroReadRevokedAt : undefined;
+  const revokedAt = typeof synced === "object" && !Array.isArray(synced) ? synced.zeroReadRevokedAt : undefined;
   const rest = useQuery({
     ...analysisFilesQuery(userId, analysisId),
     staleTime: revokedAt === undefined ? 30_000 : 0,
-    enabled: enabled && !zeroFiles,
+    enabled: enabled && !zeroFiles && synced !== ZERO_PENDING,
   });
   const { refetch } = rest;
   useEffect(() => {

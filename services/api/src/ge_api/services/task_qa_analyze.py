@@ -40,6 +40,8 @@ class ResolvedRows:
     rows: Mapping[str, BenchmarkLeaderboardRow]
     #: Fields a frozen row adds beyond the shared ones, by row id.
     extras: Mapping[str, dict[str, Any]] = dataclasses.field(default_factory=dict)
+    #: The page is Building: its build has not stored the rows yet.
+    building: bool = False
 
 
 async def _standard_rows(
@@ -69,6 +71,7 @@ async def _standard_rows(
         page.partition_id,
         group.name if group else "Leaderboard group",
         {f"row:{row.configuration_id}": row for row in [*page.items, *page.incomplete]},
+        building=page.building,
     )
 
 
@@ -92,6 +95,7 @@ async def _model_rows(
         "Model groups",
         rows,
         {key: {"model_group": row.model_group_name} for key, row in rows.items()},
+        building=page.building,
     )
 
 
@@ -121,6 +125,12 @@ async def analyze_context(
         raise HTTPException(
             503, "Could not resolve Analyze evidence; retry after refreshing Analyze"
         ) from exc
+    if resolved.building:
+        # A Building page has no revision yet; it is not a changed group.
+        raise HTTPException(
+            409,
+            "This Analyze group is still building; select evidence once rows appear",
+        )
     if (
         resolved.revision != selection.revision
         or resolved.partition_id != selection.partition_id

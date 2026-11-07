@@ -36,13 +36,28 @@ function isVisible(node: HTMLElement, ignoreWorkspaceInert = false): boolean {
   return true;
 }
 
+/** Check whether a rendered control intersects its scroll container and the viewport. */
+function inView(node: HTMLElement): boolean {
+  const rect = node.getBoundingClientRect();
+  const height = window.innerHeight || document.documentElement.clientHeight || 0;
+  if (rect.bottom <= 0 || (height > 0 && rect.top >= height)) return false;
+  const scroller = node.closest<HTMLElement>("[data-docs-scroll-root]");
+  if (!scroller) return true;
+  const bounds = scroller.getBoundingClientRect();
+  return bounds.height <= 0 || (rect.bottom > bounds.top && rect.top < bounds.bottom);
+}
+
 /** Choose a visible, contextual control on the current route when opening Docs. */
 function openingContext(pathname: string, last: DocsTargetKey | undefined): DocsTargetKey | undefined {
-  const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>("[data-docs-target]:not([data-docs-workspace])")).filter(/** Keep visible contextual controls in the current route family. */ (node) => {
     const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node.dataset.docsTarget);
-    return target && "contextNotice" in target && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
+    return target && ("hostPaths" in target || "hostExactPaths" in target || "contextNotice" in target) && docsTargetHostsPath(target.key, pathname) && isVisible(node) && node.getClientRects().length > 0;
   });
-  const key = candidates.find(/** Prefer the most recently used contextual target. */ (node) => node.dataset.docsTarget === last)?.dataset.docsTarget ?? candidates[0]?.dataset.docsTarget;
+  const inViewCandidates = candidates.filter(inView);
+  const pool = inViewCandidates.length > 0 ? inViewCandidates : candidates;
+  const params = new URLSearchParams(window.location.search);
+  const viewSection = params.get("view") ?? (params.has("file") ? "files" : null);
+  const key = (candidates.find(/** Prefer the most recently used contextual target. */ (node) => node.dataset.docsTarget === last) ?? pool.find(/** Prefer the task section addressed by the current URL query. */ (node) => Boolean(viewSection && node.dataset.taskSection === viewSection)) ?? pool[0])?.dataset.docsTarget;
   return DOCS_TARGETS.find(/** Match a registered contextual key. */ (target) => target.key === key)?.key;
 }
 
@@ -154,9 +169,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
       if (revealingFocus.current) return;
-      const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]") : null;
+      const node = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-docs-target]:not([data-docs-workspace])") : null;
       const target = DOCS_TARGETS.find(/** Find the registered documentation target. */ (item) => item.key === node?.dataset.docsTarget);
-      if (node && target && "contextNotice" in target) { lastContext.current = target.key; contextVersion.current += 1; }
+      if (node && target && ("hostPaths" in target || "hostExactPaths" in target || "contextNotice" in target)) { lastContext.current = target.key; contextVersion.current += 1; }
     }
     document.addEventListener("focusin", remember);
     document.addEventListener("click", remember);
@@ -189,7 +204,17 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (!pendingPathAllowed(currentPath, pending)) { setPendingTarget(undefined); setAppNotice(undefined); return; }
       if (!pending.arrived && docsTargetHostsPath(pending.key, currentPath)) setPendingTarget({ ...pending, arrived: true });
       const node = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-target="${pending.key}"]`)).find(/** Find the first visible matching control. */ (node) => isVisible(node));
-      if (!node) return;
+      if (!node) {
+        const toggle = Array.from(document.querySelectorAll<HTMLElement>(`[data-docs-follow-target="${pending.key}"][aria-pressed="false"]`)).find(/** Find an inactive tab toggle for this target. */ (item) => isVisible(item));
+        if (toggle) {
+          revealingFocus.current = true;
+          try { toggle.click(); } finally { revealingFocus.current = false; }
+        }
+        return;
+      }
+      for (let current: HTMLElement | null = node; current; current = current.parentElement) {
+        if (current instanceof HTMLDetailsElement) current.open = true;
+      }
       node.scrollIntoView({ block: "center", behavior: "smooth" });
       revealingFocus.current = true;
       try { node.focus({ preventScroll: true }); } finally { revealingFocus.current = false; }
@@ -226,7 +251,8 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         if (value !== null) destination.searchParams.set(name, value);
       }
       if (!current.searchParams.has("docsBlock") && current.searchParams.get("docs") === selection.slug && selection.blockId) destination.searchParams.set("docsBlock", selection.blockId);
-      if (!docsTargetHostsPath(key, window.location.pathname)) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
+      const sectionChanged = destination.pathname === current.pathname && destination.searchParams.get("section") !== current.searchParams.get("section");
+      if (!docsTargetHostsPath(key, window.location.pathname) || sectionChanged) router.push(`${destination.pathname}${destination.search}${destination.hash}`);
     }
   }, [router, setOpen, selection.slug, selection.blockId]);
   const selectedSlug = selection.slug || undefined;

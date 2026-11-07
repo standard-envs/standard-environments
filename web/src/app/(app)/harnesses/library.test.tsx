@@ -2,7 +2,14 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { DocsProvider, useDocs } from "@/lib/docs-context";
 import { HarnessLibrary } from "./library";
+
+vi.mock("next/navigation", /** Provide navigation hooks for DocsProvider integration. */ () => ({
+  usePathname: /** Return the harness library route. */ () => "/harnesses",
+  useSearchParams: /** Return the current URL query parameters. */ () => new URLSearchParams(window.location.search),
+  useRouter: /** Return a router stub. */ () => ({ push: vi.fn() }),
+}));
 
 vi.mock("@/lib/identity", /** Provide the authenticated identity fixture. */ () => ({
   useIdentity: /** Return the private-source owner identity. */ () => ({ identity: { userId: "owner" } }),
@@ -317,3 +324,29 @@ it.each(["  INTERNAL-TOOL-42  ", "  SWE-BENCH-VERIFIED  "])(
     expect(screen.queryByRole("heading", { name: "Archipelago Loop" })).not.toBeInTheDocument();
   },
 );
+
+it("activates the My harnesses tab and focuses its panel when revealed from Docs", /** Verify showInApp('harnesses-mine') switches the tab and focuses the private-versions panel. */ async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  /** Trigger a reveal of My harnesses against the real HarnessLibrary component. */
+  function RevealMyHarnesses() {
+    const docs = useDocs();
+    return <button onClick={/** Reveal the My harnesses section. */ () => docs.showInApp("harnesses-mine")}>Show my harnesses</button>;
+  }
+  const { container } = render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <DocsProvider>
+        <RevealMyHarnesses />
+        <HarnessLibrary />
+      </DocsProvider>
+    </QueryClientProvider>,
+  );
+  expect(container.querySelector('[data-docs-target="harnesses-library"]')).toBeInTheDocument();
+  expect(container.querySelector('[data-docs-target="harnesses-mine"]')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Show my harnesses" }));
+  await waitFor(/** Wait for the My harnesses panel to mount and receive focus. */ () => {
+    const minePanel = container.querySelector<HTMLElement>('[data-docs-target="harnesses-mine"]');
+    expect(minePanel).toBeInTheDocument();
+    expect(minePanel).toHaveFocus();
+  });
+  expect(screen.getByRole("button", { name: "My harnesses" })).toHaveAttribute("aria-pressed", "true");
+});

@@ -23,17 +23,17 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_import_is_idempotent_and_private(client, users):
-    """Reimport retains all seven draft identities and does not publish them."""
+    """Reimport retains all eight draft identities and does not publish them."""
     assert (await client.post("/docs/seed", headers=READER)).status_code == 403
     first = await client.post("/docs/seed", headers=ADMIN)
     assert first.status_code == 200, first.text
     created = first.json()["created"]
-    assert len(created) == 7
+    assert len(created) == 8
     edited = await edit(client, created[0], title="Private operator edit")
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.json() == {
         "created": [],
-        "skipped": 7,
+        "skipped": 8,
         "existing": [p["id"] for p in created],
     }
     current = await client.get(
@@ -129,15 +129,15 @@ async def test_concurrent_first_imports_create_each_guide_once(
             return_exceptions=True,
         )
     assert len(backends) == 2
-    assert len(created["created"]) == 7
+    assert len(created["created"]) == 8
     assert skipped == {
         "created": [],
-        "skipped": 7,
+        "skipped": 8,
         "existing": [page["id"] for page in created["created"]],
     }
     async with factory() as session:
         assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 8
         )
 
 
@@ -164,14 +164,20 @@ async def test_import_resolves_renamed_parent_for_new_child(client, users, monke
     from ge_api.services import docs_seed
 
     source = [{"slug": "seed-parent", "title": "Parent", "blocks": [block()]}]
-    seed_path = Path(docs_seed.__file__).parents[1] / "docs_seed.json"
+    seed_root = Path(docs_seed.__file__).parents[1]
+    seed_path = seed_root / "docs_seed.json"
     original_read = Path.read_text
 
     def seed_source(path, *args, **kwargs):
-        """Use the evolving test source only at the configured seed path."""
+        """Use the evolving test source only at the configured seed paths."""
+        if path == seed_path:
+            return json.dumps([f"docs_seed/{item['slug']}.json" for item in source])
+        by_path = {
+            seed_root / f"docs_seed/{item['slug']}.json": item for item in source
+        }
         return (
-            json.dumps(source)
-            if path == seed_path
+            json.dumps(by_path[path])
+            if path in by_path
             else original_read(path, *args, **kwargs)
         )
 
@@ -200,7 +206,7 @@ async def test_import_keeps_existing_context_bindings(client, users):
     )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert len(result.json()["created"]) == 7
+    assert len(result.json()["created"]) == 8
     credentials = next(
         page for page in result.json()["created"] if page["slug"] == "credentials"
     )
@@ -233,3 +239,119 @@ async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users
         for page in result.json()["created"]
         for target in page["targets"]
     )
+
+
+async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
+    """Retire split route targets from a legacy combined guide while keeping edits."""
+    published_blocks = [block("Published legacy body")]
+    draft_blocks = [block("Operator draft body")]
+    legacy = await create(
+        client,
+        slug="tasks-and-harnesses",
+        title="Custom Tasks and Harnesses",
+        blocks=published_blocks,
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "harnesses", "block_id": "intro"},
+            {"key": "contribute", "block_id": "intro"},
+        ],
+    )
+    await publish(client, legacy)
+    edited_legacy = await edit(
+        client, legacy, title="Operator draft title", blocks=draft_blocks
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    created = {page["slug"]: page for page in result.json()["created"]}
+    assert "tasks" in created and "harnesses" in created
+    assert created["tasks"]["published_revision_id"] is None
+    assert created["harnesses"]["published_revision_id"] is None
+    assert any(t["key"] == "tasks" for t in created["tasks"]["targets"])
+    assert any(t["key"] == "harnesses" for t in created["harnesses"]["targets"])
+    legacy_pub_before = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub_before["targets"] == [
+        {"key": "tasks", "block_id": "intro"},
+        {"key": "harnesses", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]
+    await publish(client, created["tasks"])
+    legacy_pub_after_tasks = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub_after_tasks["targets"] == [
+        {"key": "harnesses", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]
+    await publish(client, created["harnesses"])
+    legacy_draft = (
+        await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)
+    ).json()
+    assert legacy_draft["title"] == edited_legacy["title"]
+    assert legacy_draft["blocks"] == draft_blocks
+    assert legacy_draft["targets"] == [{"key": "contribute", "block_id": "intro"}]
+    legacy_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub["title"] == "Custom Tasks and Harnesses"
+    assert legacy_pub["blocks"] == published_blocks
+    assert legacy_pub["targets"] == [{"key": "contribute", "block_id": "intro"}]
+
+
+async def test_import_preserves_draft_when_only_published_legacy_has_split_targets(
+    client, users
+):
+    """Keep the operator draft pointer when a newer draft already dropped split keys."""
+    legacy = await create(
+        client,
+        slug="tasks-and-harnesses",
+        title="Published Combined Guide",
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "harnesses", "block_id": "intro"},
+            {"key": "contribute", "block_id": "intro"},
+        ],
+    )
+    await publish(client, legacy)
+    edited_legacy = await edit(
+        client,
+        legacy,
+        slug="tasks",
+        title="Renamed To Tasks",
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "contribute", "block_id": "intro"},
+        ],
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    created = {page["slug"]: page for page in result.json()["created"]}
+    assert "tasks" not in created and "harnesses" in created
+    assert any(t["key"] == "harnesses" for t in created["harnesses"]["targets"])
+    await publish(client, created["harnesses"])
+    legacy_draft = (
+        await client.get(f"/docs/pages/by-id/{legacy['id']}?view=draft", headers=ADMIN)
+    ).json()
+    assert legacy_draft["revision_id"] == edited_legacy["revision_id"]
+    assert legacy_draft["title"] == "Renamed To Tasks"
+    assert legacy_draft["targets"] == [
+        {"key": "tasks", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]
+    legacy_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{legacy['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert legacy_pub["title"] == "Published Combined Guide"
+    assert legacy_pub["targets"] == [
+        {"key": "tasks", "block_id": "intro"},
+        {"key": "contribute", "block_id": "intro"},
+    ]

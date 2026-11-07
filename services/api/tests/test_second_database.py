@@ -12,7 +12,7 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 from harbor_dataset_test_support import create_second_database
 
-from ge_api.db.schema_revision import ALEMBIC_HEAD
+from ge_api.db.schema_revision import alembic_head
 from ge_api.testing import API_ROOT, _drop, _rebuild, migrate_test_database
 
 
@@ -142,7 +142,7 @@ def test_a_sibling_another_branch_migrated_is_rebuilt(migrated_database: str) ->
             ).all()
             rebuilt = connection.scalar(sa.text("SELECT to_regclass('left_behind')"))
         name = engine.url.database
-    assert stamped == [ALEMBIC_HEAD]
+    assert stamped == [alembic_head()]
     assert rebuilt is None
     assert name is not None and not _exists(migrated_database, name)
 
@@ -193,7 +193,7 @@ def test_a_sibling_left_before_its_first_migration_is_migrated(
         with admin.connect() as connection:
             _drop(connection, name)
         admin.dispose()
-    assert stamped == [ALEMBIC_HEAD]
+    assert stamped == [alembic_head()]
 
 
 def _stamped(engine: sa.Engine) -> list[str]:
@@ -226,7 +226,7 @@ def test_a_schema_another_chain_built_is_rebuilt_when_the_upgrade_trips_on_it(
         stamped = _stamped(engine)
         with engine.connect() as connection:
             rebuilt = connection.scalar(sa.text("SELECT to_regclass('left_behind')"))
-    assert stamped == [ALEMBIC_HEAD]
+    assert stamped == [alembic_head()]
     assert rebuilt is None
 
 
