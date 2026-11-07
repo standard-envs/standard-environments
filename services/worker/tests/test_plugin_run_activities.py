@@ -2343,6 +2343,37 @@ async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
     assert gateway.prepared == []
 
 
+async def test_a_key_whose_runtime_cannot_be_read_is_revoked_at_once(
+    sessions, store, tmp_path
+) -> None:
+    """A launch that mints a key and then fails reading it back revokes that key, since
+    the rolled-back route still reads as released and no finish would revoke it."""
+
+    class Unreadable(FakeGateway):
+        """A gateway whose minted key cannot be read back."""
+
+        async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+            """Fail the read."""
+            raise OSError("secret store unavailable")
+
+    analysis_id = await _seed(sessions, store)
+    gateway = Unreadable()
+    await _route(sessions, analysis_id, gateway)
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=True,
+    )
+
+    with pytest.raises(OSError, match="secret store unavailable"):
+        await PluginRunActivities(deps).launch(
+            str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs"
+        )
+
+    ((released,),) = [gateway.released]
+    assert released.token_id == f"token-{analysis_id}"
+
+
 async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     sessions, store, tmp_path
 ) -> None:

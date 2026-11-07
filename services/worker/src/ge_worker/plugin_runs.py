@@ -739,15 +739,21 @@ async def activate_gateway(
             deployment_alias=route.deployment_alias,
         )
     )
-    if (activated.key_alias, activated.secret_ref) != (
-        route.key_alias,
-        route.secret_ref,
-    ):
+    try:
+        if (activated.key_alias, activated.secret_ref) != (
+            route.key_alias,
+            route.secret_ref,
+        ):
+            raise RuntimeError("gateway activation disagreed with the run's route")
+        runtime = await lifecycle.runtime(activated)
+    except BaseException:
+        # The row rolls back to the last generation's release, so nothing else would
+        # revoke this key: revoke it here before the failure propagates.
         await lifecycle.release(activated)
-        raise RuntimeError("gateway activation disagreed with the run's route")
+        raise
     route.token_id, route.released_at, route.ended_at = activated.token_id, None, None
     route.minted_at = datetime.now(UTC)
-    return await lifecycle.runtime(activated)
+    return runtime
 
 
 async def _reprice(
