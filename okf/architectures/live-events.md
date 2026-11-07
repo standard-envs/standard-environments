@@ -36,6 +36,7 @@ sources:
   - resource: "scripts/web_dev.py"
   - resource: "scripts/polling_guard/common.py"
   - resource: "scripts/polling_guard/javascript.py"
+  - resource: "scripts/polling_guard/javascript_recognition.py"
   - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
@@ -129,6 +130,7 @@ covers:
   - "scripts/web_dev.py"
   - "scripts/polling_guard/common.py"
   - "scripts/polling_guard/javascript.py"
+  - "scripts/polling_guard/javascript_recognition.py"
   - "scripts/polling_guard/parser/src/worker.mjs"
   - "scripts/polling_guard/parser/setup.sh"
   - "scripts/polling_guard/parser/package.json"
@@ -455,6 +457,13 @@ missing dependencies and unsupported strict native loading fail visibly; the wor
 imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
 classify polling sites or prove that a source has no polling.
+
+`scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
+analysis and recognizes candidate intervals, direct recursive timeouts, loop waits
+and enabled query intervals in each executable fragment. It refuses manual spans
+and incomplete fragment facts, and preserves owner and context boundaries. These
+bounded patterns can miss dynamic execution and other syntax; no candidates do not
+prove polling is absent. It does not scan the repository or enforce a ledger.
 
 This is a scoped inventory of source blocks read at this checkout, not an exhaustive
 repository scan. The numbers keep the original group references; the earlier site,

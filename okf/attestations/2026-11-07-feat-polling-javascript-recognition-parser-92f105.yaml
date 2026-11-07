@@ -1,0 +1,7 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/polling-javascript-recognition-parser"
+  at: "2026-11-07T00:53:59Z"
+  kind: reread
+  status: pass
+  method: "Read the polling guard section against common.py, javascript.py and javascript_recognition.py; the remaining architecture sections were not reverified."
+  details: "Record bounded recognition, fragment isolation and visible manual or missing-fact failures."
