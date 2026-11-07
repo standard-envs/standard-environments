@@ -24,6 +24,8 @@ from ge_core.live_relay import (
     LiveRelayReader,
     boundary_object_name,
     live_prefix,
+    relay_notice,
+    relay_subject,
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
@@ -916,3 +918,51 @@ async def test_reader_says_when_an_unreadable_batch_is_holding_the_stream(
     await store.write(second, good)
     steps, reached = await reader.steps("task__trial", after_sequence=1, after_step=1)
     assert [s["step_id"] for s in steps] == [2] and reader.stalled_at is None
+
+
+async def test_every_name_the_writer_produces_maps_to_one_subject(
+    tmp_path: Path,
+) -> None:
+    """The names a push really writes (two trials, a retried VM's boundary and
+    pointer, the job-level index and log) are the ones `relay_notice` accepts."""
+    first_out = tmp_path / "vm1" / "jobs" / str(JOB_ID)
+    for name in ("task__trial", "other__trial"):
+        trial = _trial(first_out, name)
+        _publish_step(trial, 1)
+        _publish_step(trial, 2)
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    (first_out / "harbor.log").write_text("log line\n")
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(
+        first_out, harbor_log=first_out / "harbor.log"
+    )
+    retry_out = tmp_path / "vm2" / "jobs" / str(JOB_ID)
+    _publish_step(_trial(retry_out), 1)  # a retried VM writes a boundary and a pointer
+    await LiveRelayPush(store, job_id=JOB_ID, phase=PHASE).sync(retry_out)
+
+    names = [n async for n in store.names(f"jobs/{JOB_ID}/")]
+    relayed = {n: relay_notice(n) for n in names}
+    for name, notice in relayed.items():
+        if "/task__trial/" in name or "/other__trial/" in name:
+            trial = "task__trial" if "/task__trial/" in name else "other__trial"
+            assert notice == (JOB_ID, trial), name
+        else:  # trials.json and harbor.log.tail are job-level, not a trial's
+            assert notice is None, name
+    kinds = {n.rsplit("/", 1)[-1] for n in names if relayed[n] is not None}
+    assert {"meta.json", "restart.json", "00000001.jsonl"} <= kinds
+    assert any(n.endswith(".restart.jsonl") for n in names), (
+        "the retry wrote a boundary"
+    )
+    assert relay_subject(JOB_ID, "task__trial") == f"live_relay:{JOB_ID}:task__trial"
+
+    prefix = live_prefix(JOB_ID, PHASE)
+    for foreign in (
+        f"jobs/{JOB_ID}/grader/live/task__trial/meta.json",  # not the agent phase
+        f"{prefix}task__trial/000001.jsonl",  # no batches/ segment
+        f"{prefix}task__trial/batches/1.jsonl",  # not eight digits
+        f"{prefix}bad name!/meta.json",
+        f"jobs/{str(JOB_ID).upper()}/agent/live/task__trial/meta.json",
+        "jobs/not-a-uuid/agent/live/task__trial/meta.json",
+        f"sha256/{'a' * 64}",
+        f"jobs/{JOB_ID}/agent/manifest.json",
+    ):
+        assert relay_notice(foreign) is None, foreign
