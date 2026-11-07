@@ -1,0 +1,35 @@
+---
+type: architecture
+title: "Shell polling inventory helpers"
+description: "Bounded source helpers identify literal repeated shell waits for manual review."
+resource: "scripts/polling_guard/shell.py"
+tags:
+  - architecture
+  - tooling
+timestamp: "2026-11-07T00:20:00Z"
+status: draft
+sources:
+  - resource: "scripts/polling_guard/shell.py"
+  - resource: "scripts/polling_guard/common.py"
+covers:
+  - "scripts/polling_guard/shell.py"
+  - "cli/tests/test_polling_guard_shell_core.py"
+---
+
+`shell_sites` reports literal sleep commands inside shell loops, retaining the source
+path and caller-supplied owner in each shared `Site` identity. Directly invoked literal
+helpers contribute their waits to the calling loop; dynamic names and indirect helper
+chains require manual review.
+
+Quoted arguments and heredoc data are masked while executable command substitutions
+and supported shell-stdin heredocs remain visible. Literal YAML command blocks start
+separate quoting contexts so metadata cannot quote later commands.
+
+`docker_shell_sites` inspects shell-form RUN, CMD and ENTRYPOINT instructions and
+executable RUN heredocs, with backslash continuation handling. JSON exec instructions
+and custom Docker escape directives require separate execution-aware review.
+
+These helpers supply candidates to later inventory composers and policy checks.
+Cross-language extraction, repository enumeration, ledger validation and enforcement
+remain integration responsibilities. A missing candidate does not prove the absence
+of polling; dynamic syntax and unsupported shell grammar require manual review.
