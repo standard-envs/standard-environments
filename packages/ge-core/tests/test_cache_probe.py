@@ -292,6 +292,21 @@ def _call(placement: str, rep: int, prompt: int, cached: int) -> dict:
     }
 
 
+def test_a_gateway_row_does_not_hide_two_direct_repeats() -> None:
+    """Gateway records are not part of the direct repeat that prints a row."""
+    rows = []
+    for rep in (0, 1):
+        rows.append(_call("unmarked", rep, 1000, 0))
+        rows.append(_call("system-and-last", rep, 2000, 0))
+        rows.append(_call("system", rep, 1000, 800))
+        gateway = _call("unmarked", rep, 1000, 0)
+        gateway["via"] = "litellm"
+        gateway["provider"] = None
+        rows.append(gateway)
+    text = probe.report(rows, pinned=True, probed_on="2026-11-07")
+    assert "synthetic/placed" in text.split("override rows:", 1)[1]
+
+
 def test_one_inflated_repeat_plus_a_later_call_is_not_a_pasteable_row() -> None:
     """A later unmarked call 2 does not finish a second inflation measurement."""
     rows = [

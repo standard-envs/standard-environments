@@ -670,9 +670,11 @@ def _inflation_exact_repeats(records: Sequence[Mapping[str, Any]]) -> set[int]:
 
 
 def _observations(records: Sequence[Mapping[str, Any]], placement: str) -> list[_Obs]:
-    """Call-2 shares for one placement."""
+    """Direct call-2 shares for one placement."""
     found: list[_Obs] = []
     for record in records:
+        if record.get("via") == "litellm":
+            continue
         if record.get("call") != 2 or _placement(record) != placement:
             continue
         share = _share(record)
