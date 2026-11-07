@@ -542,13 +542,16 @@ def _ci_document() -> dict[str, object]:
     return document
 
 
-async def _synced_registrations() -> dict[str, dict[str, object]]:
+async def _synced_registrations(
+    document: dict[str, object] | None = None,
+) -> dict[str, dict[str, object]]:
     """Registrations the sync writes for the trimmed catalog, keyed by model id."""
+    catalog = _ci_document() if document is None else document
     writes: list[httpx.Request] = []
 
     def provider_response(_request: httpx.Request) -> httpx.Response:
         """Answer with the trimmed catalog."""
-        return httpx.Response(200, json=_ci_document())
+        return httpx.Response(200, json=catalog)
 
     def proxy_response(request: httpx.Request) -> httpx.Response:
         """Record gateway writes and answer as a gateway with no rows."""
@@ -596,6 +599,24 @@ async def test_registration_marks_by_vendor() -> None:
     for model_id, vendor in by_vendor.items():
         if (vendor or "").lower() == "anthropic":
             assert _injection_points(registrations[model_id]) == _BOTH_POINTS
+
+
+async def test_registration_marks_an_anthropic_id_outside_the_claude_glob() -> None:
+    """Vendor forwarding marks an Anthropic id that claude-* does not match."""
+    document = _ci_document()
+    data = document["data"]
+    assert isinstance(data, list)
+    source = next(
+        row
+        for row in data
+        if isinstance(row, dict) and row.get("id") == "claude-haiku-5.5"
+    )
+    row = dict(source)
+    row["id"] = "vendor-only-anthropic"
+    data.append(row)
+    registrations = await _synced_registrations(document)
+
+    assert _injection_points(registrations["vendor-only-anthropic"]) == _BOTH_POINTS
 
 
 async def test_registration_keeps_marking_every_claude_model_the_glob_marked() -> None:
