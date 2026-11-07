@@ -1,0 +1,1201 @@
+#!/usr/bin/env python3
+"""Measure prompt-cache behavior and print marker-table rows. No schedule."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+import uuid
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from decimal import Decimal
+from inspect import signature
+from pathlib import Path
+from typing import Any, cast
+
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
+
+#: Unmarked call 2 at or above this share caches on its own.
+IMPLICIT_SHARE = 0.40
+#: Below this share, a mode did not read the cache.
+EXPLICIT_FLOOR = 0.05
+#: Marked share required before a model is explicit-only.
+EXPLICIT_MARKED_MIN = 0.40
+#: Marked prompt_tokens more than 5% above unmarked are inflated.
+USAGE_INFLATION = 1.05
+#: Marked prompt_tokens at 1.5x unmarked are double-counted.
+DOUBLE_COUNT = 1.5
+#: One repeat is never enough to call marking-hurts.
+MIN_HURTS_REPEATS = 2
+#: Lines in the nonce prefix; 190 lines land between 5,000 and 6,000 tokens.
+PREFIX_LINES = 190
+
+_Transport = Callable[
+    [str, str, dict[str, Any] | None, dict[str, str]], tuple[int, dict[str, Any]]
+]
+_OR_BASE = "https://openrouter.ai/api/v1"
+_CI_BASE = "https://api.cheaperinference.com/v1"
+_KEYS = {"openrouter": "OPENROUTER_API_KEY", "cheaperinference": "CI_API_KEY"}
+_UPSTREAMS = {
+    "openrouter": CredentialProvider.OPENROUTER,
+    "cheaperinference": CredentialProvider.CHEAPERINFERENCE,
+}
+_ADJ = (
+    "amber",
+    "brisk",
+    "calm",
+    "dense",
+    "eager",
+    "faint",
+    "gentle",
+    "hollow",
+    "ivory",
+    "jagged",
+    "keen",
+    "lucid",
+    "muted",
+    "noble",
+    "opaque",
+    "plain",
+)
+_NOUN = (
+    "relay",
+    "harbor",
+    "lantern",
+    "ledger",
+    "meadow",
+    "needle",
+    "orchard",
+    "pillar",
+    "quarry",
+    "ribbon",
+    "signal",
+    "timber",
+    "valley",
+    "window",
+    "anchor",
+    "beacon",
+)
+_VERB = (
+    "follows",
+    "guards",
+    "mirrors",
+    "tracks",
+    "bridges",
+    "shelters",
+    "measures",
+    "outlasts",
+)
+_SYSTEM_ONLY = ({"location": "message", "role": "system"},)
+
+
+@dataclass(frozen=True, slots=True)
+class Classification:
+    """One model's class, and the placement that kept usage exact."""
+
+    model: str
+    cls: str
+    exact_placement: str | None = None
+    note: str = ""
+    double_counted: bool = False
+    write_priced: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class OverrideRow:
+    """One pasteable exception for the marker table, with its evidence."""
+
+    upstream: str
+    field: str
+    glob: str
+    evidence: str
+    probed_on: str
+    points: tuple[tuple[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeRun:
+    """Spend and records from one probe invocation."""
+
+    spent: float
+    stopped: bool
+    records: tuple[dict[str, Any], ...]
+
+
+@dataclass(frozen=True, slots=True)
+class _Obs:
+    """One call-2 observation used to pair repeats."""
+
+    share: float
+    prompt: int
+    provider: str | None
+    pin: str | None
+    rep: int | None
+    nonce: str
+
+
+def env_value(name: str, env_path: Path | None = None) -> str:
+    """Read one named value from .env without exporting or printing it."""
+    path = env_path or _env_file()
+    pattern = re.compile(rf"^\s*(?:export\s+)?{re.escape(name)}\s*=\s*(.*?)\s*$")
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = pattern.match(line)
+        if match:
+            return match.group(1).strip().strip("'\"")
+    raise SystemExit(f"{name} missing from .env")
+
+
+def refuse_output_dir(path: Path) -> Path:
+    """Reject /tmp and the process temp dir; return the absolute directory."""
+    resolved = path.expanduser().resolve()
+    banned = {Path("/tmp").resolve(), Path(tempfile.gettempdir()).resolve()}
+    if any(resolved == root or root in resolved.parents for root in banned):
+        raise SystemExit("--out must not be under /tmp")
+    return resolved
+
+
+def classify(records: Sequence[Mapping[str, Any]]) -> Classification:
+    """Classify one model's records into exactly one cache class."""
+    found = classifications(records)
+    if len(found) != 1:
+        raise ValueError("classify() takes one model's records")
+    return found[0]
+
+
+def classifications(records: Sequence[Mapping[str, Any]]) -> list[Classification]:
+    """Classify every model in records; gateway copies are not a second class."""
+    grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for record in records:
+        if record.get("via") == "litellm":
+            continue
+        grouped[str(record.get("model") or "")].append(dict(record))
+    return [_classify_one(model, rows) for model, rows in sorted(grouped.items())]
+
+
+def report(
+    records: Sequence[Mapping[str, Any]],
+    *,
+    pinned: bool = True,
+    probed_on: str | None = None,
+) -> str:
+    """Render the class table, double-count flags, and pasteable override rows."""
+    stamped = probed_on or datetime.now(UTC).date().isoformat()
+    lines = ["model | class | unmarked | marked | provider | note"]
+    flagged: list[str] = []
+    rows: list[OverrideRow] = []
+    for item in classifications(records):
+        label = item.cls
+        if not pinned and item.cls in {
+            "explicit-only",
+            "marking-hurts",
+            "usage-inflated",
+        }:
+            label = f"{item.cls} (not a claim without --pin-provider)"
+        unmarked = _share_text(records, item.model, "unmarked")
+        marked = _share_text(records, item.model, "marked")
+        providers = _providers(records, item.model)
+        row = (item.model, label, unmarked, marked, providers, item.note)
+        lines.append(" | ".join(row))
+        if item.double_counted:
+            flagged.append(item.model)
+        rows.extend(_rows_for(item, records, stamped))
+    lines.append("")
+    if flagged:
+        lines.append("double-counted prompt_tokens: " + ", ".join(flagged))
+        lines.append("")
+    via = _via_gaps(records)
+    if via:
+        lines.append("gateway usage:")
+        lines.extend(via)
+        lines.append("")
+    lines.append("override rows:")
+    lines.append(render_overrides(rows) or "# none")
+    return "\n".join(lines)
+
+
+def render_overrides(rows: Sequence[OverrideRow]) -> str:
+    """Pasteable marker-table lines, each with evidence and probed_on."""
+    return "\n".join(_render_row(row) for row in rows)
+
+
+def catalog_override_rows(
+    model_ids: Sequence[str], *, probed_on: str
+) -> list[OverrideRow]:
+    """Glob rows for write-priced models the live predicate does not mark."""
+    evidence = (
+        "catalog lists a cache-write price and cache_control_points returned no row"
+    )
+    return [
+        OverrideRow(
+            "openrouter",
+            "cache_marker_models",
+            model_id,
+            evidence,
+            probed_on,
+        )
+        for model_id in model_ids
+    ]
+
+
+def openrouter_marker_gaps(catalog_rows: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Write-priced OpenRouter ids the live predicate does not mark."""
+    gaps: list[str] = []
+    for row in catalog_rows:
+        price = _catalog_write_price(row)
+        model_id = str(row.get("id") or "")
+        if price is None or not model_id:
+            continue
+        if marker_points(model_id, price, upstream="openrouter") is None:
+            gaps.append(model_id)
+    return gaps
+
+
+def marker_points(
+    model_id: str, write_price: Decimal | None, *, upstream: str
+) -> list[dict[str, object]] | None:
+    """The live marker predicate for one model, passing a write price when it can."""
+    provider = PROVIDER_UPSTREAMS[_UPSTREAMS[upstream]]
+    method = provider.cache_control_points
+    kwargs: dict[str, Any] = {}
+    if "cache_write_price" in signature(method).parameters:
+        kwargs["cache_write_price"] = write_price
+    return method(model_id, **kwargs)
+
+
+def make_prefix(nonce: str, lines: int = PREFIX_LINES) -> str:
+    """A nonce-unique prefix of about 5,000 to 6,000 tokens."""
+    instruction = "Read the reference list below and answer only the final question."
+    opening = f"Probe nonce {nonce}. {instruction}"
+    body = []
+    for index in range(lines):
+        first, second = _ADJ[index % 16], _ADJ[(index * 5 + 3) % 16]
+        noun, other = _NOUN[(index * 3) % 16], _NOUN[(index * 7 + 1) % 16]
+        verb = _VERB[index % 8]
+        body.append(
+            f"Entry {index}: the {first} {noun} {verb} the {second} {other} "
+            f"while gauge {(index * 37) % 991} reads {(index * index + 11) % 983} "
+            f"units in zone {(index * 13) % 97}."
+        )
+    return "\n".join([opening, *body])
+
+
+def pause(seconds: float) -> None:
+    """Wait out the gap between the two calls of one pair."""
+    if seconds > 0:
+        time.sleep(seconds)
+
+
+def run_probe(
+    *,
+    upstream: str,
+    models: Sequence[str],
+    key: str,
+    budget: float,
+    gap_seconds: float,
+    out: Path,
+    repeat: int = 2,
+    pin_provider: bool = False,
+    via_litellm: str | None = None,
+    transport: _Transport | None = None,
+) -> ProbeRun:
+    """Probe models, append results.jsonl, and stop before the budget."""
+    if repeat < MIN_HURTS_REPEATS:
+        raise ValueError("repeat minimum is 2")
+    directory = refuse_output_dir(out)
+    directory.mkdir(parents=True, exist_ok=True)
+    send = transport or default_transport
+    base = _OR_BASE if upstream == "openrouter" else _CI_BASE
+    spent = 0.0
+    last_cost = 0.0
+    stopped = False
+    written: list[dict[str, Any]] = []
+
+    def allow() -> bool:
+        """False once the next call would meet the budget."""
+        if spent >= budget:
+            return False
+        return not (last_cost and spent + last_cost >= budget)
+
+    def capture(record: dict[str, Any], cost: float) -> bool:
+        """Append one record and stop when another call would meet the budget."""
+        nonlocal spent, last_cost, stopped
+        written.append(record)
+        _append_jsonl(directory / "results.jsonl", record)
+        spent += cost
+        if cost:
+            last_cost = cost
+        if not allow():
+            stopped = True
+        return not stopped
+
+    for model in models:
+        if stopped or not allow():
+            stopped = True
+            break
+        tag = _pin_tag(send, base, model, key, pin_provider, upstream)
+        if pin_provider and upstream == "openrouter" and tag is None:
+            capture(_unpinable(model, upstream), 0.0)
+            continue
+        for rep in range(repeat):
+            if stopped or not allow():
+                stopped = True
+                break
+            unmarked_prompt: int | None = None
+            inflated = False
+            for placement in ("unmarked", "system-and-last"):
+                if stopped or not allow():
+                    stopped = True
+                    break
+                call2 = _run_pair(
+                    send,
+                    base,
+                    upstream,
+                    model,
+                    placement,
+                    rep,
+                    tag,
+                    key,
+                    gap_seconds,
+                    via_litellm,
+                    allow,
+                    capture,
+                )
+                if placement == "unmarked":
+                    unmarked_prompt = call2
+                elif (
+                    unmarked_prompt
+                    and call2
+                    and call2 > unmarked_prompt * USAGE_INFLATION
+                ):
+                    inflated = True
+            if inflated and not stopped:
+                _run_pair(
+                    send,
+                    base,
+                    upstream,
+                    model,
+                    "system",
+                    rep,
+                    tag,
+                    key,
+                    gap_seconds,
+                    via_litellm,
+                    allow,
+                    capture,
+                )
+    _append_jsonl(
+        directory / "index.json",
+        {
+            "ran": ["probe"],
+            "models": {upstream: list(models)},
+            "spent_usd": round(spent, 4),
+            "stopped_at_cap": stopped,
+        },
+    )
+    return ProbeRun(spent, stopped, tuple(written))
+
+
+def select_models(
+    payload: Mapping[str, Any], selector: str, upstream: str
+) -> list[str]:
+    """Catalog ids listing a cache price, or each author's cheapest such model."""
+    rows = payload.get("data")
+    models = rows if isinstance(rows, list) else []
+    priced = [
+        row
+        for row in models
+        if isinstance(row, dict) and _lists_cache_price(row, upstream)
+    ]
+    if selector == "cache-price":
+        return [str(row["id"]) for row in priced if row.get("id")]
+    by_author: dict[str, list[tuple[float, str]]] = defaultdict(list)
+    for row in priced:
+        model_id = str(row.get("id") or "")
+        if not model_id:
+            continue
+        by_author[_author(row, upstream, model_id)].append(
+            (_prompt_price(row, upstream), model_id)
+        )
+    chosen: list[str] = []
+    for _author_name, group in sorted(by_author.items()):
+        group.sort()
+        chosen.append(group[0][1])
+    return chosen
+
+
+def default_transport(
+    method: str, url: str, body: dict[str, Any] | None, headers: dict[str, str]
+) -> tuple[int, dict[str, Any]]:
+    """One JSON request. The key stays in the header and is not recorded."""
+    data = None if body is None else json.dumps(body).encode()
+    request = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(request, timeout=180) as response:
+            return response.status, cast(
+                dict[str, Any], json.loads(response.read().decode())
+            )
+    except urllib.error.HTTPError as exc:
+        raw = exc.read().decode("utf-8", "replace")
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            parsed = {"raw": raw[:500]}
+        return exc.code, parsed if isinstance(parsed, dict) else {"raw": raw[:500]}
+    except Exception:
+        return 0, {"exception": "transport failure"}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one probe from the command line and print the report."""
+    args = _parser().parse_args(list(argv) if argv is not None else None)
+    if args.repeat < MIN_HURTS_REPEATS:
+        print("--repeat minimum is 2", file=sys.stderr)
+        return 2
+    if bool(args.models) == bool(args.from_catalog):
+        print("pass exactly one of --models or --from-catalog", file=sys.stderr)
+        return 2
+    out = refuse_output_dir(Path(args.out))
+    key = env_value(_KEYS[args.upstream])
+    if args.models:
+        models = [item.strip() for item in args.models.split(",") if item.strip()]
+    else:
+        status, payload = default_transport(
+            "GET", _base(args.upstream) + "/models", None, _headers(key)
+        )
+        if status != 200:
+            print(f"catalog request failed: {status}", file=sys.stderr)
+            return 1
+        models = select_models(payload, args.from_catalog, args.upstream)
+    result = run_probe(
+        upstream=args.upstream,
+        models=models,
+        key=key,
+        budget=args.budget,
+        gap_seconds=args.gap_seconds,
+        out=out,
+        repeat=args.repeat,
+        pin_provider=args.pin_provider,
+        via_litellm=args.via_litellm,
+    )
+    pinned = args.pin_provider and _requests_were_pinned(result.records)
+    print(report(result.records, pinned=pinned))
+    print(f"spent=${result.spent:.4f} stopped_before_cap={result.stopped}")
+    return 0
+
+
+def _parser() -> argparse.ArgumentParser:
+    """The probe command line. --out is required and has no default."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--upstream", required=True, choices=tuple(_KEYS))
+    parser.add_argument("--models", default=None)
+    parser.add_argument(
+        "--from-catalog", choices=("cache-price", "cheapest"), default=None
+    )
+    parser.add_argument("--pin-provider", action="store_true")
+    parser.add_argument("--budget", type=float, default=5.0)
+    parser.add_argument("--gap-seconds", type=float, default=12.0)
+    parser.add_argument("--out", required=True)
+    parser.add_argument("--via-litellm", default=None)
+    parser.add_argument("--repeat", type=int, default=2)
+    return parser
+
+
+def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
+    """Apply the class rules, in the order a single run must not skip."""
+    write_priced = _write_priced(records)
+    double = _double_counted(records)
+    if any(int(record.get("status") or 0) != 200 for record in records):
+        return Classification(
+            model,
+            "error",
+            note="non-200",
+            double_counted=double,
+            write_priced=write_priced,
+        )
+    exact = _exact_placement(records)
+    if _usage_inflated(records):
+        note = exact or "no placement kept prompt_tokens within 5% of unmarked"
+        return Classification(
+            model, "usage-inflated", exact, note, double, write_priced
+        )
+    unmarked = _observations(records, "unmarked")
+    marked = _observations(records, "system") or _observations(
+        records, "system-and-last"
+    )
+    pairs = _pairs(unmarked, marked)
+    hurts = [
+        (left.share >= IMPLICIT_SHARE and right.share < left.share / 2)
+        for left, right in pairs
+    ]
+    note = ""
+    if _flips([item.share for item in unmarked]) or _flips(
+        [item.share for item in marked]
+    ):
+        cls = "flaky"
+    elif len(hurts) >= MIN_HURTS_REPEATS and all(hurts):
+        cls = "marking-hurts"
+    elif any(hurts) and not all(hurts):
+        cls = "flaky"
+    elif unmarked and all(item.share >= IMPLICIT_SHARE for item in unmarked):
+        cls = "implicit"
+    elif any(left.provider != right.provider for left, right in pairs):
+        cls = "provider-confound"
+    elif (
+        unmarked
+        and marked
+        and all(item.share < EXPLICIT_FLOOR for item in unmarked)
+        and all(item.share >= EXPLICIT_MARKED_MIN for item in marked)
+        and all(left.provider == right.provider for left, right in pairs)
+    ):
+        cls = "explicit-only"
+    elif (
+        unmarked
+        and marked
+        and all(item.share < EXPLICIT_FLOOR for item in unmarked)
+        and all(item.share < EXPLICIT_FLOOR for item in marked)
+    ):
+        cls = "neither"
+        note = "retest with a longer gap"
+    else:
+        cls = "flaky"
+    return Classification(model, cls, None, note, double, write_priced)
+
+
+def _observations(records: Sequence[Mapping[str, Any]], placement: str) -> list[_Obs]:
+    """Call-2 shares for one placement."""
+    found: list[_Obs] = []
+    for record in records:
+        if record.get("call") != 2 or _placement(record) != placement:
+            continue
+        share = _share(record)
+        prompt = _prompt(record)
+        if share is None or prompt is None:
+            continue
+        catalog = (
+            record.get("catalog") if isinstance(record.get("catalog"), dict) else {}
+        )
+        rep = catalog.get("rep") if isinstance(catalog, dict) else None
+        pin = catalog.get("pin") if isinstance(catalog, dict) else None
+        found.append(
+            _Obs(
+                share,
+                prompt,
+                _text(record.get("provider")),
+                _text(pin),
+                rep if isinstance(rep, int) else None,
+                str(record.get("nonce") or ""),
+            )
+        )
+    return found
+
+
+def _pairs(unmarked: Sequence[_Obs], marked: Sequence[_Obs]) -> list[tuple[_Obs, _Obs]]:
+    """Pair modes that share a pin and repeat, else zip the unpinned nonces."""
+    pairs: list[tuple[_Obs, _Obs]] = []
+    used_unmarked: set[int] = set()
+    used_marked: set[int] = set()
+    by_unmarked: dict[tuple[str | None, int], int] = {}
+    by_marked: dict[tuple[str | None, int], int] = {}
+    for index, item in enumerate(unmarked):
+        if item.rep is not None:
+            by_unmarked[(item.pin, item.rep)] = index
+    for index, item in enumerate(marked):
+        if item.rep is not None:
+            by_marked[(item.pin, item.rep)] = index
+    for key, index in by_unmarked.items():
+        other = by_marked.get(key)
+        if other is None:
+            continue
+        pairs.append((unmarked[index], marked[other]))
+        used_unmarked.add(index)
+        used_marked.add(other)
+    left = [item for index, item in enumerate(unmarked) if index not in used_unmarked]
+    right = [item for index, item in enumerate(marked) if index not in used_marked]
+    pins = sorted({item.pin for item in [*left, *right]}, key=lambda value: value or "")
+    for pin in pins:
+        pending_left = sorted(
+            (item for item in left if item.pin == pin), key=lambda item: item.nonce
+        )
+        pending_right = sorted(
+            (item for item in right if item.pin == pin), key=lambda item: item.nonce
+        )
+        for index in range(min(len(pending_left), len(pending_right))):
+            pairs.append((pending_left[index], pending_right[index]))
+    return pairs
+
+
+def _flips(shares: Sequence[float]) -> bool:
+    """Whether one mode is both a hit and a miss across repeats."""
+    return any(share >= IMPLICIT_SHARE for share in shares) and any(
+        share < EXPLICIT_FLOOR for share in shares
+    )
+
+
+def _usage_inflated(records: Sequence[Mapping[str, Any]]) -> bool:
+    """Gateway default points (system and last message) grew prompt_tokens."""
+    unmarked = _prompts(records, "unmarked")
+    marked = _prompts(records, "system-and-last")
+    if not unmarked or not marked:
+        return False
+    return max(marked) > min(unmarked) * USAGE_INFLATION
+
+
+def _exact_placement(records: Sequence[Mapping[str, Any]]) -> str | None:
+    """The placement whose prompt_tokens stayed within 5% of unmarked."""
+    unmarked = _prompts(records, "unmarked")
+    if not unmarked:
+        return None
+    base = min(unmarked)
+    if _close(_prompts(records, "system"), base):
+        return "system-only"
+    if _close(_prompts(records, "system-and-last"), base):
+        return "system-and-last"
+    return None
+
+
+def _double_counted(records: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether any marked prompt_tokens count is at least 1.5x unmarked."""
+    unmarked = _prompts(records, "unmarked")
+    marked = [*_prompts(records, "system"), *_prompts(records, "system-and-last")]
+    if not unmarked or not marked:
+        return False
+    return max(marked) >= min(unmarked) * DOUBLE_COUNT
+
+
+def _rows_for(
+    item: Classification, records: Sequence[Mapping[str, Any]], probed_on: str
+) -> list[OverrideRow]:
+    """Override rows where the class disagrees with the live marker predicate."""
+    model_records = [
+        dict(record) for record in records if record.get("model") == item.model
+    ]
+    upstream = _record_upstream(model_records)
+    price = _record_write_price(model_records)
+    marked = marker_points(item.model, price, upstream=upstream) is not None
+    points = marker_points(item.model, price, upstream=upstream)
+    evidence = (
+        f"class {item.cls}; write_priced={str(item.write_priced).lower()}; "
+        f"exact_placement={item.exact_placement or 'none'}"
+    )
+    rows: list[OverrideRow] = []
+    needs_marker_row = item.cls == "explicit-only" or (
+        item.cls == "usage-inflated" and item.exact_placement == "system-only"
+    )
+    if needs_marker_row and not marked:
+        rows.append(
+            OverrideRow(
+                upstream, "cache_marker_models", item.model, evidence, probed_on
+            )
+        )
+    system_only = [dict(point) for point in _SYSTEM_ONLY]
+    if (
+        item.cls == "usage-inflated"
+        and item.exact_placement == "system-only"
+        and points != system_only
+    ):
+        rows.append(
+            OverrideRow(
+                upstream,
+                "cache_marker_points",
+                item.model,
+                evidence,
+                probed_on,
+                _SYSTEM_ONLY,
+            )
+        )
+    if item.cls == "marking-hurts" and marked:
+        rows.append(OverrideRow(upstream, "exclude", item.model, evidence, probed_on))
+    return rows
+
+
+def _render_row(row: OverrideRow) -> str:
+    """One comment plus the tuple item a human pastes into the marker table."""
+    comment = f"# evidence: {row.evidence}; probed_on: {row.probed_on}"
+    if row.field == "cache_marker_points":
+        body = ", ".join(
+            f"{json.dumps(key)}: {json.dumps(value)}" for key, value in row.points
+        )
+        return f"{comment}\n({json.dumps(row.glob)}, ({{{body}}},)),"
+    if row.field == "exclude":
+        return f"{comment}\n# exclude from markers: {json.dumps(row.glob)}"
+    return f"{comment}\n{json.dumps(row.glob)},"
+
+
+def _run_pair(
+    send: _Transport,
+    base: str,
+    upstream: str,
+    model: str,
+    placement: str,
+    rep: int,
+    tag: str | None,
+    key: str,
+    gap_seconds: float,
+    via_litellm: str | None,
+    allow: Callable[[], bool],
+    capture: Callable[[dict[str, Any], float], bool],
+) -> int | None:
+    """Two identical calls for one placement. Returns call 2's prompt_tokens."""
+    nonce = uuid.uuid4().hex[:12]
+    call2: int | None = None
+    for call in (1, 2):
+        if not allow():
+            break
+        records, call_prompt = _one_call(
+            send,
+            base,
+            upstream,
+            model,
+            placement,
+            call,
+            rep,
+            nonce,
+            tag,
+            key,
+            via_litellm,
+        )
+        if call == 2:
+            call2 = call_prompt
+        stopped_pair = False
+        for record, cost in records:
+            if not capture(record, cost):
+                stopped_pair = True
+                break
+        if stopped_pair:
+            break
+        if call == 1:
+            if record.get("status") != 200:
+                break
+            pause(gap_seconds)
+    return call2
+
+
+def _one_call(
+    send: _Transport,
+    base: str,
+    upstream: str,
+    model: str,
+    placement: str,
+    call: int,
+    rep: int,
+    nonce: str,
+    tag: str | None,
+    key: str,
+    via_litellm: str | None,
+) -> tuple[list[tuple[dict[str, Any], float]], int | None]:
+    """Post one chat completion and, when asked, the same body through a gateway."""
+    body = _chat_body(model, nonce, placement, tag, upstream)
+    status, payload = send("POST", base + "/chat/completions", body, _headers(key))
+    record = _shape_record(
+        status, payload, upstream, model, placement, call, rep, nonce, tag, key
+    )
+    cost = _numeric((record.get("usage_raw") or {}).get("cost")) or 0.0
+    prompt = record.get("prompt")
+    call2 = prompt if call == 2 and isinstance(prompt, int) else None
+    items = [(record, cost)]
+    if via_litellm:
+        via_status, via_payload = send(
+            "POST", via_litellm.rstrip("/") + "/chat/completions", body, _headers(key)
+        )
+        via_record = _shape_record(
+            via_status,
+            via_payload,
+            upstream,
+            model,
+            placement,
+            call,
+            rep,
+            nonce,
+            tag,
+            key,
+        )
+        via_record["via"] = "litellm"
+        record["via_prompt"] = via_record.get("prompt")
+        via_cost = _numeric((via_record.get("usage_raw") or {}).get("cost")) or 0.0
+        items.append((via_record, via_cost))
+    return items, call2
+
+
+def _shape_record(
+    status: int,
+    payload: Mapping[str, Any],
+    upstream: str,
+    model: str,
+    placement: str,
+    call: int,
+    rep: int,
+    nonce: str,
+    tag: str | None,
+    key: str,
+) -> dict[str, Any]:
+    """One results.jsonl object in the 2026-11-07 shape, plus placement."""
+    usage = payload.get("usage") if isinstance(payload.get("usage"), dict) else {}
+    details = (
+        usage.get("prompt_tokens_details")
+        if isinstance(usage.get("prompt_tokens_details"), dict)
+        else {}
+    )
+    extra = {"provider": {"order": [tag], "allow_fallbacks": False}} if tag else None
+    error = None if status == 200 else _redact(json.dumps(payload)[:400], key)
+    return {
+        "status": status,
+        "secs": 0,
+        "prompt": usage.get("prompt_tokens"),
+        "completion": usage.get("completion_tokens"),
+        "cached": details.get("cached_tokens"),
+        "write": details.get("cache_write_tokens"),
+        "cost": usage.get("cost"),
+        "provider": payload.get("provider")
+        if isinstance(payload.get("provider"), str)
+        else None,
+        "usage_raw": usage,
+        "error": error,
+        "model": model,
+        "mode": "unmarked" if placement == "unmarked" else "marked",
+        "placement": placement,
+        "call": call,
+        "nonce": nonce,
+        "upstream": upstream,
+        "catalog": {"rep": rep, "pin": tag, "write": None},
+        "extra": extra,
+    }
+
+
+def _chat_body(
+    model: str, nonce: str, placement: str, tag: str | None, upstream: str
+) -> dict[str, Any]:
+    """One chat body. Marked placements carry an ephemeral cache_control block."""
+    text = make_prefix(nonce)
+    user = "Reply with the single word OK."
+    if placement == "unmarked":
+        system: str | list[dict[str, Any]] = text
+        user_content: str | list[dict[str, Any]] = user
+    elif placement == "system":
+        system = [
+            {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
+        ]
+        user_content = user
+    else:
+        system = [
+            {"type": "text", "text": text, "cache_control": {"type": "ephemeral"}}
+        ]
+        user_content = [
+            {"type": "text", "text": user, "cache_control": {"type": "ephemeral"}}
+        ]
+    body: dict[str, Any] = {
+        "model": model,
+        "temperature": 0,
+        "max_tokens": 32,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_content},
+        ],
+    }
+    if upstream == "openrouter":
+        body["usage"] = {"include": True}
+    if tag:
+        body["provider"] = {"order": [tag], "allow_fallbacks": False}
+    return body
+
+
+def _pin_tag(
+    send: _Transport,
+    base: str,
+    model: str,
+    key: str,
+    pin_provider: bool,
+    upstream: str,
+) -> str | None:
+    """The first live OpenRouter endpoint tag when a marker claim must be pinned."""
+    if not pin_provider or upstream != "openrouter":
+        return None
+    status, payload = send(
+        "GET", f"{base}/models/{model}/endpoints", None, _headers(key)
+    )
+    if status != 200:
+        return None
+    data = payload.get("data")
+    endpoints = data.get("endpoints") if isinstance(data, dict) else data
+    if not isinstance(endpoints, list):
+        return None
+    tags = [
+        item.get("tag")
+        for item in endpoints
+        if isinstance(item, dict) and item.get("tag")
+    ]
+    live = [
+        item.get("tag")
+        for item in endpoints
+        if isinstance(item, dict) and item.get("tag") and item.get("uptime_last_30m")
+    ]
+    chosen = (live or tags or [None])[0]
+    return str(chosen) if chosen else None
+
+
+def _unpinable(model: str, upstream: str) -> dict[str, Any]:
+    """An error record when a marker claim was asked for and no endpoint pin exists."""
+    return {
+        "status": 0,
+        "model": model,
+        "mode": "unmarked",
+        "placement": "unmarked",
+        "call": 2,
+        "provider": None,
+        "error": "no endpoint to pin",
+        "upstream": upstream,
+        "catalog": {"rep": 0, "pin": None, "write": None},
+        "usage_raw": {},
+    }
+
+
+def _via_gaps(records: Sequence[Mapping[str, Any]]) -> list[str]:
+    """Gateway prompt_tokens that differ from the direct call by more than 5%."""
+    gaps: list[str] = []
+    for record in records:
+        via = record.get("via_prompt")
+        prompt = record.get("prompt")
+        if not isinstance(via, int) or not isinstance(prompt, int) or prompt <= 0:
+            continue
+        if abs(via - prompt) > prompt * (USAGE_INFLATION - 1):
+            gaps.append(f"{record.get('model')} via-litellm {via} against {prompt}")
+    return gaps
+
+
+def _requests_were_pinned(records: Sequence[Mapping[str, Any]]) -> bool:
+    """True when every call sent provider.order, so a marker claim is pinned."""
+    if not records:
+        return False
+    for record in records:
+        extra = record.get("extra")
+        provider = extra.get("provider") if isinstance(extra, dict) else None
+        order = provider.get("order") if isinstance(provider, dict) else None
+        if not order:
+            return False
+    return True
+
+
+def _headers(key: str) -> dict[str, str]:
+    """Request headers. Callers must not write this mapping into the report."""
+    return {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "User-Agent": "ge-cache-probe/1",
+    }
+
+
+def _env_file() -> Path:
+    """The worktree .env, else the main checkout's.
+    Values are read and never printed."""
+    root = Path(__file__).resolve().parents[1]
+    direct = root / ".env"
+    if direct.is_file():
+        return direct
+    common = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--git-common-dir"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if common.returncode == 0:
+        main_env = Path(common.stdout.strip()).resolve().parent / ".env"
+        if main_env.is_file():
+            return main_env
+    raise SystemExit(".env missing")
+
+
+def _append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
+    """Append one JSON object the way the 2026-11-07 index and results do."""
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def _catalog_write_price(row: Mapping[str, Any]) -> Decimal | None:
+    """OpenRouter's cache-write price, absent when the catalog leaves it blank."""
+    pricing = row.get("pricing")
+    raw = pricing.get("input_cache_write") if isinstance(pricing, dict) else None
+    if not isinstance(raw, str) or not raw:
+        return None
+    return Decimal(raw)
+
+
+def _record_write_price(records: Sequence[Mapping[str, Any]]) -> Decimal | None:
+    """The catalog write price stored on a probe record, if it has one."""
+    for record in records:
+        catalog = record.get("catalog")
+        raw = catalog.get("write") if isinstance(catalog, dict) else None
+        if isinstance(raw, str) and raw:
+            return Decimal(raw)
+    return None
+
+
+def _write_priced(records: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether the catalog write price on these records is positive."""
+    price = _record_write_price(records)
+    return price is not None and price > 0
+
+
+def _record_upstream(records: Sequence[Mapping[str, Any]]) -> str:
+    """Which upstream a record came from; a slashless id is CheaperInference."""
+    for record in records:
+        named = record.get("upstream")
+        if named in _KEYS:
+            return str(named)
+        part = str(record.get("part") or "")
+        if part.startswith("ci"):
+            return "cheaperinference"
+    model = str(records[0].get("model") or "") if records else ""
+    return "openrouter" if "/" in model else "cheaperinference"
+
+
+def _placement(record: Mapping[str, Any]) -> str:
+    """Placement name; 2026-11-07 marked rows are the system block only."""
+    named = record.get("placement")
+    if isinstance(named, str) and named:
+        return named
+    if record.get("mode") == "marked":
+        return "system"
+    return "unmarked"
+
+
+def _share(record: Mapping[str, Any]) -> float | None:
+    """Cached tokens divided by prompt tokens, or None when the prompt is missing."""
+    prompt = _prompt(record)
+    if prompt is None:
+        return None
+    return _numeric(record.get("cached")) / prompt
+
+
+def _prompt(record: Mapping[str, Any]) -> int | None:
+    """prompt_tokens from the record, under the 2026-11-07 key or the raw usage."""
+    value = record.get("prompt")
+    if isinstance(value, int) and value > 0:
+        return value
+    usage = record.get("usage_raw")
+    if isinstance(usage, dict) and isinstance(usage.get("prompt_tokens"), int):
+        tokens = usage["prompt_tokens"]
+        return tokens if tokens > 0 else None
+    return None
+
+
+def _prompts(records: Sequence[Mapping[str, Any]], placement: str) -> list[int]:
+    """Call-2 prompt_tokens for one placement."""
+    found: list[int] = []
+    for record in records:
+        if record.get("call") != 2 or _placement(record) != placement:
+            continue
+        prompt = _prompt(record)
+        if prompt is not None:
+            found.append(prompt)
+    return found
+
+
+def _share_text(records: Sequence[Mapping[str, Any]], model: str, mode: str) -> str:
+    """Call-2 shares for the table, joined when a model was repeated."""
+    shares = [
+        _share(record)
+        for record in records
+        if record.get("via") != "litellm"
+        and record.get("model") == model
+        and record.get("call") == 2
+        and record.get("mode") == mode
+    ]
+    shown = [f"{share:.0%}" for share in shares if share is not None]
+    return ",".join(shown) if shown else "-"
+
+
+def _providers(records: Sequence[Mapping[str, Any]], model: str) -> str:
+    """Serving providers seen on call 2, in first-seen order."""
+    names: list[str] = []
+    for record in records:
+        if record.get("via") == "litellm":
+            continue
+        if record.get("model") != model or record.get("call") != 2:
+            continue
+        name = record.get("provider")
+        if isinstance(name, str) and name not in names:
+            names.append(name)
+    return ",".join(names) if names else "-"
+
+
+def _close(prompts: Sequence[int], base: int) -> bool:
+    """Whether every prompt is within 5% of the unmarked count."""
+    return bool(prompts) and all(
+        abs(prompt - base) <= base * (USAGE_INFLATION - 1) for prompt in prompts
+    )
+
+
+def _lists_cache_price(row: Mapping[str, Any], upstream: str) -> bool:
+    """Whether the catalog row lists a cache read or, on OpenRouter, a write price."""
+    pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+    if upstream == "openrouter":
+        keys = ("input_cache_read", "input_cache_write")
+    else:
+        keys = ("cache_read_input_per_million",)
+    return any(_positive(pricing.get(key)) for key in keys)
+
+
+def _prompt_price(row: Mapping[str, Any], upstream: str) -> float:
+    """The input price used to pick an author's cheapest model."""
+    pricing = row.get("pricing") if isinstance(row.get("pricing"), dict) else {}
+    if upstream == "openrouter":
+        return _positive(pricing.get("prompt")) or 0.0
+    return (_positive(pricing.get("input_per_million")) or 0.0) / 1_000_000
+
+
+def _author(row: Mapping[str, Any], upstream: str, model_id: str) -> str:
+    """OpenRouter author, or the CheaperInference provider name."""
+    if upstream == "openrouter":
+        return model_id.split("/")[0]
+    return str(row.get("provider") or row.get("owned_by") or "?").lower()
+
+
+def _positive(value: object) -> float | None:
+    """A positive float, or None when the catalog value is blank or not numeric."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        number = float(value)
+    elif isinstance(value, str):
+        try:
+            number = float(value)
+        except ValueError:
+            return None
+    else:
+        return None
+    return number if number > 0 else None
+
+
+def _numeric(value: object) -> float:
+    """A finite number, or 0 when the field is missing."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return 0.0
+    return float(value)
+
+
+def _text(value: object) -> str | None:
+    """A string field, or None when the record left it blank."""
+    return value if isinstance(value, str) and value else None
+
+
+def _redact(text: str, key: str) -> str:
+    """Drop the key if a provider error echoes it."""
+    return text.replace(key, "[redacted]") if key else text
+
+
+def _base(upstream: str) -> str:
+    """The catalog and chat origin for one upstream."""
+    return _OR_BASE if upstream == "openrouter" else _CI_BASE
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

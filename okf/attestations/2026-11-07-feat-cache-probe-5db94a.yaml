@@ -1,0 +1,14 @@
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:30:24Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against scripts/cache_probe.py (CLI flags, IMPLICIT_SHARE 0.40, EXPLICIT_FLOOR 0.05, USAGE_INFLATION 1.05, DOUBLE_COUNT 1.5, provider.order pin, .env key read) and packages/ge-core/tests/test_cache_probe.py. No live probe was run. The recorded 2026-11-07 fixtures are what the tests classify."
+  details: "New runbook for scripts/cache_probe.py: manual command, classes, pin, cost, and the override row to commit."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:30:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new Prompt caching paragraph against scripts/cache_probe.py and okf/runbooks/prompt-cache-probe.md, and the existing glob sentence against ProviderUpstream.cache_marker_models in provider_upstreams.py. The rest of platform-gateway.md was not re-read."
+  details: "Prompt caching section links the manual probe and says it prints override rows instead of editing the marker table."

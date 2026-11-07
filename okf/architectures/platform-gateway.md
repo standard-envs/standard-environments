@@ -81,6 +81,7 @@ related:
   - "okf/architectures/self-hosted-model-relay.md"
   - "okf/runbooks/platform-gateway-cloud-run.md"
   - "okf/runbooks/isolated-worktree-dev-stack.md"
+  - "okf/runbooks/prompt-cache-probe.md"
 depends_on:
   - "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
   - "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
@@ -828,6 +829,11 @@ rest of the settle. A replay writes those totals again and does not add them.
 Deleting the job deletes the rows. `cache_share_by_provider` reads the calls,
 tokens and cache-read share. There is no UI, no backfill and no
 `provider.order`. Runs that bypass the gateway are not in this table.
+
+Whether a model caches, and whether marking helps, is measured with the
+[prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command
+(no schedule). It prints rows in the shape of this table, each with `evidence` and
+`probed_on`, and it does not edit the table.
 
 ## Compute usage metering (2026-10-18)
 
