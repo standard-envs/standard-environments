@@ -552,6 +552,8 @@ async def launch_plugin_run(
         place_round(analysis, target, None)
     session.add(analysis)
     await session.flush()
+    # Review (PR 1614), shown not to fail: a key edited between pricing and the lock
+    # leaves an old `credential_secret_ref`, and worker activation prices it again.
     if gateway_route is not None:
         session.add(gateway_route)
     session.add_all(

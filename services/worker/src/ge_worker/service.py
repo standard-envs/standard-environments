@@ -6242,6 +6242,8 @@ class JobService:
             PluginRunGatewayRoute.ended_at.is_not(None),
             PluginRunGatewayRoute.released_at.is_(None),
         )
+        # Review (PR 1614), edge case: another deployment's route this worker cannot
+        # release backs off 300 s and leaves the query, so takes budget once per window.
         if self._gateway_release_backoff:
             query = query.where(
                 PluginRunGatewayRoute.run_id.notin_(list(self._gateway_release_backoff))
