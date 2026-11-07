@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -295,21 +296,12 @@ def _result(document: SourceDocument, item: dict[str, Any]) -> LexicalAnalysis:
 
 
 def _pinned_node(expected: str) -> str | None:
-    """Find mise's install of the .nvmrc Node release, when present."""
-    try:
-        # Run outside the checkout: an untrusted worktree mise.toml stops the lookup.
-        where = subprocess.run(
-            ["mise", "where", f"node@{expected}"],
-            capture_output=True,
-            text=True,
-            check=False,
-            cwd=Path.home(),
-            timeout=120,
-        )
-    except (OSError, RuntimeError, subprocess.SubprocessError):
-        return None
-    candidate = Path(where.stdout.strip()) / "bin" / "node"
-    return str(candidate) if where.returncode == 0 and candidate.is_file() else None
+    """Find mise's install of the .nvmrc Node release on disk, when present."""
+    data = os.environ.get("MISE_DATA_DIR") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "mise"
+    )
+    node = Path(data) / "installs" / "node" / expected / "bin" / "node"
+    return str(node) if node.is_file() else None
 
 
 def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis, ...]:
@@ -338,23 +330,12 @@ def analyze_batch(documents: Sequence[SourceDocument]) -> tuple[LexicalAnalysis,
         raise ParserError("Parser batch exceeds 16 MiB")
     try:
         completed = subprocess.run(
-            ["node", str(_WORKER)],
+            [_pinned_node(expected_node) or "node", str(_WORKER)],
             input=payload,
             capture_output=True,
             timeout=120,
             check=False,
         )
-        mismatch = f"requires Node {expected_node}".encode()
-        if completed.returncode and mismatch in completed.stderr:
-            pinned = _pinned_node(expected_node)
-            if pinned:
-                completed = subprocess.run(
-                    [pinned, str(_WORKER)],
-                    input=payload,
-                    capture_output=True,
-                    timeout=120,
-                    check=False,
-                )
     except FileNotFoundError as error:
         raise ParserError(f"Node {expected_node} is required on PATH") from error
     except subprocess.TimeoutExpired as error:

@@ -5,6 +5,7 @@ import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -308,16 +309,24 @@ def test_unreadable_files_refuse_with_their_path(
         commit(repo, {})
 
 
-def test_a_hung_mise_lookup_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The Node lookup in a pre-push hook gives up instead of waiting forever."""
+def test_launcher_runs_one_pinned_node_whatever_path_carries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """mise's .nvmrc install is used directly, so a batch still starts one process."""
     from scripts.polling_guard import javascript
 
-    def hung(*args: object, **kwargs: object) -> None:
-        """Stand in for a mise call that never returns."""
-        raise subprocess.TimeoutExpired("mise", 30)
-
-    monkeypatch.setattr(javascript.subprocess, "run", hung)
-    assert javascript._pinned_node("24.22.1") is None
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "node").write_text("#!/bin/sh\necho v26.0.0\n")
+    (fake / "node").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake}:{os.environ['PATH']}")
+    original = subprocess.run
+    with patch.object(javascript.subprocess, "run", wraps=original) as run:
+        (analysis,) = javascript.analyze_batch(
+            [javascript.SourceDocument("web/x.ts", "run();\n", "ts")]
+        )
+    assert run.call_count == 1
+    assert analysis.full_code == "run();\n"
 
 
 def test_setup_finds_the_pinned_node_through_mise(tmp_path: Path) -> None:

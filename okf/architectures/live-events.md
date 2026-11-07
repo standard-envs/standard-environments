@@ -460,8 +460,8 @@ the fragment scopes are not a combined Astro module. Parse errors,
 missing dependencies and unsupported strict native loading fail visibly; the worker
 imports a dependency only from the package's own `node_modules`, never a parent copy. The
 package's pinned setup is separate from runtime and does not enable scanning,
-classify polling sites or prove that a source has no polling. Setup and the launcher
-take `.nvmrc`'s Node from PATH, or mise's install of it when PATH carries another release.
+classify polling sites or prove that a source has no polling. The launcher runs
+mise's install of `.nvmrc`'s Node when it is on disk, else Node from PATH; setup does the same.
 
 `scripts/polling_guard/javascript_recognition.py` consumes a supplied lexical
 analysis and recognizes candidate intervals, direct recursive timeouts, loop waits
