@@ -426,6 +426,12 @@ def test_branch_merge_prefers_recognized_timing_target(first: str) -> None:
         ("aio.timeout", {"aio": "asyncio"}, "asyncio.timeout"),
         ("aio.timeout_at", {"aio": "asyncio"}, "asyncio.timeout_at"),
         ("futures.wait", {"futures": "concurrent.futures"}, "concurrent.futures.wait"),
+        ("workflow.wait_condition", {}, "workflow.wait_condition"),
+        (
+            "wf.wait_condition",
+            {"wf": "temporalio.workflow"},
+            "temporalio.workflow.wait_condition",
+        ),
         ("sig.setitimer", {"sig": "signal"}, "signal.setitimer"),
         ("loop.call_later", {}, "loop.call_later"),
         ("loop.call_at", {}, "loop.call_at"),

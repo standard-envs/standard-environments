@@ -12,6 +12,7 @@ timestamp: "2026-11-03T12:00:00Z"
 status: draft
 sources:
   - resource: "scripts/polling_guard/bindings.py"
+  - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/src/ge_api/services/live_changes.py"
@@ -38,6 +39,7 @@ sources:
   - resource: "scripts/polling_guard/parser/src/worker.mjs"
 covers:
   - "scripts/polling_guard/bindings.py"
+  - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/tests/test_studio_in_use_events.py"
@@ -465,6 +467,26 @@ Its bounded lexical hints can miss candidates or report false positives; manual 
 is required, and a lack of hints does not prove that polling is absent. Named-expression
 results assigned to an outer target and annotated-assignment annotation effects can
 execute but are outside the helper's hints and require manual review.
+
+`scripts/polling_guard/python.py` reports syntactic sleep and timed-wait sites in
+loops, comprehensions and directly recursive functions, using declaration-based site
+identities. It does not prove a repeated read of application state; dynamic calls,
+star-import resolution, helper-mediated recurrence, recursion through nested class bodies
+and mixed aliases need manual review. So do loop-carried alias changes, complex loop-else
+break paths, unknown module bindings inside compound statements, class-comprehension name
+lookup, later bindings in deferred lambdas, timer aliases passed to immediately invoked
+lambda parameters, cumulative effects across `except*` handlers, exception-match expression effects,
+wrapped module mutations, implicit inline-lambda decorator calls, coroutine consumption,
+enclosing-scope alias effects of comprehension assignment expressions,
+recurrence in immediately consumed generator bodies, and method recursion with aliased
+decorators or fully qualified nested-class calls. Callback scheduling, signal timers,
+literal settings and embedded shell strings are deferred; this partial scanner is not
+repository inventory or enforcement.
+
+Unknown module unpacking retains conservative bare-name candidates; this pass does
+not infer timer values through destructuring.
+Annotation hints model the runtime pinned by `.python-version`; Python 3.14+ default-lazy
+annotation targets require manual review rather than host-version inference.
 
 Code rule 10 permits one bounded, batched recovery reconcile per application
 deployment. Independent scripts and local tools use completion events or explicit
