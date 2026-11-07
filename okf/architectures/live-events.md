@@ -414,7 +414,8 @@ development-identity, other API requests and other streams retain their existing
 
 A dropped connection is retried by `EventSource` itself. A stream the API refuses (an HTTP
 error status) is reopened after 2 s, doubling to at most 30 s with up to 25% jitter, and
-the delay starts over once a stream sends `ready`. A hidden tab keeps its stream open and holds
+the delay starts over once a stream sends `ready`. `web/src/lib/stream-backoff.ts` holds that
+delay, and the Task QA transcript stream reuses it, starting over once its source opens. A hidden tab keeps its stream open and holds
 the subjects its frames name (a `ready` after a drop, or `resync`, holds all of them), and a
 subscriber added while hidden holds the change it missed. Showing the tab re-reads, once, those
 subscriptions and any whose read failed; a hidden tab's heartbeats retry nothing.
@@ -640,10 +641,19 @@ authorization and durable evidence rules.
 
 ### Other tracked owners
 
-- `services/api/src/ge_api/services/task_qa_wakes.py` wakes every open Task QA stream
-  every 15 s, which causes an event-row read; `services/api/src/ge_api/routers/task_qa_sessions.py`
-  also reauthorizes a quiet stream every 60 s. A replacement must preserve server-side
-  access revocation while moving lost-notice recovery into the shared bounded reconcile.
+- `services/api/src/ge_api/services/task_qa_wakes.py` has no timer. The Task QA transcript
+  stream (`routers/task_qa_sessions.py`) wakes on `ge_task_qa_events` notices and on the
+  `ge_task_qa_commands` authorization hints the runtime stream already uses
+  (`okf/architectures/task-qa.md`), so a revoked viewer loses a quiet stream when the hint
+  commits, not on a clock. Its 15 s comment frame reads nothing, and a LISTEN drop makes it
+  recheck once and end; the browser reopens it from its cursor. A LISTEN connection that stays
+  open but stops delivering is caught by the listener itself: every 30 s
+  `TaskShareAuthorizationListener._supervise` sends `SELECT 1`, and a connection that does not
+  answer within 5 s is terminated, so the disconnect hooks run and the reconnect resyncs every
+  consumer. That probe is a marked lease-expiry keepalive and reads no application state.
+  `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
+  reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
+  both streams' one-second batch hold are marked allowed waits.
 - `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
   GCS Pub/Sub object notifications are the event source to use for those writes.
   Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms

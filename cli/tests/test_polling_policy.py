@@ -397,3 +397,12 @@ def test_setup_refuses_an_nvmrc_that_is_not_a_version(tmp_path: Path) -> None:
     )
     assert result.returncode == 1
     assert "must hold a version" in result.stderr
+
+
+def test_task_qa_wakes_declares_no_wait() -> None:
+    """The conversation wake registry runs on notices alone: no sleep or timer."""
+    from scripts.polling_guard.python import scan_python
+
+    path = "services/api/src/ge_api/services/task_qa_wakes.py"
+    source = (Path(__file__).resolve().parents[2] / path).read_text()
+    assert not scan_python(path, source).sites

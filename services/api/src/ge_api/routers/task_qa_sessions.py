@@ -10,9 +10,9 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, Header, HTTPException, Query, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request, Response
 from fastapi.encoders import jsonable_encoder
-from fastapi.responses import StreamingResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -34,7 +34,7 @@ from ge_api.deps import (
     Storage,
 )
 from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.live_changes import BATCH_SECONDS
+from ge_api.services.live_changes import BATCH_SECONDS, HEARTBEAT_SECONDS
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
     append_event,
@@ -48,13 +48,16 @@ from ge_api.services.task_qa import (
     submit_message,
     validate_execution_capacity,
 )
+from ge_api.services.task_qa_commands import (
+    command_listener_available,
+    command_wakes,
+    context_subjects,
+)
 from ge_api.services.task_qa_wakes import task_qa_wakes
+from ge_api.services.worker_wakes import wait_for_change
 from ge_api.task_qa_schemas import QaContextUpdate, QaCreate, QaFeedback, QaMessage
 from ge_api.workspace_errors import WORKSPACE_FAILURES, workspace_error
 from ge_core.conversation_tools import DEFAULT_PLUGIN
-
-# An idle stream delivers nothing; this only closes it for a viewer who lost access.
-IDLE_REAUTHORIZE_SECONDS = 60
 
 
 class QaRoute(APIRoute):
@@ -490,8 +493,10 @@ async def stream(
     principal: CurrentUser,
     after: int = Query(0, ge=0),
     last_event_id: Annotated[str | None, Header()] = None,
-) -> StreamingResponse:
+) -> Response:
     """Replay ordered events, releasing database sessions between stream ticks."""
+    if not command_listener_available(request):
+        return PlainTextResponse("Command listener reconnecting", status_code=503)
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     try:
         cursor = max(after, int(last_event_id or 0))
@@ -501,13 +506,23 @@ async def stream(
         await session_for(db, principal, session_id)
 
     async def frames() -> AsyncIterator[str]:
-        """Recheck access before every batch and resume from the last sequence;
-        between batches wait for a wake, cleared first so a mid-read notice survives."""
+        """Recheck access before every batch, on the first pass and when a hint
+        arrives; resume from the last sequence and wait for a notice or a hint."""
         nonlocal cursor
-        last_authorized = next_batch_at = monotonic()
-        with task_qa_wakes.subscribe(session_id) as wake:
+        next_batch_at = monotonic()
+        revalidate = True
+        # polling-allowed: lease-expiry stream.frames keepalive frame, reads nothing
+        # polling-allowed: event-batch stream.frames hold after a batch or a hint
+        with (
+            task_qa_wakes.subscribe(session_id) as events,
+            command_wakes.subscribe(session_id, auth_only=True) as hints,
+        ):
             while not await request.is_disconnected():
-                wake.clear()
+                hinted = hints.is_set()
+                revalidate = revalidate or hinted
+                # Cleared before the read, so a notice that lands mid-read survives.
+                events.clear()
+                hints.clear()
                 async with factory() as db:
                     rows = list(
                         await db.scalars(
@@ -520,20 +535,27 @@ async def stream(
                             .limit(200)
                         )
                     )
-                    idle = monotonic() - last_authorized
-                    if rows or idle >= IDLE_REAUTHORIZE_SECONDS:
+                    if rows or revalidate:
                         current = await DatabasePrincipalRepository.read_principal(
                             db, principal.user_id
                         )
                         if current is None:
                             yield "event: unavailable\ndata: {}\n\n"
                             return
+                        contexts: list[dict[str, Any]] = []
                         try:
-                            await session_for(db, current, session_id)
+                            owned = await session_for(
+                                db, current, session_id, contexts=contexts
+                            )
                         except HTTPException:
                             yield "event: unavailable\ndata: {}\n\n"
                             return
-                        last_authorized = monotonic()
+                        subjects = {f"user:{current.user_id}"}
+                        subjects.update(context_subjects(contexts))
+                        if owned.benchmark_id:
+                            subjects.add(f"benchmark:{owned.benchmark_id}")
+                        command_wakes.identify(session_id, subjects)
+                revalidate = False
                 for event in rows:
                     cursor = event.sequence
                     payload = json.dumps(jsonable_encoder(_event(event)))
@@ -541,13 +563,21 @@ async def stream(
                 # Events that committed during a batch are read at once: a hold here
                 # would cap a streaming answer at one batch a second, a limit nobody
                 # chose, and no incident asks for it.
-                if rows:
+                if rows or hinted:
                     next_batch_at = monotonic() + BATCH_SECONDS
-                else:
-                    yield ": heartbeat\n\n"
-                    await wake.wait()
-                    if (hold := next_batch_at - monotonic()) > 0:
-                        await asyncio.sleep(hold)
+                if not command_listener_available(request):
+                    return
+                if rows:
+                    continue
+                yield ": heartbeat\n\n"
+                while not (events.is_set() or hints.is_set()):
+                    if await request.is_disconnected():
+                        return
+                    await wait_for_change(events, hints, HEARTBEAT_SECONDS)
+                    if not (events.is_set() or hints.is_set()):
+                        yield ": heartbeat\n\n"
+                if (hold := next_batch_at - monotonic()) > 0:
+                    await asyncio.sleep(hold)
 
     return StreamingResponse(
         frames(),

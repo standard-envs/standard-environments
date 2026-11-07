@@ -443,6 +443,27 @@ def test_auth_hints_scope_known_sessions_and_wake_unidentified_subscribers():
         assert mine.is_set() and unknown.is_set() and unrelated.is_set()
 
 
+def test_conversation_streams_hear_hints_but_not_command_revisions():
+    """A page stream wants access changes only; a runtime stream still hears both."""
+    wakes = commands.CommandWakes()
+    session_id = uuid4()
+    with (
+        wakes.subscribe(session_id) as runtime,
+        wakes.subscribe(session_id, auth_only=True) as page,
+    ):
+        wakes.identify(session_id, {"user:owner"})
+        wakes.receive(None, 0, commands.COMMAND_CHANNEL, str(session_id))
+        assert runtime.is_set() and not page.is_set()
+        runtime.clear()
+        wakes.receive(None, 0, commands.COMMAND_CHANNEL, "user:owner")
+        assert runtime.is_set() and page.is_set()
+        runtime.clear()
+        page.clear()
+        wakes.resync()
+        assert runtime.is_set() and page.is_set()
+    assert wakes.streams == {} and wakes.subjects == {}
+
+
 @pytest.mark.parametrize("timing", ["snapshot", "reconnect"])
 async def test_revocation_during_subscription_or_listener_gap_is_not_lost(
     monkeypatch, timing

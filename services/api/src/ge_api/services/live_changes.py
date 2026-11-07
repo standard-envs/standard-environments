@@ -245,6 +245,7 @@ class LiveWakes:
 
     async def _wake_on_timer(self) -> None:
         """Run the one batched timer every open stream shares."""
+        # polling-allowed: lease-expiry LiveWakes._wake_on_timer keepalive, no read
         while True:
             await asyncio.sleep(HEARTBEAT_SECONDS)
             self.wake_all()
