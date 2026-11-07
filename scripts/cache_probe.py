@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -22,6 +23,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from ge_core.models.credential import CredentialProvider
+from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS
 
 #: Unmarked call 2 at or above this share caches on its own.
@@ -119,7 +121,7 @@ class OverrideRow:
     glob: str
     evidence: str
     probed_on: str
-    points: tuple[tuple[str, str], ...] = ()
+    points: tuple[Mapping[str, object], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,7 +159,16 @@ def env_value(name: str, env_path: Path | None = None) -> str:
 def refuse_output_dir(path: Path) -> Path:
     """Reject an output directory on the OS temp path."""
     resolved = path.expanduser().resolve()
-    if "tmp" in resolved.parts[:4]:
+    banned = tuple(
+        root.resolve()
+        for root in (
+            Path(tempfile.gettempdir()),
+            Path("/tmp"),
+            Path("/private/tmp"),
+            Path("/var/tmp"),
+        )
+    )
+    if any(resolved == root or resolved.is_relative_to(root) for root in banned):
         raise SystemExit("--out must not use a tmp directory")
     return resolved
 
@@ -184,6 +195,7 @@ def report(
     records: Sequence[Mapping[str, Any]],
     *,
     pinned: bool = True,
+    pin_required: bool = False,
     probed_on: str | None = None,
 ) -> str:
     """Render the class table, double-count flags, and pasteable override rows."""
@@ -192,8 +204,9 @@ def report(
     flagged: list[str] = []
     rows: list[OverrideRow] = []
     for item in classifications(records):
+        model_claim = _model_pinned(records, item.model) if pin_required else pinned
         label = item.cls
-        if not pinned and item.cls in {
+        if not model_claim and item.cls in {
             "explicit-only",
             "marking-hurts",
             "usage-inflated",
@@ -206,7 +219,7 @@ def report(
         lines.append(" | ".join(row))
         if item.double_counted:
             flagged.append(item.model)
-        rows.extend(_rows_for(item, records, stamped, pinned=pinned))
+        rows.extend(_rows_for(item, records, stamped, pinned=model_claim))
     rows.extend(_catalog_gap_rows(records, stamped, {row.glob for row in rows}))
     lines.append("")
     if flagged:
@@ -400,7 +413,7 @@ def run_probe(
                     allow,
                     capture,
                 )
-    _append_jsonl(
+    _write_json(
         directory / "index.json",
         {
             "ran": ["probe"],
@@ -517,8 +530,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         gateway_key=gateway_key,
         writes=writes,
     )
-    pinned = args.pin_provider and _requests_were_pinned(result.records)
-    print(report(result.records, pinned=pinned))
+    pin_required = bool(args.pin_provider) and args.upstream == "openrouter"
+    print(
+        report(
+            result.records,
+            pinned=args.upstream != "openrouter",
+            pin_required=pin_required,
+        )
+    )
     print(f"spent=${result.spent:.4f} stopped_before_cap={result.stopped}")
     return 0
 
@@ -760,6 +779,11 @@ def _catalog_gap_rows(
     """One glob row per write-priced model the live predicate does not mark."""
     rows: list[OverrideRow] = []
     seen: set[str] = set()
+    adverse = {
+        item.model
+        for item in classifications(records)
+        if item.cls in {"marking-hurts", "flaky", "error"}
+    }
     evidence = (
         "catalog lists a cache-write price and cache_control_points returned no row"
     )
@@ -767,7 +791,7 @@ def _catalog_gap_rows(
         if record.get("via") == "litellm":
             continue
         model = str(record.get("model") or "")
-        if not model or model in already or model in seen:
+        if not model or model in already or model in seen or model in adverse:
             continue
         price = _record_write_price([record])
         if price is None:
@@ -786,10 +810,8 @@ def _render_row(row: OverrideRow) -> str:
     """One comment plus the tuple item a human pastes into the marker table."""
     comment = f"# evidence: {row.evidence}; probed_on: {row.probed_on}"
     if row.field == "cache_marker_points":
-        body = ", ".join(
-            f"{json.dumps(key)}: {json.dumps(value)}" for key, value in row.points
-        )
-        return f"{comment}\n({json.dumps(row.glob)}, ({{{body}}},)),"
+        body = ", ".join(json.dumps(dict(point)) for point in row.points)
+        return f"{comment}\n({json.dumps(row.glob)}, ({body},)),"
     if row.field == "exclude":
         return f"{comment}\n# exclude from markers: {json.dumps(row.glob)}"
     return f"{comment}\n{json.dumps(row.glob)},"
@@ -875,7 +897,10 @@ def _post_chat(
 ) -> tuple[dict[str, Any], float]:
     """Post one chat body with the key for that URL and shape its record."""
     body = _chat_body(model, nonce, placement, tag, upstream)
-    status, payload = send("POST", url, body, _headers(key))
+    if via:
+        body["model"] = PLATFORM_GATEWAY_PROVIDERS[upstream].model_name(model)
+    session = nonce if upstream == "cheaperinference" else None
+    status, payload = send("POST", url, body, _headers(key, session=session))
     record = _shape_record(
         status,
         payload,
@@ -1054,35 +1079,24 @@ def _via_gaps(records: Sequence[Mapping[str, Any]]) -> list[str]:
         base = direct.get(
             (model, record.get("nonce"), record.get("call"), record.get("placement"))
         )
-        if (
-            isinstance(base, int)
-            and base > 0
-            and abs(prompt - base) > base * (USAGE_INFLATION - 1)
-        ):
+        if not isinstance(base, int) or base <= 0:
+            gaps.append(f"{model} gateway comparison unavailable (no direct baseline)")
+            continue
+        if abs(prompt - base) > base * (USAGE_INFLATION - 1):
             gaps.append(f"{model} via-litellm {prompt} against {base}")
     return gaps
 
 
-def _requests_were_pinned(records: Sequence[Mapping[str, Any]]) -> bool:
-    """True when every call sent provider.order, so a marker claim is pinned."""
-    if not records:
-        return False
-    for record in records:
-        extra = record.get("extra")
-        provider = extra.get("provider") if isinstance(extra, dict) else None
-        order = provider.get("order") if isinstance(provider, dict) else None
-        if not order:
-            return False
-    return True
-
-
-def _headers(key: str) -> dict[str, str]:
+def _headers(key: str, *, session: str | None = None) -> dict[str, str]:
     """Request headers. Callers must not write this mapping into the report."""
-    return {
+    headers = {
         "Authorization": f"Bearer {key}",
         "Content-Type": "application/json",
         "User-Agent": "ge-cache-probe/1",
     }
+    if session:
+        headers["x-ci-prompt-cache-session"] = session
+    return headers
 
 
 def _env_file() -> Path:
@@ -1105,10 +1119,37 @@ def _env_file() -> Path:
     raise SystemExit(".env missing")
 
 
+def _write_json(path: Path, record: Mapping[str, Any]) -> None:
+    """Replace the index so a second run stays one JSON object."""
+    path.write_text(json.dumps(record) + "\n", encoding="utf-8")
+
+
 def _append_jsonl(path: Path, record: Mapping[str, Any]) -> None:
-    """Append one JSON object the way the 2026-11-07 index and results do."""
+    """Append one JSON object to the results log."""
     with path.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(record) + "\n")
+
+
+def _model_pinned(records: Sequence[Mapping[str, Any]], model: str) -> bool:
+    """Whether this model's calls, ignoring an unpinable stub, sent a pin."""
+    own = [
+        record
+        for record in records
+        if record.get("model") == model
+        and record.get("via") != "litellm"
+        and record.get("error") != "no endpoint to pin"
+    ]
+    if not own:
+        return False
+    return all(_record_has_pin(record) for record in own)
+
+
+def _record_has_pin(record: Mapping[str, Any]) -> bool:
+    """Whether one call body asked the provider to stay on one endpoint."""
+    extra = record.get("extra")
+    provider = extra.get("provider") if isinstance(extra, dict) else None
+    order = provider.get("order") if isinstance(provider, dict) else None
+    return bool(order)
 
 
 def _catalog_write_price(row: Mapping[str, Any]) -> Decimal | None:

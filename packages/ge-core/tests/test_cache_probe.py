@@ -166,6 +166,129 @@ def test_report_flags_double_counted_prompt_tokens() -> None:
     assert "double-counted" not in quiet
 
 
+def test_system_only_override_renders_the_point_dict() -> None:
+    """A Gemini placement row pastes the system point, not its keys as a pair."""
+    row = probe.OverrideRow(
+        "openrouter",
+        "cache_marker_points",
+        "google/*",
+        "class usage-inflated",
+        "2026-11-07",
+        probe._SYSTEM_ONLY,
+    )
+
+    rendered = probe._render_row(row)
+
+    assert '"location": "message"' in rendered
+    assert '"role": "system"' in rendered
+    assert '"location": "role"' not in rendered
+
+
+def test_a_home_tmp_directory_is_allowed_and_the_os_temp_path_is_not(tmp_path) -> None:
+    """The guard follows the OS temp directories, not a path component named tmp."""
+    allowed = probe.refuse_output_dir(Path("/opt/work/tmp/probe"))
+    assert allowed == Path("/opt/work/tmp/probe")
+    with pytest.raises(SystemExit, match="tmp"):
+        probe.refuse_output_dir(Path(probe.tempfile.gettempdir()) / "probe-out")
+
+
+def test_index_rewrite_stays_one_json_object(tmp_path) -> None:
+    """A second run replaces index.json instead of appending another object."""
+    path = tmp_path / "index.json"
+    probe._write_json(path, {"ran": ["probe"], "spent_usd": 0.1})
+    probe._write_json(path, {"ran": ["probe"], "spent_usd": 0.2})
+
+    assert json.loads(path.read_text(encoding="utf-8"))["spent_usd"] == 0.2
+
+
+def test_a_missing_direct_baseline_is_reported() -> None:
+    """A gateway call with no direct prompt tokens is a failed comparison."""
+    gaps = probe._via_gaps(
+        [
+            {
+                "model": "qwen/qwen3.7-flash",
+                "nonce": "a",
+                "call": 2,
+                "placement": "unmarked",
+            },
+            {
+                "via": "litellm",
+                "model": "qwen/qwen3.7-flash",
+                "nonce": "a",
+                "call": 2,
+                "placement": "unmarked",
+                "status": 200,
+                "prompt": 100,
+            },
+        ]
+    )
+
+    assert gaps == [
+        "qwen/qwen3.7-flash gateway comparison unavailable (no direct baseline)"
+    ]
+
+
+def test_a_marking_hurts_model_is_not_recommended_for_markers() -> None:
+    """A measured loss is not also a catalog row that turns markers on."""
+    records = [
+        *_pair("unmarked", 0, 5000, 4000),
+        *_pair("marked", 0, 5000, 100),
+        *_pair("unmarked", 1, 5000, 4000),
+        *_pair("marked", 1, 5000, 100),
+    ]
+    for record in records:
+        record["catalog"] = {**record["catalog"], "write": "0.0000001"}
+
+    assert probe._catalog_gap_rows(records, "2026-11-07", set()) == []
+
+
+def test_a_cheaperinference_pair_shares_one_cache_session() -> None:
+    """Both calls in a pair send the same session so the second can read the first."""
+    seen: list[str | None] = []
+
+    def transport(method, url, body, headers):
+        """Record the cache-session header and return a tiny usage body."""
+        seen.append(headers.get("x-ci-prompt-cache-session"))
+        return 200, {
+            "usage": {
+                "prompt_tokens": 10,
+                "completion_tokens": 1,
+                "cost": 0,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            }
+        }
+
+    probe._post_chat(
+        transport,
+        "https://ci.test/chat/completions",
+        "key",
+        "cheaperinference",
+        "qwen3.7-flash",
+        "unmarked",
+        2,
+        0,
+        "nonce-a",
+        None,
+        None,
+        None,
+    )
+
+    assert seen == ["nonce-a"]
+
+
+def test_one_unpinable_model_does_not_drop_a_pinned_model() -> None:
+    """Pin is per model, so an endpoint-less model does not unclaim the others."""
+    pinned = {
+        "model": "qwen/qwen3.7-flash",
+        "via": None,
+        "error": None,
+        "extra": {"provider": {"order": ["wafer"]}},
+    }
+    loose = probe._unpinable("google/gemini-3.7-flash", "openrouter")
+    assert probe._model_pinned([pinned, loose], "qwen/qwen3.7-flash")
+    assert not probe._model_pinned([pinned, loose], "google/gemini-3.7-flash")
+
+
 def test_budget_guard_stops_before_the_cap() -> None:
     """A fake transport is not called again once the next call would meet the budget."""
     with pytest.raises(SystemExit, match="tmp"):
@@ -294,11 +417,11 @@ def test_unpinned_report_omits_marker_effect_rows() -> None:
 
 def test_gateway_comparison_uses_its_own_key() -> None:
     """The gateway call sends its own key, not the upstream key."""
-    seen: list[tuple[str, str]] = []
+    seen: list[tuple[str, str, str]] = []
 
     def transport(method, url, body, headers):
-        """Record which bearer token each chat URL received."""
-        seen.append((url, headers["Authorization"]))
+        """Record which bearer token and model name each chat URL received."""
+        seen.append((url, headers["Authorization"], body["model"]))
         return 200, {
             "provider": "Alibaba",
             "usage": {
@@ -325,11 +448,16 @@ def test_gateway_comparison_uses_its_own_key() -> None:
         )
     finally:
         shutil.rmtree(out, ignore_errors=True)
-    gateway = [auth for url, auth in seen if "gateway.test" in url]
+    gateway = [auth for url, auth, _model in seen if "gateway.test" in url]
     assert gateway
     assert set(gateway) == {"Bearer gateway-key"}
+    assert {model for url, _auth, model in seen if "gateway.test" in url} == {
+        "openrouter/qwen/qwen3.7-flash"
+    }
     assert all(
-        auth == "Bearer upstream-key" for url, auth in seen if "openrouter.ai" in url
+        auth == "Bearer upstream-key" and model == "qwen/qwen3.7-flash"
+        for url, auth, model in seen
+        if "openrouter.ai" in url
     )
 
 
