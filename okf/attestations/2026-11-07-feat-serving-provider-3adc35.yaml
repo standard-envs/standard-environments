@@ -82,3 +82,10 @@
   kind: reread
   status: pass
   method: "Read the added local mise run litellm sentence against the litellm task PYTHONPATH and get_instance_fn's beside-config lookup. The rest of the note was not re-read."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/feat-serving-provider"
+  at: "2026-11-07T20:05:47Z"
+  kind: reread
+  status: pass
+  method: "Reread the own-key migration paragraph against checked_cache_writes and job_serving_providers. The rest of the note was not reread."
+  details: "The cache-write column and job_serving_providers both stay. A settle upserts serving-provider totals."
