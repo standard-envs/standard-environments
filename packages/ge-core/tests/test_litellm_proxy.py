@@ -577,6 +577,27 @@ def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> Non
     ]
 
 
+def test_local_gateway_task_can_import_the_serving_provider_callback() -> None:
+    """The local task puts the callback directory on PYTHONPATH."""
+    import sys
+    import tomllib
+
+    from litellm.proxy.types_utils.utils import get_instance_fn
+
+    task = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]["litellm"]["run"]
+    assert "PYTHONPATH" in task and "infra/litellm/callbacks" in task
+    callbacks = str(ROOT / "infra" / "litellm" / "callbacks")
+    sys.path.insert(0, callbacks)
+    try:
+        handler = get_instance_fn(
+            "ge_callbacks.proxy_handler_instance",
+            config_file_path=str(ROOT / "infra" / "litellm" / "config.yaml"),
+        )
+    finally:
+        sys.path.remove(callbacks)
+    assert type(handler).__name__ == "ServingProviderStamp"
+
+
 def test_provider_header_filter_drops_the_hop_token_and_request_id() -> None:
     """The forward flag must not send the Cloud Run token or x-request-id upstream."""
     from litellm.proxy.types_utils.utils import get_instance_fn

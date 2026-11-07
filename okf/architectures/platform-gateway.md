@@ -760,7 +760,9 @@ written. It sets `spend_logs_metadata.served_by` on both `metadata` and
 `litellm_metadata`. The Anthropic route reads the second; stamping only the
 first does not land. A provider that is not a string, or longer than 100
 characters, is not stamped. The module is mounted at `/callbacks` and named on
-`PYTHONPATH`, because Cloud Run cannot nest it under `/config`.
+`PYTHONPATH`, because Cloud Run cannot nest it under `/config`. The local
+`mise run litellm` task puts `infra/litellm/callbacks` on `PYTHONPATH` for the
+same reason: LiteLLM only loads a callback from beside the config file otherwise.
 
 `LiteLlmProxyClient.key_usage` groups stamped rows by model and `served_by`
 into `GatewayUsage.providers`: calls, prompt tokens, cache-read tokens and

@@ -52,3 +52,33 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the body for job_serving_providers and the expected-table list. The only test_migrations hit is the source list. Not re-read; the test gained one category B table name."
+- note: "okf/architectures/live-events.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the litellm task and a callbacks PYTHONPATH. live-events mentions mise.toml only for the web wrapper and main-vm logs; the others name different mise tasks. Not re-read. The litellm task now puts infra/litellm/callbacks on PYTHONPATH."
+- note: "okf/runbooks/harbor-update.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the litellm task and a callbacks PYTHONPATH. live-events mentions mise.toml only for the web wrapper and main-vm logs; the others name different mise tasks. Not re-read. The litellm task now puts infra/litellm/callbacks on PYTHONPATH."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the litellm task and a callbacks PYTHONPATH. live-events mentions mise.toml only for the web wrapper and main-vm logs; the others name different mise tasks. Not re-read. The litellm task now puts infra/litellm/callbacks on PYTHONPATH."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:40:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for the litellm task and a callbacks PYTHONPATH. live-events mentions mise.toml only for the web wrapper and main-vm logs; the others name different mise tasks. Not re-read. The litellm task now puts infra/litellm/callbacks on PYTHONPATH."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/feat-serving-provider"
+  at: "2026-11-07T19:40:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added local mise run litellm sentence against the litellm task PYTHONPATH and get_instance_fn's beside-config lookup. The rest of the note was not re-read."
