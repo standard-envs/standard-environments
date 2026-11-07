@@ -96,3 +96,10 @@
   status: pass
   method: "Reread the serving-provider paragraph against the job_serving_providers foreign key and record_job_serving_providers. The rest of the note was not reread."
   details: "Totals reference the submission, so a run with no result file can store them. A missing spend read leaves stored rows."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/feat-serving-provider"
+  at: "2026-11-07T20:46:10Z"
+  kind: reread
+  status: pass
+  method: "Reread the job_serving_providers paragraph against _finish_terminal's FileNotFoundError handler and _commit_serving_providers. A success with no result file commits provider totals in a separate transaction before the retry rollback. The rest of the note was not reread."
+  details: "A success that retries for a missing result file keeps its serving-provider totals."

@@ -31,9 +31,8 @@ async def record_job_serving_providers(
     session: AsyncSession, job_id: UUID, usage: GatewayUsage | None
 ) -> None:
     """Replace one job's provider totals; a replay writes the same numbers."""
-    # Review 2026-11-07: a missing or empty read leaves stored rows. Deleting
-    # providers absent from a short read would make an in-flight spend log
-    # permanent. The upsert replaces numbers for providers the read returned.
+    # A missing or empty read leaves stored rows. Deleting providers that a
+    # short read omitted would make an in-flight spend log permanent.
     if usage is None or not usage.providers:
         return
     statement = pg_insert(JobServingProvider).values(

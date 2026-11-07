@@ -4038,9 +4038,8 @@ class JobService:
         try:
             runner = self._runner_for(job)
             lifecycle = lifecycle_for(job.kind)
-            # Review 2026-11-07: this read is one shot. Spend rows land from an
-            # async callback, so a short read can miss a provider. Retrying it
-            # would poll, and this pin has no write-completion signal.
+            # This read is one shot. Spend rows land from an async callback,
+            # and retrying a short read would poll with no completion signal.
             gateway_usage = await self._gateway_usage(job)
             result = await runner.collect(handle)
             if lifecycle is not None:
@@ -4104,10 +4103,12 @@ class JobService:
             )
             await record_job_serving_providers(session, job.job_id, gateway_usage)
         except FileNotFoundError as exc:
-            await record_job_serving_providers(session, job.job_id, gateway_usage)
             if current.status is RunStatus.SUCCEEDED:
+                # The retry below rolls this session back, so the totals commit alone.
+                await self._commit_serving_providers(job.job_id, gateway_usage)
                 error = f"harbor reported success but wrote no result: {exc}"
                 return await self._retry_after_terminal_error(session, job, error)
+            await record_job_serving_providers(session, job.job_id, gateway_usage)
             if lifecycle_for(job.kind) is not None:
                 current = await self._record_terminal_failure(session, job, current)
                 await session.commit()
@@ -4713,6 +4714,15 @@ class JobService:
             return await self._finalize_terminalization_failure(session, job)
         await session.commit()
         return PollOutcome(job_id=job.job_id, status=RunStatus.RUNNING, error=error)
+
+    async def _commit_serving_providers(
+        self, job_id: UUID, usage: GatewayUsage | None
+    ) -> None:
+        """Store provider totals outside the ingest transaction.
+        A retry rolls that transaction back, and these rows stay."""
+        async with self._sessionmaker() as extra:
+            await record_job_serving_providers(extra, job_id, usage)
+            await extra.commit()
 
     async def _retry_after_terminal_error(
         self,

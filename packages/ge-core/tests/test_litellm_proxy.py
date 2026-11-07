@@ -857,6 +857,7 @@ def _usage_transport(rows: list[object]) -> httpx.MockTransport:
     """A spend-log response of exactly `rows`."""
 
     def respond(_request: httpx.Request) -> httpx.Response:
+        """Return the spend rows this transport was given."""
         return httpx.Response(200, json=rows)
 
     return httpx.MockTransport(respond)

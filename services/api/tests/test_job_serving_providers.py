@@ -118,6 +118,27 @@ async def test_job_serving_providers_upsert_is_idempotent_on_replay(
     ) == (3, 15000, 14000, 10)
 
 
+async def test_an_empty_spend_read_leaves_stored_provider_rows(session, users) -> None:
+    """A missing or empty provider list does not delete totals already stored."""
+    job = await _job(session)
+    await record_job_serving_providers(
+        session,
+        job.job_id,
+        _usage(ProviderUsage(MODEL, "Wafer", 2, 10000, 9600, 0)),
+    )
+
+    await record_job_serving_providers(session, job.job_id, None)
+    await record_job_serving_providers(session, job.job_id, _usage())
+    stored = await _rows(session, job.job_id)
+
+    assert len(stored) == 1
+    assert (stored[0].provider, stored[0].calls, stored[0].prompt_tokens) == (
+        "Wafer",
+        2,
+        10000,
+    )
+
+
 async def test_job_delete_removes_its_serving_provider_rows(session, users) -> None:
     """Deleting the submission deletes the provider totals that reference it."""
     job = await _job(session)
