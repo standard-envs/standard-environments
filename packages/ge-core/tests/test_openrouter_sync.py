@@ -246,6 +246,33 @@ async def test_the_openrouter_cli_does_not_require_the_provider_key(
     assert seen == {"provider_id": "openrouter", "api_key": ""}
 
 
+async def test_a_dropped_row_retires_nothing() -> None:
+    """A tolerated parse drop refuses the sync, so a glitch cannot delete the row."""
+    document = json.loads(_INVENTED.read_text())
+    broken = json.loads(json.dumps(document["data"][0]))
+    broken["id"] = "invented/unpriceable"
+    broken["canonical_slug"] = "invented/unpriceable"
+    broken["pricing"]["prompt"] = "not-a-price"
+    document["data"].append(broken)
+    alias = "openrouter/invented/unpriceable"
+    retained = [
+        {
+            "model_name": alias,
+            "model_info": {"id": alias, "ge_platform_provider": "openrouter"},
+        }
+    ]
+
+    result, error, _provider, proxy_requests = await _run(
+        json.dumps(document).encode(), info=retained
+    )
+
+    assert result is None
+    assert error is not None
+    assert [
+        request.url.path for request in proxy_requests if request.method == "POST"
+    ] == []
+
+
 async def test_stale_rows_are_retired() -> None:
     """Rows this provider no longer lists are deleted; other providers stay."""
     info: list[dict[str, object]] = [

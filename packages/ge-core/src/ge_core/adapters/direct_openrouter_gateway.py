@@ -320,7 +320,7 @@ def _normalize(
     credential: ModelCredentialRef | None,
     endpoint: str,
     observed_at: datetime,
-) -> ModelCatalog:
+) -> tuple[ModelCatalog, tuple[str, ...]]:
     """Validate the body whole and each eligible row alone: a few bad rows are dropped
     and counted, while a bad body, a duplicate id or broad drift fails closed."""
     try:
@@ -375,19 +375,28 @@ def _normalize(
         stale_until=observed_at + _STALE,
         provider_total=total,
         truncated=False,
-    )
+    ), tuple(dropped)
+
+
+def openrouter_catalog_read(
+    body: bytes, *, observed_at: datetime | None = None
+) -> tuple[tuple[CatalogModel, ...], tuple[str, ...]]:
+    """Priced models and the ids a tolerated parse dropped."""
+    when = observed_at if observed_at is not None else datetime.now(UTC)
+    try:
+        catalog, dropped = _normalize(
+            body, None, "https://openrouter.ai/api/v1/models", when
+        )
+    except _Failure:
+        raise ValueError("OpenRouter catalog is invalid") from None
+    return catalog.models, dropped
 
 
 def openrouter_catalog_models(
     body: bytes, *, observed_at: datetime | None = None
 ) -> tuple[CatalogModel, ...]:
     """Priced models from a public OpenRouter catalog body, with no credential."""
-    when = observed_at if observed_at is not None else datetime.now(UTC)
-    try:
-        catalog = _normalize(body, None, "https://openrouter.ai/api/v1/models", when)
-    except _Failure:
-        raise ValueError("OpenRouter catalog is invalid") from None
-    return catalog.models
+    return openrouter_catalog_read(body, observed_at=observed_at)[0]
 
 
 def _harbor_compatible(harness: str, harbor_model_name: str) -> bool:
@@ -776,9 +785,10 @@ class DirectOpenRouterGateway(ModelGateway):
             raise _Failure(CatalogUnavailableReason.PROVIDER_UNAVAILABLE)
         if generation == self._generation:  # a stale flight owns no deadline either
             self._retry_at.pop(key, None)
-        return _normalize(
+        catalog, _dropped = _normalize(
             response.body, credential, endpoint, self._clock()
-        ), generation
+        )
+        return catalog, generation
 
     def _fallback(
         self,

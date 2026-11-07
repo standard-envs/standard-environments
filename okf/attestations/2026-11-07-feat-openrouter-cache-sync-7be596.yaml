@@ -36,3 +36,10 @@
   status: pass
   method: "Reread the combined Prompt caching paragraph against _login_registration and openrouter_sync. The rest of the note was not reread."
   details: "Own-key Google stays system-only, and the catalog sync still registers one exact row per model."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T20:22:07Z"
+  kind: reread
+  status: pass
+  method: "Reread the OpenRouter sync sentences against openrouter_catalog_read and sync_openrouter_catalog. The rest of the note was not reread."
+  details: "A tolerated parse drop refuses the sync, so the dropped model's row is not retired."

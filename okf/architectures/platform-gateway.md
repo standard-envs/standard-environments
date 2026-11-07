@@ -743,6 +743,7 @@ cache-write price and writes whatever points the rule returns, including the
 system-only points for `google/*`. A model with no write price and no
 `anthropic/*` match stays unmarked. `sync_openrouter_catalog` registers one
 exact row per public-catalog model and retires only rows tagged `openrouter`.
+A parse that drops a row refuses the run, so that row is not retired.
 The roster does not probe that provider, and OpenRouter is not a
 platform-billed judge, so those rows do not change the agent or judge pickers.
 The job is one batched reconcile per run, not a per-model poll.

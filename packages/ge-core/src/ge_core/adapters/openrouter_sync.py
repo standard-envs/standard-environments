@@ -10,7 +10,7 @@ from ge_core.adapters.cheaperinference_sync import (
     SyncResult,
     apply_platform_registrations,
 )
-from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_models
+from ge_core.adapters.direct_openrouter_gateway import openrouter_catalog_read
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import CatalogModel, ModelPrice
@@ -92,9 +92,11 @@ async def sync_openrouter_catalog(
         except httpx.HTTPError:
             raise ValueError("OpenRouter catalog is unavailable") from None
         try:
-            models = openrouter_catalog_models(response.content)
+            models, dropped = openrouter_catalog_read(response.content)
         except RecursionError:
             raise ValueError("OpenRouter catalog is invalid") from None
+        if dropped:
+            raise ValueError("OpenRouter catalog dropped rows")
         if not models:
             raise ValueError("OpenRouter catalog lists no priced model")
         registrations = [_registration(model) for model in models]
