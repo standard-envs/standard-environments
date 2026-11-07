@@ -729,6 +729,8 @@ Writes are metered apart from reads:
   every trajectory reports one. The direct OpenRouter route prices that total at the
   catalog's write rate.
 - `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
+  Ingest, `sync_cost_attribution` and reconcile write it from `checked_cache_writes`;
+  NULL means unknown, and `backfill-cache-write-tokens` fills only those null rows.
 
 ## Compute usage metering (2026-10-18)
 

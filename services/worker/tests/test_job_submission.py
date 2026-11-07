@@ -5194,6 +5194,173 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
     assert gateway.finished[-1].n_cache_write_tokens is None
 
 
+async def test_reconcile_uses_the_shared_write_guard(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """A write total past the input is dropped by the shared guard."""
+    import ge_worker.service as worker_service
+    from ge_core.harbor.trajectory_metrics import checked_cache_writes
+    from ge_core.ports.model_gateway import (
+        GatewayKind,
+        ModelPrice,
+        ModelRoute,
+        ModelRouteTarget,
+        ModelTarget,
+        ProviderRuntimeRoute,
+        ReconciliationResult,
+        ReplayDisposition,
+    )
+
+    seen: list[tuple[int | None, int | None, int | None]] = []
+
+    def spy(summary, *, n_input, n_cache):
+        """Record one guard call and return the shared function's answer."""
+        result = checked_cache_writes(summary, n_input=n_input, n_cache=n_cache)
+        seen.append((n_input, n_cache, result))
+        return result
+
+    monkeypatch.setattr(worker_service, "checked_cache_writes", spy)
+
+    class PreparedGateway:
+        """A route that records the usage finish_run was given."""
+
+        def __init__(self) -> None:
+            self.prepare_calls = 0
+            self.finished = []
+
+        async def list_models(self, credential, freshness):
+            """The worker must not requery a catalog it already froze."""
+            raise AssertionError("worker must not requery the catalog")
+
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            """Freeze one OpenRouter target the way a persisted route does."""
+            self.prepare_calls += 1
+            observed = datetime.now(UTC)
+            price = ModelPrice(
+                input_usd_per_token=Decimal("0.000001"),
+                output_usd_per_token=Decimal("0.000002"),
+                observed_at=observed,
+            )
+            target = selection.targets[0]
+            return ModelRoute(
+                route_id=uuid4(),
+                gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+                provider=CredentialProvider.OPENROUTER,
+                credential_id=credential.credential_id,
+                credential_source=credential.source,
+                endpoint="https://snapshot.openrouter.example/api/v1",
+                catalog_observed_at=observed,
+                fresh_until=observed + timedelta(minutes=5),
+                targets=(
+                    ModelRouteTarget(
+                        ordinal=0,
+                        harness=target.harness,
+                        provider_model_id=target.provider_model_id,
+                        harbor_model_name=f"openrouter/{target.provider_model_id}",
+                        price=price,
+                    ),
+                ),
+                total_estimated_usd=Decimal("0.3"),
+                runtime=ProviderRuntimeRoute(
+                    api_key_env="OPENROUTER_API_KEY",
+                    base_url_env="OPENROUTER_BASE_URL",
+                    base_url="https://snapshot.openrouter.example/api/v1",
+                ),
+            )
+
+        async def finish_run(self, route, usage):
+            """Remember the usage and return a fresh reconciliation."""
+            self.finished.append(usage)
+            return ReconciliationResult(
+                route_id=route.route_id,
+                usage_id=usage.usage_id,
+                snapshot_rated_cost_usd=Decimal("0.000140000000000000123"),
+                harbor_reported_cost_usd=usage.harbor_reported_cost_usd,
+                provider_reported_cost_usd=None,
+                cleanup_complete=True,
+                replay=ReplayDisposition.NEW,
+            )
+
+    data_dir = tmp_path / "data"
+    trial = rung_trial(
+        "aider",
+        1.0,
+        task_name=ingested_task.qualified_name,
+        _lock_task_digest=ingested_task.digest,
+        agent_info={
+            "name": "aider",
+            "version": "1.0",
+            "model_info": {
+                "name": "openrouter/openai/gpt-4.1",
+                "provider": "openrouter",
+            },
+        },
+        agent_result={
+            "n_input_tokens": 100,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 20,
+            "cost_usd": 0.42,
+        },
+    )
+    runner = FakeRunner(job_result([trial]))
+    service = make_service(session, runner, data_dir=data_dir, storage=bundle_storage)
+    gateway = PreparedGateway()
+    service._services = replace(service._services, model_gateway=gateway)
+    credential = await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        label="worker write guard",
+        secret="sk-or-v1-worker-guard-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        salt="worker-write-guard",
+    )
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=(ModelTarget("aider", "openai/gpt-4.1"),),
+        model_gateway=gateway,
+        credential_id=credential.credential_id,
+        submitted_by="dev-contributor",
+    )
+    await session.commit()
+    await drive(service)
+    await drive(service)
+    seen.clear()
+
+    trial_id = UUID(trial["id"])
+    stored_trial = await session.get(Trial, trial_id)
+    assert stored_trial is not None
+    stored_trial.harbor_payload = {
+        **stored_trial.harbor_payload,
+        RETAINED_METRICS_KEY: {
+            "total_trajectories": 1,
+            "trajectories": [
+                {
+                    "name": "agent",
+                    "metrics": {
+                        "total_prompt_tokens": 100,
+                        "extra": {"total_cache_write_input_tokens": 101},
+                    },
+                }
+            ],
+        },
+    }
+    await service._reconcile_model_usage(session, job, RunStatus.SUCCEEDED)
+
+    assert seen == [(100, 0, None)]
+    assert gateway.finished[-1].n_cache_write_tokens is None
+    attribution = await session.get(CostAttribution, trial_id)
+    assert attribution is not None
+    assert attribution.n_cache_write_tokens is None
+
+
 async def test_reconciliation_matches_harbors_unprefixed_model_name(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

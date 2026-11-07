@@ -1,0 +1,14 @@
+- note: "okf/architectures/run-submission.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:34:22Z"
+  kind: reread
+  status: pass
+  method: "Read the n_cache_write_tokens sentences against checked_cache_writes, ingest_trial_result cost_values, sync_cost_attribution, the worker reconcile and backfill-cache-write-tokens. The rest of each note was not re-read."
+  details: "Ingest, sync_cost_attribution and reconcile write n_cache_write_tokens; NULL means unknown; backfill-cache-write-tokens fills only null rows."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat/cache-write-tokens"
+  at: "2026-11-07T17:34:22Z"
+  kind: reread
+  status: pass
+  method: "Read the n_cache_write_tokens sentences against checked_cache_writes, ingest_trial_result cost_values, sync_cost_attribution, the worker reconcile and backfill-cache-write-tokens. The rest of each note was not re-read."
+  details: "Ingest, sync_cost_attribution and reconcile write n_cache_write_tokens; NULL means unknown; backfill-cache-write-tokens fills only null rows."

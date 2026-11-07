@@ -9,6 +9,7 @@ from uuid import UUID
 from ge_api.cli import build_parser
 from ge_api.db.tables import CostAttribution, Trial
 from ge_api.services.cost_metrics_backfill import backfill_cost_metrics
+from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.models.trial import CostMeasurementSource
 
@@ -138,3 +139,290 @@ async def test_backfill_preserves_harbor_tokens_missing_from_atif(
         attribution.n_cache_tokens,
         attribution.n_output_tokens,
     ) == (321, 44, 9)
+
+
+def _write_summary(key: str, written: int) -> dict[str, object]:
+    """One retained trajectory carrying the sealed write total *key* names."""
+    return {
+        "total_trajectories": 1,
+        "trajectories": [
+            {"name": "agent", "metrics": {"extra": {key: written}}},
+        ],
+    }
+
+
+def _silent_summary() -> dict[str, object]:
+    """A retained trajectory that reports tokens but no cache-write total."""
+    return {
+        "total_trajectories": 1,
+        "trajectories": [{"name": "agent", "metrics": {"total_prompt_tokens": 10}}],
+    }
+
+
+def _cost_trial(
+    trial_id: UUID,
+    tmp_path: Path,
+    *,
+    summary: dict[str, object] | None,
+    n_input: int = 5000,
+    n_cache: int = 1000,
+) -> Trial:
+    """A trial whose retained summary is what ingestion stores, when it has one."""
+    trial = _trial(trial_id, tmp_path / trial_id.hex)
+    trial.n_input_tokens = n_input
+    trial.n_cache_tokens = n_cache
+    trial.n_output_tokens = 20
+    if summary is not None:
+        trial.harbor_payload = {RETAINED_METRICS_KEY: summary}
+    return trial
+
+
+def _attribution(trial: Trial, *, writes: int | None = None) -> CostAttribution:
+    """A cost row for *trial*; *writes* is None when the column is still unknown."""
+    return CostAttribution(
+        trial_id=trial.trial_id,
+        n_input_tokens=trial.n_input_tokens,
+        n_cache_tokens=trial.n_cache_tokens,
+        n_output_tokens=trial.n_output_tokens,
+        n_cache_write_tokens=writes,
+        credential_source=CredentialSource.UNKNOWN,
+    )
+
+
+SYNC_ID = UUID("12121212-3434-4545-8678-909090909090")
+NULL_CODEX_ID = UUID("00000000-0000-4000-8000-000000000001")
+NULL_CLAUDE_ID = UUID("00000000-0000-4000-8000-000000000002")
+PRESERVED_WRITES_ID = UUID("00000000-0000-4000-8000-000000000003")
+SILENT_ID = UUID("00000000-0000-4000-8000-000000000004")
+NO_SUMMARY_ID = UUID("00000000-0000-4000-8000-000000000005")
+OVER_ID = UUID("00000000-0000-4000-8000-000000000006")
+
+
+async def test_sync_cost_attribution_copies_cache_write_tokens(
+    session, users, tmp_path
+) -> None:
+    """Sync copies a Codex write total and leaves an unknown total untouched."""
+    from ge_api.services.cost_metrics_backfill import sync_cost_attribution
+
+    copied = _cost_trial(
+        SYNC_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 400),
+    )
+    unknown = _cost_trial(
+        UUID("13131313-3434-4545-8678-909090909091"),
+        tmp_path,
+        summary=_silent_summary(),
+    )
+    session.add_all([copied, unknown, _attribution(unknown, writes=42)])
+    await session.commit()
+
+    await sync_cost_attribution(session, copied)
+    await session.commit()
+    attribution = await session.get(CostAttribution, SYNC_ID)
+    assert attribution is not None
+    assert attribution.n_cache_write_tokens == 400
+
+    await sync_cost_attribution(session, unknown)
+    await session.commit()
+    kept = await session.get(CostAttribution, unknown.trial_id)
+    assert kept is not None
+    assert kept.n_cache_write_tokens == 42
+
+
+async def test_backfill_cache_write_tokens_fills_only_null_rows(
+    session, users, tmp_path
+) -> None:
+    """Only a null row whose total fits is filled; a stored or bad total stays."""
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    codex = _cost_trial(
+        NULL_CODEX_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 800),
+        n_input=2000,
+        n_cache=500,
+    )
+    claude = _cost_trial(
+        NULL_CLAUDE_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_creation_input_tokens", 1500),
+        n_input=5000,
+        n_cache=3000,
+    )
+    preserved = _cost_trial(
+        PRESERVED_WRITES_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 900),
+    )
+    silent = _cost_trial(SILENT_ID, tmp_path, summary=_silent_summary())
+    bare = _cost_trial(NO_SUMMARY_ID, tmp_path, summary=None)
+    over = _cost_trial(
+        OVER_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 4500),
+        n_input=5000,
+        n_cache=1000,
+    )
+    session.add_all(
+        [
+            codex,
+            claude,
+            preserved,
+            silent,
+            bare,
+            over,
+            _attribution(codex),
+            _attribution(claude),
+            _attribution(preserved, writes=17),
+            _attribution(silent),
+            _attribution(bare),
+            _attribution(over),
+        ]
+    )
+    await session.commit()
+
+    report = await backfill_cache_write_tokens(session)
+    await session.commit()
+
+    assert report.updated == 2
+    assert (
+        await session.get(CostAttribution, NULL_CODEX_ID)
+    ).n_cache_write_tokens == 800
+    assert (
+        await session.get(CostAttribution, NULL_CLAUDE_ID)
+    ).n_cache_write_tokens == 1500
+    assert (
+        await session.get(CostAttribution, PRESERVED_WRITES_ID)
+    ).n_cache_write_tokens == 17
+    assert (await session.get(CostAttribution, SILENT_ID)).n_cache_write_tokens is None
+    assert (
+        await session.get(CostAttribution, NO_SUMMARY_ID)
+    ).n_cache_write_tokens is None
+    assert (await session.get(CostAttribution, OVER_ID)).n_cache_write_tokens is None
+
+
+async def test_backfill_cache_write_tokens_dry_run_writes_nothing(
+    session, users, tmp_path
+) -> None:
+    """Dry-run counts the row it would fill and leaves the column null."""
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    defaults = build_parser().parse_args(["backfill-cache-write-tokens"])
+    assert defaults.batch_size == 200
+    assert defaults.sleep_seconds == 0.5
+    assert defaults.dry_run is False
+    preview = build_parser().parse_args(
+        [
+            "backfill-cache-write-tokens",
+            "--dry-run",
+            "--batch-size",
+            "2",
+            "--sleep-seconds",
+            "0",
+        ]
+    )
+    assert preview.dry_run is True
+    assert preview.batch_size == 2
+    assert preview.sleep_seconds == 0.0
+
+    trial = _cost_trial(
+        NULL_CODEX_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_write_input_tokens", 800),
+        n_input=2000,
+        n_cache=500,
+    )
+    session.add_all([trial, _attribution(trial)])
+    await session.commit()
+
+    report = await backfill_cache_write_tokens(session, dry_run=True)
+    await session.commit()
+
+    assert report.would_update == 1
+    assert report.updated == 0
+    assert (
+        await session.get(CostAttribution, NULL_CODEX_ID)
+    ).n_cache_write_tokens is None
+
+
+async def test_backfill_cache_write_tokens_second_run_touches_nothing(
+    session, users, tmp_path
+) -> None:
+    """A second run finds no null row left to fill."""
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    trial = _cost_trial(
+        NULL_CLAUDE_ID,
+        tmp_path,
+        summary=_write_summary("total_cache_creation_input_tokens", 1500),
+    )
+    session.add_all([trial, _attribution(trial)])
+    await session.commit()
+
+    first = await backfill_cache_write_tokens(session, batch_size=1, sleep_seconds=0)
+    assert first.updated == 1
+
+    second = await backfill_cache_write_tokens(session, batch_size=1, sleep_seconds=0)
+    assert second.scanned == 0
+    assert second.updated == 0
+    assert second.would_update == 0
+    assert (
+        await session.get(CostAttribution, NULL_CLAUDE_ID)
+    ).n_cache_write_tokens == 1500
+
+
+async def test_backfill_cache_write_tokens_sleeps_between_batches(
+    session, users, tmp_path, monkeypatch
+) -> None:
+    """A full batch is committed, then the command sleeps, before the next page."""
+    from ge_api.services.cost_metrics_backfill import backfill_cache_write_tokens
+
+    slept: list[float] = []
+
+    async def fake_sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) > 2:
+            raise AssertionError("sleep ran more than twice")
+
+    monkeypatch.setattr(
+        "ge_api.services.cost_metrics_backfill.asyncio.sleep", fake_sleep
+    )
+    first = _cost_trial(SILENT_ID, tmp_path, summary=_silent_summary())
+    second = _cost_trial(
+        UUID("00000000-0000-4000-8000-000000000007"),
+        tmp_path,
+        summary=_silent_summary(),
+    )
+    third = _cost_trial(
+        UUID("00000000-0000-4000-8000-000000000008"),
+        tmp_path,
+        summary=_write_summary("total_cache_creation_input_tokens", 100),
+        n_input=5000,
+        n_cache=0,
+    )
+    session.add_all(
+        [
+            first,
+            second,
+            third,
+            _attribution(first),
+            _attribution(second),
+            _attribution(third),
+        ]
+    )
+    await session.commit()
+
+    report = await backfill_cache_write_tokens(
+        session, batch_size=2, sleep_seconds=0.25
+    )
+
+    assert slept == [0.25]
+    assert report.updated == 1
+    assert report.left_unknown == 2
+    assert (
+        await session.get(CostAttribution, third.trial_id)
+    ).n_cache_write_tokens == 100
+    assert (
+        await session.get(CostAttribution, first.trial_id)
+    ).n_cache_write_tokens is None

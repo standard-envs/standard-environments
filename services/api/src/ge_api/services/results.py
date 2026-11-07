@@ -239,6 +239,7 @@ from ge_core.harbor.reward_errors import (
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
+    checked_cache_writes,
     complete_metrics,
     cost_is_estimated,
     harness_estimate_total,
@@ -2526,6 +2527,7 @@ async def ingest_trial_result(
     if any(v is not None for v in (n_input, n_cache, n_output, cost)) or (
         previous_trial is not None and previous_trial.ledger_trial_id is not None
     ):
+        written = checked_cache_writes(retained, n_input=n_input, n_cache=n_cache)
         cost_values = {
             "trial_id": trial_id,
             "job_id": job_id,
@@ -2543,6 +2545,8 @@ async def ingest_trial_result(
             # diverge merely because the caller now declares another source.
             "credential_source": persisted_source,
         }
+        if written is not None:
+            cost_values["n_cache_write_tokens"] = written
         # Primary-keyed on trial_id, so `CostMeter.record`'s idempotency
         # requirement is enforced by the database rather than remembered.
         await session.execute(
