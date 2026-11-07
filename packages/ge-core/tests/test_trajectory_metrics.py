@@ -151,6 +151,27 @@ def test_checked_cache_writes_returns_the_total_when_it_fits_the_input() -> None
     )
 
 
+def test_checked_cache_writes_keeps_a_total_that_exactly_fills_the_input() -> None:
+    """Reads plus writes may use the whole input; only a larger total is dropped."""
+    from ge_core.harbor.trajectory_metrics import checked_cache_writes
+
+    document = {
+        "schema_version": "ATIF-v1.8",
+        "steps": [],
+        "final_metrics": {
+            "total_prompt_tokens": 5000,
+            "total_cached_tokens": 3500,
+            "total_completion_tokens": 40,
+            "extra": {"total_cache_creation_input_tokens": 1500},
+        },
+    }
+
+    assert (
+        checked_cache_writes(_retained_summary(document), n_input=5000, n_cache=3500)
+        == 1500
+    )
+
+
 def test_checked_cache_writes_is_none_when_reads_plus_writes_exceed_input() -> None:
     """Codex's sealed write total is dropped when it cannot fit inside the input."""
     from ge_core.harbor.trajectory_metrics import checked_cache_writes

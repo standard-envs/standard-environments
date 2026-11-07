@@ -3910,7 +3910,8 @@ async def _run_cost_backfill(args: argparse.Namespace) -> int:
 
 
 async def _run_cache_write_backfill(args: argparse.Namespace) -> int:
-    """Pace a cache-write backfill and print how many null rows it saw."""
+    """Pace a cache-write backfill and print its report.
+    The fields are scanned, would-update, updated, and left-unknown."""
     if args.batch_size < 1:
         print("error: --batch-size must be positive", file=sys.stderr)
         return 2

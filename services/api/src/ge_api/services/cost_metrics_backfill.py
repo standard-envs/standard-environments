@@ -121,6 +121,7 @@ async def backfill_cache_write_tokens(
         rows = (await session.execute(statement)).all()
         if not rows:
             break
+        pending: list[tuple[UUID, int]] = []
         for attribution, trial in rows:
             report.scanned += 1
             written = checked_cache_writes(
@@ -134,17 +135,23 @@ async def backfill_cache_write_tokens(
             if dry_run:
                 report.would_update += 1
                 continue
+            pending.append((attribution.trial_id, written))
+            session.expire(attribution, ["n_cache_write_tokens"])
+        if pending:
+            writes = sa.values(
+                sa.column("trial_id", sa.Uuid),
+                sa.column("written", sa.Integer),
+                name="cache_writes",
+            ).data(pending)
             result = await session.execute(
                 sa.update(CostAttribution)
                 .where(
-                    CostAttribution.trial_id == attribution.trial_id,
+                    CostAttribution.trial_id == writes.c.trial_id,
                     CostAttribution.n_cache_write_tokens.is_(None),
                 )
-                .values(n_cache_write_tokens=written)
+                .values(n_cache_write_tokens=writes.c.written)
             )
-            if cast(CursorResult[Any], result).rowcount:
-                report.updated += 1
-            session.expire(attribution, ["n_cache_write_tokens"])
+            report.updated += cast(CursorResult[Any], result).rowcount or 0
         after = rows[-1][0].trial_id
         await session.commit()
         if len(rows) < batch_size:

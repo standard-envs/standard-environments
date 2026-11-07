@@ -67,6 +67,22 @@ async def test_cache_write_backfill_command_forwards_its_options(
     assert "would update" in printed and "left unknown" in printed
 
 
+async def test_cache_write_backfill_command_rejects_bad_pacing(
+    monkeypatch,
+) -> None:
+    """A non-positive batch or a negative sleep returns 2 and does not run."""
+
+    async def fail_backfill(*args, **kwargs):
+        """Fail the test if a rejected command reaches the service."""
+        raise AssertionError("backfill must not run")
+
+    monkeypatch.setattr("ge_api.cli.backfill_cache_write_tokens", fail_backfill)
+    from ge_api.cli import _main
+
+    assert await _main(["backfill-cache-write-tokens", "--batch-size", "0"]) == 2
+    assert await _main(["backfill-cache-write-tokens", "--sleep-seconds", "-1"]) == 2
+
+
 def test_operator_must_name_the_agent_and_can_preview() -> None:
     args = build_parser().parse_args(
         ["cost-backfill", "--agent", "antigravity-cli", "--dry-run", "--limit", "2"]
