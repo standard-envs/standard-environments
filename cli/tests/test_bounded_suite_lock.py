@@ -8,7 +8,6 @@ import select
 import subprocess
 import sys
 import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -166,6 +165,74 @@ def _line(stream, seconds: float = 5) -> str:
     """One line from a child, failing if it stays silent past `seconds`."""
     assert select.select([stream], [], [], seconds)[0], "child was silent"
     return stream.readline()
+
+
+def _holder_after(path: Path, old: int, runner: subprocess.Popen[str]) -> int:
+    """Block on writes to `path` until its holder pid is not `old`."""
+    fd = os.open(path, os.O_RDWR)
+    watch = suite_lock._arm_release(fd, str(path), [])
+    try:
+        while True:
+            raw = os.pread(fd, 64, 0).strip()
+            if raw.isdigit() and int(raw) != old:
+                return int(raw)
+            assert runner.poll() is None, "runner exited before it recorded the child"
+            assert watch is not None
+            watch.block()
+    finally:
+        if watch is not None:
+            watch.close()
+        os.close(fd)
+
+
+def _exited(pid: int) -> None:
+    """Block until `pid` exits. An already-gone pid returns at once."""
+    if sys.platform == "linux":
+        try:
+            handle = os.pidfd_open(pid)
+        except OSError as exc:
+            if exc.errno == errno.ESRCH:
+                return
+            raise
+        try:
+            poller = select.poll()
+            poller.register(handle, select.POLLIN)
+            while True:
+                try:
+                    poller.poll()
+                    return
+                except InterruptedError:
+                    continue
+        finally:
+            os.close(handle)
+    kq = select.kqueue()
+    try:
+        try:
+            kq.control(
+                [
+                    select.kevent(
+                        pid,
+                        filter=select.KQ_FILTER_PROC,
+                        flags=select.KQ_EV_ADD
+                        | select.KQ_EV_ENABLE
+                        | select.KQ_EV_ONESHOT,
+                        fflags=select.KQ_NOTE_EXIT,
+                    )
+                ],
+                0,
+            )
+        except OSError as exc:
+            if exc.errno == errno.ESRCH:
+                return
+            raise
+        while True:
+            try:
+                kq.control(None, 1, None)
+                return
+            except InterruptedError:
+                continue
+    finally:
+        kq.close()
 
 
 def test_a_one_slot_run_is_not_left_asleep_by_a_two_slot_run(
@@ -373,30 +440,22 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
         assert runner.stdout is not None
         index = int(_line(runner.stdout, 10))
         slot = locks / f"ge-lane-{index}.lock"
-        deadline = time.monotonic() + 45
-        while time.monotonic() < deadline:
-            raw = slot.read_bytes().strip() if slot.exists() else b""
-            if raw.isdigit() and int(raw) != runner.pid:
-                child = int(raw)
-                break
-            time.sleep(0.05)
-        err_fh.flush()
-        assert child is not None, err.read_text()[-2000:]
+        try:
+            child = _holder_after(slot, runner.pid, runner)
+        except AssertionError:
+            err_fh.flush()
+            raise AssertionError(err.read_text()[-2000:]) from None
         runner.kill()
         runner.wait()
         probe = os.open(slot, os.O_RDWR)
         with pytest.raises(BlockingIOError):
             fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        os.kill(child, 9)
-        gone = time.monotonic() + 5
-        while time.monotonic() < gone:
-            try:
-                os.kill(child, 0)
-            except ProcessLookupError:
-                break
-            time.sleep(0.05)
-        else:
-            raise AssertionError("the pytest child is still running")
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(child, 9)
+        # The group's exit frees the lock. A child waiting on it is that event.
+        freed = suite_lock._lock_waiter(probe)
+        _exited(freed.pid)
+        freed.wait()
         fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
         fcntl.flock(probe, fcntl.LOCK_UN)
     finally:
@@ -470,6 +529,61 @@ def test_a_release_wakes_a_waiter_blocked_on_another_dead_holder(
         assert waiter.wait(timeout=5) == 0
     finally:
         _stop(waiter)
+        for slots in held:
+            with contextlib.suppress(OSError):
+                slots.close()
+
+
+def test_a_taken_slot_stays_locked_when_the_dead_holder_exits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slot this waiter took stays locked after the inherited holder exits."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    fd = held[0].inherited[0]
+    child = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(60)"], pass_fds=(fd,)
+    )
+    reaped = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead = reaped.pid
+    reaped.wait()
+    suite_lock.note_holder(fd, dead)
+    os.close(fd)
+    held[0]._fds.clear()
+    code = (
+        "import os, time, suite_lock\n"
+        "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
+        "slots = suite_lock.acquire_slots(1)\n"
+        "print(slots.indexes[0], flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    waiter = subprocess.Popen(
+        [sys.executable, "-c", code],
+        cwd=Path(suite_lock.__file__).parent,
+        env=os.environ
+        | {"PYTHONPATH": str(Path(suite_lock.__file__).parent), "LOCKS": str(locks)},
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    probe = None
+    try:
+        assert waiter.stderr is not None and waiter.stdout is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        child.kill()
+        child.wait()
+        index = int(_line(waiter.stdout, 10))
+        probe = os.open(locks / f"ge-lane-{index}.lock", os.O_RDWR)
+        with pytest.raises(BlockingIOError):
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    finally:
+        if child.poll() is None:
+            child.kill()
+            child.wait()
+        _stop(waiter)
+        if probe is not None:
+            os.close(probe)
         for slots in held:
             with contextlib.suppress(OSError):
                 slots.close()

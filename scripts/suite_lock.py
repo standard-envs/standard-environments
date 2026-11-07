@@ -12,7 +12,6 @@ import select
 import shlex
 import subprocess
 import sys
-import threading
 from contextlib import suppress
 from pathlib import Path
 
@@ -115,19 +114,8 @@ class _ReleaseWatch:
             os.close(fd)
         self.pidfds.clear()
 
-    def block(self, extra: int | None = None) -> None:
-        """Wait until a release, a holder exit, or a readable *extra*."""
-        if extra is not None and self.kqueue is not None:
-            self.kqueue.control(
-                [
-                    select.kevent(
-                        extra,
-                        filter=select.KQ_FILTER_READ,
-                        flags=select.KQ_EV_ADD | select.KQ_EV_ENABLE,
-                    )
-                ],
-                0,
-            )
+    def block(self) -> None:
+        """Wait until a release is written or one watched holder exits."""
         while True:
             try:
                 if self.kqueue is not None:
@@ -138,8 +126,6 @@ class _ReleaseWatch:
                     poller.register(self.inotify, select.POLLIN)
                     for fd in self.pidfds:
                         poller.register(fd, select.POLLIN)
-                    if extra is not None:
-                        poller.register(extra, select.POLLIN)
                     poller.poll()
                 return
             except InterruptedError:
@@ -237,34 +223,34 @@ def _arm_linux(path: str, pids: list[int]) -> _ReleaseWatch | None:
     return watch
 
 
-def _wait_for(watch: _ReleaseWatch, dead_fds: list[int]) -> None:
-    """Block until a release is published or an inherited lock can be taken."""
-    if not dead_fds:
-        watch.block()
-        return
-    read_fd, write_fd = os.pipe()
-
-    def poke(fd: int) -> None:
-        """Take one inherited lock, drop it, and wake the scan."""
-        try:
-            fcntl.flock(fd, fcntl.LOCK_EX)
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        except OSError:
-            return
-        finally:
-            with suppress(OSError):
-                os.close(fd)
-        with suppress(OSError):
-            os.write(write_fd, b"x")
-
-    # Flock on the scan's own descriptor deadlocks the close that drops it.
-    for fd in dead_fds:
-        threading.Thread(target=poke, args=(os.dup(fd),), daemon=True).start()
+def _lock_waiter(fd: int) -> subprocess.Popen[bytes]:
+    """Block in a child until `fd` locks, then exit so only that child drops it."""
+    held = os.dup(fd)
     try:
-        watch.block(read_fd)
+        return subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                "import fcntl, sys\nfcntl.flock(int(sys.argv[1]), fcntl.LOCK_EX)\n",
+                str(held),
+            ],
+            pass_fds=(held,),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
     finally:
-        os.close(read_fd)
-        os.close(write_fd)
+        os.close(held)
+
+
+def _reap(waiters: dict[int, subprocess.Popen[bytes]], keep: set[int]) -> None:
+    """Stop waiters for slots that are no longer dead, and reap exited ones."""
+    for fd, proc in list(waiters.items()):
+        if fd in keep and proc.poll() is None:
+            continue
+        if proc.poll() is None:
+            proc.kill()
+        proc.wait()
+        del waiters[fd]
 
 
 def _arm_release(wake: int, path: str, pids: list[int]) -> _ReleaseWatch | None:
@@ -331,13 +317,13 @@ def acquire_slots(count: int) -> HeldSlots:
         for index in range(SLOT_COUNT)
     ]
     announced = False
+    waiters: dict[int, subprocess.Popen[bytes]] = {}
     try:
         while True:
             fcntl.flock(admit, fcntl.LOCK_EX)
             holding = True
             watch: _ReleaseWatch | None = None
             rescan = False
-            dead_fds: list[int] = []
             try:
                 got: list[int] = []
                 for index, fd in enumerate(slot_fds):
@@ -351,6 +337,7 @@ def acquire_slots(count: int) -> HeldSlots:
                             _claim(slot_fds[held])
                         holding = False
                         fcntl.flock(admit, fcntl.LOCK_UN)
+                        _reap(waiters, set())
                         for unused, open_fd in enumerate(slot_fds):
                             if unused not in got:
                                 os.close(open_fd)
@@ -366,14 +353,26 @@ def acquire_slots(count: int) -> HeldSlots:
                 busy = [fd for index, fd in enumerate(slot_fds) if index not in got]
                 pids = _holder_pids(busy)
                 live = [pid for pid in pids if _alive(pid)]
-                dead_fds = [
+                dead = {
                     fd
                     for fd in busy
                     if (pid := next(iter(_holder_pids([fd])), None)) is not None
                     and not _alive(pid)
-                ]
+                }
                 # A release of any other slot must wake us, not only one dead holder.
-                watch = _arm_release(wake, wake_path, live)
+                # The waiter is another process, so its unlock cannot drop ours.
+                _reap(waiters, dead)
+                for fd in dead:
+                    if fd not in waiters:
+                        waiters[fd] = _lock_waiter(fd)
+                watch = _arm_release(
+                    wake,
+                    wake_path,
+                    [
+                        *live,
+                        *(proc.pid for proc in waiters.values() if proc.poll() is None),
+                    ],
+                )
                 rescan = watch is None
             finally:
                 if holding:
@@ -391,10 +390,11 @@ def acquire_slots(count: int) -> HeldSlots:
                 announced = True
             assert watch is not None
             try:
-                _wait_for(watch, dead_fds)
+                watch.block()
             finally:
                 watch.close()
     except BaseException:
+        _reap(waiters, set())
         for fd in (*slot_fds, admit, wake, legacy):
             with suppress(OSError):
                 os.close(fd)
