@@ -78,11 +78,6 @@ class RunGroup(Base):
             name="max_concurrency_positive",
         ),
         sa.CheckConstraint(
-            "max_spend_per_run_usd IS NULL OR (max_spend_per_run_usd > 0 AND "
-            "max_spend_per_run_usd < 'Infinity'::double precision)",
-            name="max_spend_per_run_finite_positive",
-        ),
-        sa.CheckConstraint(
             "(dataset_id IS NULL) <> (custom_benchmark_id IS NULL)",
             name="one_task_source",
         ),
@@ -147,9 +142,6 @@ class RunGroup(Base):
     #: User-set cap on concurrent trials for a run riding a subscription CLI's
     #: rate limiter (429); every lane honours it.
     max_concurrency: Mapped[int | None] = mapped_column(sa.Integer)
-    #: The launch's own gateway budget for each of its runs; null takes the
-    #: submitter's Settings number.
-    max_spend_per_run_usd: Mapped[float | None] = mapped_column(sa.Float)
     #: Shared by sibling groups launched together to compare harness versions.
     comparison_id: Mapped[UUID | None] = mapped_column(sa.Uuid, index=True)
     #: The campaign this launch joined; set by the server, never read from a request.

@@ -390,7 +390,6 @@ async def complete_gap(
         principal,
         job,
         configuration,
-        max_spend_per_run_usd=await _own_launch_spend_limit(session, principal, job),
         judge=judge,
     )
     try:
@@ -1295,7 +1294,6 @@ async def _replayed_launch(
     job: JobSubmission,
     configuration: DatasetLeaderboardProgressConfigurationRead,
     *,
-    max_spend_per_run_usd: float | None = None,
     judge: JudgeOverride | None = None,
 ) -> RunGroupLaunchRequest:
     """The source job's launch narrowed to the round's target, pinned to the planned
@@ -1393,7 +1391,6 @@ async def _replayed_launch(
                 else credentials.get(CredentialRole.JUDGE),
             ],
         ),
-        max_spend_per_run_usd=max_spend_per_run_usd,
         harness_versions={harness: harness_version},
         skill_overlay_id=await _replayed_overlay(session, principal, job),
     )
@@ -1437,19 +1434,6 @@ def _gateway_targets(
         for entry in job.harbor_job_config.get("agents") or []
         if entry.get("name") == harness
     ]
-
-
-async def _own_launch_spend_limit(
-    session: AsyncSession, principal: Principal, job: JobSubmission
-) -> float | None:
-    """The spend limit the source job's launch stated, when this caller launched it;
-    another contributor's limit is theirs, so the caller's Settings number applies."""
-    if job.submitted_by != principal.user_id:
-        return None
-    launches = sa.select(group_job_membership(job_ids=[job.job_id]).c.group_id)
-    return await session.scalar(
-        sa.select(RunGroup.max_spend_per_run_usd).where(RunGroup.group_id.in_(launches))
-    )
 
 
 async def _subscription_cap(

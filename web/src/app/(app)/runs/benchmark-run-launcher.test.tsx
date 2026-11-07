@@ -16,7 +16,6 @@ import { stubAgentRoster } from "@/data/roster.test-support";
 import { datasetSource, type RunGroup } from "@/data/run-groups-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as skillOverlaysApi from "@/data/skill-overlays-client";
-import * as spendLimitApi from "@/data/spend-limit-client";
 
 import { BenchmarkRunLauncher, MAX_SUBSET_TASKS } from "./benchmark-run-launcher";
 
@@ -2581,104 +2580,21 @@ describe("BenchmarkRunLauncher", () => {
     expect(refresh).not.toHaveBeenCalled();
   });
 
-  it("sends the spend limit typed for a gateway launch and shows what it adds up to", async () => {
-    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({
-      maxSpendPerRunUsd: 3,
-    });
+  it("offers no spend limit on a gateway launch and sends none", async () => {
     const submit = vi
       .spyOn(runGroupsApi, "submitRunGroup")
       .mockResolvedValue(runGroup({ nAttempts: 1 }));
     const user = userEvent.setup();
     await pickGatewayTarget(user);
-
-    const limit = await screen.findByRole("spinbutton", { name: "Max spend per task" });
-    await waitFor(() => expect(limit).toHaveAttribute("placeholder", "$3.00 from Settings"));
-    expect(limit).toHaveValue(null);
-    expect(
-      screen.getByText("2 task runs × $3.00 = up to $6.00 for this launch, before retries."),
-    ).toBeInTheDocument();
-
-    await user.type(limit, "25");
-    expect(
-      screen.getByText("2 task runs × $25.00 = up to $50.00 for this launch, before retries."),
-    ).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0]).toMatchObject({
-      run: { gateway: "litellm", maxSpendPerRunUsd: 25 },
-    });
-  });
-
-  it("sends no spend limit when the box is left blank, so the Settings number applies", async () => {
-    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({
-      maxSpendPerRunUsd: null,
-    });
-    const submit = vi
-      .spyOn(runGroupsApi, "submitRunGroup")
-      .mockResolvedValue(runGroup({ nAttempts: 1 }));
-    const user = userEvent.setup();
-    await pickGatewayTarget(user);
-
-    const limit = await screen.findByRole("spinbutton", { name: "Max spend per task" });
-    expect(limit).toHaveAttribute("placeholder", "No limit");
-    expect(screen.queryByText(/for this launch/)).toBeNull();
-    await user.click(screen.getByRole("button", { name: "Launch run group" }));
-
-    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
-    expect(submit.mock.calls[0]?.[0].run).not.toHaveProperty("maxSpendPerRunUsd");
-  });
-
-  it("does not say 'no limit' while the Settings number cannot be read", async () => {
-    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockRejectedValue(
-      new spendLimitApi.SpendLimitRequestError("unavailable", 503),
-    );
-    const user = userEvent.setup();
-    await pickGatewayTarget(user);
-
-    const limit = await screen.findByRole("spinbutton", { name: "Max spend per task" });
-    expect(limit).toHaveAttribute("placeholder", "Settings limit");
-    expect(screen.getByText(/Leave blank to use your Settings limit\./)).toBeInTheDocument();
-    expect(screen.queryByText(/for no limit/)).toBeNull();
-  });
-
-  it("refuses a spend limit that is not above zero before anything is sent", async () => {
-    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({
-      maxSpendPerRunUsd: 3,
-    });
-    const submit = vi.spyOn(runGroupsApi, "submitRunGroup");
-    const user = userEvent.setup();
-    await pickGatewayTarget(user);
-
-    await user.type(
-      await screen.findByRole("spinbutton", { name: "Max spend per task" }),
-      "0",
-    );
-
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Enter a dollar amount above zero for the spend limit.",
-    );
-    // The Settings number is not offered as the total while the typed amount is refused.
-    expect(screen.queryByText(/for this launch/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Launch run group" })).toBeDisabled();
-    expect(submit).not.toHaveBeenCalled();
-  });
-
-  it("offers no spend limit on a launch that does not go through the gateway", async () => {
-    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
-      items: [task(1)],
-      total: 1,
-      limit: 500,
-      offset: 0,
-    });
-    stubAgentRoster({ items: [rosterEntry()], total: 1, limit: 100, offset: 0 });
-    const user = userEvent.setup();
-    await renderLauncher();
-    await screen.findByRole("option", { name: /aider/ });
-    await user.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "aider");
 
     expect(screen.getByRole("spinbutton", { name: "Max concurrent trials" })).toBeEnabled();
     expect(screen.queryByRole("spinbutton", { name: "Max spend per task" })).toBeNull();
+    expect(screen.queryByText(/for this launch/)).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Launch run group" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(1));
+    expect(submit.mock.calls[0]?.[0].run).toMatchObject({ gateway: "litellm" });
+    expect(submit.mock.calls[0]?.[0].run).not.toHaveProperty("maxSpendPerRunUsd");
   });
 
   it.each([

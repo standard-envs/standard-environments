@@ -66,7 +66,6 @@ from ge_api.services.jobs import (
     replacement_hold,
     replacement_images,
     retry_grading_job,
-    run_spend_cap_usd,
 )
 from ge_api.services.platform_spend import (
     PLATFORM_SPEND_REFUSAL,
@@ -1335,7 +1334,6 @@ def _clone_gateway_route(
     source: JobGatewayRoute | None,
     lifecycle: GatewayRouteLifecycle | None,
     replacement_job_id: UUID,
-    max_budget_usd: float | None,
     *,
     compaction: bool | None = None,
 ) -> JobGatewayRoute | None:
@@ -1367,8 +1365,6 @@ def _clone_gateway_route(
         model_load_settings=source.model_load_settings,
         model_parallel_slots=source.model_parallel_slots,
         protocol=source.protocol,
-        # 461: the launch's own limit, else the submitter's cap as it stands now.
-        max_budget_usd=max_budget_usd,
         token_id=None,
         secret_ref=lifecycle.secret_ref(replacement_job_id),
         funding_route=source.funding_route,
@@ -1417,7 +1413,6 @@ def _build_frozen_replacement(
     source_attempt_number: int,
     gateway_route_lifecycle: GatewayRouteLifecycle | None,
     credentials: Sequence[tuple[CredentialRole, UUID]] | None = None,
-    max_budget_usd: float | None = None,
     publish_hold: Mapping[str, Any] | None = None,
     sandbox_images: Sequence[JobSandboxImage] | None = None,
 ) -> JobSubmission:
@@ -1479,7 +1474,6 @@ def _build_frozen_replacement(
             source.gateway_route,
             gateway_route_lifecycle,
             replacement_job_id,
-            max_budget_usd,
             compaction=compaction,
         ),
         sandbox_images=images,
@@ -1981,9 +1975,6 @@ async def _create_run_group_attempt_replacement(
                 source_attempt_number,
                 gateway_route_lifecycle,
                 credentials,
-                max_budget_usd=await run_spend_cap_usd(
-                    session, source.submitted_by, group.max_spend_per_run_usd
-                ),
                 publish_hold=hold,
                 sandbox_images=images,
             )

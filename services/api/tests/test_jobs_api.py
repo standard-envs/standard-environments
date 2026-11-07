@@ -1196,7 +1196,6 @@ async def test_a_cheaperinference_judge_with_a_gateway_route_assigns_no_credenti
         usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
     )
     assert response.json()["estimated_usd"] == pytest.approx(2 * agent_only)
-    assert route.max_budget_usd is None
 
 
 async def test_a_cheaperinference_judge_on_a_byok_route_is_refused(
@@ -1872,39 +1871,16 @@ async def test_explicit_litellm_gateway_refuses_an_unscoped_legacy_model(
     )
 
 
-async def test_the_gateway_key_carries_the_users_own_cap(
-    client, api_app, session, task, tmp_path
-) -> None:
-    """461: the key's cap is the user's Settings number, never the estimate
-    (the uncapped case is asserted in the launch tests above)."""
-    _with_meter(api_app, tmp_path, max_job_usd=10.0)
-    _with_gateway_registry(api_app, smoke_proven=True)
-    api_app.state.services = replace(
-        api_app.state.services,
-        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
-    )
-    limit = await client.put(
-        "/settings/spend-limit",
-        json={"max_spend_per_run_usd": 10},
-        headers=as_user("dev-contributor"),
-    )
-    assert limit.status_code == 200, limit.text
-
-    response = await client.post(
-        "/jobs",
-        json={
-            "task_id": str(task.task_id),
-            "agents": ["goose"],
-            "models": ["openai/gpt-4.1"],
-            "gateway": "litellm",
-        },
-        headers=as_user("dev-contributor"),
-    )
-
-    assert response.status_code == 202, response.text
-    route = await session.get(JobGatewayRoute, UUID(response.json()["job_id"]))
-    assert route is not None and route.max_budget_usd == 10.0
-    assert response.json()["estimated_usd"] != 10.0
+async def test_settings_no_longer_serve_a_spend_limit(client) -> None:
+    """GET and PUT on the removed spend-limit route both return 404."""
+    for method in ("GET", "PUT"):
+        response = await client.request(
+            method,
+            "/settings/spend-limit",
+            json={"max_spend_per_run_usd": 10} if method == "PUT" else None,
+            headers=as_user("dev-contributor"),
+        )
+        assert response.status_code == 404, (method, response.text)
 
 
 async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
@@ -1933,7 +1909,6 @@ async def test_explicit_litellm_gateway_canonicalizes_a_provider_model(
     assert route is not None
     assert route.model == "openrouter/openai/gpt-4.1"
     assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
-    assert route.max_budget_usd is None
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None
     assert job.harbor_job_config["agents"] == [
@@ -1967,7 +1942,6 @@ async def test_explicit_litellm_gateway_accepts_cheaperinference_model(
     assert route is not None
     assert route.model == "cheaperinference/gpt-5.4-mini"
     assert route.protocol == GatewayProtocol.OPENAI_COMPATIBLE.value
-    assert route.max_budget_usd is None
     job = await session.get(JobSubmission, route.job_id)
     assert job is not None
     assert job.harbor_job_config["agents"] == [
@@ -5542,7 +5516,6 @@ async def test_a_regrade_judge_route_refuses_a_byok_funded_source(session) -> No
 
     byok_source = SimpleNamespace(
         funding_route="byo_api_key",
-        max_budget_usd=5.0,
         provider=CredentialProvider.DEEPSEEK,
     )
 
@@ -9222,14 +9195,6 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     source.failure_retryable = True
     source.finished_at = datetime.now(UTC)
     await session.flush()
-    # 461: the retry is the user's launch, so it takes their cap as set now.
-    assert source.gateway_route.max_budget_usd is None
-    limit = await client.put(
-        "/settings/spend-limit",
-        json={"max_spend_per_run_usd": 3},
-        headers=as_user("dev-contributor"),
-    )
-    assert limit.status_code == 200, limit.text
 
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", headers=as_user("dev-contributor")
@@ -9239,7 +9204,6 @@ async def test_agent_retry_keeps_the_platform_gateway_route(
     assert route is not None
     assert route.gateway_id == source.gateway_route.gateway_id
     assert route.model == source.gateway_route.model
-    assert route.max_budget_usd == 3.0
     assert route.judge_model is None
     assert route.protocol == source.gateway_route.protocol
     assert route.key_alias == f"ge-job-{route.job_id}"
@@ -9371,7 +9335,6 @@ async def test_grading_retry_keeps_the_platform_gateway_route(
         model="openrouter/openai/gpt-4.1",
         judge_model=None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=lifecycle.secret_ref(source.job_id),
     )
@@ -9408,7 +9371,6 @@ async def test_a_credentialed_judge_regrades_a_self_hosted_run_without_its_model
         model="sh-1a2b3c4d-nemotron",
         judge_model=None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=lifecycle.secret_ref(source.job_id),
     )
@@ -9440,7 +9402,6 @@ async def test_a_credentialed_judge_regrades_a_hosted_run_without_its_gateway(
         model="openrouter/openai/gpt-4.1",
         judge_model=None,
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=lifecycle.secret_ref(source.job_id),
     )
@@ -10407,7 +10368,6 @@ async def test_a_non_owner_cannot_regrade_keeping_a_platform_billed_judge(
         model="cheaperinference/glm-5.3-flash",
         judge_model="cheaperinference/glm-5.3-flash",
         protocol=GatewayProtocol.OPENAI_COMPATIBLE.value,
-        max_budget_usd=1.0,
         token_id=None,
         secret_ref=lifecycle.secret_ref(source.job_id),
     )
@@ -11211,82 +11171,6 @@ async def _own_key_group(client, session, credential, *, key: str, **run):
         headers=as_user("dev-contributor"),
     )
     return response, tasks
-
-
-async def _own_key_group_budgets(session, tasks) -> set[float | None]:
-    """The gateway budget each child of a launch over `tasks` was given."""
-    return set(
-        await session.scalars(
-            sa.select(JobGatewayRoute.max_budget_usd)
-            .join(JobSubmission, JobSubmission.job_id == JobGatewayRoute.job_id)
-            .where(JobSubmission.task_id.in_([task.task_id for task in tasks]))
-        )
-    )
-
-
-async def test_a_launch_states_its_own_spend_limit_for_each_of_its_runs(
-    client, api_app, session, users, tmp_path
-) -> None:
-    """The launch form's limit is each child run's gateway budget, over the
-    Settings number, so a long benchmark is not cut off by a short one's limit."""
-    credential = await _with_deepseek_byok(api_app, session, tmp_path)
-    settings_limit = await client.put(
-        "/settings/spend-limit",
-        json={"max_spend_per_run_usd": 3},
-        headers=as_user("dev-contributor"),
-    )
-    assert settings_limit.status_code == 200, settings_limit.text
-
-    response, tasks = await _own_key_group(
-        client,
-        session,
-        credential,
-        key="own-key-launch-limit",
-        max_spend_per_run_usd=25,
-    )
-
-    assert response.status_code == 202, response.text
-    assert await _own_key_group_budgets(session, tasks) == {25.0}
-
-
-@pytest.mark.parametrize(("settings_limit", "budget"), [(None, None), (3, 3.0)])
-async def test_a_launch_without_its_own_spend_limit_takes_the_settings_one(
-    client, api_app, session, users, tmp_path, settings_limit, budget
-) -> None:
-    """A launch that states no limit keeps today's behaviour: the Settings number,
-    and no budget at all when Settings has none."""
-    credential = await _with_deepseek_byok(api_app, session, tmp_path)
-    saved = await client.put(
-        "/settings/spend-limit",
-        json={"max_spend_per_run_usd": settings_limit},
-        headers=as_user("dev-contributor"),
-    )
-    assert saved.status_code == 200, saved.text
-
-    response, tasks = await _own_key_group(
-        client, session, credential, key="own-key-settings-limit"
-    )
-
-    assert response.status_code == 202, response.text
-    assert await _own_key_group_budgets(session, tasks) == {budget}
-
-
-@pytest.mark.parametrize("invalid", [0, -1, "nan", "inf"])
-async def test_a_launch_refuses_a_spend_limit_that_is_not_a_positive_amount(
-    client, api_app, session, users, tmp_path, invalid
-) -> None:
-    """Zero, negative and non-finite limits are refused before anything is stored."""
-    credential = await _with_deepseek_byok(api_app, session, tmp_path)
-
-    response, _ = await _own_key_group(
-        client,
-        session,
-        credential,
-        key=f"own-key-bad-limit-{invalid}",
-        max_spend_per_run_usd=invalid,
-    )
-
-    assert response.status_code == 422, response.text
 
 
 async def test_a_two_task_launch_on_the_submitters_own_key_is_accepted(

@@ -546,7 +546,7 @@ export async function loadForkComparison(
 }
 
 const remedies: Readonly<Record<ComparisonGateRunErrorCode, string>> = {
-  spend_refused: "Review your spend limit, then retry.",
+  spend_refused: "Choose your own provider credential, then retry.",
   credential_conflict: "Review saved credentials in Settings, then retry.",
   gate_run_refused: "Reload the comparison for the current revision and estimate.",
   platform_revalidation_unavailable:

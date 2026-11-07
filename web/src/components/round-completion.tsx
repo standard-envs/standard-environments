@@ -24,7 +24,6 @@ import {
 import { customBenchmarkSource, datasetSource, submitRunGroupBody } from "@/data/run-groups-client";
 import { judgeConfigurationRefusal, judgeSelectionEnvironment } from "@/data/run-setup";
 import { retryTrialGrading } from "@/data/trial-stream";
-import { useSpendLimit } from "@/data/spend-limit-hooks";
 import {
   CONVERT_NOTE,
   CONVERT_OWN_ROUTE,
@@ -36,7 +35,6 @@ import {
 import { useIdentity } from "@/lib/identity";
 import { frozenSuffix, judgesText, optionsText } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { spendLimitPlaceholder, spendLimitRefusal } from "@/lib/spend-limit";
 
 /** A round's model identity as a panel shows it; a progress read adds its routes. */
 type RoundConfiguration = LeaderboardConfiguration &
@@ -105,17 +103,6 @@ function planCap(plan: CompletionPlan): string {
   return typeof run?.max_concurrency === "number" ? String(run.max_concurrency) : "";
 }
 
-/** The plan's pre-filled spend limit per task as field text; blank states none. */
-function planSpendLimit(plan: CompletionPlan): string {
-  const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
-  return typeof run?.max_spend_per_run_usd === "number" ? String(run.max_spend_per_run_usd) : "";
-}
-
-/** Whether the plan's launch goes through the gateway, where a run's key has a budget. */
-function planUsesGateway(plan: CompletionPlan): boolean {
-  return (plan.requests[0]?.run as Record<string, unknown> | undefined)?.gateway === "litellm";
-}
-
 /** Whether a plan spends platform money: a gateway run naming no credential. */
 function planOnPlatform(plan: CompletionPlan): boolean {
   const run = plan.requests[0]?.run as Record<string, unknown> | undefined;
@@ -159,13 +146,12 @@ function CompleteRoundAction({
   const [mode, setMode] = useState<"complete" | "convert">("complete");
   const converting = convertible && mode === "convert" && target.kind !== "modelGroup" ? target : null;
   const [cap, setCap] = useState("");
-  const [spend, setSpend] = useState("");
   const [choosingJudge, setChoosingJudge] = useState(false);
   const [judge, setJudge] = useState<CompletionJudge | null>(null);
   const [judgeRefusal, setJudgeRefusal] = useState<string | null>(null);
   const [harnessVersion, setHarnessVersion] = useState<string | null>(null);
   // Which fields the caller typed in; an untouched one shows each plan's default.
-  const edited = useRef({ cap: false, spend: false });
+  const edited = useRef({ cap: false });
   const [replanning, setReplanning] = useState(false);
   // Counts plan reads; only the newest re-plan may write, and a launch or Cancel drops it.
   const planRead = useRef(0);
@@ -180,11 +166,10 @@ function CompleteRoundAction({
     if (completion.judgeReplaceable) return { step: "confirm", plan: null, refusal: completion.reason };
     return { step: "refused", message: completion.reason, campaignId: completion.campaignId };
   };
-  /** Pre-set the cap and spend limit from a ready plan: the untouched ones, or `all`. */
+  /** Pre-set the cap from a ready plan when untouched, or always with `all`. */
   const prefill = (completion: RoundCompletion, all = false) => {
     if (completion.kind !== "ready") return;
     if (all || !edited.current.cap) setCap(planCap(completion));
-    if (all || !edited.current.spend) setSpend(planSpendLimit(completion));
   };
   /** Drop the judge and version picks after a refusal another judge cannot fix: they
    * would refuse every later plan, so the next asks anew. */
@@ -199,7 +184,7 @@ function CompleteRoundAction({
   const prepare = async (chosen: CompletionJudge | null) => {
     planRead.current += 1;
     setState({ step: "preparing" });
-    edited.current = { cap: false, spend: false };
+    edited.current = { cap: false };
     setHarnessVersion(null);
     try {
       const completion = await fetchPlan(chosen, null);
@@ -235,11 +220,7 @@ function CompleteRoundAction({
    * Review 1444: it re-plans on the shown version, as only the select sets
    * `harnessVersion` and a reset closes the confirm or empties its plan; any other change
    * reopens the confirm as "The round changed" and launches nothing. */
-  const launch = async (
-    confirmed: CompletionPlan,
-    limit: number | null,
-    spendLimit: number | null,
-  ) => {
+  const launch = async (confirmed: CompletionPlan, limit: number | null) => {
     planRead.current += 1;
     setReplanning(false);
     setState({ step: "launching" });
@@ -263,9 +244,6 @@ function CompleteRoundAction({
       // Unchanged fields post the server's body byte for byte.
       const changed: Record<string, number | null> = {};
       if (limit !== fieldNumber(planCap(plan))) changed.max_concurrency = limit;
-      if (planUsesGateway(plan) && spendLimit !== fieldNumber(planSpendLimit(plan))) {
-        changed.max_spend_per_run_usd = spendLimit;
-      }
       for (const request of plan.requests) {
         const body = Object.keys(changed).length ? withRunFields(request, changed) : request;
         groupIds.push((await submitRunGroupBody(body)).groupId);
@@ -305,8 +283,6 @@ function CompleteRoundAction({
     const listed = missingTasks ?? plan?.missingTasks ?? [];
     const versions = plan?.harnessVersions ?? [];
     const limit = fieldNumber(cap);
-    const gateway = plan !== null && planUsesGateway(plan);
-    const spendRefusal = gateway ? spendLimitRefusal(spend) : null;
     const capRefusal =
       limit !== null && (!Number.isSafeInteger(limit) || limit < 1)
         ? "Enter a positive whole number, or leave it blank to run every task at once."
@@ -444,14 +420,6 @@ function CompleteRoundAction({
               at a time
             </label>
           ) : null}
-          {gateway ? <SpendLimitField
-              userId={identity.userId}
-              value={spend}
-              onChange={(value) => {
-                edited.current.spend = true;
-                setSpend(value);
-              }}
-            /> : null}
           <Button
             variant="primary"
             size="sm"
@@ -459,10 +427,9 @@ function CompleteRoundAction({
               plan === null ||
               replanning ||
               capRefusal !== null ||
-              spendRefusal !== null ||
               (choosingJudge && (judge === null || judgeRefusal !== null))
             }
-            onClick={() => plan && void launch(plan, limit, fieldNumber(spend))}
+            onClick={() => plan && void launch(plan, limit)}
           >
             {`Launch ${tasks}`}
           </Button>
@@ -473,7 +440,6 @@ function CompleteRoundAction({
         )}
         {choosingJudge && judgeRefusal ? <p role="alert" className="text-err">{judgeRefusal}</p> : null}
         {capRefusal && !converting ? <p role="alert" className="text-err">{capRefusal}</p> : null}
-        {spendRefusal && !converting ? <p role="alert" className="text-err">{spendRefusal}</p> : null}
       </section>
     );
   }
@@ -526,36 +492,6 @@ function CompleteRoundAction({
         </p>
       ) : null}
     </div>
-  );
-}
-
-/** The confirm's spend limit per task, its placeholder the Settings number; mounted
- *  only on a gateway confirm, so a panel at rest reads no setting. */
-function SpendLimitField({
-  userId,
-  value,
-  onChange,
-}: {
-  userId: string;
-  value: string;
-  onChange: (value: string) => void;
-}) {
-  const settingsSpendLimit = useSpendLimit(userId).data?.maxSpendPerRunUsd;
-  return (
-    <label className="flex items-center gap-1">
-      Spend at most $
-      <input
-        type="number"
-        min={0}
-        step={0.01}
-        value={value}
-        placeholder={spendLimitPlaceholder(settingsSpendLimit)}
-        aria-label="Max spend per task"
-        className="input w-40"
-        onChange={(event) => onChange(event.target.value)}
-      />
-      per task
-    </label>
   );
 }
 

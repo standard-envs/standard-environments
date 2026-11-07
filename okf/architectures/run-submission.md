@@ -438,7 +438,7 @@ The migration test checks that this constant names the single Alembic head.
 
 ## Inline launch presentation
 
-The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, spend limits, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
+The benchmark launcher and single-task setup group controls into Agent, Grading, and Execution. Every applicable control stays visible inline, including rounds, concurrency, continuation, retries, and execution lane where supported; grouping adds no wizard steps or hidden advanced settings. Submission payloads, defaults, readiness checks, and lane authorization are unchanged.
 
 The shared judge picker re-reads a pending account model list when the main VM stores a
 listing (a `listings:` live event, `okf/architectures/live-events.md`) for up to 120
@@ -484,11 +484,9 @@ is driven by its own Temporal `JobWorkflow` in the worker. A queued or provider-
 job is not evidence that an agent has started or a model has answered.
 
 The model-route tables retain admitted per-job targets, prices, credential
-references, and catalog freshness. Gateway-route rows retain protocol, the run's cap
-(`max_budget_usd`: the launch's own limit when its form stated one, else the submitter's
-Settings number, NULL when neither is set; 461), secret references, and
+references, and catalog freshness. Gateway-route rows retain protocol, secret references, and
 key-release state; plaintext keys remain in SecretStore. The launch estimate is metered
-against the account ceiling and shown, and never caps the key.
+against the account ceiling and shown; no key carries a LiteLLM `max_budget`.
 These persisted contracts are consumed by launch and retry paths.
 
 For an identical active user-funded (CheaperInference or DeepSeek, 460) submission, admission reconstructs
@@ -660,27 +658,19 @@ for targets and, since 442, on each `oauth_subscription` row of
 default wins over the judge's; an untouched field follows its source, and an
 edited or cleared one stays as typed.
 
-## Spend limit per task on a launch (2026-10-06)
+## No per-run spend limit (removed 2026-11-06)
 
-A launch that goes through the gateway shows "Max spend per task (USD)"
-(`max_spend_per_run_usd` on `RunGroupLaunchRequest`, stored on `run_groups`). The
-launcher shows the box when `targetsUseGateway` holds for at least one of the launch's
-sibling groups, and sends the field only with those groups. `submit_task_job` passes the
-number to `run_spend_cap_usd`, which returns it as the child job's `max_budget_usd`. A
-blank box sends nothing: the child takes the submitter's Settings number
-(`users.max_spend_per_run_usd`), which may be no limit, and `_canonical_run_intent` drops
-the unset key so older request digests still match. A limit is never required
-(principal, 2026-10-06).
-
-Each child job mints one gateway key, so the limit covers one task's run on that launch,
-all its rounds included. The form prints the number of task runs times the limit as the
-most the launch can spend before retries. A replacement that
-`_create_run_group_attempt_replacement` makes is a new run with its own key and the
-group's stored limit, else the Settings number as it stands at the retry. A round
-completion is a launch like any other: its plan carries the limit of the caller's own
-source launch and its confirm shows the same box
-(`okf/datasets/dataset-taxonomy-publication.md`). A single run's retry and a regrade
-state no launch limit and take the Settings number.
+The per-run spend limit is gone: Settings' "Spend limit" section, `GET`/`PUT
+/settings/spend-limit`, the launcher's "Max spend per task (USD)" box and the
+round-completion confirm's "Spend at most $" field. Migration `5cf673671c48` drops
+`users.max_spend_per_run_usd`, `run_groups.max_spend_per_run_usd` and
+`job_gateway_routes.max_budget_usd`, so no job key carries a LiteLLM `max_budget`. The limit
+capped one task's key only, never a launch, credential or account, and a direct-key or
+subscription run has no gateway key at all (principal, 2026-11-06). Launches stored
+before the removal still carry the field; Run again drops it before re-validating
+(`_RETIRED_LAUNCH_FIELDS` in `run_group_reruns.py`). The account ceiling (below) still
+refuses a launch before it starts, and the judge-certification ($0.01) and operator smoke
+($0.10) keys keep their own budgets through `mint_scoped_key`.
 
 ## Agent reasoning effort (2026-09-14)
 
@@ -734,10 +724,9 @@ disqualifies a candidate for that viewer; a failed or invalid attempt leaves its
 task missing and does not consume a scored-round ordinal. Missing task ids and
 names are separately paged and link into the existing submission flow. A "Complete this round" action (2026-10-01) builds `RunGroupSubmitRequest` bodies
 server-side by replaying a contributing job's `execution_snapshot` with the round's CLI
-version pinned, the caller's own credentials bound, the subscription default as
-`max_concurrency` and the caller's own source launch's `max_spend_per_run_usd`; the web
-posts each body unchanged through `submitRunGroupBody` unless the caller edits the cap or
-the spend limit in the confirm, so this route's checks apply unchanged. Since 2026-10-08
+version pinned, the caller's own credentials bound and the subscription default as
+`max_concurrency`; the web posts each body unchanged through `submitRunGroupBody` unless
+the caller edits the cap in the confirm, so this route's checks apply unchanged. Since 2026-10-08
 the confirm may choose another judge, which the server writes into the replayed `env`
 and judge credential, and a missing task whose caller-owned trial recorded an agent
 result is regraded through `POST /trials/{trial_id}/retry-grading` with that judge
@@ -1131,8 +1120,7 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   `run_group_operator_retry_requests` lost the column (revision `f8b52d0a3c69`), the
   per-slot `run_group_attempt_retry_requests.spend_ceiling_usd` is null for an
   operator's request, and `decide_retry_schedule` skips the spend check when it is
-  given no ceiling. A rerun is still bounded by the account ceiling (below) and the
-  per-run gateway cap (`run_spend_cap_usd`). The automatic scheduler keeps the group's
+  given no ceiling. A rerun is still bounded by the account ceiling (below). The automatic scheduler keeps the group's
   frozen `retry_spend_ceiling_usd`. A key stored before the migration no longer
   replays. `retry-state` still returns `retryable_estimated_usd`: each slot priced as a
   replacement stores it (`_estimated_slot_spend` through `float`), the sum rounded up

@@ -91,11 +91,6 @@ class JobGatewayRoute(Base):
             name="protocol_supported",
         ),
         sa.CheckConstraint(
-            "max_budget_usd IS NULL OR (max_budget_usd > 0 AND "
-            "max_budget_usd < 'Infinity'::double precision)",
-            name="max_budget_finite_positive",
-        ),
-        sa.CheckConstraint(
             "release_attempts >= 0", name="release_attempts_non_negative"
         ),
         sa.CheckConstraint(
@@ -156,8 +151,6 @@ class JobGatewayRoute(Base):
     protocol: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default=GatewayProtocol.OPENAI_COMPATIBLE.value
     )
-    #: 461: the submitter's per-run cap when the key was minted; NULL is no cap.
-    max_budget_usd: Mapped[float | None] = mapped_column(sa.Float)
     token_id: Mapped[str | None] = mapped_column(sa.Text, unique=True)
     secret_ref: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     funding_route: Mapped[str] = mapped_column(

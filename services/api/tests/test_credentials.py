@@ -1399,43 +1399,6 @@ async def test_rename_changes_the_label_and_nothing_else(
     assert fetched.json()["label"] == "personal Claude subscription"
 
 
-async def test_spend_limit_is_the_users_own_and_blank_means_none(
-    client: httpx.AsyncClient, users: dict[str, str]
-) -> None:
-    """461: the cap is set by its owner, read back, cleared with null, and
-    never a number the platform picked."""
-    headers = as_user(users["contributor"])
-    assert (await client.get("/settings/spend-limit", headers=headers)).json() == {
-        "max_spend_per_run_usd": None
-    }
-
-    written = await client.put(
-        "/settings/spend-limit", json={"max_spend_per_run_usd": 10}, headers=headers
-    )
-    assert written.status_code == 200, written.text
-    assert (await client.get("/settings/spend-limit", headers=headers)).json() == {
-        "max_spend_per_run_usd": 10.0
-    }
-    other = await client.get("/settings/spend-limit", headers=as_user(users["admin"]))
-    assert other.json() == {"max_spend_per_run_usd": None}
-
-    for invalid in (0, -1, "inf"):
-        rejected = await client.put(
-            "/settings/spend-limit",
-            json={"max_spend_per_run_usd": invalid},
-            headers=headers,
-        )
-        assert rejected.status_code == 422, rejected.text
-
-    cleared = await client.put(
-        "/settings/spend-limit", json={"max_spend_per_run_usd": None}, headers=headers
-    )
-    assert cleared.status_code == 200, cleared.text
-    assert (await client.get("/settings/spend-limit", headers=headers)).json() == {
-        "max_spend_per_run_usd": None
-    }
-
-
 async def test_admin_cannot_rename_another_users_credential(
     client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
@@ -1625,7 +1588,6 @@ async def test_revoking_cheaperinference_requests_active_route_cancellation(
             gateway_id="https://gateway.test",
             key_alias=f"ge-job-{job_id}",
             model=model,
-            max_budget_usd=1.0,
             token_id=f"gateway-token-{job_id}",
             secret_ref=secret_store.reference_for(
                 f"gateway:https://gateway.test:{job_id}"
@@ -1711,7 +1673,6 @@ async def test_revocation_waits_for_a_concurrent_route_insert(engine, tmp_path) 
                         gateway_id="https://gateway.test",
                         key_alias=f"ge-job-{job_id}",
                         model=model,
-                        max_budget_usd=1.0,
                         token_id=f"gateway-token-{job_id}",
                         secret_ref=store.reference_for(
                             f"gateway:https://gateway.test:{job_id}"
@@ -2105,7 +2066,6 @@ async def test_cheaperinference_route_requires_a_complete_price_snapshot(
                 gateway_id="https://gateway.test",
                 key_alias=f"ge-job-{job_id}",
                 model=model,
-                max_budget_usd=1.0,
                 secret_ref=secret_store.reference_for(
                     f"gateway:https://gateway.test:{job_id}"
                 ),
@@ -3066,7 +3026,6 @@ async def test_the_sweep_keeps_material_referenced_by_a_gateway_route(
                 gateway_id="https://gateway.test",
                 key_alias=f"ge-job-{job_id}",
                 model="openrouter/openai/gpt-4.1",
-                max_budget_usd=1.0,
                 token_id="gateway-token-id",
                 secret_ref=gateway_ref,
             ),

@@ -15,7 +15,6 @@ import * as datasetApi from "@/data/dataset-client";
 import * as modelGroupsApi from "@/data/leaderboard-model-groups";
 import * as runGroupsApi from "@/data/run-groups-client";
 import * as runsApi from "@/data/runs-client";
-import * as spendLimitApi from "@/data/spend-limit-client";
 import * as trialStreamApi from "@/data/trial-stream";
 import * as identityStore from "@/lib/identity-store";
 
@@ -736,12 +735,11 @@ describe("BenchmarksPage", () => {
       expect(submit).toHaveBeenCalledWith({ ...request, run: { max_concurrency: null } });
     });
 
-    it("offers the spend limit on a gateway round, pre-filled from the plan, and posts a change", async () => {
+    it("offers no spend limit on a gateway round and posts the plan unchanged", async () => {
       const user = userEvent.setup();
-      vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({ maxSpendPerRunUsd: 3 });
       const request = {
-        idempotency_key: "complete-round:spend",
-        run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: 25 },
+        idempotency_key: "complete-round:gateway",
+        run: { gateway: "litellm", max_concurrency: null },
       };
       vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
         kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
@@ -752,71 +750,11 @@ describe("BenchmarksPage", () => {
       await showRound(user);
       await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
 
-      const spend = await screen.findByRole("spinbutton", { name: "Max spend per task" });
-      expect(spend).toHaveValue(25);
-      await waitFor(() => expect(spend).toHaveAttribute("placeholder", "$3.00 from Settings"));
-      await user.clear(spend);
-      await user.type(spend, "40");
-      await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
-
-      expect(submit).toHaveBeenCalledWith({
-        ...request,
-        run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: 40 },
-      });
-    });
-
-    it("posts the plan unchanged when the gateway round's spend limit is left as planned", async () => {
-      const user = userEvent.setup();
-      const request = {
-        idempotency_key: "complete-round:spend-kept",
-        run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: null },
-      };
-      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [request], regrades: [],
-      });
-      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody").mockResolvedValue(
-        { groupId: "11111111-1111-4111-8111-111111111111" } as runGroupsApi.RunGroup,
-      );
-      await showRound(user);
-      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
-
-      expect(await screen.findByRole("spinbutton", { name: "Max spend per task" })).toHaveValue(null);
+      expect(await screen.findByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(null);
+      expect(screen.queryByRole("spinbutton", { name: "Max spend per task" })).toBeNull();
       await user.click(screen.getByRole("button", { name: "Launch 4 tasks" }));
 
       expect(submit).toHaveBeenCalledWith(request);
-    });
-
-    it("refuses a spend limit that is not above zero on a gateway round", async () => {
-      const user = userEvent.setup();
-      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready",
-        missingTaskCount: 4,
-        requests: [{ run: { gateway: "litellm", max_concurrency: null, max_spend_per_run_usd: null } }],
-        regrades: [],
-      });
-      const submit = vi.spyOn(runGroupsApi, "submitRunGroupBody");
-      await showRound(user);
-      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
-
-      await user.type(await screen.findByRole("spinbutton", { name: "Max spend per task" }), "0");
-
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "Enter a dollar amount above zero for the spend limit.",
-      );
-      expect(screen.getByRole("button", { name: "Launch 4 tasks" })).toBeDisabled();
-      expect(submit).not.toHaveBeenCalled();
-    });
-
-    it("offers no spend limit on a round that does not go through the gateway", async () => {
-      const user = userEvent.setup();
-      vi.spyOn(datasetApi, "fetchRoundCompletion").mockResolvedValue({
-        kind: "ready", missingTaskCount: 4, requests: [{ run: { max_concurrency: 2 } }], regrades: [],
-      });
-      await showRound(user);
-      await user.click(await screen.findByRole("button", { name: "Complete this round (4 tasks)" }));
-
-      expect(await screen.findByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(2);
-      expect(screen.queryByRole("spinbutton", { name: "Max spend per task" })).toBeNull();
     });
 
     it("refuses a cap that is not a positive whole number", async () => {

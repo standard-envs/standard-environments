@@ -1473,7 +1473,7 @@ within the infrastructure failure boundary, including setup deadlines.
 `TaskImageBuildSetupError` becomes `task_image_build_setup_failed`, retaining the
 agent/verifier phase and marking startup failures or setup timeouts retryable.
 The retry-policy registry maps this reason to `SANDBOX_STARTUP_LOSS` for agent
-and grader jobs, subject to the existing retry count and spend limits.
+and grader jobs, subject to the existing retry count and retry spend ceiling.
 
 Recipe failures and recipe execution timeouts remain `TaskImageBuildError`,
 classified as `task_image_build_failed`, with the agent/verifier stage retained
