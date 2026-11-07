@@ -935,6 +935,7 @@ async def _writer_names(root: Path, job_id: UUID, trial: str) -> dict[str, str]:
         LiveStreamMeta,
         LiveStreamState,
         LiveTailCursor,
+        LiveTier,
         append_step_batch,
         make_stream_ref,
         write_meta,
@@ -971,7 +972,7 @@ async def _writer_names(root: Path, job_id: UUID, trial: str) -> dict[str, str]:
                 agent_name="claude-code",
                 state=LiveStreamState.RUNNING,
                 last_step_id=steps[-1],
-                live_tier="incremental",
+                live_tier=LiveTier.INCREMENTAL,
             ),
         )
         await LiveRelayPush(store, job_id=job_id, phase="agent").sync(out)
@@ -1096,8 +1097,11 @@ async def test_a_batch_of_non_relay_paths_opens_no_session_and_logs_nothing(
 
     subscription = FakeSubscription()
     consumer = EventConsumer(
-        no_session, DEPLOYMENT, Waker(), [(RELAY_EVENTS, subscription)]
-    )  # type: ignore[arg-type]
+        no_session,  # type: ignore[arg-type]
+        DEPLOYMENT,
+        Waker(),
+        [(RELAY_EVENTS, subscription)],
+    )
     monkeypatch.setattr("ge_worker.batch_events.json.loads", no_decode)
     with caplog.at_level(logging.DEBUG, logger="ge_worker.batch_events"):
         await consumer.handle(RELAY_EVENTS, subscription, pull)

@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from contextlib import suppress
 from pathlib import Path
 from typing import Annotated, Any
-from uuid import UUID, uuid5
+from uuid import UUID
 
 import anyio
 import sqlalchemy as sa
@@ -98,6 +98,7 @@ from ge_api.services.run_outputs import (
 )
 from ge_api.services.runs import trial_reward_summaries
 from ge_api.services.sandbox import ImagePublishPending, resolve_sandbox
+from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.task_tree import (
     TaskTreeError,
     read_manifest_file,
@@ -145,19 +146,20 @@ from ge_api.services.trial_projection import (
 from ge_api.services.trial_stream import (
     RelayTrialStream,
     ResolvedTrialStream,
+    TrialStreamWakes,
     current_attempt_failure,
     may_continue_trial_stream,
+    open_trial_stream_wakes,
     relay_final_trajectory,
     relay_stream_meta,
     resolve_trial_stream,
-)
-from ge_api.services.trial_stream_auth_cache import (
-    trial_stream_authorization_cache,
+    trial_stream_subjects,
 )
 from ge_api.services.visibility import trial_visible_to
 from ge_core.adapters.factory import Services
 from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS, companion_path
+from ge_core.live_relay import relay_subject
 from ge_core.live_trajectory import (
     LiveStreamMeta,
     LiveStreamState,
@@ -346,12 +348,6 @@ class EventStreamResponse(StreamingResponse):
     media_type = "text/event-stream"
 
 
-#: How often an open bucket stream asks for batches past its cursor.
-_RELAY_POLL_SECONDS = 1.5
-#: Watch timeouts (250 ms each) tolerated before the meta is re-read unprompted.
-_QUIET_TICKS_BEFORE_REREAD = 4
-
-
 @router.get(
     "/{trial_id}/stream",
     summary="Live ATIF trajectory preview",
@@ -370,6 +366,13 @@ async def stream_trial(
     """Stream normalized preview steps, then the final ATIF document: a batch
     lane's from its bucket (445), a local lane's from the worker's files while
     it holds them and, once shipped (457), from the database like a batch lane."""
+    if not command_listener_available(request):
+        # Revocation reaches an open stream through the shared listener: with it down a
+        # new stream is refused before any read, and the browser retries with backoff.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Command listener reconnecting",
+        )
     output_lease: dict[str, Any] = {
         "storage": artifact_storage,
         "lane_output_storage": lane_outputs,
@@ -397,150 +400,166 @@ async def stream_trial(
     except ValueError:
         cursor = 0
 
-    async def reauthorize() -> bool:
+    async def reauthorize(wakes: TrialStreamWakes | None = None) -> bool:
+        """Check the viewer's current right to this stream with fresh reads; with
+        *wakes* a success also scopes its hints to what that right rests on now."""
         async with stream_sessionmaker() as authorization_session:
-            return await may_continue_trial_stream(
+            allowed = await may_continue_trial_stream(
                 authorization_session, principal, resolved
             )
-
-    async def still_authorized() -> bool:
-        """Sharing can change during both ordinary and draft streams."""
-        cache = getattr(
-            request.app.state,
-            "trial_stream_authorization_cache",
-            trial_stream_authorization_cache,
-        )
-        # Ordinary grants differ by job, and immutable privacy can differ by trial.
-        scope = (
-            resolved.task_id or resolved.draft_id
-            if resolved.draft_id is not None
-            else uuid5(
-                resolved.job_id,
-                f"{resolved.meta.trial_name}:{resolved.authorization_trial_id}",
-            )
-        )
-        return await cache.authorize((principal.user_id, scope), reauthorize)
+            if allowed and wakes is not None:
+                wakes.identify(
+                    await trial_stream_subjects(
+                        authorization_session, principal, resolved
+                    )
+                )
+            return allowed
 
     async def relay_events(relay: RelayTrialStream):
         """445: bucket batches become `step` events; the database says when the
-        trial is over, and the shipped tree supplies the final document."""
+        trial is over, and the shipped tree supplies the final document. The stream
+        waits for a relay-object notice, a job notice or an authorization hint; it
+        authorizes at connect, on a hint, and before anything it sends."""
         nonlocal cursor
         sequence = 0
         degraded_announced = False
         previous_meta: LiveStreamMeta | None = None
         meta = resolved.meta
+        revalidate = True
+        subjects = (
+            relay_subject(resolved.job_id, relay.trial_name),
+            f"job:{resolved.job_id}",
+        )
         try:
-            while True:
-                if not await still_authorized():
-                    return
-                steps, reached = await relay.reader.steps(
-                    relay.trial_name, after_sequence=sequence, after_step=cursor
-                )
-                # One read is a capped page: more may be waiting right behind it.
-                advanced, sequence = reached > sequence, reached
-                stalled_at = getattr(relay.reader, "stalled_at", None)
-                if stalled_at is not None and meta.state is LiveStreamState.RUNNING:
-                    # Review finding 4: a wedged preview is not a quiet one.
-                    meta = meta.model_copy(
-                        update={
-                            "state": LiveStreamState.DEGRADED,
-                            "detail": f"live preview is waiting on {stalled_at}",
-                        }
-                    )
-                if getattr(relay.reader, "restarted", False):
-                    # 448: a retried VM starts over at step 1; ids at or below the
-                    # viewer's cursor are a protocol error until it is told to reset.
-                    cursor = 0
-                    yield _sse("reset", {"reason": "execution_restarted"})
-                for step in steps:
-                    cursor = step["step_id"]
-                    yield _sse("step", step, event_id=cursor)
-                if meta != previous_meta:
-                    yield _sse("state", _public_meta(meta))
-                    previous_meta = meta
-                if meta.state is LiveStreamState.UNSUPPORTED:
-                    yield _sse(meta.state.value, _public_meta(meta))
-                    return
-                if meta.state is not LiveStreamState.DEGRADED:
-                    degraded_announced = False
-                elif not degraded_announced:
-                    yield _sse(meta.state.value, _public_meta(meta))
-                    degraded_announced = True
-                if meta.state in _CLOSING_STATES and not advanced:
-                    async with stream_sessionmaker() as closing_session:
-                        (
-                            availability,
-                            trajectory,
-                            projected,
-                        ) = await relay_final_trajectory(
-                            closing_session,
-                            resolved,
-                            secrets=services.secrets,
-                            trial_id=meta.trial_id,
-                            **output_lease,
+            with open_trial_stream_wakes(request, subjects) as wakes:
+                while True:
+                    # Cleared first, so a notice that lands during the reads survives.
+                    wakes.data.clear()
+                    revalidate = wakes.take_hint() or revalidate
+                    pushed = await relay.reader.meta(relay.trial_name)
+                    async with stream_sessionmaker() as meta_session:
+                        meta = await relay_stream_meta(
+                            meta_session,
+                            resolved.job_id,
+                            relay.trial_name,
+                            pushed or meta,
                         )
-                    document = (
-                        _fold_into(trajectory, projected)
-                        if trajectory is not None
-                        else None
+                    steps, reached = await relay.reader.steps(
+                        relay.trial_name, after_sequence=sequence, after_step=cursor
                     )
-                    failure = await _closing_failure(
-                        meta, resolved, stream_sessionmaker, principal
-                    )
-                    for closing in _closing_events(
-                        meta, document, availability, failure
+                    # One read is a capped page: more may be waiting right behind it.
+                    advanced, sequence = reached > sequence, reached
+                    stalled_at = getattr(relay.reader, "stalled_at", None)
+                    if stalled_at is not None and meta.state is LiveStreamState.RUNNING:
+                        # Review finding 4: a wedged preview is not a quiet one.
+                        meta = meta.model_copy(
+                            update={
+                                "state": LiveStreamState.DEGRADED,
+                                "detail": f"live preview is waiting on {stalled_at}",
+                            }
+                        )
+                    restarted = bool(getattr(relay.reader, "restarted", False))
+                    closing = meta.state in _CLOSING_STATES and not advanced
+                    if (
+                        revalidate
+                        or steps
+                        or restarted
+                        or closing
+                        or meta != previous_meta
                     ):
-                        yield closing
-                    return
-                if await request.is_disconnected():
-                    return
-                if not advanced:
-                    await asyncio.sleep(_RELAY_POLL_SECONDS)
-                pushed = await relay.reader.meta(relay.trial_name)
-                async with stream_sessionmaker() as meta_session:
-                    meta = await relay_stream_meta(
-                        meta_session, resolved.job_id, relay.trial_name, pushed or meta
-                    )
+                        if not await reauthorize(wakes if revalidate else None):
+                            return
+                        revalidate = False
+                    if restarted:
+                        # 448: a retried VM starts over at step 1; ids at or below
+                        # the viewer's cursor are an error until it is told to reset.
+                        cursor = 0
+                        yield _sse("reset", {"reason": "execution_restarted"})
+                    for step in steps:
+                        cursor = step["step_id"]
+                        yield _sse("step", step, event_id=cursor)
+                    if meta != previous_meta:
+                        yield _sse("state", _public_meta(meta))
+                        previous_meta = meta
+                    if meta.state is LiveStreamState.UNSUPPORTED:
+                        yield _sse(meta.state.value, _public_meta(meta))
+                        return
+                    if meta.state is not LiveStreamState.DEGRADED:
+                        degraded_announced = False
+                    elif not degraded_announced:
+                        yield _sse(meta.state.value, _public_meta(meta))
+                        degraded_announced = True
+                    if closing:
+                        async with stream_sessionmaker() as closing_session:
+                            (
+                                availability,
+                                trajectory,
+                                projected,
+                            ) = await relay_final_trajectory(
+                                closing_session,
+                                resolved,
+                                secrets=services.secrets,
+                                trial_id=meta.trial_id,
+                                **output_lease,
+                            )
+                        document = (
+                            _fold_into(trajectory, projected)
+                            if trajectory is not None
+                            else None
+                        )
+                        failure = await _closing_failure(
+                            meta, resolved, stream_sessionmaker, principal
+                        )
+                        for closing_event in _closing_events(
+                            meta, document, availability, failure
+                        ):
+                            yield closing_event
+                        return
+                    if await request.is_disconnected():
+                        return
+                    if not wakes.listening():
+                        # The listener dropped: this pass authorized once, now close.
+                        return
+                    if not advanced:
+                        await wakes.until_woken()
         finally:
             await relay.close()
 
     async def unleased_events(trial_dir: Path):
-        """Events from a trial dir on this host, watched until it is sealed."""
+        """Events from a trial dir on this host, until it is sealed. The native watch
+        and the job's own notices both wake it; it authorizes like the relay stream."""
         nonlocal cursor
         degraded_announced = False
-        watcher = awatch(
-            trial_dir,
-            debounce=50,
-            step=10,
-            rust_timeout=250,
-            yield_on_timeout=True,
-        )
+        watcher = awatch(trial_dir, debounce=50, step=10)
         next_change = asyncio.create_task(anext(watcher))
 
         try:
-            await asyncio.sleep(0)
-            initial_snapshot = await asyncio.to_thread(read_meta, trial_dir)
-            if initial_snapshot is None:
-                fallback_events = await _shipped_closing_events(
-                    stream_sessionmaker, principal, trial_id, live_relays, output_lease
-                )
-                if fallback_events is None:
-                    yield _sse(
-                        "failed",
-                        {"state": "failed", "detail": "live preview unavailable"},
+            with open_trial_stream_wakes(request, (f"job:{resolved.job_id}",)) as wakes:
+                await asyncio.sleep(0)
+                initial_snapshot = await asyncio.to_thread(read_meta, trial_dir)
+                if initial_snapshot is None:
+                    fallback_events = await _shipped_closing_events(
+                        stream_sessionmaker,
+                        principal,
+                        trial_id,
+                        live_relays,
+                        output_lease,
                     )
+                    if fallback_events is None:
+                        yield _sse(
+                            "failed",
+                            {"state": "failed", "detail": "live preview unavailable"},
+                        )
+                        return
+                    for fallback_event in fallback_events:
+                        yield fallback_event
                     return
-                for fallback_event in fallback_events:
-                    yield fallback_event
-                return
-            previous_meta = initial_snapshot
-            files_changed = True
-            quiet_ticks = 0
-            yield _sse("state", _public_meta(previous_meta))
-            while True:
-                if not await still_authorized():
-                    return
-                if files_changed:
+                previous_meta = initial_snapshot
+                revalidate = True
+                yield _sse("state", _public_meta(previous_meta))
+                while True:
+                    wakes.data.clear()
+                    revalidate = wakes.take_hint() or revalidate
                     if initial_snapshot is not None:
                         meta = initial_snapshot
                         initial_snapshot = None
@@ -567,17 +586,30 @@ async def stream_trial(
                                 yield fallback_event
                             return
                         meta = refreshed
-                    if meta.last_step_id > cursor:
-                        steps = await asyncio.to_thread(
-                            read_steps, trial_dir, after=cursor
-                        )
-                        for step in steps:
-                            cursor = step["step_id"]
-                            yield _sse("step", step, event_id=cursor)
+                    steps = (
+                        await asyncio.to_thread(read_steps, trial_dir, after=cursor)
+                        if meta.last_step_id > cursor
+                        else []
+                    )
+                    closing = meta.state in _CLOSING_STATES
+                    unsupported = meta.state is LiveStreamState.UNSUPPORTED
+                    if (
+                        revalidate
+                        or steps
+                        or closing
+                        or unsupported
+                        or meta != previous_meta
+                    ):
+                        if not await reauthorize(wakes if revalidate else None):
+                            return
+                        revalidate = False
+                    for step in steps:
+                        cursor = step["step_id"]
+                        yield _sse("step", step, event_id=cursor)
                     if meta != previous_meta:
                         yield _sse("state", _public_meta(meta))
                         previous_meta = meta
-                    if meta.state is LiveStreamState.UNSUPPORTED:
+                    if unsupported:
                         yield _sse(meta.state.value, _public_meta(meta))
                         return
                     if meta.state is LiveStreamState.DEGRADED:
@@ -586,7 +618,7 @@ async def stream_trial(
                             degraded_announced = True
                     else:
                         degraded_announced = False
-                    if meta.state in _CLOSING_STATES:
+                    if closing:
                         (
                             trajectory,
                             availability,
@@ -596,24 +628,23 @@ async def stream_trial(
                         failure = await _closing_failure(
                             meta, resolved, stream_sessionmaker, principal
                         )
-                        for closing in _closing_events(
+                        for closing_event in _closing_events(
                             meta, trajectory, availability, failure
                         ):
-                            yield closing
+                            yield closing_event
                         return
-                if await request.is_disconnected():
-                    return
-                try:
-                    files_changed = bool(await next_change)
-                except StopAsyncIteration:
-                    return
-                quiet_ticks = 0 if files_changed else quiet_ticks + 1
-                if quiet_ticks >= _QUIET_TICKS_BEFORE_REREAD:
-                    # macOS watchers go deaf (mise.toml forces polling for the
-                    # dev API); a seal must not wait on one, so re-read anyway.
-                    files_changed = True
-                    quiet_ticks = 0
-                next_change = asyncio.create_task(anext(watcher))
+                    if await request.is_disconnected():
+                        return
+                    if not wakes.listening():
+                        # The listener dropped: this pass authorized once, now close.
+                        return
+                    await wakes.until_woken(next_change)
+                    if next_change.done():
+                        try:
+                            next_change.result()
+                        except StopAsyncIteration:
+                            return
+                        next_change = asyncio.create_task(anext(watcher))
         finally:
             next_change.cancel()
             with suppress(asyncio.CancelledError, StopAsyncIteration):

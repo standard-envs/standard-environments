@@ -925,15 +925,18 @@ Each release built since the job exists names `billing_job` in its payload, and 
 
 ## Provider events (2026-10-30)
 
-The main VM alone sets `GE_GCPBATCH__EVENTS_TOPIC`, `GE_WORKER_BATCH_EVENTS_SUBSCRIPTION` and
-`GE_WORKER_RUN_EVENTS_SUBSCRIPTION`, the prod-only rows in `deployment_switches.py` whose values
+The main VM alone sets `GE_GCPBATCH__EVENTS_TOPIC`, `GE_WORKER_BATCH_EVENTS_SUBSCRIPTION`,
+`GE_WORKER_RUN_EVENTS_SUBSCRIPTION` and `GE_WORKER_RELAY_EVENTS_SUBSCRIPTION`, the prod-only rows in `deployment_switches.py` whose values
 `env.example` shows. Batch jobs publish their state changes to `ge-batch-events`. The Cloud Run
-job's audit entries reach `ge-run-events` through a log sink. The worker pulls each deployment's
-`-prod` subscription as `ge-batch-worker` (`temporal-orchestration.md`).
+job's audit entries reach `ge-run-events` through a log sink. The Batch bucket's `jobs/` writes
+reach `ge-batch-relay-events` through a Cloud Storage notification (`infra/gcpbatch/relay_events.tf`);
+the worker keeps the live-relay objects and wakes open trial streams, so a live preview updates on
+each VM write. Without that row a stream updates only on job events. The worker pulls each
+deployment's `-prod` subscription as `ge-batch-worker` (`temporal-orchestration.md`).
 
 On a first rollout, apply Terraform in `infra/gcpbatch` and `infra/control-plane/dev`, then add the
-rows to `ge-main-control-plane-env` with the snippet above (its `grep -vE` and `printf` lists naming
-these three), then rerun the boot script, so no job names a topic that does not exist yet. A stack
+rows to `ge-main-control-plane-env` the way the snippet above does (extend its `grep -vE` and
+`printf` lists with these four names), then rerun the boot script, so no job names a topic that does not exist yet. A stack
 without the rows still closes every job, since the reconcile finds each end within
 `reconcile_interval_seconds`; the startup report shows the switches off. With them set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.

@@ -6,21 +6,29 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from fastapi import Request
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     DraftQualityCheckRun,
     DraftRevision,
     JobSubmission,
+    RunGroup,
+    RunGroupAttemptExecution,
+    RunGroupJob,
     Trial,
     ValidityGateRun,
 )
+from ge_api.db.tables.custom_benchmarks import CustomBenchmarkTask
 from ge_api.services.authoring import AuthoringNotFound, get_draft
 from ge_api.services.benchmark_access import shared_job
 from ge_api.services.job_logs import (
@@ -38,6 +46,7 @@ from ge_api.services.run_outputs import (
     job_output_reference,
     local_run_folder,
 )
+from ge_api.services.task_qa_commands import command_listener_available, command_wakes
 from ge_api.services.transcript_projection import projected_transcript
 from ge_api.services.trial_artifacts import (
     MAX_OUTPUT_ARCHIVE_BYTES,
@@ -50,6 +59,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_projection import viewer_owns
 from ge_api.services.visibility import campaign_job, private_job, trial_evidence_allowed
+from ge_api.services.worker_wakes import worker_wakes
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_relay import LiveRelayReader
@@ -312,6 +322,145 @@ async def may_continue_trial_stream(
     except AuthoringNotFound:
         return False
     return True
+
+
+async def _task_subjects(session: AsyncSession, task_ids: set[UUID]) -> set[str]:
+    """A task's hint subjects with those of the benchmarks that contain it: both gate
+    who may read it (`visible_to`, `shared_task`, `public_benchmark`)."""
+    if not task_ids:
+        return set()
+    benchmarks = await session.scalars(
+        sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id.in_(task_ids)
+        )
+    )
+    return {f"task:{task}" for task in task_ids} | {
+        f"benchmark:{benchmark}" for benchmark in benchmarks
+    }
+
+
+async def trial_stream_subjects(
+    session: AsyncSession, principal: Principal, resolved: ResolvedTrialStream
+) -> set[str]:
+    """The authorization-hint subjects this stream's read rights rest on, in the
+    vocabulary the `AUTH_TABLES` triggers emit (migration 51d4f9a07c32): the viewer,
+    the draft and base task of a draft stream, or the job with the retry lineage that
+    can grant it, those jobs' run groups and benchmarks, and their tasks. A superset
+    is safe; a source with no trigger (campaigns, security approval) is not here
+    because nothing would announce it, and the check before each delivery covers it."""
+    subjects = {f"user:{principal.user_id}"}
+    if resolved.draft_id is not None:
+        subjects.add(f"draft:{resolved.draft_id}")
+        return subjects | await _task_subjects(
+            session, {resolved.task_id} if resolved.task_id else set()
+        )
+    seed = (
+        sa.select(JobSubmission.job_id, JobSubmission.task_id)
+        .where(JobSubmission.job_id == resolved.job_id)
+        .cte("lineage", recursive=True)
+    )
+    child, parent, source_trial = (
+        aliased(JobSubmission),
+        aliased(JobSubmission),
+        aliased(Trial),
+    )
+    # The ancestors `shared_job` descends from: a retry, an agent source or a trial.
+    lineage = seed.union(
+        sa.select(parent.job_id, parent.task_id)
+        .select_from(seed)
+        .join(child, child.job_id == seed.c.job_id)
+        .outerjoin(source_trial, source_trial.trial_id == child.retry_of_trial_id)
+        .join(
+            parent,
+            sa.or_(
+                parent.job_id == child.retry_of_job_id,
+                parent.job_id == child.source_agent_job_id,
+                parent.job_id == source_trial.job_id,
+            ),
+        )
+    )
+    chain = (
+        await session.execute(sa.select(lineage.c.job_id, lineage.c.task_id))
+    ).all()
+    jobs = {row.job_id for row in chain}
+    groups = set(
+        await session.scalars(
+            sa.select(RunGroupJob.group_id).where(RunGroupJob.job_id.in_(jobs))
+        )
+    ) | set(
+        await session.scalars(
+            sa.select(RunGroupAttemptExecution.group_id).where(
+                RunGroupAttemptExecution.job_id.in_(jobs)
+            )
+        )
+    )
+    benchmarks = await session.scalars(
+        sa.select(RunGroup.custom_benchmark_id).where(
+            RunGroup.group_id.in_(groups), RunGroup.custom_benchmark_id.is_not(None)
+        )
+    )
+    trials = await session.scalars(
+        sa.select(Trial.trial_id).where(Trial.job_id == resolved.job_id)
+    )
+    subjects |= {f"job:{job}" for job in jobs} | {f"trial:{trial}" for trial in trials}
+    subjects |= {f"group:{group}" for group in groups}
+    subjects |= {f"benchmark:{benchmark}" for benchmark in benchmarks}
+    return subjects | await _task_subjects(
+        session, {row.task_id for row in chain if row.task_id is not None}
+    )
+
+
+@dataclass(slots=True)
+class TrialStreamWakes:
+    """One open trial stream's waits: committed data notices on the worker channels,
+    authorization hints on the command channel, and the shared listener's health. A
+    stream clears `data` and takes its hint before each read, so a notice that lands
+    mid-read survives to the next wait. Nothing here has a timer."""
+
+    request: Request
+    key: UUID
+    data: asyncio.Event
+    hint: asyncio.Event
+
+    def identify(self, subjects: set[str]) -> None:
+        """Scope this stream's hints to *subjects*; until then it hears every hint."""
+        command_wakes.identify(self.key, subjects)
+
+    def take_hint(self) -> bool:
+        """Whether a hint or a listener resync fired since the last call."""
+        fired = self.hint.is_set()
+        self.hint.clear()
+        return fired
+
+    def listening(self) -> bool:
+        """Whether committed changes can still reach this stream."""
+        return command_listener_available(self.request)
+
+    async def until_woken(self, *also: asyncio.Future[Any]) -> None:
+        """Return when data or a hint arrives, or when any of *also* completes."""
+        waits = [
+            asyncio.ensure_future(event.wait()) for event in (self.data, self.hint)
+        ]
+        try:
+            await asyncio.wait([*waits, *also], return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in waits:
+                wait.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+
+
+@contextmanager
+def open_trial_stream_wakes(
+    request: Request, data_subjects: Iterable[str]
+) -> Iterator[TrialStreamWakes]:
+    """Subscribe before the first read: *data_subjects* on the worker channels, and the
+    command channel's hints under a key of this stream's own."""
+    key = uuid4()
+    with (
+        worker_wakes.subscription(data_subjects) as data,
+        command_wakes.subscribe(key) as hint,
+    ):
+        yield TrialStreamWakes(request, key, data, hint)
 
 
 def _local_output_present(job: JobSubmission) -> bool:

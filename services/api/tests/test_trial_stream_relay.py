@@ -3,7 +3,9 @@ API never needs the worker's disk, and the worker does nothing for a preview."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import sys
 from pathlib import Path
 from uuid import UUID, uuid4
 
@@ -13,10 +15,12 @@ import sqlalchemy as sa
 from ge_api.db.tables import Job, JobSubmission, Task, Trial
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.job_log_redaction import record_job_log_redaction_context
+from ge_api.services.trial_stream import TrialStreamWakes
+from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
 from ge_api.testing import as_user, write_bundle
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
-from ge_core.live_relay import LiveRelayPush
+from ge_core.live_relay import LiveRelayPush, LiveRelayReader, relay_subject
 from ge_core.live_trajectory import (
     LiveStepBatch,
     LiveStreamMeta,
@@ -196,6 +200,45 @@ def _unwire(api_app):
             delattr(api_app.state, name)
 
 
+def on_waits(monkeypatch, *actions) -> None:
+    """Run one async action per wait the stream is about to make, inside its own task
+    (the shared test session is never raced), then let the wait return at once if the
+    action announced a change: the stream is woken only by what the test sends."""
+    pending = list(actions)
+    original = TrialStreamWakes.until_woken
+
+    async def moving_world(self, *also):
+        if pending:
+            await pending.pop(0)()
+        await original(self, *also)
+
+    monkeypatch.setattr(TrialStreamWakes, "until_woken", moving_world)
+
+
+def positive_stream_sleeps(monkeypatch) -> list[float]:
+    """Every `asyncio.sleep` with a delay that the trials router asks for."""
+    sleeps: list[float] = []
+    original = asyncio.sleep
+
+    async def spy(delay, *args):
+        if delay > 0 and "routers/trials.py" in sys._getframe(1).f_code.co_filename:
+            sleeps.append(delay)
+        return await original(delay, *args)
+
+    monkeypatch.setattr(asyncio, "sleep", spy)
+    return sleeps
+
+
+def announce_relay_write(job: JobSubmission) -> None:
+    """The committed bucket notice the worker's consumer sends for one trial."""
+    worker_wakes.receive(None, 0, QUEUE_CHANNEL, relay_subject(job.job_id, TRIAL_NAME))
+
+
+def announce_job(job: JobSubmission) -> None:
+    """The committed `job:<id>` notice a status change sends."""
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+
+
 async def _finish(session, job: JobSubmission, task: Task) -> UUID:
     """Ingest's committed shape: the job is terminal and its trial has a row."""
     trial_id = uuid4()
@@ -323,43 +366,138 @@ async def test_a_resumed_bucket_stream_repeats_nothing(
     assert response.text.count("id: 3\n") == 1
 
 
-async def test_a_running_bucket_stream_delivers_a_later_push_then_closes(
+async def test_an_idle_relay_stream_waits_for_a_notice_with_no_timer(
     client, session, api_app, users, stream_task, tmp_path, monkeypatch
 ) -> None:
-    from ge_api.routers import trials as trials_router
-
-    monkeypatch.setattr(trials_router, "_RELAY_POLL_SECONDS", 0.01)
+    """The stream reads the bucket once at open, then only after a relay-object notice
+    names its trial, and closes on the job's own notice: no sleep, no repeated read."""
+    sleeps = positive_stream_sleeps(monkeypatch)
     job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
     await vm.step(1, "preview one")
-    polls = 0
-    read_database = trials_router.relay_stream_meta
+    reads: list[int] = []
+    original_steps = LiveRelayReader.steps
+    counted = 0
 
-    async def between_polls(*args, **kwargs):
-        """The world moving while the stream is open: the VM pushes, then ingest
-        commits. Run inside the poll so the shared test session is never raced."""
-        nonlocal polls
-        polls += 1
-        if polls == 1:
-            await vm.step(2, "preview two")
-        elif polls == 2:
-            await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
-            await _finish(session, job, stream_task)
-        return await read_database(*args, **kwargs)
+    async def counting(self, *args, **kwargs):
+        nonlocal counted
+        counted += 1
+        return await original_steps(self, *args, **kwargs)
 
-    monkeypatch.setattr(trials_router, "relay_stream_meta", between_polls)
+    monkeypatch.setattr(LiveRelayReader, "steps", counting)
 
-    response = await client.get(
-        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
-        headers=as_user("dev-contributor"),
+    async def the_vm_pushes() -> None:
+        reads.append(counted)
+        await vm.step(2, "preview two")
+        announce_relay_write(job)
+
+    async def the_run_ends() -> None:
+        reads.append(counted)
+        await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+        await _finish(session, job, stream_task)
+        announce_job(job)
+
+    on_waits(monkeypatch, the_vm_pushes, the_run_ends)
+
+    response = await asyncio.wait_for(
+        client.get(
+            f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+            headers=as_user("dev-contributor"),
+        ),
+        timeout=15,
     )
 
     text = response.text
     assert response.status_code == 200, text
     assert text.index("preview one") < text.index("preview two")
     assert text.count("id: 1\n") == 1 and text.count("id: 2\n") == 1
-    assert '"state":"running"' in text
     assert text.index("preview two") < text.index("event: complete")
     assert '"message":"final"' in text
+    # One read at open; a notice costs two (the new batch, then the empty read that
+    # shows the page was not capped).
+    assert reads == [1, 3]
+    assert sleeps == []
+
+
+async def test_a_notice_for_another_trial_wakes_nothing(
+    client, session, api_app, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """A relay write of another trial or job is not this stream's subject."""
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    woken: list[bool] = []
+
+    async def other_writes_then_the_end() -> None:
+        worker_wakes.receive(None, 0, QUEUE_CHANNEL, relay_subject(job.job_id, "other"))
+        worker_wakes.receive(None, 0, QUEUE_CHANNEL, relay_subject(uuid4(), TRIAL_NAME))
+        woken.append(
+            any(e.is_set() for es in worker_wakes._waiters.values() for e in es)
+        )
+        await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+        await _finish(session, job, stream_task)
+        announce_job(job)
+
+    on_waits(monkeypatch, other_writes_then_the_end)
+
+    response = await asyncio.wait_for(
+        client.get(
+            f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+            headers=as_user("dev-contributor"),
+        ),
+        timeout=15,
+    )
+
+    assert response.status_code == 200, response.text
+    assert woken == [False]
+    assert "event: complete" in response.text
+
+
+async def test_a_burst_of_hints_costs_one_authorization(
+    client, session, api_app, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Hints that land while the stream is between reads set one wake: ten of them cost
+    the one authorization of the next pass, not ten, with no timer to space them."""
+    from ge_api.routers import trials as trials_router
+    from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
+
+    job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
+    await vm.step(1, "preview one")
+    original = trials_router.may_continue_trial_stream
+    checks: list[int] = []
+    count = 0
+
+    async def counted(*args):
+        nonlocal count
+        count += 1
+        checks.append(count)
+        return await original(*args)
+
+    monkeypatch.setattr(trials_router, "may_continue_trial_stream", counted)
+
+    async def ten_hints() -> None:
+        for _ in range(10):
+            command_wakes.receive(None, 0, COMMAND_CHANNEL, f"job:{job.job_id}")
+
+    async def the_run_ends() -> None:
+        checks.append(0)  # marks where the burst's pass is over
+        await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+        await _finish(session, job, stream_task)
+        announce_job(job)
+
+    on_waits(monkeypatch, ten_hints, the_run_ends)
+    sleeps = positive_stream_sleeps(monkeypatch)
+
+    response = await asyncio.wait_for(
+        client.get(
+            f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+            headers=as_user("dev-contributor"),
+        ),
+        timeout=15,
+    )
+
+    assert response.status_code == 200, response.text
+    # connect (1), the burst's one pass (2), the marker, then the closing pass (3).
+    assert checks == [1, 2, 0, 3]
+    assert sleeps == []
 
 
 async def test_a_bucket_stream_is_private_to_the_run_owner(
@@ -440,17 +578,12 @@ async def test_a_batch_job_that_pushed_nothing_still_answers_from_its_shipped_tr
 async def test_a_bucket_stream_stops_when_a_draft_editor_is_revoked(
     client, session, api_app, users, stream_task, tmp_path, monkeypatch
 ) -> None:
-    """The bucket loop asks the same question the file loop does on every pass;
-    a running stream with no revocation would never end (the test would time out)."""
+    """The bucket loop asks the same question before it sends anything: a push made
+    after the editor lost access is read but never delivered."""
     import dataclasses
 
     from ge_api.routers import trials as trials_router
-    from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 
-    monkeypatch.setattr(trials_router, "_RELAY_POLL_SECONDS", 0.01)
-    api_app.state.trial_stream_authorization_cache = TrialStreamAuthorizationCache(
-        ttl_seconds=0
-    )
     job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
     await vm.step(1, "preview one")
     resolve = trials_router.resolve_trial_stream
@@ -463,23 +596,27 @@ async def test_a_bucket_stream_stops_when_a_draft_editor_is_revoked(
     async def editor_until_the_second_check(*_args) -> bool:
         nonlocal checks
         checks += 1
-        if checks == 2:
-            await vm.step(2, "pushed after revocation")
         return checks < 2
+
+    async def pushed_after_revocation() -> None:
+        await vm.step(2, "pushed after revocation")
+        announce_relay_write(job)
 
     monkeypatch.setattr(trials_router, "resolve_trial_stream", as_a_draft_gate)
     monkeypatch.setattr(
         trials_router, "may_continue_trial_stream", editor_until_the_second_check
     )
-    try:
-        response = await client.get(
+    on_waits(monkeypatch, pushed_after_revocation)
+    response = await asyncio.wait_for(
+        client.get(
             f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
             headers=as_user("dev-contributor"),
-        )
-    finally:
-        del api_app.state.trial_stream_authorization_cache
+        ),
+        timeout=15,
+    )
 
     assert response.status_code == 200
+    assert checks == 2
     assert "preview one" in response.text
     assert "pushed after revocation" not in response.text
     assert "event: complete" not in response.text
@@ -711,33 +848,27 @@ async def test_a_stream_held_by_an_unreadable_batch_says_so(
 ) -> None:
     """Review finding 4 (445): the viewer of a wedged preview saw a quiet one. Red
     before: no `degraded` event, just steps that stop."""
-    from ge_api.routers import trials as trials_router
     from ge_core.live_relay import live_prefix
 
-    monkeypatch.setattr(trials_router, "_RELAY_POLL_SECONDS", 0.01)
     job, vm = await _batch_job(session, api_app, stream_task, tmp_path)
     await vm.step(1, "preview one")
     await vm.step(2, "preview two")
     second = f"{live_prefix(job.job_id, 'agent')}{TRIAL_NAME}/batches/00000002.jsonl"
     await vm.store.write(second, b"not json\n")
-    read_database = trials_router.relay_stream_meta
-    polls = 0
 
-    async def the_run_ends_on_the_second_poll(*args, **kwargs):
-        nonlocal polls
-        polls += 1
-        if polls == 2:
-            await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
-            await _finish(session, job, stream_task)
-        return await read_database(*args, **kwargs)
+    async def the_run_ends() -> None:
+        await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
+        await _finish(session, job, stream_task)
+        announce_job(job)
 
-    monkeypatch.setattr(
-        trials_router, "relay_stream_meta", the_run_ends_on_the_second_poll
-    )
+    on_waits(monkeypatch, the_run_ends)
 
-    response = await client.get(
-        f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
-        headers=as_user("dev-contributor"),
+    response = await asyncio.wait_for(
+        client.get(
+            f"/trials/{make_stream_ref(job.job_id, TRIAL_NAME)}/stream",
+            headers=as_user("dev-contributor"),
+        ),
+        timeout=15,
     )
 
     text = response.text

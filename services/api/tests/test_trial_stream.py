@@ -23,12 +23,9 @@ from ge_api.db.tables import (
 from ge_api.services.authoring import create_or_resume_draft
 from ge_api.services.bundles import ingest_bundle
 from ge_api.services.cli_run_artifact_storage import store_cli_trial_artifacts
+from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.trial_stream import current_attempt_failure, resolve_trial_stream
-from ge_api.services.trial_stream_auth_cache import (
-    TrialStreamAuthorizationCache,
-    trial_stream_authorization_cache,
-)
-from ge_api.services.visibility import grant_share, revoke_share
+from ge_api.services.visibility import revoke_share
 from ge_api.testing import as_user, write_bundle
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.live_trajectory import (
@@ -49,101 +46,6 @@ CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
 REVIEWER = Principal(user_id="dev-reviewer", role=Role.CONTRIBUTOR)
 FINAL_TRIAL_ID = UUID("11111111-2222-4333-8444-555555555555")
 OTHER_TRIAL_ID = UUID("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee")
-
-
-async def test_stream_authorization_cache_is_ttl_bounded_and_invalidatable() -> None:
-    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
-    checks = 0
-
-    async def check() -> bool:
-        nonlocal checks
-        checks += 1
-        return True
-
-    key = ("dev-reviewer", uuid4())
-    assert await cache.authorize(key, check)
-    assert await cache.authorize(key, check)
-    assert checks == 1
-
-    cache.invalidate()
-    assert await cache.authorize(key, check)
-    assert checks == 2
-
-
-async def test_stream_authorization_cache_discards_expired_entries(monkeypatch) -> None:
-    import ge_api.services.trial_stream_auth_cache as auth_cache_module
-
-    now = 100.0
-    monkeypatch.setattr(auth_cache_module.time, "monotonic", lambda: now)
-    cache = TrialStreamAuthorizationCache(ttl_seconds=1)
-    expired_key = ("dev-reviewer", uuid4())
-    current_key = ("dev-reviewer", uuid4())
-
-    async def allowed() -> bool:
-        return True
-
-    assert await cache.authorize(expired_key, allowed)
-    now += 2
-    assert await cache.authorize(current_key, allowed)
-
-    assert expired_key not in cache._entries
-    assert current_key in cache._entries
-
-
-async def test_cache_rechecks_when_invalidated_during_check() -> None:
-    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
-    key = ("dev-reviewer", uuid4())
-    first_check_started = asyncio.Event()
-    release_first_check = asyncio.Event()
-    checks = 0
-
-    async def check() -> bool:
-        nonlocal checks
-        checks += 1
-        if checks == 1:
-            first_check_started.set()
-            await release_first_check.wait()
-            return True
-        return False
-
-    authorization = asyncio.create_task(cache.authorize(key, check))
-    await first_check_started.wait()
-    cache.invalidate_key(key)
-    release_first_check.set()
-
-    assert not await authorization
-    assert checks == 2
-    assert not await cache.authorize(key, check)
-    assert checks == 2
-
-
-async def test_key_invalidation_does_not_restart_unrelated_check() -> None:
-    cache = TrialStreamAuthorizationCache(ttl_seconds=30)
-    pending_key = ("dev-reviewer", uuid4())
-    invalidated_key = ("dev-reviewer", uuid4())
-    check_started = asyncio.Event()
-    release_check = asyncio.Event()
-    unexpected_recheck = asyncio.Event()
-    checks = 0
-
-    async def check() -> bool:
-        nonlocal checks
-        checks += 1
-        if checks == 1:
-            check_started.set()
-            await release_check.wait()
-        else:
-            await unexpected_recheck.wait()
-        return True
-
-    authorization = asyncio.create_task(cache.authorize(pending_key, check))
-    await check_started.wait()
-    cache.invalidate_key(invalidated_key)
-    release_check.set()
-
-    assert await asyncio.wait_for(authorization, timeout=1)
-    assert checks == 1
-    assert cache._in_flight == {}
 
 
 @pytest.fixture
@@ -876,6 +778,10 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
         await asyncio.wait_for(first_reauthorization.wait(), timeout=15)
         assert not active_stream.done()
         assert await revoke_share(session, task, CONTRIBUTOR, "dev-reviewer")
+        # This session never commits, so the `task_shares` trigger sends nothing; the
+        # hint it would send is delivered by hand (the real trigger path is covered by
+        # test_trial_stream_invalidation.py).
+        command_wakes.receive(None, 0, COMMAND_CHANNEL, f"task:{task.task_id}")
         revoked_open_stream = await asyncio.wait_for(
             asyncio.shield(active_stream), timeout=15
         )
@@ -900,89 +806,6 @@ async def test_draft_gate_stream_follows_current_editor_authorization(
     revoked_stream = await client.get(stream_path, headers=as_user("dev-reviewer"))
     assert revoked_gate.status_code == 404
     assert revoked_stream.status_code == 404
-
-
-async def test_share_cache_is_invalidated_again_after_commit_and_not_rollback(
-    session, users, stream_task
-) -> None:
-    stream_task.visibility = TaskVisibility.COLLABORATIVE
-    session.add(
-        TaskShare(
-            task_id=stream_task.task_id,
-            user_id="dev-reviewer",
-            can_edit=True,
-            granted_by="dev-contributor",
-        )
-    )
-    await session.commit()
-    key = ("dev-reviewer", stream_task.task_id)
-
-    async def allowed() -> bool:
-        return True
-
-    async def denied() -> bool:
-        return False
-
-    trial_stream_authorization_cache.invalidate()
-    try:
-        assert await revoke_share(session, stream_task, CONTRIBUTOR, "dev-reviewer")
-        assert await trial_stream_authorization_cache.authorize(key, allowed)
-        await session.commit()
-        assert not await trial_stream_authorization_cache.authorize(key, denied)
-
-        await grant_share(
-            session, stream_task, CONTRIBUTOR, "dev-reviewer", can_edit=True
-        )
-        await session.rollback()
-        assert await trial_stream_authorization_cache.authorize(key, allowed)
-        await session.commit()
-        assert await trial_stream_authorization_cache.authorize(key, denied)
-    finally:
-        trial_stream_authorization_cache.invalidate()
-
-
-async def test_nested_share_boundaries_leave_invalidation_for_outer_transaction(
-    session, users, stream_task
-) -> None:
-    stream_task.visibility = TaskVisibility.COLLABORATIVE
-    session.add(
-        TaskShare(
-            task_id=stream_task.task_id,
-            user_id="dev-reviewer",
-            can_edit=True,
-            granted_by="dev-contributor",
-        )
-    )
-    await session.commit()
-    key = ("dev-reviewer", stream_task.task_id)
-
-    async def allowed() -> bool:
-        return True
-
-    async def denied() -> bool:
-        return False
-
-    trial_stream_authorization_cache.invalidate()
-    try:
-        savepoint = await session.begin_nested()
-        assert await revoke_share(session, stream_task, CONTRIBUTOR, "dev-reviewer")
-        assert await trial_stream_authorization_cache.authorize(key, allowed)
-        await savepoint.commit()
-        assert await trial_stream_authorization_cache.authorize(key, denied)
-        await session.commit()
-        assert not await trial_stream_authorization_cache.authorize(key, denied)
-
-        savepoint = await session.begin_nested()
-        await grant_share(
-            session, stream_task, CONTRIBUTOR, "dev-reviewer", can_edit=True
-        )
-        assert await trial_stream_authorization_cache.authorize(key, allowed)
-        await savepoint.rollback()
-        assert await trial_stream_authorization_cache.authorize(key, denied)
-        await session.commit()
-        assert not await trial_stream_authorization_cache.authorize(key, denied)
-    finally:
-        trial_stream_authorization_cache.invalidate()
 
 
 async def test_completed_trial_uuid_resolves_the_same_authoritative_stream(
@@ -1481,34 +1304,124 @@ def test_stream_openapi_declares_only_sse_response(api_app) -> None:
     assert set(operation["responses"]["200"]["content"]) == {"text/event-stream"}
 
 
-async def test_stream_notices_a_seal_the_file_watcher_never_reported(
+async def test_a_job_notice_seals_the_local_stream_when_the_watcher_is_deaf(
     client, session, users, stream_task, tmp_path, monkeypatch
 ) -> None:
-    """macOS watchers go quiet (mise.toml forces polling for the dev API); a
-    quiet tick must re-read the meta or a sealed stream stays open (414)."""
+    """macOS watchers can go quiet: the worker seals the trial's files, then commits the
+    job, and that committed `job:<id>` notice (no timer) re-reads the meta (414)."""
     import ge_api.routers.trials as trials_router
+    from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
 
     job, trial = await _stream_job(session, stream_task, tmp_path)
     stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
     running = read_meta(trial)
     assert running is not None
     complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+    initial_read = asyncio.Event()
+    original_read_meta = trials_router.read_meta
+
+    def read_then_announce(path):
+        meta = original_read_meta(path)
+        initial_read.set()
+        return meta
+
+    monkeypatch.setattr(trials_router, "read_meta", read_then_announce)
 
     async def deaf_watcher(*_args, **_kwargs):
-        yield set()  # a timeout tick: nothing reported
-        write_meta(trial, complete)  # the worker seals; the watcher says nothing
-        for _ in range(2 * trials_router._QUIET_TICKS_BEFORE_REREAD):
-            yield set()
+        await asyncio.Event().wait()  # the watcher never reports anything
+        yield set()
 
     monkeypatch.setattr(trials_router, "awatch", deaf_watcher)
+
+    request = asyncio.create_task(
+        client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
+    )
+    await asyncio.wait_for(initial_read.wait(), timeout=10)
+    write_meta(trial, complete)  # the worker seals; the watcher says nothing
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    response = await asyncio.wait_for(request, timeout=10)
+
+    assert response.status_code == 200, response.text
+    assert "event: complete" in response.text
+    assert '"message":"authoritative answer"' in response.text
+
+
+async def test_the_local_stream_asks_the_watcher_for_no_timeouts(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """A watcher timeout is a poll: the stream waits on a change, not on a tick."""
+    import ge_api.routers.trials as trials_router
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.COMPLETE)
+    asked: dict[str, object] = {}
+
+    async def watcher(*_args, **kwargs):
+        asked.update(kwargs)
+        await asyncio.Event().wait()
+        yield set()
+
+    monkeypatch.setattr(trials_router, "awatch", watcher)
 
     response = await client.get(
         f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor")
     )
 
     assert response.status_code == 200, response.text
+    assert "rust_timeout" not in asked and "yield_on_timeout" not in asked
+
+
+async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
+    client, session, users, stream_task, tmp_path, monkeypatch
+) -> None:
+    """Every job status change announces `job:<id>`, so an unscoped stream would
+    reauthorize on all of them: this one hears only its own viewer, job and task."""
+    import ge_api.routers.trials as trials_router
+    from ge_api.services.trial_stream import TrialStreamWakes
+    from ge_api.services.worker_wakes import LIVE_CHANNEL, worker_wakes
+
+    job, trial = await _stream_job(session, stream_task, tmp_path)
+    stream_ref = _terminal_stream(job, trial, state=LiveStreamState.RUNNING)
+    running = read_meta(trial)
+    assert running is not None
+    complete = running.model_copy(update={"state": LiveStreamState.COMPLETE})
+    scoped = asyncio.Event()
+    keys: list[UUID] = []
+    original_identify = TrialStreamWakes.identify
+
+    def identify(self, subjects):
+        original_identify(self, subjects)
+        keys.append(self.key)
+        scoped.set()
+
+    monkeypatch.setattr(TrialStreamWakes, "identify", identify)
+
+    async def deaf_watcher(*_args, **_kwargs):
+        await asyncio.Event().wait()
+        yield set()
+
+    monkeypatch.setattr(trials_router, "awatch", deaf_watcher)
+    request = asyncio.create_task(
+        client.get(f"/trials/{stream_ref}/stream", headers=as_user("dev-contributor"))
+    )
+    await asyncio.wait_for(scoped.wait(), timeout=10)
+
+    def woken() -> bool:
+        """Whether a hint is waiting for this stream."""
+        return any(event.is_set() for event in command_wakes.streams[keys[0]])
+
+    command_wakes.receive(None, 0, COMMAND_CHANNEL, f"job:{uuid4()}")
+    command_wakes.receive(None, 0, COMMAND_CHANNEL, f"task:{uuid4()}")
+    command_wakes.receive(None, 0, COMMAND_CHANNEL, f"benchmark:{uuid4()}")
+    assert not woken(), "a hint about another job, task or benchmark woke the stream"
+    command_wakes.receive(None, 0, COMMAND_CHANNEL, f"job:{job.job_id}")
+    assert woken(), "its own job's hint must wake it"
+
+    write_meta(trial, complete)
+    worker_wakes.receive(None, 0, LIVE_CHANNEL, f"job:{job.job_id}")
+    response = await asyncio.wait_for(request, timeout=10)
+    assert response.status_code == 200, response.text
     assert "event: complete" in response.text
-    assert '"message":"authoritative answer"' in response.text
 
 
 @pytest.mark.parametrize(

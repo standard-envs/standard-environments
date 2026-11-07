@@ -137,7 +137,6 @@ from ge_api.services.temporal_control import (
     TemporalDatasetWorkflowClient,
     configure_runner_publications,
 )
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, worker_wakes
 from ge_api.services.workos_users import WorkOSUsers
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
@@ -280,10 +279,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         site_counts = SiteCountsPublisher(
             app.state.sessionmaker, landing_kv(api_settings)
         )
-        cache = TrialStreamAuthorizationCache()
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
-            cache,
             cloud_sql_instance=api_settings.cloud_sql_instance,
             cloud_sql_impersonate=api_settings.cloud_sql_impersonate,
             channels={
@@ -296,7 +293,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             on_reconnect=(live_wakes.resync, command_wakes.resync, worker_wakes.resync),
             on_disconnect=(command_wakes.resync, worker_wakes.disconnect),
         )
-        app.state.trial_stream_authorization_cache = cache
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:

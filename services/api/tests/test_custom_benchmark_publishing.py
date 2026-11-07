@@ -487,42 +487,6 @@ async def test_archiving_a_published_benchmark_closes_it_to_strangers(
     assert (await client.get(path, headers=as_user(ADMIN))).json()["can_publish"]
 
 
-@pytest.mark.parametrize("close", ["archive", "delete"])
-async def test_closing_a_published_benchmark_clears_cached_stream_grants(
-    close, client, session, users, monkeypatch
-) -> None:
-    """An archive or delete closes a publication to every reader, so it clears every
-    account's cached trial-stream grants, as publish and unpublish do."""
-    from test_custom_benchmark_rounds_api import _benchmark
-
-    from ge_api.services import benchmark_deletion, custom_benchmarks
-
-    benchmark, _ = await _benchmark(session, 1)
-    path = f"/custom-benchmarks/{benchmark.benchmark_id}"
-    assert (await _publish(client, benchmark.benchmark_id)).status_code == 200
-    cleared: list[bool] = []
-
-    async def record(_session) -> None:
-        """Count each clear of every account's grants."""
-        cleared.append(True)
-
-    for module in (custom_benchmarks, benchmark_deletion):
-        monkeypatch.setattr(
-            module, "invalidate_all_share_authorization", record, raising=False
-        )
-    if close == "archive":
-        closed = await client.post(f"{path}/archive", headers=as_user(ADMIN))
-    else:
-        preview = await client.post(f"{path}/delete/preview", headers=as_user(ADMIN))
-        closed = await client.post(
-            f"{path}/delete",
-            json={"preview_token": preview.json()["preview_token"]},
-            headers=as_user(ADMIN),
-        )
-    assert closed.status_code == 200, closed.text
-    assert cleared == [True]
-
-
 async def test_the_owner_cannot_delete_a_member_task_of_a_published_benchmark(
     client, session, users
 ) -> None:

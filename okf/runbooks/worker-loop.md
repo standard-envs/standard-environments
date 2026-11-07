@@ -289,8 +289,12 @@ at all (ticket 445): `_refresh_live_previews` and `_reconcile_terminal_previews`
 return at once for a lane in `REMOTE_PHASE_LANES`, and the API reads the bucket
 itself (`LiveRelayReader`), for the trial stream, the job's live-trial list and
 the `harbor.log.tail` that `GET /jobs/{id}/logs` streams while a batch job runs.
-The tail is scrubbed on the VM before it is pushed. The worker's relay pull, its
-rotation cursor and the stash around `_materialise` are deleted
+The tail is scrubbed on the VM before it is pushed. A Cloud Storage notification of the
+bucket's `jobs/` writes reaches the worker's event consumer (`batch_events.RELAY_EVENTS`,
+`GE_WORKER_RELAY_EVENTS_SUBSCRIPTION`), which reads only each message's `objectId` attribute,
+drops every object that is not a trial's live-relay object before any database work, and sends
+`live_relay:<job>:<trial>` on `ge_worker_queues` in the commit that precedes its ack. The worker's
+relay pull, its rotation cursor and the stash around `_materialise` are deleted
 (`test_a_batch_lane_job_gets_no_preview_work_from_the_worker`). After the
 terminal ack, `_discard_run_output` does nothing for a batch job: ingest reads the
 shipped manifests through the bucket and extracts nothing, so a remote lane keeps

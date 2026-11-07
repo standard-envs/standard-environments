@@ -22,7 +22,6 @@ from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_api.services import task_qa_commands as commands
 from ge_api.services.task_qa import append_event
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.testing import as_user
 from ge_core.ports.identity import Role
 
@@ -103,7 +102,6 @@ async def frames(session, active, isolated_engine):
     )
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={commands.COMMAND_CHANNEL: commands.command_wakes.receive},
     )
     await listener.start()
@@ -172,7 +170,6 @@ async def test_a_new_turn_wakes_an_idle_running_session(
     await session.commit()
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={commands.COMMAND_CHANNEL: commands.command_wakes.receive},
     )
     await listener.start()
@@ -329,7 +326,6 @@ async def test_only_committed_commands_notify_and_text_does_not(
     wakes = commands.CommandWakes()
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={commands.COMMAND_CHANNEL: wakes.receive},
     )
     await listener.start()
@@ -822,7 +818,6 @@ async def test_identity_mapping_hints_target_initial_previous_and_new_users(
     wakes = commands.CommandWakes()
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={commands.COMMAND_CHANNEL: wakes.receive},
     )
     await listener.start()

@@ -32,7 +32,6 @@ from ge_api.services.live_changes import LIVE_CHANNEL, LiveWakes, readable_subje
 from ge_api.services.run_group_summaries import store_run_group
 from ge_api.services.run_groups import _run_group_reads
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_core.ports.identity import Role
 from ge_core.ports.runner import RunStatus
 
@@ -758,7 +757,6 @@ async def test_a_reconnect_runs_its_callbacks_but_the_first_connect_does_not(
     resyncs: list[None] = []
     listener = TaskShareAuthorizationListener(
         "postgresql+asyncpg://ge:ge@localhost/ge",
-        TrialStreamAuthorizationCache(),
         on_reconnect=(lambda: resyncs.append(None),),
     )
     await listener.start()

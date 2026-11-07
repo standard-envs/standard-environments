@@ -598,9 +598,10 @@ eviction, `trial_artifact_cache_max_*`); there is no local copy to evict.
 During CLI projection, copied live metadata and its sealed authoritative
 trajectory are rebound to the projected job UUID before upload, allowing
 UUID-based stream playback after a cross-host restore. The trial stream route
-that plays a live `.ge-live/` directory re-reads its meta after four quiet
-250 ms watch ticks as well as on a reported change (414): a file watcher that
-goes deaf, as macOS watchers do under the dev API's forced polling, cannot hold
+that plays a live `.ge-live/` directory re-reads its meta on a reported file change and on
+a committed `job:<id>` notice (414), with no timeout asked of the watcher: the worker seals the
+files before it acknowledges the job's terminal state (`store.ack`), whose commit announces
+`job:<id>`, so a file watcher that goes deaf cannot hold
 a sealed stream open past its `complete` event. Beyond the job's ordinary
 readers, `_may_read_job_stream` opens the stream of a job a campaign board links
 to every signed-in user. Before evaluating the
