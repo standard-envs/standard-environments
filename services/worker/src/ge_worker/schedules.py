@@ -31,6 +31,11 @@ _WORKFLOW = "ReconcileWorkflow"
 _ROW_WORKFLOW = "HousekeepingWorkflow"
 
 
+#: How often a tick signals the dispatcher, which holds no timer: a lost wake costs at
+#: most this long.
+DISPATCHER_NUDGE = timedelta(seconds=30)
+
+
 @dataclass(frozen=True)
 class Sweep:
     """One registry row: an owner adds a line and a method, never a timer."""
@@ -58,8 +63,6 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         ),
         Sweep("automatic-retry-sweep", timedelta(minutes=1), "sweep_automatic_retries"),
         Sweep("live-preview-sweep", timedelta(seconds=30), "sweep_live_previews"),
-        # The dispatcher holds no timer: a lost wake costs at most this nudge.
-        Sweep("dispatcher-wake", timedelta(seconds=30), "wake_dispatcher"),
         # Failure-only retry for a held runner image: no event says a registry is back.
         Sweep(
             "held-preparation-retry", timedelta(seconds=30), "retry_held_preparation"
@@ -96,7 +99,10 @@ def tick(rows: tuple[Sweep, ...]) -> timedelta:
 
 
 def reconcile_input(
-    rows: tuple[Sweep, ...], deployment: str, heartbeat_seconds: float
+    rows: tuple[Sweep, ...],
+    deployment: str,
+    heartbeat_seconds: float,
+    dispatcher_id: str = "",
 ) -> ReconcileInput:
     """Each row as a tick count, rounded down so it never runs less often than asked."""
     seconds = tick(rows).total_seconds()
@@ -104,6 +110,8 @@ def reconcile_input(
         tick_seconds=seconds,
         deployment=deployment,
         heartbeat_seconds=heartbeat_seconds,
+        dispatcher_id=dispatcher_id,
+        wake_every_ticks=max(1, int(DISPATCHER_NUDGE.total_seconds() // seconds)),
         rows=[
             ReconcileRow(
                 row.schedule_id,
@@ -116,10 +124,14 @@ def reconcile_input(
 
 
 def _schedule(
-    rows: tuple[Sweep, ...], task_queue: str, heartbeat_seconds: float, deployment: str
+    rows: tuple[Sweep, ...],
+    task_queue: str,
+    heartbeat_seconds: float,
+    deployment: str,
+    dispatcher_id: str,
 ) -> Schedule:
     """The deployment's one Schedule: a tick every finest-row interval."""
-    request = reconcile_input(rows, deployment, heartbeat_seconds)
+    request = reconcile_input(rows, deployment, heartbeat_seconds, dispatcher_id)
     return Schedule(
         action=ScheduleActionStartWorkflow(
             _WORKFLOW,
@@ -138,7 +150,12 @@ def _schedule(
 
 
 async def ensure_schedules(
-    client: Client, task_queue: str, settings: WorkerSettings, *, deployment: str
+    client: Client,
+    task_queue: str,
+    settings: WorkerSettings,
+    *,
+    deployment: str,
+    dispatcher_id: str,
 ) -> None:
     """Create or update this deployment's one reconcile Schedule, and delete each
     per-row Schedule of this deployment (or a pre-deployment, unsuffixed one)."""
@@ -160,7 +177,7 @@ async def ensure_schedules(
                     raise
             logger.info("schedule %s removed", entry.id)
     schedule = _schedule(
-        rows, task_queue, settings.activity_heartbeat_seconds, deployment
+        rows, task_queue, settings.activity_heartbeat_seconds, deployment, dispatcher_id
     )
     try:
         await client.create_schedule(sid, schedule)

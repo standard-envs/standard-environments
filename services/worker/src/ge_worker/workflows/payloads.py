@@ -107,6 +107,9 @@ class ReconcileInput:
     deployment: str
     rows: list[ReconcileRow]
     heartbeat_seconds: float = 120.0
+    #: The dispatcher a due tick signals with `wake`, every `wake_every_ticks`.
+    dispatcher_id: str = ""
+    wake_every_ticks: int = 3
 
 
 __all__ = [

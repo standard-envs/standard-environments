@@ -256,6 +256,7 @@ async def serve(settings: WorkerSettings) -> None:
                 temporal.control_task_queue,
                 settings,
                 deployment=get_settings().deployment,
+                dispatcher_id=temporal.dispatcher_workflow_id,
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds

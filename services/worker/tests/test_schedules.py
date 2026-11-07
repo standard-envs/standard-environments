@@ -39,6 +39,7 @@ from ge_worker.workflows.housekeeping import HousekeepingInput
 #: The host queue a test worker resolved at startup.
 HOST_QUEUE = "ge-runs-local-test"
 PROD = "prod"
+DISPATCHER = "job-dispatcher.prod"
 
 
 @pytest.fixture
@@ -108,10 +109,18 @@ async def test_a_deployment_has_one_reconcile_schedule_and_its_old_housekeeping_
     settings = WorkerSettings(reconcile_interval_seconds=300)
     legacy = await _make_legacy(temporal.client, housekeeping(settings), PROD)
     await ensure_schedules(
-        temporal.client, "ge-runs-control", settings, deployment=PROD
+        temporal.client,
+        "ge-runs-control",
+        settings,
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
     await ensure_schedules(
-        temporal.client, "ge-runs-control", settings, deployment=PROD
+        temporal.client,
+        "ge-runs-control",
+        settings,
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
 
     assert await _exists(temporal.client, "reconcile.prod")
@@ -125,7 +134,7 @@ async def test_a_deployment_has_one_reconcile_schedule_and_its_old_housekeeping_
 async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
     temporal, monkeypatch
 ) -> None:
-    """Listing lags a delete, so a startup can still list a Schedule a sibling removed."""
+    """Listing lags a delete, so a startup can list a Schedule a sibling removed."""
     settings = WorkerSettings()
     [sid] = await _make_legacy(temporal.client, housekeeping(settings)[:1], PROD)
     stale = [e async for e in await temporal.client.list_schedules() if e.id == sid]
@@ -142,7 +151,11 @@ async def test_a_schedule_another_startup_already_deleted_is_not_an_error(
 
     monkeypatch.setattr(temporal.client, "list_schedules", lagging_listing)
     await ensure_schedules(
-        temporal.client, "ge-runs-control", settings, deployment=PROD
+        temporal.client,
+        "ge-runs-control",
+        settings,
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
 
     assert await _exists(temporal.client, "reconcile.prod")
@@ -157,12 +170,14 @@ async def test_a_changed_poll_interval_moves_the_one_schedule_to_the_new_tick(
         "ge-runs-control",
         WorkerSettings(poll_interval_seconds=10),
         deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
     await ensure_schedules(
         temporal.client,
         "ge-runs-control",
         WorkerSettings(poll_interval_seconds=20),
         deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
 
     described = await temporal.client.get_schedule_handle("reconcile.prod").describe()
@@ -188,7 +203,11 @@ async def test_legacy_cli_listing_schedule_is_removed(temporal) -> None:
     await _make_legacy(temporal.client, [legacy], PROD)
 
     await ensure_schedules(
-        temporal.client, "control", WorkerSettings(), deployment=PROD
+        temporal.client,
+        "control",
+        WorkerSettings(),
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
 
     assert not await _exists(temporal.client, "cli-model-listing.prod")
@@ -205,13 +224,18 @@ async def test_two_deployments_on_one_server_keep_their_own_reconcile(temporal) 
     bare = [Sweep("credential-refresh", timedelta(minutes=5), "refresh_credentials")]
     await _make_legacy(temporal.client, bare, PROD, bare=True)
     await ensure_schedules(
-        temporal.client, "ge-runs-control.prod", settings, deployment=PROD
+        temporal.client,
+        "ge-runs-control.prod",
+        settings,
+        deployment=PROD,
+        dispatcher_id=DISPATCHER,
     )
     await ensure_schedules(
         temporal.client,
         "ge-runs-control.local-djb",
         settings,
         deployment="local-djb",
+        dispatcher_id=DISPATCHER,
     )
 
     assert not await _exists(temporal.client, "credential-refresh")
