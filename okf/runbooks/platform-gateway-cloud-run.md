@@ -17,6 +17,7 @@ sources:
   - "infra/litellm/gcp/main.tf"
   - "infra/litellm/gcp/README.md"
   - "infra/litellm/config.yaml"
+  - "infra/litellm/callbacks/ge_callbacks.py"
   - "infra/litellm/sync_cheaperinference.py"
   - "infra/litellm/gcp/tests/security.tftest.hcl"
   - "infra/control-plane/modules/cloud-sql/main.tf"
@@ -39,7 +40,7 @@ depends_on:
 The platform LiteLLM gateway lives in `infra/litellm/gcp`: an IAM-only Cloud Run
 management service `ge-litellm-<env>`, a public inference-only facade
 `ge-litellm-<env>-runtime`, a Cloud SQL Postgres 16 instance
-`ge-litellm-<env>-pg`, five Secret Manager secrets, and a scheduled catalog
+`ge-litellm-<env>-pg`, six Secret Manager secrets, and a scheduled catalog
 sync Cloud Run Job with separate execution and invocation identities.
 Background and alternatives: ADR-0007. First deployed 2026-09-03 to
 `general-envs-poc-20260824`, region `us-east1`.
@@ -59,7 +60,11 @@ terraform -chdir="$REPO_ROOT/infra/litellm/gcp" apply
 
 An edit to `infra/litellm/config.yaml` creates a config secret version and changes
 the gateway service template to that version. Apply rolls a new revision so
-LiteLLM loads the changed configuration at startup. Before the response checks in
+LiteLLM loads the changed configuration at startup. The callbacks secret is
+`ge_callbacks.py`, mounted at `/callbacks` (Cloud Run cannot nest it under
+`/config`) with `PYTHONPATH=/callbacks`. A new version of that secret is pinned
+on the template, so editing the callback rolls a revision the same way a config
+edit does. Before the response checks in
 section 3, inspect the serving revision and its mounted secret version:
 
 ```bash

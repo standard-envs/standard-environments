@@ -4,7 +4,9 @@ The local gateway is the platform-funded model route. It keeps upstream provider
 credentials at the proxy and gives each run a budgeted virtual key.
 
 Set `OPENROUTER_API_KEY`, `CI_API_KEY`, `LITELLM_MASTER_KEY`, and
-`LITELLM_DATABASE_URL`, then run `mise run litellm`. The database URL uses
+`LITELLM_DATABASE_URL`, then run `mise run litellm`. That task puts
+`callbacks/` on `PYTHONPATH` so the serving-provider callback loads; LiteLLM
+would not find it beside the config file. The database URL uses
 PostgreSQL's synchronous form, for example
 `postgresql://ge:ge@localhost:5432/litellm`.
 

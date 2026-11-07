@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import re
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -26,7 +27,7 @@ from ge_core.models.platform_gateway_providers import (
     PlatformGatewayProvider,
 )
 from ge_core.models.sampling import SamplingValues, gateway_defaults
-from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage
+from ge_core.ports.gateway_route import GatewayRuntime, GatewayUsage, ProviderUsage
 from ge_core.ports.model_gateway import (
     CatalogModel,
     CatalogUnavailableReason,
@@ -229,6 +230,75 @@ def _amount(value: object) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return 0.0
     return float(value) if value > 0 else 0.0
+
+
+def _object(value: object) -> Mapping[str, Any]:
+    """A JSON object, parsing a string; anything else is empty."""
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except ValueError:
+            return {}
+    if isinstance(value, Mapping):
+        return value
+    return {}
+
+
+def _served_by(metadata: Mapping[str, Any]) -> str | None:
+    """The stamped serving provider, or None when the row names none."""
+    provider = _object(metadata.get("spend_logs_metadata")).get("served_by")
+    if isinstance(provider, str) and provider:
+        return provider
+    return None
+
+
+def _detail_token(metadata: Mapping[str, Any], key: str) -> int | None:
+    """One prompt-detail count, or None when this row does not report it."""
+    details = _object(
+        _object(metadata.get("usage_object")).get("prompt_tokens_details")
+    )
+    if key not in details:
+        return None
+    value = details[key]
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return None
+    return value
+
+
+def _sum_if_complete(values: list[int | None]) -> int | None:
+    """The sum when every row reported a count, otherwise None."""
+    if any(value is None for value in values):
+        return None
+    return sum(value for value in values if value is not None)
+
+
+def _provider_usage(rows: Sequence[Mapping[str, Any]]) -> tuple[ProviderUsage, ...]:
+    """Group stamped rows by model and serving provider."""
+    grouped: dict[tuple[str, str], list[tuple[int, int | None, int | None]]] = {}
+    for row in rows:
+        metadata = _object(row.get("metadata"))
+        provider = _served_by(metadata)
+        model = row.get("model")
+        if provider is None or not isinstance(model, str) or not model:
+            continue
+        grouped.setdefault((model, provider), []).append(
+            (
+                _count(row.get("prompt_tokens")),
+                _detail_token(metadata, "cached_tokens"),
+                _detail_token(metadata, "cache_write_tokens"),
+            )
+        )
+    return tuple(
+        ProviderUsage(
+            model=model,
+            provider=provider,
+            calls=len(items),
+            prompt_tokens=sum(item[0] for item in items),
+            cached_tokens=_sum_if_complete([item[1] for item in items]),
+            cache_write_tokens=_sum_if_complete([item[2] for item in items]),
+        )
+        for (model, provider), items in sorted(grouped.items())
+    )
 
 
 class LiteLlmProxyClient:
@@ -612,9 +682,11 @@ class LiteLlmProxyClient:
             return None
         requests = prompt = completion = failed = 0
         spend = 0.0
+        counted: list[Mapping[str, Any]] = []
         for row in rows:
             if not isinstance(row, Mapping):
                 continue
+            counted.append(row)
             requests += 1
             prompt += _count(row.get("prompt_tokens"))
             completion += _count(row.get("completion_tokens"))
@@ -627,6 +699,7 @@ class LiteLlmProxyClient:
             completion_tokens=completion,
             spend_usd=round(spend, 8),
             failed_requests=failed,
+            providers=_provider_usage(counted),
         )
 
     def runtime_env(self, key: str) -> dict[str, str]:

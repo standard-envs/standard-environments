@@ -179,6 +179,39 @@ class CostAttribution(Base):
         return is_delivery_eligible(self.credential_source)
 
 
+class JobServingProvider(Base):
+    """Settled gateway calls for one job, model and serving provider."""
+
+    __tablename__ = "job_serving_providers"
+    __table_args__ = (
+        sa.CheckConstraint("calls >= 0", name="calls_non_negative"),
+        sa.CheckConstraint("prompt_tokens >= 0", name="prompt_tokens_non_negative"),
+        sa.CheckConstraint(
+            "cached_tokens IS NULL OR cached_tokens >= 0",
+            name="cached_tokens_non_negative",
+        ),
+        sa.CheckConstraint(
+            "cache_write_tokens IS NULL OR cache_write_tokens >= 0",
+            name="cache_write_tokens_non_negative",
+        ),
+        sa.CheckConstraint("model <> ''", name="model_nonempty"),
+        sa.CheckConstraint("provider <> ''", name="provider_nonempty"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    model: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    provider: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    calls: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    prompt_tokens: Mapped[int] = mapped_column(sa.BigInteger, nullable=False)
+    cached_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cache_write_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    recorded_at: Mapped[datetime] = created_at()
+
+
 #: Name of the trigger that makes `ledger_entries` append-only.
 #:
 #: The DDL itself lives in the initial migration, not here: a migration is a

@@ -274,6 +274,18 @@ class GatewayRuntime:
 
 
 @dataclass(frozen=True)
+class ProviderUsage:
+    """Calls and prompt-cache tokens one provider served for one model."""
+
+    model: str
+    provider: str
+    calls: int
+    prompt_tokens: int
+    cached_tokens: int | None
+    cache_write_tokens: int | None
+
+
+@dataclass(frozen=True)
 class GatewayUsage:
     """What the gateway itself recorded against one job's virtual key."""
 
@@ -282,6 +294,8 @@ class GatewayUsage:
     completion_tokens: int
     spend_usd: float
     failed_requests: int = 0
+    #: Empty when no spend row named a serving provider.
+    providers: tuple[ProviderUsage, ...] = ()
 
     def projection(self) -> dict[str, int | float | str]:
         return {

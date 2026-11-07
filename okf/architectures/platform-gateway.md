@@ -34,6 +34,11 @@ sources:
   - resource: "services/api/src/ge_api/services/sandbox.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - resource: "infra/litellm/gcp/main.tf"
+  - resource: "infra/litellm/config.yaml"
+  - resource: "infra/litellm/callbacks/ge_callbacks.py"
+  - resource: "services/api/src/ge_api/services/job_serving_providers.py"
+  - resource: "services/api/src/ge_api/db/tables/ledger.py"
+  - resource: "services/api/migrations/versions/20261107_job_serving_providers.py"
 verified:
   - by: "claude/docker-auto-publish"
     at: "2026-10-12T17:00:00Z"
@@ -740,6 +745,38 @@ Writes are metered apart from reads:
 - `cost_attribution.n_cache_write_tokens` keeps the count for the replay identity.
   Ingest, `sync_cost_attribution` and reconcile write it from `checked_cache_writes`;
   NULL means unknown, and `backfill-cache-write-tokens` fills only those null rows.
+
+## Serving provider (2026-11-07)
+
+OpenRouter names the provider that served a call in the response's top-level
+`provider`. The OpenAI-shaped route returns it to the client. The Anthropic
+route (`/v1/messages`) drops it before the client sees it, and a harness client
+drops it too, so a client-side read cannot cover every gateway call. LiteLLM's
+success callbacks still see `response_obj.provider` on both routes.
+
+`ServingProviderStamp.async_logging_hook` (`infra/litellm/callbacks/ge_callbacks.py`,
+loaded as `ge_callbacks.proxy_handler_instance`) runs before the spend row is
+written. It sets `spend_logs_metadata.served_by` on both `metadata` and
+`litellm_metadata`. The Anthropic route reads the second; stamping only the
+first does not land. A provider that is not a string, or longer than 100
+characters, is not stamped. The module is mounted at `/callbacks` and named on
+`PYTHONPATH`, because Cloud Run cannot nest it under `/config`. The local
+`mise run litellm` task puts `infra/litellm/callbacks` on `PYTHONPATH` for the
+same reason: LiteLLM only loads a callback from beside the config file otherwise.
+
+`LiteLlmProxyClient.key_usage` groups stamped rows by model and `served_by`
+into `GatewayUsage.providers`: calls, prompt tokens, cache-read tokens and
+cache-write tokens. A row with no `served_by` still counts in the job totals
+and is not given a provider. A cache count is null unless every row in the
+group reports it. `projection()` is unchanged, so the stamp is not copied into
+trial payloads.
+
+When a gateway job settles, the worker upserts one `job_serving_providers` row
+per group, keyed by job, model and provider, in the same transaction as the
+rest of the settle. A replay writes those totals again and does not add them.
+Deleting the job deletes the rows. `cache_share_by_provider` reads the calls,
+tokens and cache-read share. There is no UI, no backfill and no
+`provider.order`. Runs that bypass the gateway are not in this table.
 
 ## Compute usage metering (2026-10-18)
 
