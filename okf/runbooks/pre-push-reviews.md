@@ -181,7 +181,9 @@ more member snapshot to include children forked during the grace period, and
 waits for their exit events. The completed-chunk path calls `waitpid` for the
 leader only after group cleanup finishes. This boundary covers descendants that
 remain in the lane's normal process group; a child that calls `setsid` or otherwise
-leaves that group is outside the cleanup set. A stop (a killed chunk, or Ctrl-C,
+leaves that group is outside the cleanup set. A watched member found outside its group
+after the final `SIGKILL` is dropped from the wait, so cleanup never holds the suite
+lock for a process the group signals cannot reach. A stop (a killed chunk, or Ctrl-C,
 `SIGTERM` or `SIGHUP` to the runner) applies the same process-group cleanup; a
 signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
 scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and

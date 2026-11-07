@@ -41,6 +41,9 @@ contracts-locks:
 contracts-openapi:
 	uv run python services/api/scripts/export_openapi.py --check
 
+# $(lastword $(MAKEFILE_LIST)) splits on spaces, so a checkout path containing one breaks the
+# runner lookup below. No checkout, worktree or CI runner path here has a space, and Make
+# mishandles such paths in many other places, so the lookup stays as is.
 contracts-temp:
 	! grep -q test_temp_folder_guard.py Makefile || { \
 		if test -z "$(GE_PRE_PUSH_TEMP_GUARD_DONE)" || test ! -f "$(GE_PRE_PUSH_TEMP_GUARD_DONE)"; then \

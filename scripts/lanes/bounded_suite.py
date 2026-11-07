@@ -405,6 +405,14 @@ def _signal_groups(groups: Collection[int], signum: int) -> None:
                 raise
 
 
+def _left_group(pid: int, group: int) -> bool:
+    """Whether a live process left its pinned group, beyond that group's signals."""
+    try:
+        return os.getpgid(pid) != group
+    except ProcessLookupError:
+        return False
+
+
 def end_lanes(pids: Collection[int]) -> None:
     """Await every owned group's exit; its leader must remain live or unreaped.
     Unreaped leaders pin PGIDs until the runner alone consumes their wait status."""
@@ -415,6 +423,7 @@ def end_lanes(pids: Collection[int]) -> None:
         if not members:
             return
         groups = set(members.values())
+        pinned = dict(members)
         with contextlib.closing(_Exits()) as exits:
             for pid, group in members.items():
                 exits.add(pid, group)
@@ -429,6 +438,12 @@ def end_lanes(pids: Collection[int]) -> None:
             for pid, group in _group_members(pids).items():
                 if pid not in exits.members:
                     exits.add(pid, group)
+                    pinned[pid] = group
+            # A member that left its group (`setsid`) is beyond every group signal, so
+            # awaiting it would hold the suite lock until that process chooses to exit.
+            for pid, group in pinned.items():
+                if pid in exits.members and _left_group(pid, group):
+                    exits.remove(pid)
             while exits.members:
                 exits.wait(None)
     except BaseException:

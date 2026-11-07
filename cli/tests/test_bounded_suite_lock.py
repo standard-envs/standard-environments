@@ -126,10 +126,14 @@ def run(planned, budget, args, **kwargs):
     '''Run the actual scheduler against event-controlled child processes.'''
     return original_run(planned, budget, args, python=runner, cwd=root, **kwargs)
 
+def one_file_chunks(targets):
+    '''Give each target file its own chunk.'''
+    return [[target] for target in targets]
+
 suite_lock._open = opened
 suite_lock.fcntl.flock = flock
 bounded_suite.enter = enter
-bounded_suite.chunks = lambda targets: [[target] for target in targets]
+bounded_suite.chunks = one_file_chunks
 bounded_suite.subprocess.Popen = popen
 bounded_suite.run = run
 os.environ['GE_TEST_MAX_LANES'] = '2'

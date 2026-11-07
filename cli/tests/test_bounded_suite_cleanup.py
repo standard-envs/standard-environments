@@ -78,7 +78,15 @@ import os, signal, socket, sys
 channel = socket.socket(fileno=int(sys.argv[1]))
 child = os.fork()
 if child == 0:
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if len(sys.argv) > 3:
+
+        def leave_group(*_):
+            '''Escape the lane's process group instead of exiting.'''
+            os.setsid()
+
+        signal.signal(signal.SIGTERM, leave_group)
+    else:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     channel.sendall(str(os.getpid()).encode() + bytes([10]))
     channel.close()
     while True:
@@ -89,12 +97,21 @@ os.read(int(sys.argv[2]), 1)
 
 
 @contextlib.contextmanager
-def lane_family() -> Iterator[tuple[subprocess.Popen[bytes], ExitEvent, int]]:
-    """Start a lane with a TERM-ignoring child and an event-controlled leader."""
+def lane_family(
+    escape: bool = False,
+) -> Iterator[tuple[subprocess.Popen[bytes], ExitEvent, int]]:
+    """Start a lane with a TERM-ignoring child, or one that leaves the group on TERM."""
     parent, child = socket.socketpair()
     reader, writer = os.pipe()
     lane = subprocess.Popen(
-        [sys.executable, "-c", LANE, str(child.fileno()), str(reader)],
+        [
+            sys.executable,
+            "-c",
+            LANE,
+            str(child.fileno()),
+            str(reader),
+            *(["escape"] if escape else []),
+        ],
         pass_fds=(child.fileno(), reader),
         start_new_session=True,
     )
@@ -111,6 +128,10 @@ def lane_family() -> Iterator[tuple[subprocess.Popen[bytes], ExitEvent, int]]:
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(lane.pid, signal.SIGKILL)
         if watch is not None:
+            if escape:
+                # The escaped child left the lane's group; only its own pid reaches it.
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.kill(watch.pid, signal.SIGKILL)
             assert watch.ready(10), "test cleanup could not observe the child's exit"
             watch.close()
         parent.close()
@@ -144,6 +165,20 @@ def test_stopping_live_lane_preserves_leader_wait_status() -> None:
             assert leader_exit.ready() and child_exit.ready()
             assert os.waitpid(lane.pid, 0)[0] == lane.pid
             assert lane.returncode is None
+        finally:
+            leader_exit.close()
+
+
+@pytest.mark.timeout(20, method="signal")
+def test_member_that_leaves_its_group_does_not_hold_cleanup() -> None:
+    """A child that escapes on TERM is outside the boundary and is not awaited."""
+    with lane_family(escape=True) as (lane, child_exit, _):
+        leader_exit = ExitEvent(lane.pid)
+        try:
+            bounded_suite.end_lanes([lane.pid])
+            assert leader_exit.ready(), "cleanup returned before the leader exited"
+            assert not child_exit.ready(), "the escaped child should outlive cleanup"
+            assert os.waitpid(lane.pid, 0)[0] == lane.pid
         finally:
             leader_exit.close()
 
@@ -250,8 +285,13 @@ def test_native_watch_revalidates_membership_after_registration(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A PID reused outside the pinned group is removed from exit obligations."""
+
+    def other_group(pid: int) -> int:
+        """Report a process group the lane never owned."""
+        return 999_999
+
     with contextlib.closing(bounded_suite._Exits()) as exits:
-        monkeypatch.setattr(bounded_suite.os, "getpgid", lambda pid: 999_999)
+        monkeypatch.setattr(bounded_suite.os, "getpgid", other_group)
         assert not exits.add(os.getpid(), 111_111)
         assert not exits.members
 
