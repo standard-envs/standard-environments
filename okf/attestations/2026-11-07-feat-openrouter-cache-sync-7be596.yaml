@@ -63,3 +63,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because platform-gateway.md changed again. Searched the body for catalog sync, OpenRouter scheduler and dropped rows. Hits stay the virtual-aggregator decision. The rest of the ADR was not read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-openrouter-cache-sync"
+  at: "2026-11-07T21:10:57Z"
+  kind: reread
+  status: pass
+  method: "Reread the OpenRouter sync sentences against _PRICING_INFO_KEYS and upsert_platform_model. A reply that keeps a dropped cache rate is not treated as applied, so the row rotates. The rest of the note was not reread."
+  details: "A cache rate the payload dropped rotates the gateway row. The check is shared with CheaperInference."

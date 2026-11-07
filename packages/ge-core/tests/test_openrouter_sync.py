@@ -26,6 +26,29 @@ _DEFAULT_POINTS = [
 _SYSTEM_ONLY = [{"location": "message", "role": "system"}]
 
 
+def test_a_cache_rate_change_changes_the_pricing_version() -> None:
+    """A cache read or write change moves the version when the base rates stay."""
+    from decimal import Decimal
+
+    from ge_core.adapters.openrouter_sync import _pricing_version
+    from ge_core.ports.model_gateway import ModelPrice
+
+    observed = datetime(2026, 11, 7, tzinfo=UTC)
+    base = {
+        "input_usd_per_token": Decimal("1"),
+        "output_usd_per_token": Decimal("2"),
+        "observed_at": observed,
+    }
+    plain = _pricing_version(ModelPrice(**base))
+    read = _pricing_version(
+        ModelPrice(**base, input_cache_read_usd_per_token=Decimal("0.1"))
+    )
+    write = _pricing_version(
+        ModelPrice(**base, input_cache_write_usd_per_token=Decimal("0.2"))
+    )
+    assert len({plain, read, write}) == 3
+
+
 def _stale_openrouter_row() -> dict[str, object]:
     """One retained OpenRouter row the next catalog no longer lists."""
     return {

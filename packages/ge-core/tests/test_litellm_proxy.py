@@ -1052,6 +1052,34 @@ async def test_an_applied_update_also_deletes_leftover_duplicate_rows() -> None:
     assert seen == ["/model/update", "/model/delete"]
 
 
+async def test_a_kept_cache_rate_rotates_the_row() -> None:
+    """A kept cache rate the payload dropped does not count as applied."""
+    payload = _pricing_payload()
+    info = dict(payload["model_info"])  # type: ignore[arg-type]
+    seen: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Echo the new base rates and a cache rate the payload no longer sends."""
+        seen.append(request.url.path)
+        if request.url.path == "/model/update":
+            return httpx.Response(
+                200,
+                json={"model_info": {**info, "cache_read_input_token_cost": 0.5}},
+            )
+        return httpx.Response(200, json={"ok": True})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        proxy = LiteLlmProxyClient(
+            base_url="https://gateway.test", master_key="sk-master", http=http
+        )
+        outcome = await proxy.upsert_platform_model(
+            payload, existing_ids=["cheaperinference/gpt-4.1-nano"]
+        )
+
+    assert outcome == "rotated"
+    assert seen == ["/model/update", "/model/new", "/model/delete"]
+
+
 async def test_an_http_failure_carries_the_gateways_reason_scrubbed() -> None:
     """The gateway's own error text survives for the log; a key it echoes does not."""
     leaked = "sk-live-0123456789abcdefABCDEF"

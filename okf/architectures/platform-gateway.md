@@ -747,7 +747,9 @@ exact row per priced public-catalog model and retires only rows tagged
 upserts the priced ones and keeps those ids, so a variable-priced row such
 as `typesafe/jev-router` is not retired and does not block the refresh. A
 bad body, a duplicate id, or a drop past the existing floor still refuses
-the run before any write. The roster does not probe that provider, and
+the run before any write. An update that still carries a cache rate the
+payload dropped is not applied, so the row rotates. That check is shared
+with CheaperInference. The roster does not probe that provider, and
 OpenRouter is not a platform-billed judge, so those rows do not change the
 agent or judge pickers. The OpenRouter Cloud Run job has no scheduler. The
 only scheduled reconcile stays the CheaperInference job, because the pinned
