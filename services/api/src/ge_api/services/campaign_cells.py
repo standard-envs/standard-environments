@@ -12,6 +12,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from ge_api.db.base import in_arrays, uuid_array
 from ge_api.db.session import wake_dispatcher_on_commit
@@ -27,6 +28,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.services.run_group_retries import awaiting_automatic_retry
+from ge_api.services.visibility import carried_tile, signed_in_trial_clause
 from ge_core.ports.runner import RunStatus
 
 logger = logging.getLogger(__name__)
@@ -236,7 +238,7 @@ async def recompute_cells(session: AsyncSession, cells: Sequence[Any]) -> set[UU
 
 async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[UUID]:
     """Recompute the cells these jobs touch, through a slot's execution, which covers
-    retries, or a regrade's agent job; a group that lost the cell finds no row."""
+    retries, or a regrade's agent job; a carried tile follows its trial's regrade."""
     jobs = uuid_array(job_ids)
     executed = sa.union(
         sa.select(
@@ -249,22 +251,121 @@ async def follow_jobs(session: AsyncSession, job_ids: Collection[UUID]) -> set[U
         )
         .where(JobSubmission.job_id == sa.any_(jobs)),
     ).subquery()
-    cells = (
+    # Every commit pays for this step, so a group's cells and the carried tiles a
+    # regrade re-scored are found in one read.
+    touched = sa.union(
+        sa.select(CampaignTask.campaign_id, CampaignTask.task_id).join(
+            executed,
+            sa.and_(
+                executed.c.group_id == CampaignTask.group_id,
+                executed.c.task_id == CampaignTask.task_id,
+            ),
+        ),
+        _regraded_carry(
+            sa.select(CampaignTask.campaign_id, CampaignTask.task_id), jobs
+        ),
+    ).subquery()
+    held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
+    rows = (
         await session.execute(
-            sa.select(*CELL_COLUMNS)
-            .join(RunGroup, RunGroup.group_id == CampaignTask.group_id)
+            sa.select(
+                *CELL_COLUMNS,
+                graded.trial_id.label("graded_trial"),
+                graded.job_id.label("graded_job"),
+                graded.eligible.label("graded_eligible"),
+                graded.score_reward.label("graded_reward"),
+                graded.finished_at.label("graded_at"),
+                graded.evaluation_config_digest.label("graded_digest"),
+                held.evaluation_config_digest.label("held_digest"),
+                signed_in_trial_clause().label("graded_readable"),
+            )
             .join(
-                executed,
+                touched,
                 sa.and_(
-                    executed.c.group_id == CampaignTask.group_id,
-                    executed.c.task_id == CampaignTask.task_id,
+                    touched.c.campaign_id == CampaignTask.campaign_id,
+                    touched.c.task_id == CampaignTask.task_id,
                 ),
             )
+            .outerjoin(RunGroup, RunGroup.group_id == CampaignTask.group_id)
+            .outerjoin(
+                held, sa.and_(carried_tile(), held.trial_id == CampaignTask.trial_id)
+            )
+            .outerjoin(
+                graded,
+                sa.and_(
+                    graded.root_trial_id == held.root_trial_id,
+                    graded.authoritative,
+                    graded.job_id == sa.any_(jobs),
+                ),
+            )
+            .outerjoin(Trial, Trial.trial_id == graded.trial_id)
             .order_by(CampaignTask.campaign_id, CampaignTask.ordinal)
             .with_for_update(of=CampaignTask)
         )
     ).all()
-    return await recompute_cells(session, cells) if cells else set()
+    cells = [row for row in rows if row.group_id is not None]
+    moved = await recompute_cells(session, cells) if cells else set()
+    carried = [row for row in rows if row.group_id is None and row.graded_trial]
+    return moved | await follow_carried(session, carried, datetime.now(UTC))
+
+
+async def follow_carried(
+    session: AsyncSession, rows: Sequence[Any], now: datetime
+) -> set[UUID]:
+    """Move each carried tile in *rows* onto its lineage's authoritative grade, or
+    reopen it when that grade no longer counts in the round it was carried from."""
+    for row in rows:
+        # A grade in another round (another lane) would split the campaign's publish,
+        # and one not every signed-in user may read would open its transcript to them.
+        counts = (
+            row.graded_trial is not None
+            and row.graded_eligible
+            and row.graded_reward is not None
+            and row.graded_digest == row.held_digest
+            and row.graded_readable
+        )
+        await session.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == row.campaign_id,
+                CampaignTask.task_id == row.task_id,
+            )
+            .values(
+                **(
+                    {
+                        "trial_id": row.graded_trial,
+                        "job_id": row.graded_job,
+                        "reward": row.graded_reward,
+                        "finished_at": row.graded_at,
+                        "updated_at": now,
+                    }
+                    if counts
+                    else open_cell(now)
+                )
+            )
+        )
+    return {row.campaign_id for row in rows}
+
+
+def _regraded_carry(select: sa.Select[Any], jobs: Any) -> sa.Select[Any]:
+    """*select* narrowed to carried tiles whose trial one of *jobs* regraded onto a new
+    authoritative grade."""
+    held, graded = aliased(TrialOutcome), aliased(TrialOutcome)
+    return (
+        select.join(held, held.trial_id == CampaignTask.trial_id)
+        .join(
+            graded,
+            sa.and_(
+                graded.root_trial_id == held.root_trial_id,
+                graded.authoritative,
+            ),
+        )
+        .where(
+            carried_tile(),
+            graded.job_id == sa.any_(jobs),
+            graded.trial_id != CampaignTask.trial_id,
+        )
+    )
 
 
 async def recount_campaigns(
