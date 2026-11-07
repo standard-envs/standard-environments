@@ -174,9 +174,7 @@ _LISTING_RECENT_USERS = 1024
 #: Same shape as a model listing: one in-flight usage check per principal,
 #: four on the process, and the same per-principal window.
 _USAGE_PROCESS_SLOTS = asyncio.Semaphore(4)
-_USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = (
-    WeakValueDictionary()
-)
+_USAGE_TENANT_SLOTS: WeakValueDictionary[str, asyncio.Semaphore] = WeakValueDictionary()
 _USAGE_WINDOW_SECONDS = 60.0
 _USAGE_WINDOW_LIMIT = 30
 _USAGE_RECENT: OrderedDict[str, deque[float]] = OrderedDict()
