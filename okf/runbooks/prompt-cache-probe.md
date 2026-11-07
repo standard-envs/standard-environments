@@ -29,7 +29,7 @@ Run `scripts/cache_probe.py` when a provider or model family is new, when a mode
 
 ## Cost
 
-About $0.01 per model per mode on cheap tiers. The default cap is $5 (`--budget`). When the catalog lists a token rate, the next call is priced at 8,000 input tokens and 64 output tokens before it is sent, and a call whose bound would meet the cap is not sent. A model with no rate still uses the previous call's cost. `--out` is required, must not already hold `results.jsonl` or `index.json`, and is never `/tmp`.
+About $0.01 per model per mode on cheap tiers. The default cap is $5 (`--budget`). When the catalog lists a token rate, the next call is priced at 8,000 input tokens and 64 output tokens before it is sent, and a call whose bound would meet the cap is not sent. A model with no rate still uses the previous call's cost. A rate counts only when both token prices are present, and a response with no reported cost and no token counts stops the probe. `--out` is required, must not already hold `results.jsonl` or `index.json`, and is never `/tmp`.
 
 ## Command
 

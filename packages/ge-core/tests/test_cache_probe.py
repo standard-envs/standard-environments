@@ -628,6 +628,41 @@ def test_a_priced_call_above_the_budget_is_not_sent() -> None:
     assert seen == []
 
 
+def test_a_rate_without_token_counts_stops_the_probe() -> None:
+    """Missing token counts are not a free call, even when a catalog rate exists."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """A priced model that returns neither cost nor token counts."""
+        seen.append(url)
+        return 200, {"usage": {}}
+
+    out = _scratch("rate-no-tokens")
+    try:
+        probe.run_probe(
+            upstream="cheaperinference",
+            models=["qwen3.7-flash"],
+            key="k",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            rates={"qwen3.7-flash": (0.000000001, 0.000000001)},
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert len(seen) == 1
+
+
+def test_a_catalog_rate_needs_both_token_prices() -> None:
+    """One listed token price is not enough to estimate a call."""
+    rates = probe.catalog_token_rates(
+        {"data": [{"id": "alpha/a", "pricing": {"prompt": "0.000002"}}]},
+        "openrouter",
+    )
+    assert "alpha/a" not in rates
+
+
 def test_an_existing_probe_directory_is_refused() -> None:
     """A directory that already holds results is not appended to."""
 

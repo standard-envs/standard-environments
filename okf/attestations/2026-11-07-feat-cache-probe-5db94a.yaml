@@ -33,3 +33,10 @@
   status: pass
   method: "Read the Cost paragraph against run_probe, allow, and _next_call_estimate in scripts/cache_probe.py, and against the two new tests in test_cache_probe.py. The classes and pin sections were not re-read. No live probe was run."
   details: "The cap is now a catalog price bound of 8,000 input tokens and 64 output tokens before the call is sent. A directory that already holds results.jsonl or index.json is refused."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:08:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against catalog_token_rates and _call_cost in scripts/cache_probe.py, and against the two new tests. The classes and pin sections were not re-read. No live probe was run."
+  details: "A catalog rate is stored only when both token prices are present. A response with no reported cost and no token counts stops the probe instead of counting as free."

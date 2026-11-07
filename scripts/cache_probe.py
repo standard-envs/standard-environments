@@ -462,7 +462,7 @@ def run_probe(
 def catalog_token_rates(
     payload: Mapping[str, Any], upstream: str
 ) -> dict[str, tuple[float, float]]:
-    """Per-token input and output rates from one catalog body."""
+    """Both per-token rates from one catalog body. One price leaves the model out."""
     rows = payload.get("data")
     found: dict[str, tuple[float, float]] = {}
     if not isinstance(rows, list):
@@ -477,7 +477,7 @@ def catalog_token_rates(
         else:
             incoming = (_positive(pricing.get("input_per_million")) or 0.0) / 1_000_000
             outgoing = (_positive(pricing.get("output_per_million")) or 0.0) / 1_000_000
-        if incoming or outgoing:
+        if incoming and outgoing:
             found[str(row["id"])] = (incoming, outgoing)
     return found
 
@@ -1549,7 +1549,8 @@ def _next_call_estimate(rate: tuple[float, float] | None) -> float | None:
 def _call_cost(
     record: Mapping[str, Any], rate: tuple[float, float] | None
 ) -> float | None:
-    """Reported cost, including zero. An estimate, or None when the price is unknown."""
+    """Reported cost, including zero.
+    None when the price or the token counts are unknown."""
     usage = record.get("usage_raw")
     if isinstance(usage, dict) and "cost" in usage:
         raw = usage["cost"]
@@ -1567,10 +1568,15 @@ def _call_cost(
         return None
     if rate is None:
         return None
-    prompt = record.get("prompt") if isinstance(record.get("prompt"), int) else 0
-    completion = (
-        record.get("completion") if isinstance(record.get("completion"), int) else 0
-    )
+    prompt = record.get("prompt")
+    completion = record.get("completion")
+    if (
+        isinstance(prompt, bool)
+        or isinstance(completion, bool)
+        or not isinstance(prompt, int)
+        or not isinstance(completion, int)
+    ):
+        return None
     return prompt * rate[0] + completion * rate[1]
 
 
