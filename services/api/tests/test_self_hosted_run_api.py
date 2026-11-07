@@ -1094,7 +1094,6 @@ def test_a_route_with_compaction_on_says_so_in_the_group_comparison() -> None:
 
 
 def test_replacement_routes_keep_the_judge_alias() -> None:
-    from decimal import Decimal
 
     from ge_api.services.run_group_retries import _clone_gateway_route
 
@@ -1110,11 +1109,10 @@ def test_replacement_routes_keep_the_judge_alias() -> None:
         model_supports_reasoning=True,
         model_default_reasoning_effort="high",
         protocol="openai_compatible",
-        max_budget_usd=Decimal("1.0"),
         token_id=None,
         secret_ref="secret://gateway/x",
     )
-    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4())
     assert clone is not None
     assert clone.judge_model == "sh-1a2b3c4d-gemma"
     assert clone.model == source.model
@@ -1144,7 +1142,7 @@ def test_replacement_route_keeps_the_source_compaction(compaction: bool) -> None
         secret_ref="secret://gateway/x",
     )
 
-    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4(), None)
+    clone = _clone_gateway_route(source, RecordingLifecycle(), uuid4())
 
     assert clone is not None and clone.compaction is compaction
 

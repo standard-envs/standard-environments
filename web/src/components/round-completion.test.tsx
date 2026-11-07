@@ -7,7 +7,6 @@ import * as campaignsApi from "@/data/campaigns-client";
 import * as clientApi from "@/data/client";
 import * as datasetApi from "@/data/dataset-client";
 import * as runGroupsApi from "@/data/run-groups-client";
-import * as spendLimitApi from "@/data/spend-limit-client";
 import { leaderboardConfigurationFromWire, leaderboardConfigurationWireSchema, type RoundCompletion } from "@/data/dataset-client";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 
@@ -367,30 +366,6 @@ describe("RowRoundProgress", /** The panel a private or model-group page shows. 
     await user.click(within(changed).getByRole("button", { name: "Launch 1 task" }));
 
     await waitFor(() => expect(submit).toHaveBeenCalledWith({ run: { max_concurrency: 2 } }));
-  });
-
-  it("refreshes an untouched cap from a re-plan while keeping a typed spend limit", /** Review 1444: one field's edit must not freeze the other's default. */ async () => {
-    const user = userEvent.setup();
-    vi.spyOn(clientApi, "fetchJudgeCatalog").mockResolvedValue([]);
-    vi.spyOn(clientApi, "fetchCredentials").mockResolvedValue([]);
-    vi.spyOn(clientApi, "fetchEndpoints").mockResolvedValue([]);
-    vi.spyOn(spendLimitApi, "fetchSpendLimit").mockResolvedValue({ maxSpendPerRunUsd: 3 });
-    let calls = 0;
-    vi.spyOn(datasetApi, "fetchRoundCompletion").mockImplementation(async () => ({
-      kind: "ready", missingTaskCount: 1, regrades: [],
-      requests: [{ run: { gateway: "litellm", max_spend_per_run_usd: 25, ...((calls += 1) === 1 ? {} : { max_concurrency: 2 }) } }],
-    }));
-    mount(incompleteRowRounds([row()], (_row, roundNumber) => standard(roundNumber)));
-
-    await user.click(screen.getByRole("button", { name: "Complete this round (1 task)" }));
-    const spend = await screen.findByRole("spinbutton", { name: "Max spend per task" });
-    await user.clear(spend);
-    await user.type(spend, "40");
-    await user.click(screen.getByRole("radio", { name: "Choose another judge" }));
-    await user.click(screen.getByRole("radio", { name: /^Keep the round's judge/ }));
-
-    await waitFor(() => expect(screen.getByRole("spinbutton", { name: "Tasks at a time" })).toHaveValue(2));
-    expect(spend).toHaveValue(40);
   });
 
   it("reads an open missing-task list once while the page re-renders the same round", /** The page rebuilds the target each render; reading by its value keeps one read. */ async () => {

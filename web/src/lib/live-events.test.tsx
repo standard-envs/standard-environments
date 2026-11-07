@@ -75,6 +75,41 @@ describe("LiveEvents", () => {
     expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread], [{ queryKey: ["job", "d"] }, reread], [{ queryKey: ["job", "e"] }, reread]]);
   });
 
+  it("retries a read that failed before the tab hid as soon as it is shown, not on a hidden heartbeat", async () => {
+    await client.prefetchQuery({ queryKey: ["job", "a"], queryFn: () => Promise.reject(new ApiRequestError("down", 503)), retry: false });
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:a"], ["job", "a"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].emit("heartbeat");
+    expect(invalidate).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: ["job", "a"] }, reread]]);
+  });
+
+  it("holds a missed change for a subscription added while the tab is hidden until it is shown", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:x"], ["job", "x"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
+    const read = vi.fn();
+    live.add(["job:a"], read, 0);
+    expect(read).not.toHaveBeenCalled();
+    live.setHidden(false);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it("forgets a held missed read when its subscriber leaves while the tab is hidden", async () => {
+    const live = new LiveEvents(client, "/live");
+    live.add(["job:x"], ["job", "x"]);
+    await tick();
+    live.setHidden(true);
+    FakeSource.instances[0].changed(["job:a"]);
+    for (let mount = 0; mount < 3; mount++) live.add(["job:a"], () => undefined, 0)();
+    expect((live as unknown as { heldReads: Set<unknown> }).heldReads.size).toBe(0);
+  });
+
   it("re-reads a subject the server first refused once a later stream accepts it", async () => {
     const live = new LiveEvents(client, "/live");
     live.add(["job:a"], ["job", "a"]);
@@ -252,25 +287,6 @@ describe("LiveEvents", () => {
     } finally {
       vi.useRealTimers();
     }
-  });
-
-  it("holds no stream while the tab is hidden, and re-reads everything once it is shown", async () => {
-    const live = new LiveEvents(client, "/live");
-    live.add(["job:a"], ["job", "a"]);
-    await tick();
-    FakeSource.instances[0].emit("ready");
-    await settled();
-    invalidate.mockClear();
-    live.setHidden(true);
-    expect(FakeSource.instances[0].closed).toBe(true);
-    live.add(["job:b"], ["job", "b"]);
-    await tick();
-    expect(FakeSource.instances).toHaveLength(1);
-    live.setHidden(false);
-    await tick();
-    expect(FakeSource.instances).toHaveLength(2);
-    FakeSource.instances[1].emit("ready");
-    expect(invalidate).toHaveBeenCalledTimes(2);
   });
 
   it("closes the stream when the last subscription leaves", async () => {
@@ -528,6 +544,57 @@ describe("readUntil", () => {
 describe("LiveEventsProvider", () => {
   beforeEach(() => installFakeEventSource());
   afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("keeps its stream while the tab is hidden, so showing the tab re-reads nothing", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const read = vi.fn(async () => ["job:a"]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    );
+    renderHook(() => {
+      const runs = useQuery({ queryKey: ["runs"], queryFn: read });
+      useLiveSubjects(["user:me", ...(runs.data ?? [])], ["runs"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const opened = FakeSource.instances.length;
+    for (const state of ["hidden", "visible"] as const) {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(FakeSource.instances).toHaveLength(opened);
+    expect(FakeSource.instances.at(-1)?.closed).toBe(false);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds changes that arrive while the tab is hidden and re-reads them once when it is shown", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const read = vi.fn(async () => ["job:a"]);
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}><LiveEventsProvider>{children}</LiveEventsProvider></QueryClientProvider>
+    );
+    renderHook(() => {
+      const runs = useQuery({ queryKey: ["runs"], queryFn: read });
+      useLiveSubjects(["user:me", ...(runs.data ?? [])], ["runs"]);
+    }, { wrapper });
+    await waitFor(() => expect(streamSubjects()).toEqual(["job:a", "user:me"]));
+    markReady();
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    const show = (state: "hidden" | "visible") => {
+      vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+      document.dispatchEvent(new Event("visibilitychange"));
+    };
+    show("hidden");
+    for (let change = 0; change < 5; change++) emitChange(["job:a"]);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read).toHaveBeenCalledTimes(2);
+    show("visible");
+    await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(read).toHaveBeenCalledTimes(3);
+  });
 
   it("re-reads once on ready and once per change after the provider is hidden and shown", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });

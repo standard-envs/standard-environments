@@ -220,21 +220,30 @@ def test_the_migrate_url_production_builds_reaches_converge(
 
 def test_privileges_no_longer_listed_are_revoked(zero_connection) -> None:
     """A narrower list narrows the login: whole-table grants and dropped tables go."""
+    listed_table = "trial_display_projections"
+    zero_connection.execute(sa.text(f'GRANT SELECT ON {listed_table} TO "{GRANTEE}"'))
     zero_connection.execute(sa.text(f'GRANT SELECT ON trials TO "{GRANTEE}"'))
     zero_connection.execute(sa.text(f'GRANT SELECT ON alembic_version TO "{GRANTEE}"'))
     zero_publication.converge(zero_connection, document())
-    listed = next(t for t in document()["tables"] if t["table"] == "trials")
-    readable = set(
-        zero_connection.scalars(
-            sa.text(
-                "SELECT column_name FROM information_schema.columns "
-                "WHERE table_schema = 'public' AND table_name = 'trials' "
-                "AND has_column_privilege(:role, 'trials', column_name, 'SELECT')"
-            ),
-            {"role": GRANTEE},
+    listed = next(t for t in document()["tables"] if t["table"] == listed_table)
+
+    def readable(table: str) -> set[str]:
+        """The columns of `table` the Zero login can select."""
+        return set(
+            zero_connection.scalars(
+                sa.text(
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = :table "
+                    "AND has_column_privilege(:role, :table, column_name, 'SELECT')"
+                ),
+                {"role": GRANTEE, "table": table},
+            )
         )
-    )
-    assert readable == set(listed["columns"])
+
+    assert readable(listed_table) == set(listed["columns"])
+    # `trials` left the list (2026-11-06): no page read it, so its grant goes too.
+    assert not any(t["table"] == "trials" for t in document()["tables"])
+    assert readable("trials") == set()
     assert not zero_connection.scalar(
         sa.text("SELECT has_table_privilege(:role, 'alembic_version', 'SELECT')"),
         {"role": GRANTEE},

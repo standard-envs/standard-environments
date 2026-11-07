@@ -179,8 +179,7 @@ share their expensive benchmark setup, then isolate each principal/reason scenar
 in a rollback savepoint and verify the original database state is restored.
 Credential refusal, redaction, same-binding recovery, and idempotent replay
 assertions remain. This changes test setup cost and reporting count, not retry
-authority or the accepted scenarios. `test_credentials.py` also hosts the 461
-spend-limit settings test, which asserts nothing about retries.
+authority or the accepted scenarios.
 
 
 ## Diagnostic masking retention (2026-09-11)

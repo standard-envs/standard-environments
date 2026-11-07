@@ -293,9 +293,8 @@ under an advisory lock on the alias, so two runs starting together write once, a
 the row `FOR UPDATE`, so a sweep deleting the entry finishes first. When a cache price the
 entry held is no longer admitted, the entry is deleted and written again, because a
 gateway update keeps a field the new registration omits. Each run
-then mints one virtual key (`LiteLlmRouteLifecycle.prepare`), capped only by the run's
-spend limit: the launch's own when its form stated one, else the submitter's Settings
-number (461; none by default, never required). The key's `models` list is
+then mints one virtual key (`LiteLlmRouteLifecycle.prepare`) with no LiteLLM `max_budget`:
+the per-run spend limit that capped it was removed on 2026-11-06. The key's `models` list is
 the canonical model and its `aliases` map sends that name to the login's entry. Harbor
 gets only the virtual key, the gateway URL and the canonical model.
 
@@ -664,7 +663,7 @@ provider the gateway can call: LiteLLM provider, `api_base`, listing path, cache
 globs and OpenRouter author namespace. The platform table and the own-key rows both read it.
 An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 (`litellm_byok_provider`); the `anthropic` row is new, listing through `AnthropicModelsCatalog`.
-- **Gateway only.** An own-key route always goes through the gateway, for the spend cap and
+- **Gateway only.** An own-key route always goes through the gateway, for its virtual key and
   cache injection; `env_for` still refuses the raw key only for gateway-only providers
   (CheaperInference, DeepSeek), since Anthropic, OpenAI and OpenRouter keys also feed
   harnesses that take them natively.

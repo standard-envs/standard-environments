@@ -436,21 +436,15 @@ async def test_an_operator_retry_of_a_cancelled_group_reruns_a_later_failure(
     assert group.cancel_requested_at is None
 
 
-@pytest.mark.parametrize(
-    ("launch_limit", "replacement_budget"), [(None, 4.0), (7, 7.0)]
-)
 async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
-    client, session, users, launch_limit, replacement_budget
+    client, session, users
 ) -> None:
-    """A replacement's budget is its launch's own limit when the launch stated one,
-    else the submitter's Settings number as it stands at the retry."""
+    """A replacement gets its own unactivated route, alias and secret path."""
     dataset_id, tasks = await _benchmark(session, count=1)
     request = _request(dataset_id, tasks, key="automatic-retry-gateway")
     run = request["run"]
     assert isinstance(run, dict)
     run["n_attempts"] = 1
-    if launch_limit is not None:
-        run["max_spend_per_run_usd"] = launch_limit
     run["automatic_retry"] = {
         "max_retries": 1,
         "spend_ceiling_usd": "0",
@@ -469,18 +463,10 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
         key_alias=f"ge-job-{source_id}",
         model="openrouter/example/model",
         protocol="openai_compatible",
-        max_budget_usd=1.0,
         token_id="predecessor-token",
         secret_ref=f"secret://gateway/{source_id}",
     )
     lifecycle = _RetryGatewayLifecycle()
-    # 461: the replacement takes the submitter's cap as set now, not the frozen 1.0.
-    limit = await client.put(
-        "/settings/spend-limit",
-        json={"max_spend_per_run_usd": 4},
-        headers=as_user(USER),
-    )
-    assert limit.status_code == 200, limit.text
 
     result = await schedule_automatic_run_group_retries(
         session,
@@ -499,7 +485,6 @@ async def test_automatic_retry_clones_fresh_unactivated_gateway_intent(
     assert route.token_id is None
     assert route.model == "openrouter/example/model"
     assert route.protocol == "openai_compatible"
-    assert route.max_budget_usd == replacement_budget
 
 
 async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
@@ -526,7 +511,6 @@ async def test_automatic_retry_refuses_a_self_hosted_alias_no_longer_served(
         key_alias=f"ge-job-{source_id}",
         model="sh-deadbeef-gone",
         protocol="openai_compatible",
-        max_budget_usd=1.0,
         token_id="predecessor-token",
         secret_ref=f"secret://gateway/{source_id}",
     )
@@ -611,7 +595,6 @@ async def test_automatic_retry_keeps_frozen_sampling_and_refuses_once_it_changed
         model=alias,
         model_sampling={"temperature": 0.6},
         protocol="openai_compatible",
-        max_budget_usd=1.0,
         token_id="predecessor-token",
         secret_ref=f"secret://gateway/{source_id}",
     )

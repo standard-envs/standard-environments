@@ -1144,9 +1144,6 @@ class RunGroupLaunchRequest(BaseModel):
     #: A user-set cap on concurrent trials for a run riding a subscription
     #: CLI's own rate limiter (429); every lane honours it.
     max_concurrency: int | None = Field(default=None, ge=1, le=2_147_483_647)
-    #: The most each run of this launch may spend through the gateway; None
-    #: takes the submitter's Settings number, which may itself be no limit.
-    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
     #: Harness -> picked CLI release; a pickable harness left out takes the newest.
     harness_versions: HarnessVersionPicks = Field(default_factory=dict, max_length=32)
     #: Skill folders every agent runs with in place of the task image's own.
@@ -3512,12 +3509,6 @@ class CredentialUsageRead(BaseModel):
     balance: UsageBalanceRead | None = None
     spent: UsageBalanceRead | None = None
     checked_at: datetime
-
-
-class SpendLimitRead(BaseModel):
-    """461: the caller's own cap on one run's gateway spend; null is no cap."""
-
-    max_spend_per_run_usd: float | None = Field(default=None, gt=0, allow_inf_nan=False)
 
 
 class UserCredentialUpdate(BaseModel):

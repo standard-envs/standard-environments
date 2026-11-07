@@ -186,6 +186,23 @@ it("keys no dashed step when the frontier is one point, which draws no line", ()
   expect(built.note).toBeUndefined();
 });
 
+it("says a $0 run group on the frontier is off the log axis instead of claiming no group is complete", () => {
+  // Self-hosted groups record $0 (Nemotron GGUF, 2026-11-06): one with a full round is ranked but cannot be drawn.
+  const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
+  const frontier = stored.frontier.map((r) => (r.config === "c0" ? { ...r, cost: 0, cost_frontier: true } : { ...r, cost_frontier: false }));
+  const built = frontierScatter(patched({ configurations: running, frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+  expect(built.skipped?.map((s) => s.config)).toEqual(["c0"]);
+});
+
+it("keeps the off-axis frontier note when no scoped run group is on the log axis at all", () => {
+  // A lineup of complete self-hosted groups only: every point is off the axis, so the card is the empty state.
+  const frontier = stored.frontier.map((r) => ({ ...r, cost: 0, cost_frontier: r.config === "c0" }));
+  const built = frontierScatter(patched({ frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  expect(built.empty).toBe("No run group here has a value above zero, which a log axis needs");
+  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+});
+
 it("says under the chart why no frontier is drawn when no drawn run group is complete", () => {
   const none = stored.configurations.map((c) => ({ ...c, complete: false }));
   const frontier = stored.frontier.map((r) => ({ ...r, cost_frontier: false, time_frontier: false }));

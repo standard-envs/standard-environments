@@ -1125,8 +1125,7 @@ benchmark and on dataset cards (`Yours` and `Public`) alike. A row's round is of
 some but not all of its tasks cover it: round 1 for a row with no complete round, else the
 round after its last complete one. Rounds are ordered by coverage, most first. The panel is
 built from the page already loaded. Its missing-task list (with contributors and routes) is
-read from `GET .../round-gap` only when the list opens, and the confirm reads the Settings
-spend limit only when it launches through the gateway, so a panel at rest makes no read.
+read from `GET .../round-gap` only when the list opens, so a panel at rest makes no read.
 `Complete this round` calls
 `GET /custom-benchmarks/{id}/leaderboard/completion?configuration_id=&round_number=`
 (with the page's `group_id`/`partition_id`), or
@@ -1165,7 +1164,7 @@ whose model list (`harness_models`) leaves out the round's model is not offered,
 run would be "Model not allowed"; a version with no list admits every model. A refused pick,
 Cancel, and each new `Complete this round` click return the plan to the default version (so a
 version the group stopped admitting cannot stick); a refusal that only asks for another judge
-keeps the pick. The cap and spend limit follow each re-plan's defaults until the caller
+keeps the pick. The cap follows each re-plan's default until the caller
 types one, so a new judge's subscription cap is not posted as none, and only the newest
 re-plan's answer shows. These are refused with 409
 and the reason, never planned:

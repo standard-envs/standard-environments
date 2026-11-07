@@ -354,7 +354,7 @@
         "content": [
           {
             "type": "text",
-            "text": "Review the available execution lane, attempts, concurrency, retry policy and spend limits. Model-call funding and execution costs are separate concerns; do not treat a model-call limit as a total compute-cost guarantee.",
+            "text": "Review the available execution lane, attempts, concurrency and retry policy. Model-call funding and execution costs are separate concerns.",
             "styles": {}
           }
         ],

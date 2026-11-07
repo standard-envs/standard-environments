@@ -41,8 +41,8 @@ it("uses only a dedicated sync credential and closes the old identity's replica"
   const view = render(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(1));
   expect(fetch).toHaveBeenCalledWith("/api/ge/sync/token", expect.objectContaining({ method: "POST", cache: "no-store" }));
-  // A hidden tab disconnects after 30 s, so idle tabs stop paying the permission re-check.
-  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice" }, auth: "narrow-sync-jwt", kvStore: "mem", hiddenTabDisconnectDelay: 30_000 });
+  // A hidden tab keeps its replica: the largest delay setTimeout accepts, since a larger one fires at once.
+  expect(sync.options[0]).toMatchObject({ userID: "alice", context: { userId: "alice" }, auth: "narrow-sync-jwt", kvStore: "mem", hiddenTabDisconnectDelay: 2 ** 31 - 1 });
   sync.userId = "bob";
   view.rerender(<ZeroReadProvider>REST content</ZeroReadProvider>);
   await waitFor(() => expect(sync.options).toHaveLength(2));
