@@ -1780,81 +1780,100 @@ async def run_plugin(
                 )
             except Exception as exc:
                 failure = (1, _step_error("before", exc, first_material))
-        for index, (route, row) in enumerate(zip(routes, rows, strict=True)):
-            if failure is not None:
-                break
-            prompt: str | None = None
-            role_secret_value = secret
-            if index:
-                spec = specs[route.role]
-                if spec.prompt_file is not None:
-                    try:
-                        prompt = _prompt_text(
-                            cast(_Exited, roles[-1].exited).out,
-                            spec.prompt_file,
-                            cast(_Exited, roles[-1].exited).material,
-                        )
-                    except (ReportTooLarge, ReportWithheld) as exc:
-                        message = f"{route.role}: {exc}" if many else str(exc)
-                        outcomes[route.role] = RoleOutcome(route.role, error=str(exc))
-                        failure = (1, message)
-                        break
-                    if prompt is None:
-                        break  # not asked for: it and every role after it stay out
-                assert role_secret is not None
-                role_secret_value = role_secret(route.secret_version)
-            home = plugin_home(job.work, row, route.credential, role_secret_value)
-            try:
-                logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=job.work))
-            except BaseException:
-                shutil.rmtree(home, ignore_errors=True)
-                raise
-            role = _Role(route, row, home, logs)
-            roles.append(role)
-            try:
-                role.exited = await _run_role(
-                    job,
-                    role,
-                    secret=role_secret_value,
-                    binary=binaries[index],
-                    staged=staged,
-                    move_inputs=not many and before is None and after is None,
-                    files=files.get(route.role, {}),
-                    prompt=prompt,
-                    on_rotation=on_rotation if index == 0 else None,
+        attempting = routes[0].role
+        try:
+            for index, (route, row) in enumerate(zip(routes, rows, strict=True)):
+                attempting = route.role
+                if failure is not None:
+                    break
+                prompt: str | None = None
+                role_secret_value = secret
+                if index:
+                    spec = specs[route.role]
+                    if spec.prompt_file is not None:
+                        try:
+                            prompt = _prompt_text(
+                                cast(_Exited, roles[-1].exited).out,
+                                spec.prompt_file,
+                                cast(_Exited, roles[-1].exited).material,
+                            )
+                        except (ReportTooLarge, ReportWithheld) as exc:
+                            message = f"{route.role}: {exc}" if many else str(exc)
+                            outcomes[route.role] = RoleOutcome(
+                                route.role, error=str(exc)
+                            )
+                            failure = (1, message)
+                            break
+                        if prompt is None:
+                            break  # not asked for: it and every role after it stay out
+                    assert role_secret is not None
+                    role_secret_value = role_secret(route.secret_version)
+                home = plugin_home(job.work, row, route.credential, role_secret_value)
+                try:
+                    logs = Path(
+                        tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=job.work)
+                    )
+                except BaseException:
+                    shutil.rmtree(home, ignore_errors=True)
+                    raise
+                role = _Role(route, row, home, logs)
+                roles.append(role)
+                try:
+                    role.exited = await _run_role(
+                        job,
+                        role,
+                        secret=role_secret_value,
+                        binary=binaries[index],
+                        staged=staged,
+                        move_inputs=not many and before is None and after is None,
+                        files=files.get(route.role, {}),
+                        prompt=prompt,
+                        on_rotation=on_rotation if index == 0 else None,
+                    )
+                except PlacementRefused as exc:
+                    text = f"the plugin's before step failed: {exc}"
+                    outcomes[route.role] = RoleOutcome(route.role, error=text)
+                    failure = (1, f"{route.role}: {text}" if many else text)
+                    break
+                finished = await _finish_role(
+                    job, role, first=index == 0, input_digest=input_digest
                 )
-            except PlacementRefused as exc:
-                text = f"the plugin's before step failed: {exc}"
-                outcomes[route.role] = RoleOutcome(route.role, error=text)
-                failure = (1, f"{route.role}: {text}" if many else text)
-                break
-            finished = await _finish_role(
-                job, role, first=index == 0, input_digest=input_digest
-            )
-            exited = role.exited
-            ok = finished.exit_code == 0 and finished.error is None
-            if index == 0 and not finished.files:
-                ok = False
-            outcomes[route.role] = RoleOutcome(
-                route.role,
-                ran=True,
-                exit_code=finished.exit_code,
-                error=finished.error or (None if ok else "the role wrote no report"),
-                report=exited.out,
-            )
-            merged.update({entry.path: entry for entry in finished.files})
-            if not ok:
-                named = finished.error
-                if named is not None and many:
-                    named = f"{route.role}: {named}"
-                failure = (finished.exit_code, named)
-                break
+                exited = role.exited
+                ok = finished.exit_code == 0 and finished.error is None
+                if index == 0 and not finished.files:
+                    ok = False
+                outcomes[route.role] = RoleOutcome(
+                    route.role,
+                    ran=True,
+                    exit_code=finished.exit_code,
+                    error=finished.error
+                    or (None if ok else "the role wrote no report"),
+                    report=exited.out,
+                )
+                merged.update({entry.path: entry for entry in finished.files})
+                if not ok:
+                    named = finished.error
+                    if named is not None and many:
+                        named = f"{route.role}: {named}"
+                    failure = (finished.exit_code, named)
+                    break
+        except Exception as exc:
+            # A one-role plugin with no step fails as it always has.
+            if not many and before is None and after is None:
+                raise
+            text = f"the plugin failed to run: {type(exc).__name__}"
+            outcomes[attempting] = RoleOutcome(attempting, error=text)
+            failure = (1, f"{attempting}: {text}" if many else text)
         usage = _sum_usage(role.exited.usage for role in roles if role.exited)
         stored: str | None = None
         try:
             stored = await store_manifest(list(merged.values()), storage)
         except ReportTooLarge as exc:
             failure = failure or (0, str(exc))
+        except Exception as exc:
+            if not many and before is None and after is None:
+                raise
+            failure = failure or (1, f"the report was not stored: {type(exc).__name__}")
         if after is not None:
             outcome = StepOutcome(
                 outcomes,

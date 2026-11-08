@@ -48,6 +48,8 @@ class RoleOutcome:
         if self.report is None:
             return None
         root = self.report.resolve()
+        if root != self.report:  # the agent replaced the folder or a parent with a link
+            return None
         path = root / relative
         return path if plain_file(root, path) else None
 

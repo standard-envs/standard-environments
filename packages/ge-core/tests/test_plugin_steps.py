@@ -261,6 +261,7 @@ async def _run(
     new_arguments: bool = True,
     order_roles: tuple[str, ...] | None = None,
     recorded: str = REPORT_FILES,
+    unreadable: tuple[str, ...] = (),
 ) -> Ran:
     """One run: a fake CLI and key per role. *switches* are files the step reads, *plan*
     replaces what `before` returns, and no *new_arguments* is the one-role call."""
@@ -327,6 +328,8 @@ async def _run(
     def role_secret(secret_version: str) -> str:
         """The key of a later role's secret version, noting the read."""
         secrets_read.append(secret_version)
+        if any(f"ge-{name}/" in secret_version for name in unreadable):
+            raise RuntimeError("secret manager says gw-key-private is unavailable")
         return keys[secret_version]
 
     extra: dict[str, Any] = (
@@ -1077,3 +1080,40 @@ def test_main_hands_later_roles_their_binaries_secrets_and_the_jobs_token(
     seen["role_secret"]("projects/p/secrets/second/versions/1")
     assert reads[-1] == "projects/p/secrets/second/versions/1"
     assert callable(seen["token"])
+
+
+async def test_a_later_roles_setup_failure_still_runs_after_and_files_the_result(
+    tmp_path: Path,
+) -> None:
+    """A failure before the role's agent starts ends the run through the normal path,
+    so `after` closes what `before` opened and the first role's report is kept."""
+    ran = await _run(tmp_path, unreadable=("second",))
+
+    after = ran.step("after")
+    assert after["ok"] is False
+    assert after["error"].startswith("second: ")
+    assert "RuntimeError" in after["error"]
+    assert "gw-key-private" not in after["error"]
+    assert after["roles"]["first"]["ran"] is True
+    assert ran.result.exit_code == 1
+    assert ran.result.report is not None
+    assert len(ran.written) == 1
+
+
+def test_report_file_refuses_a_report_folder_reached_through_a_link(
+    tmp_path: Path,
+) -> None:
+    """The agent can replace the folder or a parent, so a link there is no boundary."""
+    from ge_core.plugin_step import RoleOutcome
+
+    job_files = tmp_path / "job" / "files"
+    job_files.mkdir(parents=True)
+    (job_files / "hosts").write_text("job file")
+    home = tmp_path / "home"
+    home.mkdir()
+    (home / "report").symlink_to(job_files)
+    (home / "parent").symlink_to(tmp_path / "job")
+
+    assert RoleOutcome("a", report=home / "report").report_file("hosts") is None
+    linked = RoleOutcome("a", report=home / "parent" / "files")
+    assert linked.report_file("hosts") is None
