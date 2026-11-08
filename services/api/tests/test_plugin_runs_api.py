@@ -167,6 +167,21 @@ async def _counts(session) -> tuple[int, int]:  # noqa: ANN001
     return analyses, jobs
 
 
+async def test_the_graph_runner_is_refused_for_a_plugin_with_no_graph(
+    client, session, users
+) -> None:
+    """A plugin whose skill folder holds no `langgraph.json` cannot pick the runner,
+    and its card does not offer it, since the run would stop on the missing config."""
+    credential_id = await _set_up(client)
+
+    refused = await _save(client, credential_id, agent="langgraph", model="fixture")
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert refused.status_code == 422, refused.text
+    assert "langgraph cannot run plugins yet" in refused.json()["detail"]
+    assert "langgraph" not in listed.json()[0]["clis"]
+
+
 async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
     """Unset reads not set up; then everyone may launch, admins only, or nobody."""
     unset = await _options(client)

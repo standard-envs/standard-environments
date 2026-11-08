@@ -711,9 +711,13 @@ the session; the next message restarts it from its last checkpoint. Shell, brows
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
-The image installs every pinned row with run instructions into `/opt/ge/conversation-clis`:
+The image installs every pinned row with run instructions and a download into
+`/opt/ge/conversation-clis`:
 Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.296,
-Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. One-shot Codex keeps
+Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. The `langgraph`
+row (2026-11-07) is a runner row for one-shot plugins only: it names an interpreter the
+image already holds (`[cli.run] command`), so nothing is installed or version-checked for
+it, and it has no conversation adapter. One-shot Codex keeps
 its existing runtime; Claude, Antigravity and Grok one-shot plugins use their pinned binaries.
 The Claude row sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. Without it, `--print` stops any
 background agent still running ten minutes after the last turn ends, so the report goes unwritten

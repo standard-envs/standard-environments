@@ -479,6 +479,11 @@ def copy_skill(found: Plugin, dest: Path) -> None:
     (dest / "VERSION").write_bytes(_version_file(found))
 
 
+def published_skill_files(found: Plugin) -> tuple[str, ...]:
+    """The paths *found*'s skill folder holds once published (`skill_layout`)."""
+    return tuple(_disk_layout(found))
+
+
 async def publish_skill(
     found: Plugin, storage: ObjectStorage, inputs: Sequence[LayerEntry] = ()
 ) -> str:

@@ -79,6 +79,9 @@ def test_every_row_pins_linux_builds_only_by_https_and_digest() -> None:
     linux arm64 one; no laptop runs a vendor CLI, so no darwin build is pinned (U9)."""
     assert PINNED_CLIS
     for row in PINNED_CLIS:
+        if row.run is not None and row.run.command:
+            assert not row.artifacts, row.name  # the image holds its runner
+            continue
         assert "linux-x86_64" in row.artifacts, row.name
         assert set(row.artifacts) <= {"linux-x86_64", "linux-arm64"}, row.name
         for artifact in row.artifacts.values():
@@ -496,6 +499,190 @@ def test_a_harbor_logs_place_outside_the_agents_logs_is_refused(tmp_path: Path) 
         )
 
 
+def _runner_row(tmp_path: Path, run: str, *, artifacts: bool = False) -> Path:
+    """A one-row file whose `run` table is *run*, with no artifacts unless asked."""
+    path = tmp_path / "rows.toml"
+    pinned = (
+        f'[cli.artifacts.{TARGET}]\nurl = "https://example.invalid/x"\n'
+        f'digest = "sha256:{"0" * 64}"\nmember = "x"\n'
+        if artifacts
+        else ""
+    )
+    path.write_text(f'[[cli]]\nname = "x"\nversion = "1"\n{pinned}[cli.run]\n{run}')
+    return path
+
+
+RUNNER = 'command = ["python", "-m", "runner"]\nskills_dir = "s"\n'
+
+
+def test_a_runner_row_fetches_nothing_and_passes_the_prompt_in_a_file(
+    tmp_path: Path,
+) -> None:
+    """The image holds a runner's interpreter and package, so its row pins no download;
+    its prompt may reach it as a file, not only in argv."""
+    (row,) = load_rows(_runner_row(tmp_path, RUNNER + 'argv = ["{prompt_file}"]\n'))
+
+    assert row.artifacts == {}
+    assert row.run is not None
+    assert row.run.command == ("python", "-m", "runner")
+
+
+def test_a_row_with_neither_a_download_nor_a_runner_is_refused(tmp_path: Path) -> None:
+    """A vendor CLI's row names what to fetch; without it only a runner row is valid."""
+    with pytest.raises(ValueError, match="no artifacts"):
+        load_rows(_runner_row(tmp_path, 'skills_dir = "s"\nargv = ["{prompt}"]\n'))
+
+
+def test_a_row_cannot_both_run_an_image_runner_and_pin_a_download(
+    tmp_path: Path,
+) -> None:
+    """Which of the two runs would be a guess, so the row is refused."""
+    with pytest.raises(ValueError, match="pins no artifacts"):
+        load_rows(
+            _runner_row(tmp_path, RUNNER + 'argv = ["{prompt_file}"]\n', artifacts=True)
+        )
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        'command = "python"\n',
+        "command = []\n",
+        'command = ["python", 1]\n',
+    ],
+)
+def test_a_runner_command_must_be_a_list_of_words(tmp_path: Path, bad: str) -> None:
+    with pytest.raises(ValueError, match="command"):
+        load_rows(
+            _runner_row(
+                tmp_path, f'{bad}skills_dir = "s"\nargv = ["{{prompt_file}}"]\n'
+            )
+        )
+
+
+def test_a_trace_sibling_must_be_a_plain_file_name(tmp_path: Path) -> None:
+    """Siblings are copied from beside the trace; a path could name another folder."""
+    with pytest.raises(ValueError, match="harbor_siblings"):
+        load_rows(
+            _runner_row(
+                tmp_path,
+                RUNNER + 'argv = ["{prompt_file}"]\nharbor_siblings = ["../x"]\n',
+            )
+        )
+
+
+def test_a_runner_row_is_skipped_by_install_check_and_verify(tmp_path: Path) -> None:
+    """Install, check and verify work through downloads and `--version`: a row with
+    neither is left to the image, and the rows beside it are still handled."""
+    archives = {"codex": _tarball("codex-bin", b"#!/bin/sh\necho codex 1.0.0\n")}
+    path = _rows_file(tmp_path, archives)
+    path.write_text(
+        path.read_text()
+        + '[[cli]]\nname = "runner"\nversion = "1"\n[cli.run]\n'
+        + RUNNER
+        + 'argv = ["{prompt_file}"]\n'
+    )
+    rows = load_rows(path)
+    dest, cache = tmp_path / "bin", tmp_path / "cache"
+
+    installed = pinned_clis.install(
+        rows, dest, cache=cache, target=TARGET, fetch=_fetcher(archives, [])
+    )
+    pinned_clis.verify(rows, cache=cache, fetch=_fetcher(archives, []))
+    pinned_clis.check(rows, dest, home_base=tmp_path / "homes")
+
+    assert [binary.name for binary in installed] == ["codex"]
+
+
+def test_a_runner_row_resolves_to_its_command_on_path(monkeypatch, tmp_path) -> None:
+    """There is no binary named for a runner row: it runs the interpreter its command
+    names, found on PATH; one that is absent is no binary."""
+    (row,) = load_rows(_runner_row(tmp_path, RUNNER + 'argv = ["{prompt_file}"]\n'))
+    monkeypatch.setattr(pinned_clis, "PINNED_CLIS", (row,))
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda name: f"/usr/bin/{name}")
+
+    assert pinned_clis.plugin_binary("x") == Path("/usr/bin/python")
+
+    monkeypatch.setattr(pinned_clis.shutil, "which", lambda _: None)
+
+    assert pinned_clis.plugin_binary("x") is None
+
+
+def test_langgraph_runs_harbors_runner_through_the_gateway_protocol() -> None:
+    """The shipped langgraph row: Harbor's own runner, the Anthropic protocol (the
+    proxy translates for any key), the three files it writes kept, and Harbor's
+    langgraph agent converting them."""
+    row = pinned_clis.pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    run = row.run
+
+    assert row.artifacts == {}
+    assert run.command == ("python", "-m", "harbor.agents.installed.langgraph_runner")
+    assert run.api_key_env == "ANTHROPIC_API_KEY"
+    assert (run.harbor_agent, run.harbor_source) == ("langgraph", "result.json")
+    assert run.harbor_siblings == ("subagents.json", "summary.json")
+    assert run.traces == ("harness-run/*.json",)
+    assert pinned_clis.pinned_cli("langgraph") is row
+    assert "langgraph" in pinned_clis.plugin_harnesses()
+
+
+def test_a_runner_row_is_offered_only_to_a_skill_publishing_its_project() -> None:
+    """Vendor CLIs run any skill; the graph runner needs its config published."""
+    plain = ("SKILL.md", "VERSION", "scripts/run.py")
+    graph = (*plain, "graph/langgraph.json", "graph/agent.py")
+
+    assert "langgraph" not in pinned_clis.plugin_harnesses_for(plain)
+    assert "codex" in pinned_clis.plugin_harnesses_for(plain)
+    assert "langgraph" in pinned_clis.plugin_harnesses_for(graph)
+
+
+def test_the_langgraph_row_names_the_harbor_release_it_runs() -> None:
+    """The row's version is the Harbor release whose runner it starts."""
+    from importlib.metadata import version
+
+    row = pinned_clis.pinned_cli("langgraph")
+    assert row is not None
+
+    assert row.version == version("harbor")
+
+
+def test_argv_names_the_files_and_provider_a_runner_is_given() -> None:
+    """A runner's argv takes the project, the prompt file, the run folder and the
+    provider the model is addressed in, as well as the model."""
+    row = pinned_clis.pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+
+    argv = row.run.argv_for(
+        prompt="unused",
+        model="claude-x",
+        effort=None,
+        values={
+            "project": "/home/run/langgraph/graph",
+            "prompt_file": "/home/run/prompt.txt",
+            "run_dir": "/home/run/harness-run",
+            "provider": "anthropic",
+        },
+    )
+
+    assert argv[argv.index("--project-dir") + 1] == "/home/run/langgraph/graph"
+    assert argv[argv.index("--instruction-file") + 1] == "/home/run/prompt.txt"
+    assert argv[argv.index("--result-path") + 1] == "/home/run/harness-run/result.json"
+    assert argv[argv.index("--subagents-path") + 1] == (
+        "/home/run/harness-run/subagents.json"
+    )
+    assert argv[argv.index("--model") + 1] == "anthropic:claude-x"
+    assert not any("{" in part for part in argv)
+
+
+def test_a_placeholder_left_unfilled_is_refused() -> None:
+    """A runner row that names a value the caller did not give fails before it runs."""
+    row = pinned_clis.pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+
+    with pytest.raises(ValueError, match="project"):
+        row.run.argv_for(prompt="p", model="claude-x", effort=None)
+
+
 def test_codex_runs_a_plugin_once_with_its_model_and_effort() -> None:
     """Codex's row renders the one-shot argv the plugin container runs."""
     codex = pinned_clis.pinned_cli("codex")
@@ -531,6 +718,7 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
         "agy",
         "claude-code",
         "grok",
+        "langgraph",
     ]
 
 
@@ -592,7 +780,13 @@ for command, harness in (
     assert pinned_cli(harness) is pinned_cli(command)
     assert pinned_cli(harness).name == command
 assert pinned_cli("unknown-cli") is None
-assert plugin_harnesses() == ("codex", "antigravity-cli", "claude-code", "grok-build")
+assert plugin_harnesses() == (
+    "codex",
+    "antigravity-cli",
+    "claude-code",
+    "grok-build",
+    "langgraph",
+)
 if sys.argv[1] == "False":
     assert "ge_core.cli_listing" not in sys.modules
 from ge_core.cli_listing import LISTING_ROWS

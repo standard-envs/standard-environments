@@ -1,0 +1,95 @@
+{
+  "messages": [
+    {
+      "type": "human",
+      "content": "Find the fixed version of the package `toypkg`. Ask the `researcher` subagent to look it up, then write only the fixed version to /app/answer.txt with the `write_answer` tool.\n"
+    },
+    {
+      "type": "ai",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "task",
+          "args": {
+            "description": "Look up the package `toypkg`'s advisory and the fixed version that resolves it. Return only the fixed version string (and briefly note the source you used). Research only; do not create or modify any files.",
+            "subagent_type": "researcher"
+          },
+          "id": "toolu_01PbYEFG99rsev6MVySoucBm",
+          "type": "tool_call"
+        }
+      ],
+      "usage_metadata": {
+        "input_tokens": 4054,
+        "output_tokens": 132,
+        "total_tokens": 4186,
+        "input_token_details": {
+          "audio": 0,
+          "cache_read": 0,
+          "cache_creation": 0
+        },
+        "output_token_details": {
+          "audio": 0,
+          "reasoning": 0
+        }
+      }
+    },
+    {
+      "type": "tool",
+      "content": "2.4.1\n\nSource: the `lookup_advisory` tool, which returned advisory TOY-2026-0001 for `toypkg` with the fix in 2.4.1.",
+      "tool_call_id": "toolu_01PbYEFG99rsev6MVySoucBm",
+      "name": "task"
+    },
+    {
+      "type": "ai",
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "write_answer",
+          "args": {
+            "text": "2.4.1"
+          },
+          "id": "toolu_01RrDDYgF7UWL5VeYrVoAPBk",
+          "type": "tool_call"
+        }
+      ],
+      "usage_metadata": {
+        "input_tokens": 4248,
+        "output_tokens": 52,
+        "total_tokens": 4300,
+        "input_token_details": {
+          "audio": 0,
+          "cache_read": 0,
+          "cache_creation": 0
+        },
+        "output_token_details": {
+          "audio": 0,
+          "reasoning": 0
+        }
+      }
+    },
+    {
+      "type": "tool",
+      "content": "written",
+      "tool_call_id": "toolu_01RrDDYgF7UWL5VeYrVoAPBk",
+      "name": "write_answer"
+    },
+    {
+      "type": "ai",
+      "content": "I wrote `2.4.1` to /app/answer.txt as the fixed version of `toypkg`. The researcher subagent reported it from advisory TOY-2026-0001, looked up with its `lookup_advisory` tool. I did not verify the advisory independently.",
+      "usage_metadata": {
+        "input_tokens": 4306,
+        "output_tokens": 89,
+        "total_tokens": 4395,
+        "input_token_details": {
+          "audio": 0,
+          "cache_read": 0,
+          "cache_creation": 0
+        },
+        "output_token_details": {
+          "audio": 0,
+          "reasoning": 0
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T01:56:26Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: okf/architectures/run-submission.md (In-app plugin runs: a runner row, harbor_siblings) and okf/architectures/task-qa.md (the conversation-clis install sentence) changed. Searched each note's body for in-app plugin runs, run instructions, pinned row, pinned_clis, conversation-clis, runner row, langgraph, plugin_exec, harbor_conversion, plugin_harnesses and harbor_siblings; no match except temporal-orchestration's 'creation-runner rows such as skill2env', which is about a batch lane and is unaffected. The notes were not read in full."
+  details: "run-submission.md and task-qa.md gained text about the langgraph runner row."

@@ -142,7 +142,7 @@ from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
 from ge_core.ports.secrets import SecretStore
-from ge_core.run_plugins import Plugin
+from ge_core.run_plugins import Plugin, published_skill_files
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -1026,7 +1026,12 @@ def _plugin_read(
         credential_id=row.credential_id if row else None,
         agent_options=row.agent_options if row else {},
         picked_model=row.picked_model if row else None,
-        clis=list(plugin_clis(conversational=found.manifest.conversational)),
+        clis=list(
+            plugin_clis(
+                conversational=found.manifest.conversational,
+                skill_files=published_skill_files(found),
+            )
+        ),
         updated_at=row.updated_at if row else None,
         gateway="litellm"
         if row and picks_through_gateway(row.agent, credential)

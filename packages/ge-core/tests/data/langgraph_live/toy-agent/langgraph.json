@@ -1,0 +1,4 @@
+{
+  "dependencies": ["deepagents==0.7.29", "langgraph==1.2.16"],
+  "graphs": {"agent": "./agent.py:make_graph"}
+}
