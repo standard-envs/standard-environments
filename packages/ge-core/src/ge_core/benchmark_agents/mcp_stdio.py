@@ -23,6 +23,7 @@ from typing import Any
 MAX_RESPONSE = 8 * 1024 * 1024
 MAX_REQUEST = 64 * 1024
 MAX_TOOLS = 4096
+STOP_EXIT_WAIT_SEC = 2
 SUPPORTED_VERSIONS = {
     "2024-11-05",
     "2025-03-26",
@@ -753,11 +754,11 @@ def _owned_session_pidfds(pid: int, identity: Any) -> list[int]:
     return []
 
 
-def _pidfd_exited(descriptor: int) -> bool:
-    """Check the identity-fenced Linux exit notification without PID reuse."""
+def _pidfd_exited(descriptor: int, timeout: float = 0) -> bool:
+    """Wait up to timeout seconds for the identity-fenced exit notification."""
     with selectors.DefaultSelector() as selector:
         selector.register(descriptor, selectors.EVENT_READ)
-        return bool(selector.select(0))
+        return bool(selector.select(timeout))
 
 
 def _terminate_status(status_path: Path) -> None:
@@ -816,13 +817,15 @@ def _terminate_status(status_path: Path) -> None:
                 if not _pidfd_exited(descriptor):
                     with contextlib.suppress(ProcessLookupError):
                         _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
-                    deadline = time.monotonic() + 2
-                    while time.monotonic() < deadline:
-                        current = json.loads(status_path.read_text(encoding="utf-8"))
-                        if current.get("stopped") is True:
-                            return
-                        time.sleep(0.01)
-                    if not _pidfd_exited(descriptor):
+                    # The helper exits about 8 ms after it publishes `stopped` (20 runs
+                    # of the real serve path), so this wake ends with the receipt. A
+                    # hang after it stays inside the old 2 s window; a receipt watch
+                    # would add a file-notify mechanism for those 8 ms.
+                    exited = _pidfd_exited(descriptor, STOP_EXIT_WAIT_SEC)
+                    current = json.loads(status_path.read_text(encoding="utf-8"))
+                    if current.get("stopped") is True:
+                        return
+                    if not exited:
                         raise TransportFailure("helper_lifecycle_failure")
                 descriptors.remove(descriptor)
                 os.close(descriptor)

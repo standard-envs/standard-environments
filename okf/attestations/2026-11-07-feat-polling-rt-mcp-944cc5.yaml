@@ -1,0 +1,49 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:46Z"
+  kind: reread
+  status: pass
+  method: "Read the apex_terminal.py and mcp_stdio.py bullets against apex_terminal.execute (second wait-for -S on _durable_token when duration is set), wait_for_running_actions (one _checked_exec of chained wait-for under asyncio.timeout, then poll_running_actions once; a non-zero tmux exit raises ApexTerminalError), and mcp_stdio._terminate_status (_pidfd_exited(descriptor, STOP_EXIT_WAIT_SEC) then one receipt read). The rest of the note was not re-read."
+  details: "Lane M (2026-11-07): the Apex final wait blocks on a durable tmux token per pending action, and the MCP helper stop waits on its pidfd and reads the receipt once."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
+- note: "okf/agents/README.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-07T23:04:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only by dependency on live-events.md, PORTS.md and test_apex_swe_port.py. Searched each for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux and live-events: in-app-docs.md only links live-events.md, agents/README.md links PORTS.md and lists APEX-SWE as a port, and the qualification note records an APEX run. None describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Lane M changes the Apex final wait and the MCP helper stop; nothing these notes state changed."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-08T00:38:48Z"
+  kind: reread
+  status: pass
+  method: "Read the apex_terminal.py and mcp_stdio.py bullets against ApexTerminal.wait_for_running_actions (one chained wait-for under asyncio.timeout, one final poll, ApexTerminalError if any action is still pending) and mcp_stdio._terminate_status (pidfd wait up to STOP_EXIT_WAIT_SEC, one receipt read). Probed on tmux 3.8 that a lone blocked wait-for client exits 0 when its server dies and two chained exit 1. Did not read the note's other sections."
+  details: "Review round 3 of PR 1630: a lone wait client exits 0 on a dead server, so the final wait now raises ApexTerminalError when any action is still pending after the last status read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-08T00:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only by dependency on live-events.md and test_apex_swe_port.py. Searched for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux, wait-for, durable and live-events: in-app-docs.md only links live-events.md in its frontmatter and its one durable hit is about in-memory state; the qualification note says APEX uses the existing terminal image and lists an APEX run and its sampling temperature. Neither describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Round 3 changes the Apex final wait to raise when an action is still pending; nothing these notes state changed."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "claude/feat-polling-rt-mcp"
+  at: "2026-11-08T00:38:49Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only by dependency on live-events.md and test_apex_swe_port.py. Searched for apex, wait_for_running, pending action, mcp_stdio, status.json, tmux, wait-for, durable and live-events: in-app-docs.md only links live-events.md in its frontmatter and its one durable hit is about in-memory state; the qualification note says APEX uses the existing terminal image and lists an APEX run and its sampling temperature. Neither describes the terminal wait or the helper stop. The notes were not otherwise read."
+  details: "Round 3 changes the Apex final wait to raise when an action is still pending; nothing these notes state changed."

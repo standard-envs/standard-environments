@@ -142,7 +142,10 @@ class ApexTerminal:
     async def execute(
         self, command: str, *, duration: float | None = None
     ) -> dict[str, Any]:
-        """Run literal command text through the active private terminal."""
+        """Run literal command text through the active private terminal.
+
+        A duration-bounded command also signals the durable token its final wait reads.
+        """
         self._require_active()
         self._validate_command(command)
         if duration is not None and (
@@ -156,12 +159,17 @@ class ApexTerminal:
         completion_token = f"ge-apex-done-{uuid4().hex}"
         status_name = f"ge-apex-status-{uuid4().hex}"
         completion = self._tmux("wait-for", "-S", completion_token)
+        signals = [completion]
+        if duration is not None:
+            signals.append(
+                self._tmux("wait-for", "-S", self._durable_token(status_name))
+            )
         set_status = self._tmux("set-environment", "-g", status_name)
         payload = (
             f"eval -- {shlex.quote(command)}; "
             "__ge_apex_status=$?; "
             f'{set_status} "$__ge_apex_status"; '
-            f"{completion}\n"
+            f"{'; '.join(signals)}\n"
         )
         load = (
             f"printf %s {shlex.quote(payload)} | "
@@ -268,14 +276,31 @@ class ApexTerminal:
         return completed
 
     async def wait_for_running_actions(self) -> list[dict[str, Any]]:
-        """Wait within the tool deadline for all tracked actions to finish."""
-        completed = []
+        """Wait within the tool deadline for all tracked actions to finish.
+
+        A timeout, or a return with an action still pending, raises; callers abandon it.
+        """
+        if not self._pending_actions:
+            return []
+        waits = " && ".join(
+            self._tmux("wait-for", self._durable_token(status_name))
+            for status_name in self._pending_actions
+        )
         async with asyncio.timeout(self._timeout_sec):
-            while self._pending_actions:
-                completed.extend(await self.poll_running_actions())
-                if self._pending_actions:
-                    await asyncio.sleep(0.1)
+            await self._checked_exec(
+                waits,
+                timeout_sec=self._timeout_sec,
+                operation="wait for terminal commands",
+            )
+            completed = await self.poll_running_actions()
+        if self._pending_actions:
+            raise ApexTerminalError("terminal ended before its commands finished")
         return completed
+
+    @staticmethod
+    def _durable_token(status_name: str) -> str:
+        """Name the completion token that only the final wait consumes."""
+        return f"{status_name}-wait"
 
     @staticmethod
     def _parse_exit_status(status: str) -> int:
