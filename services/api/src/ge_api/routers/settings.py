@@ -1024,7 +1024,12 @@ def _role_reads(
         reads.append(
             PluginRoleRead(
                 role=spec.name,
-                clis=list(spec.harnesses or plugin_clis(conversational=False)),
+                clis=list(
+                    spec.harnesses
+                    or plugin_clis(
+                        conversational=False, skill_files=published_skill_files(found)
+                    )
+                ),
                 agent=row.agent if row else None,
                 model=row.model if row else None,
                 credential_id=row.credential_id if row else None,

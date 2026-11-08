@@ -85,7 +85,9 @@ def upgrade() -> None:
     op.add_column(ROUTES, sa.Column("route_id", sa.Uuid(), nullable=True))
     op.execute(f"UPDATE {ROUTES} SET route_id = run_id")
     op.alter_column(ROUTES, "route_id", nullable=False)
-    op.create_unique_constraint(op.f("uq_plugin_run_gateway_routes_route_id"), ROUTES, ["route_id"])
+    op.create_unique_constraint(
+        op.f("uq_plugin_run_gateway_routes_route_id"), ROUTES, ["route_id"]
+    )
     op.drop_constraint(op.f("pk_plugin_run_gateway_routes"), ROUTES, type_="primary")
     op.create_primary_key(
         op.f("pk_plugin_run_gateway_routes"), ROUTES, ["run_id", "role"]
