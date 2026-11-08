@@ -733,9 +733,11 @@ authorization and durable evidence rules.
   deadline and reads the finished statuses once, replacing the 100 ms reread. A timed-out
   final wait leaves its client registered, so the caller abandons the terminal. A lost
   tmux server during that wait fails at once with `ApexTerminalError`, as in `execute`
-  and `snapshot`, instead of waiting out the deadline. `poll_running_actions` reads each
-  pending status once per agent step, and `_cleanup_copied` re-awaits one cleanup task
-  against a single 10 s deadline; neither repeats a read on a timer.
+  and `snapshot`, instead of waiting out the deadline. A lone wait client exits 0 when
+  its server dies, so the wait also raises that error when the final status read leaves
+  any action unfinished. `poll_running_actions` reads each pending status once per agent
+  step, and `_cleanup_copied` re-awaits one cleanup task against a single 10 s deadline;
+  neither repeats a read on a timer.
 - The standalone `mcp_stdio.py` helper used by EnterpriseOps, Archipelago and Atlas
   sends a one-byte startup outcome through an inherited POSIX pipe after publishing
   status; the starter waits on the pipe or its deadline and reads the receipt once.

@@ -278,7 +278,7 @@ class ApexTerminal:
     async def wait_for_running_actions(self) -> list[dict[str, Any]]:
         """Wait within the tool deadline for all tracked actions to finish.
 
-        A timed-out wait stays registered, so callers abandon the terminal then.
+        A timeout, or a return with an action still pending, raises; callers abandon it.
         """
         if not self._pending_actions:
             return []
@@ -292,7 +292,10 @@ class ApexTerminal:
                 timeout_sec=self._timeout_sec,
                 operation="wait for terminal commands",
             )
-            return await self.poll_running_actions()
+            completed = await self.poll_running_actions()
+        if self._pending_actions:
+            raise ApexTerminalError("terminal ended before its commands finished")
+        return completed
 
     @staticmethod
     def _durable_token(status_name: str) -> str:

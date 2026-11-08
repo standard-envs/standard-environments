@@ -646,6 +646,27 @@ async def test_final_wait_times_out_at_the_tool_deadline(monkeypatch):
     assert terminal.has_running_actions
 
 
+async def test_final_wait_rejects_a_return_that_left_an_action_pending(monkeypatch):
+    """A lone wait client exits 0 when tmux dies, so a missing status must raise."""
+    from ge_core.benchmark_agents.apex_terminal import ApexTerminal, ApexTerminalError
+
+    terminal = ApexTerminal(SimpleNamespace(), timeout_sec=1)
+    terminal._entered = True
+    terminal._pending_actions = {
+        "status-name": {"tool": "terminal", "command": "sleep 99"}
+    }
+
+    async def checked(command, *, timeout_sec, operation, failure=None):
+        """Return as real tmux does with its server gone: no output, status 0."""
+        return ""
+
+    monkeypatch.setattr(terminal, "_checked_exec", checked)
+
+    with pytest.raises(ApexTerminalError, match="ended before its commands finished"):
+        await terminal.wait_for_running_actions()
+    assert terminal.has_running_actions
+
+
 def test_bash_fence_is_only_an_action_fallback():
     from ge_core.benchmark_agents.apex_swe_policy import parse_actions
 

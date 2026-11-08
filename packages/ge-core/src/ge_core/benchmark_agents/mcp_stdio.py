@@ -817,6 +817,10 @@ def _terminate_status(status_path: Path) -> None:
                 if not _pidfd_exited(descriptor):
                     with contextlib.suppress(ProcessLookupError):
                         _pidfd_call("pidfd_send_signal", descriptor, signal.SIGTERM)
+                    # The helper exits about 8 ms after it publishes `stopped` (20 runs
+                    # of the real serve path), so this wake ends with the receipt. A
+                    # hang after it stays inside the old 2 s window; a receipt watch
+                    # would add a file-notify mechanism for those 8 ms.
                     exited = _pidfd_exited(descriptor, STOP_EXIT_WAIT_SEC)
                     current = json.loads(status_path.read_text(encoding="utf-8"))
                     if current.get("stopped") is True:

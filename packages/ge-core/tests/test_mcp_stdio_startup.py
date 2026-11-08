@@ -735,8 +735,7 @@ def test_stop_returns_when_receipt_says_stopped_though_exit_is_slow(
         timers.append(threading.Timer(0.1, helper._write_status, [status, stopped]))
         timers[-1].start()
 
-    # raising=False lets this guard also run against the polling loop it replaced.
-    monkeypatch.setattr(helper, "STOP_EXIT_WAIT_SEC", 0.3, raising=False)
+    monkeypatch.setattr(helper, "STOP_EXIT_WAIT_SEC", 0.3)
     monkeypatch.setattr(
         helper, "_process_identity", lambda pid: {100: owner, 200: child}.get(pid)
     )
