@@ -94,6 +94,7 @@ resource "google_storage_bucket_iam_member" "cas_staging_delete" {
   for_each = merge(
     { for name in local.main_vm : "runtime" => local.runtime_sa_member },
     { poc-storage = "serviceAccount:ge-poc-storage@${var.project_id}.iam.gserviceaccount.com" },
+    { for name, member in local.developer_members : "developer-${name}" => member },
   )
   bucket = "${var.project_id}-cas"
   role   = "roles/storage.objectUser"

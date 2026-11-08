@@ -102,8 +102,11 @@ The owner provisions a dedicated developer identity with only the permissions
 needed for the approved shared setup. Never request impersonation of the hosted
 `ge-dev-runtime`, migrator or deployment accounts: the hosted runtime can also
 read control-plane, tunnel, runner-trust and Temporal secrets. It is not a database-only
-identity. Contributor access is not provisioned by the existing operator Terraform
-bindings; the owner must review and grant it separately before local startup.
+identity. The owner provisions a contributor with one row in `developers` in
+`infra/control-plane/dev/dev.auto.tfvars`, which creates `ge-dev-<name>` and its grants
+(`developers.tf`), then gives its database user application DML by running
+`infra/control-plane/scripts/grant_runtime.sql` as the migrator. Never add a contributor to
+`operator_impersonator_member`, which impersonates the runtime and migrator accounts.
 
 For either impersonation path below, the owner must grant your Google identity
 Service Account Token Creator (`roles/iam.serviceAccountTokenCreator`) on the
