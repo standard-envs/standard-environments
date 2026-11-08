@@ -624,6 +624,28 @@ async def test_both_metadata_reads_can_use_the_trigram_index(
     assert "ix_task_metadata_documents_search_text" in str(plan)
 
 
+async def test_the_index_narrows_a_keyword_to_documents_holding_it(
+    session, users
+) -> None:
+    """The index returns only documents holding the word; no others are rechecked."""
+    holder, *others = await _catalog(session, 3)
+    describe(session, holder, summary="Restore a zebrafish dump")
+    for task in others:
+        describe(session, task, summary="Page the on-call")
+    await session.flush()
+    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+    sql = metadata_text_set("zebrafish").compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+
+    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
+
+    heap = plan[0]["Plan"]
+    assert heap["Node Type"] == "Bitmap Heap Scan"
+    assert heap["Actual Rows"] == 1
+    assert heap.get("Rows Removed by Index Recheck", 0) == 0
+
+
 async def test_a_keyword_reaches_generated_metadata(session, users) -> None:
     """A word only the generated summary holds still finds its task."""
     described, _plain = await _catalog(session, 2)
