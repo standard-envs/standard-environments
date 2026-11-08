@@ -1,0 +1,98 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read."
+  details: "Named by the impact check: a returned fork counts as its parent in benchmark membership reads, and none of the matching text changes."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read. The passages naming which runs a benchmark counts were updated for returned forks."
+  details: "Each note now says a returned fork's runs count on its parent."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read. The passages naming which runs a benchmark counts were updated for returned forks."
+  details: "Each note now says a returned fork's runs count on its parent."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:20Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, signed_in_trial_clause, _membership, dataset_run_filter, task_graded_counts, visible_to and private cache rules, and read each match against services/run_visibility.py and services/visibility.py on this branch. No other part of the note was read. The passages naming which runs a benchmark counts were updated for returned forks."
+  details: "Each note now says a returned fork's runs count on its parent."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:44:21Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Returning a fork's runs' section line by line against services/fork_run_returns.py, run_visibility.run_family, task_access._task_access and routers/forks.py on this branch, with 13 passing tests. The rest of the note was not re-read."
+  details: "New section on returning a fork's runs, including the union of tasks and task_run_returns and the read-only task page."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T18:45:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, task_graded_counts, dataset_run_filter and public-task, and read the one match (Converting a round) against community_scope on this branch. No other part of the note was read."
+  details: "Named by the impact check because analyze-board.md changed; nothing here changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T19:40:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section of custom-benchmarks.md and the returned-fork lines of run-submission.md against fork_run_returns, run_visibility, task_access and analyze_stats._with_returned_parents after the review-round fixes; the rest of each note was not read."
+  details: "Later score changes, run lists, deletion, retries and parent privacy."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T19:40:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section of custom-benchmarks.md and the returned-fork lines of run-submission.md against fork_run_returns, run_visibility, task_access and analyze_stats._with_returned_parents after the review-round fixes; the rest of each note was not read."
+  details: "Later score changes, run lists, deletion, retries and parent privacy."

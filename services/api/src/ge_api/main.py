@@ -526,6 +526,7 @@ def _apply_private_cache_boundary(request: Request, response: Response) -> Respo
         or path == "/skill2env"
         or path.startswith("/skill2env/")
         or path == "/forks"
+        or path.startswith("/forks/")
         # Connect and add return the caller's GitHub repositories, as reads do.
         or path == "/repo-sources"
         or path.startswith("/repo-sources/")

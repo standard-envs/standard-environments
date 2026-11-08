@@ -50,6 +50,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
     pinned_version_of,
+    run_family,
     task_graded_counts,
 )
 from ge_api.services.trial_policy import completed_graded_run
@@ -250,14 +251,14 @@ def _publication_run_counts(principal: Principal | None) -> sa.CTE:
         .distinct()
         .subquery()
     )
-    ran = sa.orm.aliased(Task)
+    ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
     return (
         sa.select(members.c.dataset_id, sa.func.count().label("run_count"))
         .select_from(jobs)
         # A run of any version of a member task, up to the version the dataset pins.
-        .join(ran, ran.task_id == jobs.c.task_id)
-        .join(pinned, pinned_version_of(ran, pinned))
+        .join(ran, ran.c.task_id == jobs.c.task_id)
+        .join(pinned, pinned_version_of(ran.c, pinned))
         .join(members, members.c.task_id == pinned.task_id)
         .group_by(members.c.dataset_id)
         .cte("catalog_run_counts")
@@ -266,7 +267,7 @@ def _publication_run_counts(principal: Principal | None) -> sa.CTE:
 
 def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
     """The same completed-grade eligibility used by benchmark task results."""
-    ran = sa.orm.aliased(Task)
+    ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
     exact_member = (
         sa.exists()
@@ -274,8 +275,8 @@ def _scored_run_count(principal: Principal | None) -> sa.ScalarSelect[int]:
             sa.and_(
                 CanonicalDatasetTask.dataset_id
                 == CanonicalDatasetPublication.dataset_id,
-                ran.task_id == JobSubmission.task_id,
-                pinned_version_of(ran, pinned),
+                ran.c.task_id == JobSubmission.task_id,
+                pinned_version_of(ran.c, pinned),
                 CanonicalDatasetTask.task_id == pinned.task_id,
             )
         )
@@ -371,14 +372,16 @@ async def list_publication_tasks(
 
 def dataset_run_filter(dataset_id: UUID) -> sa.ColumnElement[bool]:
     """`dataset_id=` for runs, as a predicate over the run's `tasks` row: any version
-    of a member task, up to the version the publication pins."""
+    of a member task, or its returned forks, up to the version the publication pins."""
+    ran = run_family("ran")
     pinned = sa.orm.aliased(Task)
     return (
         sa.exists()
         .where(
             CanonicalDatasetTask.dataset_id == dataset_id,
             CanonicalDatasetTask.task_id == pinned.task_id,
-            pinned_version_of(Task, pinned),
+            ran.c.task_id == Task.task_id,
+            pinned_version_of(ran.c, pinned),
         )
         .correlate(Task)
     )

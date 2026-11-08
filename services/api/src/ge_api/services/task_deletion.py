@@ -27,6 +27,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.repo_sources import RepoImport, RepoImportTask, RepoSource
 from ge_api.services.analyze_stats import mark_member_boards
 from ge_api.services.bundles import lock_task_identity
+from ge_api.services.fork_run_returns import undo_return
 from ge_api.services.human_review_access import task_versions
 from ge_api.services.owned_run_deletion import (
     MAX_SELECTED_RUNS,
@@ -471,6 +472,8 @@ async def remove_version(session: AsyncSession, task: Task) -> None:
         .where(Task.superseded_by_task_id == task_id)
         .values(superseded_by_task_id=task.superseded_by_task_id)
     )
+    # Before the row goes: a returned fork's boards are found through its return.
+    await undo_return(session, task_id)
     await session.delete(task)
     await session.flush()
     # Its runs went in their own commit, while it was still listed or pinned; the boards

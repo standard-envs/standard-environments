@@ -5,8 +5,9 @@ from __future__ import annotations
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import Task, TaskShare
+from ge_api.db.tables import Task, TaskRunReturn, TaskShare
 from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkShare,
@@ -57,6 +58,21 @@ def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
         )
         .correlate_except(Skill2EnvTaskOrigin)
         .exists()
+    )
+
+
+def returned_fork() -> sa.ColumnElement[bool]:
+    """Whether `Task` is a fork whose runs an admin returned to a parent still public;
+    an author who pulls the parent pulls the fork with it."""
+    parent = aliased(Task)
+    return (
+        sa.exists()
+        .where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_task_id == parent.task_id,
+            parent.visibility == TaskVisibility.BENCHMARK,
+        )
+        .correlate(Task)
     )
 
 
@@ -149,4 +165,6 @@ def _task_access(
         shared,
         shared_task(principal, edit=benchmark_edit),
         public_member(),
+        # Reading only: a returned run's page links here, but the fork stays unrunnable.
+        sa.false() if benchmark_edit else returned_fork(),
     )
