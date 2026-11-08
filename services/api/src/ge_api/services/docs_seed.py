@@ -50,9 +50,7 @@ async def _retire_legacy_split_targets(
             retired.update(split_keys)
         elif page.published_revision_id is not None:
             _, pub_rev = await docs_pages.page_revision(session, legacy_id, "published")
-            retired.update(
-                split_keys & {t["key"] for t in json.loads(pub_rev.targets)}
-            )
+            retired.update(split_keys & {t["key"] for t in json.loads(pub_rev.targets)})
     return retired
 
 
@@ -70,17 +68,16 @@ async def _claim_retired_targets(
     block_ids = set(docs_content.block_map(blocks))
     draft_targets = json.loads(draft_rev.targets)
     draft_keys = {target["key"] for target in draft_targets}
+    prior_rows = await session.scalars(
+        sa.select(DocRevision.targets).where(DocRevision.page_id == page_id)
+    )
+    ever_owned = {target["key"] for row in prior_rows for target in json.loads(row)}
     claimable = set(retired)
     if "tasks-custom-benchmarks" in draft_keys or (
         block_ids & {"create-custom-benchmark", "build-with-agent"}
     ):
-        prior_rows = await session.scalars(
-            sa.select(DocRevision.targets).where(DocRevision.page_id == page_id)
-        )
-        ever_owned = {
-            target["key"] for row in prior_rows for target in json.loads(row)
-        }
-        claimable.update(NEW_TASKS_KEYS - ever_owned)
+        claimable.update(NEW_TASKS_KEYS)
+    claimable -= ever_owned
     transferred = [
         target
         for target in entry.get("targets", [])

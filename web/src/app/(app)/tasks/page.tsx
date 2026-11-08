@@ -127,7 +127,7 @@ function IdentityTasksPage({
     provenance: "benchmark_reference",
     forked: true,
   });
-  // One selection across loaded My tasks and Forks pages, in the order it was made.
+  // One selection across loaded Evaluations and Forks pages, in the order it was made.
   const [picked, setPicked] = useState<ReadonlyMap<string, CorpusTask>>(new Map());
   const [selectionHeld, setSelectionHeld] = useState(false);
 

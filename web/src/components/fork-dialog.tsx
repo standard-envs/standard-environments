@@ -67,7 +67,7 @@ export function ForkDialog({
   const [formError, setFormError] = useState<string>();
   const resolveRef = useRef(resolveTasks);
   const dialogRef = useRef<HTMLElement>(null);
-  // Closing mid-fork aborts the request; forks that already landed show in My tasks.
+  // Closing mid-fork aborts the request; forks that already landed show in Evaluations.
   // Each run makes its own, since StrictMode's mount, cleanup, mount aborts one made early.
   const forkController = useRef<AbortController | undefined>(undefined);
   useEffect(() => () => forkController.current?.abort(), []);
@@ -335,7 +335,7 @@ export function ForkDialog({
   );
 }
 
-/** Links to the benchmark, the one fork, or My tasks, by what was made. */
+/** Links to the benchmark, the one fork, or Evaluations, by what was made. */
 function ResultLink({ progress }: { progress: ForkProgress }) {
   const className = "font-mono text-[11.5px] underline";
   if (progress.benchmark) {

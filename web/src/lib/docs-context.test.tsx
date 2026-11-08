@@ -4,7 +4,7 @@ import { createRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
-import { DOCS_TARGETS, docsTargetHostsPath } from "./docs-targets";
+import { DOCS_TARGETS, docsRouteTarget, docsTargetHostsPath } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
@@ -577,10 +577,18 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
     targets?: Array<{ key: string; block_id: string | null }>;
   });
   const registeredKeys = new Set<string>(DOCS_TARGETS.map(/** Extract each registered target key. */ (target) => target.key));
+  const seededSlugs = new Set<string>(seed.map(/** Extract each seeded guide slug. */ (guide) => guide.slug));
+  for (const target of DOCS_TARGETS) {
+    expect(seededSlugs.has(target.slug)).toBe(true);
+  }
+  expect(docsRouteTarget("/runs")?.slug).toBe("runs");
+  expect(docsRouteTarget("/campaigns")?.slug).toBe("campaigns");
+  expect(docsRouteTarget("/review")?.slug).toBe("runs");
   for (const guide of seed) {
     const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
     for (const target of guide.targets ?? []) {
       expect(registeredKeys.has(target.key)).toBe(true);
+      expect(DOCS_TARGETS.find(/** Match the registered target by key. */ (item) => item.key === target.key)?.slug).toBe(guide.slug);
       if (target.block_id) expect(blockIds.has(target.block_id)).toBe(true);
     }
   }

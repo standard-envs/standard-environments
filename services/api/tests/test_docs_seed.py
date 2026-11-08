@@ -52,6 +52,7 @@ async def test_import_context_targets_point_to_their_named_sections(client, user
         "campaigns": "Campaigns",
         "runs": "Runs and results",
         "review": "Human review",
+        "task-qa": "Community benchmarks and Task QA",
     }
     found = {}
     for page in result.json()["created"]:
@@ -386,6 +387,18 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         client,
         slug="benchmarks",
         title="Custom Benchmarks",
+        blocks=[
+            block("Intro"),
+            {
+                "id": "benchmarks-section-2",
+                "type": "heading",
+                "props": {"level": 2},
+                "content": [
+                    {"type": "text", "text": "Custom benchmarks", "styles": {}}
+                ],
+                "children": [],
+            },
+        ],
         targets=[
             {"key": "benchmarks", "block_id": "intro"},
             {"key": "campaigns", "block_id": "intro"},
@@ -438,9 +451,7 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         client,
         tasks_draft,
         title="Tasks",
-        targets=[
-            t for t in tasks_draft["targets"] if t["key"] != "tasks-build-agent"
-        ],
+        targets=[t for t in tasks_draft["targets"] if t["key"] != "tasks-build-agent"],
     )
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.status_code == 200, repeated.text
@@ -465,6 +476,24 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         )
     ).json()
     assert [t["key"] for t in campaigns_draft["targets"]] == ["campaigns"]
+    trimmed_campaigns = await edit(
+        client, campaigns_draft, title="Campaigns", targets=[]
+    )
+    repeated_campaigns = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated_campaigns.status_code == 200, repeated_campaigns.text
+    campaigns_after_reimport = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_campaigns['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert campaigns_after_reimport["revision_id"] == trimmed_campaigns["revision_id"]
+    assert campaigns_after_reimport["targets"] == []
+    campaigns_draft = await edit(
+        client,
+        campaigns_after_reimport,
+        title="Campaigns",
+        targets=[{"key": "campaigns", "block_id": None}],
+    )
     benchmarks_draft = (
         await client.get(
             f"/docs/pages/by-id/{benchmarks['id']}?view=draft", headers=ADMIN
@@ -473,7 +502,10 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     assert benchmarks_draft["title"] == "Custom Benchmarks"
     assert benchmarks_draft["blocks"] == benchmarks["blocks"]
     assert benchmarks_draft["source_refs"] == benchmarks["source_refs"]
-    assert {t["key"] for t in benchmarks_draft["targets"]} == {"benchmarks", "task-qa"}
+    assert {t["key"]: t["block_id"] for t in benchmarks_draft["targets"]} == {
+        "benchmarks": "intro",
+        "task-qa": None,
+    }
     await publish(client, created["runs"])
     await publish(client, campaigns_draft)
     await publish(client, benchmarks_draft)
