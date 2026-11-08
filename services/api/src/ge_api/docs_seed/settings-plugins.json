@@ -1,0 +1,22 @@
+{
+  "slug": "settings-plugins",
+  "title": "Plugins and skill revisions",
+  "position": 4,
+  "parent_slug": "credentials",
+  "blocks": [
+    {"id": "settings-plugins-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Plugins are the agents built into the app: SE analyze, Task QA, the benchmark builder and skill refinement. Skill revisions are your private edits to the skills they use.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-plugins", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Plugins", "styles": {}}], "children": []},
+    {"id": "settings-plugins-plugins-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "Admins only.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-plugins-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Each plugin needs a harness, model and credential before it can launch, and launches wait until those are picked. A plugin with several roles has one pick per role. ", "styles": {}}, {"type": "text", "text": "Recent runs", "styles": {"bold": true}}, {"type": "text", "text": " lists each plugin's latest runs and their files.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-private-skill-revisions", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Private skill revisions", "styles": {}}], "children": []},
+    {"id": "settings-plugins-private-skill-revisions-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Lists the skill edits saved under your account from Task QA or analysis plugins. Plugin revisions apply automatically to your own analysis launches. Benchmark revisions are selected in the run launcher.", "styles": {}}], "children": []},
+    {"id": "settings-plugins-reset-a-revision", "type": "heading", "props": {"level": 3}, "content": [{"type": "text", "text": "Reset a revision", "styles": {}}], "children": []},
+    {"id": "settings-plugins-reset-a-revision-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Reset to shipped skill", "styles": {"bold": true}}, {"type": "text", "text": " discards your edit. A revision marked ", "styles": {}}, {"type": "text", "text": "plugin updated; shipped skill is in use", "styles": {"code": true}}, {"type": "text", "text": " no longer applies because the plugin changed.", "styles": {}}], "children": []}
+  ],
+  "targets": [
+    {"key": "settings-plugins", "block_id": "settings-plugins-plugins"},
+    {"key": "settings-skill-revisions", "block_id": "settings-plugins-private-skill-revisions"},
+    {"key": "settings-skill-revisions-reset", "block_id": "settings-plugins-reset-a-revision"}
+  ],
+  "source_refs": ["okf/architectures/run-analysis-plugin.md", "okf/architectures/task-qa.md", "okf/architectures/benchmark-builder.md"]
+}

@@ -15,6 +15,7 @@ from test_plugin_runs_api import (
     _counts,
     _deployment_has_its_gateway,  # noqa: F401 (autouse fixture)
     _launch,
+    _own_pick,
     _set_up,
 )
 
@@ -46,6 +47,7 @@ async def test_previous_analysis_is_authorized_and_part_of_launch_identity(
     from uuid import uuid4
 
     await _set_up(client)
+    await _own_pick(client, STRANGER)
     group_id = (await _custom_run_group(session, OWNER)).group_id
     previous = Analysis(
         owner_only=private_previous,
@@ -113,6 +115,7 @@ async def test_comparison_pins_sources_and_cancel_keeps_children_running(
     from ge_api.db.tables import AnalysisSource
 
     await _set_up(client)
+    await _own_pick(client, STRANGER)
     first_group = (await _custom_run_group(session, OWNER)).group_id
     second_group = (await _custom_run_group(session, OWNER)).group_id
     first = (await _launch(client, group_id=first_group)).json()["analysis_id"]

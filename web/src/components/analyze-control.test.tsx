@@ -123,6 +123,15 @@ it("shows a running analysis without Cancel to a reader who did not launch it", 
   expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
 });
 
+it("sends someone with no pick of their own to Settings instead of offering Analyze", async () => {
+  vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
+  const target = { kind: "run_group", groupId: GROUP_ID } as const;
+  renderWith(<AnalyzeButton target={target} />, "not_picked");
+
+  expect(await screen.findByRole("link", { name: "Set up SE analyze" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(screen.queryByRole("button", { name: "SE analyze" })).toBeNull();
+});
+
 it("hides Analyze when an admin switched it off or limited it to admins", async () => {
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
   const target = { kind: "run_group", groupId: GROUP_ID } as const;

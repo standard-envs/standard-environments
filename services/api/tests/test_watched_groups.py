@@ -86,11 +86,12 @@ def _deployment_has_its_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
     _with_gateway(api_app, monkeypatch)
 
 
-async def _set_up_plugin(client) -> None:  # noqa: ANN001
-    """The admin's run-analysis settings, open to everyone, on their own key."""
+async def _set_up_plugin(client, launch: str = "everyone") -> None:  # noqa: ANN001
+    """The admin's run-analysis settings on their own key, by default open to everyone
+    with the watcher's own pick saved."""
     from test_plugin_runs_api import _set_up
 
-    await _set_up(client)
+    await _set_up(client, launch)
 
 
 def _benchmark_url(benchmark, group) -> str:  # noqa: ANN001
@@ -799,10 +800,7 @@ async def test_admins_only_sends_only_the_watchers_own_runs(
 ):
     """Nobody else's run files reach the admin's credential unasked (TM-30), since the
     switch says only an admin chooses what it reads; an admin's own runs still go."""
-    await _set_up_plugin(client)
-    settings = await session.get(PluginSettings, "run-analysis")
-    settings.launch = PluginLaunch.ADMINS
-    await session.flush()
+    await _set_up_plugin(client, "admins")
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)
@@ -814,6 +812,32 @@ async def test_admins_only_sends_only_the_watchers_own_runs(
     await _launch(api_app, session, "dataset", dataset)
 
     assert len(await _analyses(session)) == int(own)
+
+
+async def test_a_plugin_no_admin_has_saved_is_open_to_a_watchers_own_pick(
+    client, session, users, api_app
+):
+    """With no saved switch the plugin reads as Everyone, so a watcher's launch names
+    the runs a click of theirs could, on their own pick."""
+    from test_plugin_runs_api import CODEX_PICK, _credential
+
+    credential_id = await _credential(client, ADMIN)
+    saved = await client.put(
+        "/settings/plugins/mine/run-analysis",
+        json={**CODEX_PICK, "credential_id": credential_id},
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+    assert await session.get(PluginSettings, "run-analysis") is None
+    dataset, members, _ = await _dataset(session)
+    group = await _group(session, dataset, members)
+    await _round(session, members)
+    await drain_score_queue(session)
+    await _watch(client, _dataset_url(dataset, group), ADMIN)
+
+    await _launch(api_app, session, "dataset", dataset)
+
+    assert len(await _analyses(session)) == 1
 
 
 async def test_a_launch_the_watcher_may_not_start_is_refused(

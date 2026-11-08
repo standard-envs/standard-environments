@@ -27,6 +27,7 @@ from ge_api.db.tables.analyses import (
     PluginRoleSettings,
     PluginSettings,
     PluginTriggerState,
+    UserPluginPick,
 )
 from ge_api.db.tables.analyze_stats import (
     AnalyzeBoardCell,
@@ -533,6 +534,7 @@ __all__ = [
     "HarnessRegistrySnapshot",
     "User",
     "UserCredential",
+    "UserPluginPick",
     "UserCliModels",
     "UserCapability",
     "ValidityGateResult",
@@ -579,12 +581,12 @@ from ge_api.db.tables.skill2env import (
 from ge_api.db.tables.skill_overlays import SkillOverlay
 from ge_api.db.tables.skill_refinements import SkillActivation, SkillRefinement
 from ge_api.db.tables.task_metadata import TaskMetadataDocument
-from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.db.tables.task_qa import (
     TaskQaEvent,
     TaskQaProposal,
     TaskQaSession,
     TaskQaTurn,
 )
+from ge_api.db.tables.task_run_returns import TaskRunReturn
 from ge_api.db.tables.uploads import UploadSession, UploadSessionFile
 from ge_api.db.tables.zero_publication import ZeroPublicationRevision
