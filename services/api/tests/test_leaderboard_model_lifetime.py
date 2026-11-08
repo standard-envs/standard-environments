@@ -1,6 +1,6 @@
 """Shared model setup outlives its preparer; personal setup follows its owner."""
 
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
@@ -267,6 +267,17 @@ async def test_reader_demotion_changes_that_readers_next_read(session, users):
         )
     )
     await session.flush()
+    # Saved narrower than its members, so its stored page leaves the new one out.
+    context = await groups.model_group_context(session, context.owner)
+    context = await groups.write_model_settings(
+        session,
+        context,
+        groups.LeaderboardModelSettingsWrite(
+            version=(await groups.read_model_settings(session, context)).version,
+            task_ids=[UUID(task) for task in context.row.definition["task_ids"]],
+            groups=context.groups,
+        ),
+    )
     run = await _group(session, context.owner.benchmark, private_tasks)
     job, _ = await _trial(session, run, private_tasks[0])
     source = Skill2EnvSource(

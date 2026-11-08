@@ -1086,7 +1086,16 @@ member that had run stayed selectable through its runs: RandomBench's setup kept
 they left, and one, `algotune-lyapunov-stability-fork`, whose grader wrote speedups up to
 905 as `reward`, lifted three rows' means to 4.01, 1.87 and 1.01.
 
-Model groups saves a separate shared task-family list and ordered named groups.
+Model groups saves a separate shared task-family list and ordered named groups. On a custom
+benchmark, a save that selects every task the editor is offered stores `follows_members` in the definition
+(`validate_model_settings`, 2026-11-08), and each member added later joins every group, so its
+rows show as unfinished until that task is run. A reader who cannot see a new member does not
+get it and reads the setup live, because a stored page is served only to a reader who sees
+everything it covers. A saved task the reader cannot see still refuses the setup. A narrower
+selection, and any Library dataset's setup, stays the fixed list the editor saved. A member that
+later leaves drops out either way. A custom benchmark's save token moves with the tasks on offer
+(`_version`), so an editor opened before a member change gets a conflict on save instead of
+quietly changing whether the setup follows. Standard groups are unchanged.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
 range and allowed harness versions. Matching runs contribute across days and allowed
 versions; new versions outside the saved boundaries remain excluded. Each group appears

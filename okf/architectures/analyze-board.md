@@ -87,7 +87,7 @@ The owner events Standard uses mark every setup of the owner, personal ones too:
 `mark_family_boards` (each score-family change), `mark_member_boards` (a member or
 settings change, by definition) and `mark_dataset_boards` (a publish, by definition) call
 `leaderboard_model_refresh.mark_model_group_settings`; a Standard dataset group save marks
-no setup, since no setup reads Standard groups. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
+no setup, since no setup reads Standard groups. A live follow narrows to the setups saving the changed family (`_setup_families`); one that follows its benchmark's members (`follows_members`) saves no fixed set, so any changed family refreshes it. A save marks its own setup by definition. A mark sets `dirty`, inserts a row holding only the board for a setup not
 built yet, and marks the board. The owner workflow (`rebuild_model_group_settings`)
 rebuilds each marked setup in its own commit and clears only the marks it read before
 the build. A benchmark setup is built as the benchmark's current owner, never the

@@ -2047,8 +2047,10 @@ async def follow_dataset(
 
 
 def _setup_families(definition: Mapping[str, Any]) -> set[Family] | None:
-    """The task families a model setup saved; None when a saved task has none stored
-    (an older save), so the setup reads its tasks as they are now."""
+    """The task families a model setup saved; None when it reads its tasks as they are
+    now: it follows its members, or a saved task has no family (an older save)."""
+    if definition.get("follows_members"):
+        return None
     families = definition.get("task_families", {})
     held: set[Family] = set()
     for task_id in definition.get("task_ids", []):
