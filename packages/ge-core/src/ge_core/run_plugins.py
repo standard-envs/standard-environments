@@ -43,7 +43,7 @@ STAGE_CONCURRENCY = 16
 _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
-TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement"]
+TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement", "event"]
 #: The one role a plugin with no `[[roles]]` runs in: its single pick, kept in
 #: `plugin_settings`, with the gateway route a run froze for it.
 DEFAULT_ROLE = "default"
@@ -210,6 +210,28 @@ class ConversationSpec(_Strict):
         return self
 
 
+class TriggerSpec(_Strict):
+    """What starts a run with no click: the Pub/Sub subscription the worker pulls, and
+    the plugin's own intake that turns each notice into verified `event` targets."""
+
+    #: The subscription's base name; a deployment pulls `<subscription>-<deployment>`.
+    subscription: str = Field(pattern=r"^[a-z][a-z0-9-]{2,200}$")
+    #: `<package folder in the plugin>:<function>`, for example `src/intake:ingest`.
+    intake: str = Field(
+        pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*:[A-Za-z_][A-Za-z0-9_]*$"
+    )
+
+    @property
+    def package(self) -> str:
+        """The intake's package folder, relative to the plugin folder."""
+        return self.intake.partition(":")[0]
+
+    @property
+    def function(self) -> str:
+        """The intake function's name in that package."""
+        return self.intake.partition(":")[2]
+
+
 class PluginManifest(_Strict):
     """One `plugin.toml`; a conversational plugin carries no run contract."""
 
@@ -229,6 +251,7 @@ class PluginManifest(_Strict):
     #: Each pick a run makes, in order; the first role's CLI runs the plugin. None
     #: declared is one implicit role (`DEFAULT_ROLE`).
     roles: tuple[RoleSpec, ...] = ()
+    trigger: TriggerSpec | None = None
 
     @model_validator(mode="after")
     def declared_roles(self) -> PluginManifest:
@@ -259,6 +282,15 @@ class PluginManifest(_Strict):
         unrecorded = [name for name in named if name and name not in files]
         if unrecorded:
             raise ValueError(f"findings name unrecorded files: {unrecorded}")
+        return self
+
+    @model_validator(mode="after")
+    def triggered_event_target(self) -> PluginManifest:
+        """A trigger starts `event` runs, so the plugin reads them and is one-shot."""
+        if self.trigger is not None and (
+            self.conversational or "event" not in self.targets
+        ):
+            raise ValueError("a trigger needs a one-shot plugin that reads events")
         return self
 
     @model_validator(mode="after")
@@ -402,6 +434,12 @@ def _load(folder: Path) -> Plugin:
         if source is None or not source.is_file():
             raise PluginManifestError(
                 f"{name}: editable file {relative!r} is not shipped"
+            )
+    if manifest.trigger is not None:
+        package = _inside(folder, manifest.trigger.package, name)
+        if not (package / "__init__.py").is_file():
+            raise PluginManifestError(
+                f"{name}: trigger intake {manifest.trigger.package} is not a package"
             )
     if manifest.inputs is None or manifest.instruction is None:
         return Plugin(manifest, folder, entry, folders, (), "")

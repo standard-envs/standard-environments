@@ -947,6 +947,18 @@ without the rows still closes every job, since the reconcile finds each end with
 `reconcile_interval_seconds`; the startup report shows the switches off. With them set,
 `batch event missed` / `cloud run event missed` lines drive the `ge/missed_events` alert.
 
+### Plugin triggers (2026-11-07)
+
+`GE_WORKER_PLUGIN_TRIGGER_PROJECT` is a fifth prod-only row (`deployment_switches.py`, `env.example`): the project whose
+`<manifest subscription>-prod` subscription the worker pulls for each plugin that declares a `[trigger]`
+(`infra/control-plane/dev/plugin_trigger.tf`; `worker-loop.md`, "Trigger-started runs"). Unset, the worker
+consumes no trigger and an event starts nothing. To turn it on, apply that Terraform first so the
+subscription and the intake's two Gmail secret grants exist, then add the row to `ge-main-control-plane-env`
+the way the snippet above does (extend its `grep -vE` and `printf` lists with the name). A new `ge-main-control-plane-env` version takes the
+"Rewrite `/etc/ge/control-plane.env`" step of "After a merge that changes the VM's config": `api`,
+`worker`, `score-worker` and `finish-worker` restart, and the API is down until its new container serves;
+`web` and the tunnel stay up.
+
 ## Alerts (2026-10-18)
 
 Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker`, `score-worker` and `finish-worker`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`). A failed WorkOS identity sync logs `identity sync pass failed` from `worker` (the `workos-identity` row), and a failed webhook catch-up logs from `api`.

@@ -289,6 +289,41 @@ class AnalysisRolePick(Base):
     )
 
 
+class AnalysisEvent(Base):
+    """The event an `event` analysis ran for: its plugin, its key and the intake's
+    verdict, which is the run's input. The key is unique per plugin, so a message
+    delivered twice starts one run."""
+
+    __tablename__ = "analysis_events"
+    __table_args__ = (sa.UniqueConstraint("plugin", "event_key"),)
+
+    # Review (PR 1643), by design: deleting a report takes its event row, as a delete
+    # takes its children. That key can then run again only if its mail is read a second
+    # time (a retried batch or an expired cursor) after the admin deleted the report.
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    plugin: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The source's own id for the event (a Gmail message id).
+    event_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    verdict: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    created_at: Mapped[datetime] = created_at()
+
+
+class PluginTriggerState(Base):
+    """A value a triggered plugin's intake keeps between notices, such as a mailbox's
+    history cursor; the worker writes it only after the batch's events are launched."""
+
+    __tablename__ = "plugin_trigger_state"
+
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    key: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    value: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    updated_at: Mapped[datetime] = created_at()
+
+
 class AnalysisSource(Base):
     """An immutable source report selected for a comparison synthesis."""
 

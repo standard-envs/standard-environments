@@ -1,0 +1,30 @@
+{
+  "status": 200,
+  "body": {
+    "history": [
+      {
+        "id": "3862249",
+        "messages": [
+          {
+            "id": "1a1ade11d8a65be3",
+            "threadId": "1a1addc8c6f795ec"
+          }
+        ],
+        "messagesAdded": [
+          {
+            "message": {
+              "id": "1a1ade11d8a65be3",
+              "threadId": "1a1addc8c6f795ec",
+              "labelIds": [
+                "UNREAD",
+                "CATEGORY_PERSONAL",
+                "INBOX"
+              ]
+            }
+          }
+        ]
+      }
+    ],
+    "historyId": "3864281"
+  }
+}

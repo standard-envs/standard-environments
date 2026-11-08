@@ -1,0 +1,16 @@
+# The only mail that starts work. An address must match exactly and pass DMARC for its domain.
+# ref_pattern finds the issue or incident id in the email's links: one pull request per id.
+
+[[senders]]
+address = "hello@aikido.dev"
+source = "aikido"
+label = "Aikidio"
+ref_pattern = 'app\.aikido\.dev/issues/(\d+)'
+
+[[senders]]
+address = "alerting-noreply@google.com"
+source = "gcp"
+label = "Google Cloud Error Messages"
+# The service's own failure alerts: the agent never triages itself.
+ignored_subject = "alert-triage:"
+ref_pattern = 'monitoring/alerting/alerts/([\w.]+)'

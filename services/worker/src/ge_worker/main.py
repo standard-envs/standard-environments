@@ -23,6 +23,7 @@ from pathlib import Path
 from types import FrameType
 from typing import Any
 
+from sqlalchemy.ext.asyncio import AsyncSession
 from temporalio.client import Client
 from temporalio.worker import Worker
 
@@ -31,9 +32,11 @@ from ge_api.db.session import (
     get_sessionmaker,
     set_dispatcher_waker,
 )
+from ge_api.db.tables import Analysis
 from ge_api.plugin_inputs import run_reads
 from ge_api.services.analyze_rebuild import set_follow_starter, set_rebuild_starter
 from ge_api.services.identity import DatabasePrincipalRepository
+from ge_api.services.plugin_events import launch_event
 from ge_api.services.repo_sources import github_app_config
 from ge_api.services.run_outputs import REMOTE_PHASE_LANES
 from ge_api.services.runner_handles import PostgresHandleStore
@@ -44,9 +47,11 @@ from ge_api.services.watched_groups import launch_watched_groups
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_api.temporal_client import WORKFLOW_RUNNER, connect_temporal
-from ge_core.adapters.factory import build_services
+from ge_core.adapters.factory import Services, build_services
+from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import TemporalSettings, get_settings
 from ge_core.lanes import host_task_queue
+from ge_core.plugin_trigger import TriggerEvent
 from ge_core.process_logging import configure_process_logging, start_cpu_line
 from ge_core.runner_code import CodeBundleUnavailable, process_wheels
 from ge_core.runner_contract import worker_runner_contract_digest
@@ -68,6 +73,7 @@ from ge_worker.control_lease import (
 )
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
+from ge_worker.plugin_triggers import build_trigger_consumer
 from ge_worker.repo_imports import RepoImportActivities
 from ge_worker.schedules import ensure_reconcile, identity_sync_every
 from ge_worker.schema_gate import (
@@ -340,6 +346,27 @@ async def serve(settings: WorkerSettings) -> None:
             provider_events = (
                 asyncio.create_task(events.run(stop)) if events is not None else None
             )
+            # A triggered plugin's messages start its runs; with no project set, none.
+            triggers = (
+                await build_trigger_consumer(
+                    settings,
+                    services.settings,
+                    sessionmaker,
+                    partial(
+                        _launch_event,
+                        services,
+                        get_api_settings(),
+                        service.model_catalogs,
+                    ),
+                )
+                if "control" in queues
+                else None
+            )
+            plugin_triggers = (
+                asyncio.create_task(triggers.run(stop))
+                if triggers is not None
+                else None
+            )
             # One pass per start: score changes an older release or a migration left
             # queued, and failed projections a new release may now project.
             score_leftovers = (
@@ -407,6 +434,7 @@ async def serve(settings: WorkerSettings) -> None:
                     *refreshes,
                     ("runner image preparation", runner_images),
                     ("provider events", provider_events),
+                    ("plugin triggers", plugin_triggers),
                 ):
                     if pass_task is None:
                         continue
@@ -436,6 +464,18 @@ async def serve(settings: WorkerSettings) -> None:
             await lease.release()
         locks.release()
         logger.info("worker stopped")
+
+
+async def _launch_event(
+    services: Services,
+    api: ApiSettings,
+    catalogs: ModelCatalogService | None,
+    session: AsyncSession,
+    name: str,
+    event: TriggerEvent,
+) -> Analysis:
+    """Start one run of plugin *name* for a trigger's *event*, in *session*."""
+    return await launch_event(session, services, api, catalogs, name, event)
 
 
 async def serve_scores(

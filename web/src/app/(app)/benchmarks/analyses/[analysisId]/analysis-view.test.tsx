@@ -212,6 +212,13 @@ describe("AnalysisView", () => {
     expect(screen.getByRole("link", { name: "plugins / skill refinement" })).toHaveAttribute("href", "/settings?section=plugins");
   });
 
+  it("opens an event run without querying an empty jobs target", async () => {
+    renderView({ ...DETAIL, targetKind: "event", jobIds: [], roundId: null });
+    expect(await screen.findByRole("heading", { name: "Event run" })).toBeInTheDocument();
+    expect(analysesApi.fetchAnalyses).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: "plugins / event run" })).toHaveAttribute("href", "/settings?section=plugins");
+  });
+
   afterEach(() => {
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
