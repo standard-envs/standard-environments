@@ -423,11 +423,13 @@ async def test_a_failed_replace_still_answers_and_the_sweep_repairs_it(
     assert response.status_code == 200, response.text
     gateway.down = False
     before = len(gateway.calls)
-    assert await sweep_gateway_keys(session, gateway, api_app.state.services.secrets)
+    assert await sweep_gateway_keys(
+        session, gateway, api_app.state.services.secrets, limit=100
+    )
     await session.commit()
     assert gateway.calls[before:] == [("replace", credential_id, NEW_KEY)]
     assert not await sweep_gateway_keys(
-        session, gateway, api_app.state.services.secrets
+        session, gateway, api_app.state.services.secrets, limit=100
     )
 
 
@@ -495,14 +497,16 @@ async def test_a_failed_credential_revoke_is_finished_by_the_sweep(
     assert response.status_code == 200, response.text
     gateway.down = False
     before = len(gateway.calls)
-    assert await sweep_gateway_keys(session, gateway, api_app.state.services.secrets)
+    assert await sweep_gateway_keys(
+        session, gateway, api_app.state.services.secrets, limit=100
+    )
     await session.commit()
     assert gateway.calls[before:] == [
         ("revoke", f"token-{key[-8:]}"),
         ("retire", credential_id),
     ]
     assert not await sweep_gateway_keys(
-        session, gateway, api_app.state.services.secrets
+        session, gateway, api_app.state.services.secrets, limit=100
     )
 
 
@@ -551,24 +555,19 @@ async def test_keys_of_an_owner_who_cannot_sign_in_are_revoked_by_the_sweep(
     before = len(gateway.calls)
     secrets = api_app.state.services.secrets
 
-    assert await sweep_gateway_keys(session, gateway, secrets) == 1
+    assert await sweep_gateway_keys(session, gateway, secrets, limit=100) == 1
     await session.commit()
 
     assert gateway.calls[before:] == [("revoke", f"token-{key[-8:]}")]
-    assert not await sweep_gateway_keys(session, gateway, secrets)
+    assert not await sweep_gateway_keys(session, gateway, secrets, limit=100)
 
 
 async def test_saved_keys_that_keep_failing_do_not_hide_the_rest(
     client, session, users, gateway, api_app
 ):
-    """PR 1650 review: a saved key sorted after many failing ones is still repaired."""
-    services = api_app.state.services
-    api_app.state.services = dataclasses.replace(
-        services,
-        settings=services.settings.model_copy(update={"max_credentials_per_user": 100}),
-    )
+    """PR 1650 review: the sweep's bound must not keep picking the same failing row."""
     user = users["contributor"]
-    saved = [await _saved(client, user, secret=f"{SAVED_KEY}-{n}") for n in range(51)]
+    saved = [await _saved(client, user, secret=f"{SAVED_KEY}-{n}") for n in range(2)]
     for credential_id in saved:
         assert (await _make(client, user, credential_id)).status_code == 201
     gateway.down = True
@@ -577,12 +576,16 @@ async def test_saved_keys_that_keep_failing_do_not_hide_the_rest(
             f"/settings/credentials/{credential_id}", headers=as_user(user)
         )
     gateway.down = False
-    last = max(saved)
-    gateway.refused_credentials = set(saved) - {last}
+    failing, healthy = sorted(saved)
+    gateway.refused_credentials = {failing}
 
-    await sweep_gateway_keys(session, gateway, services.secrets)
+    for _ in range(40):
+        await sweep_gateway_keys(
+            session, gateway, api_app.state.services.secrets, limit=1
+        )
+        await session.commit()
 
-    assert ("retire", last) in gateway.calls
+    assert ("retire", healthy) in gateway.calls
 
 
 async def test_no_key_is_made_without_an_address_to_call(

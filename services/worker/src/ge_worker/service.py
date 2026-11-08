@@ -6302,7 +6302,12 @@ class JobService:
         if lifecycle is None:
             return
         async with self._sessionmaker() as session:
-            await sweep_gateway_keys(session, lifecycle, self._services.secrets)
+            await sweep_gateway_keys(
+                session,
+                lifecycle,
+                self._services.secrets,
+                limit=self._settings.max_gateway_releases_per_tick,
+            )
             await session.commit()
 
     async def sweep_gateway_routes(self) -> int:

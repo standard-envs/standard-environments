@@ -1101,6 +1101,7 @@ async def create_gateway_key(
     """Session only, so a leaked key mints nothing; the owner's key funds each call."""
     # Review (PR 1650): no per-user count or rate limit on purpose. The owner's own
     # provider key funds every call, and we add no cap without a measured problem.
+    # As with a Settings API key (ADR-0013), a key outlives the session that made it.
     lifecycle = _gateway(services)
     if not services.settings.cheaperinference_byok_enabled:
         raise HTTPException(

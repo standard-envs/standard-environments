@@ -111,6 +111,7 @@ async def issue_gateway_key(
         # The saved key may be on the gateway now: keep the row so a revoke clears it.
         # Review (PR 1650): a mint that timed out may leave a token with no row, but its
         # text lived only in this failed call, so nobody can present it, and it expires.
+        # A cancelled request skips this; no caller got a key, so nothing can reach it.
         await session.commit()
         raise
     row = GatewayKey(
@@ -289,6 +290,8 @@ async def sweep_gateway_keys(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     store: SecretStore,
+    *,
+    limit: int,
 ) -> int:
     """Repair saved keys whose edit never reached the gateway, and take away the keys of
     owners who can no longer sign in. Returns how many were brought up to date."""
@@ -312,7 +315,9 @@ async def sweep_gateway_keys(
                 sa.and_(~can_sign_in(), has_live_key),
             ),
         )
-        .order_by(GatewayKeyCredential.credential_id)
+        # Random, so rows that keep failing cannot keep the others out of the bound.
+        .order_by(sa.func.random())
+        .limit(limit)
         .with_for_update(of=GatewayKeyCredential, skip_locked=True)
     )
     repaired = 0

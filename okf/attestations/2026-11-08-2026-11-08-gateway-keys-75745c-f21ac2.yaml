@@ -68,3 +68,31 @@
   status: pass
   method: "Re-read the Gateway keys Repair bullet against _gateways_holding and _converge in gateway_keys.py."
   details: "A replace or retire now reaches every reachable gateway holding a copy of the saved key."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:59:11Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Gateway keys Repair bullet against sweep_gateway_keys."
+  details: "The sweep is bounded by the per-tick setting and picks rows at random."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T22:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for settings/gateway-keys; the notes were not re-read."
+  details: "Review round: a comment on the new gateway keys route and a 409 when no address exists; nothing these notes describe changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T22:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for settings/gateway-keys; the notes were not re-read."
+  details: "Review round: a comment on the new gateway keys route and a 409 when no address exists; nothing these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T22:00:24Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for settings/gateway-keys; the notes were not re-read."
+  details: "Review round: a comment on the new gateway keys route and a 409 when no address exists; nothing these notes describe changed."
