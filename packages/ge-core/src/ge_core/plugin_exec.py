@@ -1857,13 +1857,17 @@ async def run_plugin(
                     or (None if ok else "the role wrote no report"),
                     # Only a report that passed its checks reaches the trusted step.
                     report=exited.out if ok else None,
+                    scanned=frozenset(entry.path for entry in finished.files)
+                    if ok
+                    else frozenset(),
                 )
                 merged.update({entry.path: entry for entry in finished.files})
                 if not ok:
                     named = finished.error
                     if named is not None and many:
                         named = f"{route.role}: {named}"
-                    failure = (finished.exit_code, named)
+                    # A later refusal exits 0; earlier files would still file as ready.
+                    failure = (finished.exit_code or (1 if index else 0), named)
                     break
         except Exception as exc:
             # A one-role plugin with no step fails as it always has.

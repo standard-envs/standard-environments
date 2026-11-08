@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: named because run-submission.md changed; searched each for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found none. The notes were not otherwise read."
   details: "run-submission.md gained text on several-role plugin runs; none of these notes' own text was changed."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:15:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the roles and trusted-step sections against plugin_exec.run_plugin, _finish_role and RoleOutcome.report_file after merging main; not the rest of the note."
+  details: "A later role's refused report fails the run nonzero; report_file returns only scanned files; merged main's Everyone-mode credential check."

@@ -94,6 +94,10 @@ def after(ctx, outcome):
         "ok": outcome.ok, "error": outcome.error, "roles": roles,
         "order": list(outcome.roles),
     }}))
+    (RECORD / "after-readable.json").write_text(json.dumps({{
+        name: sorted(p.name for p in role.report.iterdir() if role.report_file(p.name))
+        for name, role in outcome.roles.items() if role.report
+    }}))
     if (RECORD / "after-raises").exists():
         raise RuntimeError("slack is down")
 '''
@@ -979,7 +983,8 @@ def test_a_role_reads_its_reports_files_without_following_links(
     (report / "pr.json").write_text("{}")
     (report / "link.json").symlink_to("/etc/hosts")
     (tmp_path / "outside.json").write_text("{}")
-    role = RoleOutcome("executor", ran=True, exit_code=0, report=report)
+    names = frozenset({"pr.json", "link.json", "../outside.json", "missing.json"})
+    role = RoleOutcome("executor", ran=True, exit_code=0, report=report, scanned=names)
 
     assert role.report_file("pr.json") == report / "pr.json"
     assert role.report_file("link.json") is None
@@ -1114,8 +1119,10 @@ def test_report_file_refuses_a_report_folder_reached_through_a_link(
     (home / "report").symlink_to(job_files)
     (home / "parent").symlink_to(tmp_path / "job")
 
-    assert RoleOutcome("a", report=home / "report").report_file("hosts") is None
-    linked = RoleOutcome("a", report=home / "parent" / "files")
+    scanned = frozenset({"hosts"})
+    direct = RoleOutcome("a", report=home / "report", scanned=scanned)
+    assert direct.report_file("hosts") is None
+    linked = RoleOutcome("a", report=home / "parent" / "files", scanned=scanned)
     assert linked.report_file("hosts") is None
 
 
@@ -1127,6 +1134,29 @@ async def test_after_gets_no_folder_from_a_report_that_held_the_credential(
     ran = await _run(tmp_path, behaviors=behaviors)
 
     assert ran.step("after")["roles"]["first"]["report"] is None
+
+
+async def test_after_reads_only_the_files_the_run_scanned(tmp_path: Path) -> None:
+    """An unrecorded file is never checked for the role's key, so it is unreadable."""
+    writes = {"SUMMARY.md": "# first\n", "unrecorded.txt": "gw-key-first"}
+    ran = await _run(
+        tmp_path,
+        behaviors=_behaviors(first={"writes": writes}),
+        recorded='["SUMMARY.md"]',
+    )
+
+    assert "unrecorded.txt" in ran.step("after")["roles"]["first"]["report"]
+    assert ran.step("after-readable")["first"] == ["SUMMARY.md"]
+
+
+async def test_a_later_roles_refused_report_fails_the_run(tmp_path: Path) -> None:
+    """A later role exiting 0 with a refused report must not file as ready."""
+    second = {"writes": {"second-notes.md": "gw-key-second"}}
+    ran = await _run(tmp_path, behaviors=_behaviors(second=second))
+
+    assert ran.result.exit_code != 0
+    assert ran.result.error is not None and ran.result.error.startswith("second: ")
+    assert ran.result.report is not None
 
 
 async def test_after_gets_no_folder_when_a_prompt_file_held_the_credential(

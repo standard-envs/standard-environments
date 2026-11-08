@@ -33,19 +33,20 @@ class StepContext:
 
 @dataclass(frozen=True, slots=True)
 class RoleOutcome:
-    """How one role ended: whether it ran, its exit code and error, and its report
-    folder in its HOME (agent-written, so read it with `report_file`)."""
+    """How one role ended: whether it ran, its exit code and error, its report folder
+    in its HOME, and the files there the run scanned (read with `report_file`)."""
 
     role: str
     ran: bool = False
     exit_code: int | None = None
     error: str | None = None
     report: Path | None = None
+    scanned: frozenset[str] = frozenset()
 
     def report_file(self, relative: str) -> Path | None:
-        """The plain file *relative* in this role's report folder, or None when it is
-        absent, a link, or outside the folder: the agent chose what is there."""
-        if self.report is None:
+        """The plain scanned file *relative* in this role's report folder, or None when
+        it was not scanned, is absent, a link, or outside the folder."""
+        if self.report is None or relative not in self.scanned:
             return None
         root = self.report.resolve()
         if root != self.report:  # the agent replaced the folder or a parent with a link
