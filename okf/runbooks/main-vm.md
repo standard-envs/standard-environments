@@ -74,8 +74,8 @@ supersedes: []
 
 Production is one e2-standard-2 VM, `ge-dev-main`, on the `ge-dev-app` VPC. It egresses
 from one reserved address (`terraform output main_vm_egress_ip`, 2026-10-02) and admits
-only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each), the WorkOS identity sync
-from the two images built on beast. The API, worker and identity sync each open Cloud SQL
+only IAP SSH; there is no Cloud NAT. Compose runs the API, web, the main worker (the shared, control and imports queues), `score-worker` and `finish-worker` (one queue each)
+from the two images built on beast. The WorkOS identity sync is a row of the main worker's reconcile loop, with no container of its own. The API and every worker each open Cloud SQL
 in-process with IAM login (`GE_API_CLOUD_SQL_INSTANCE` from `deploy.env`), so there is no proxy
 or socket; web talks only to the API. The worker
 reaches the Temporal server over VPC peering. A Cloudflare tunnel on the host is
@@ -311,7 +311,7 @@ every push and logged nothing.
    | What changed | VM step | What restarts |
    |---|---|---|
    | `compose.yaml` only | Copy the compose file into place (below) | The containers whose compose entry changed |
-   | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`, `identity-sync`). The API is down until its new container serves. `web` and the tunnel stay up |
+   | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
    | `startup.sh`, `ge-release.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
 
@@ -717,8 +717,8 @@ retained native/ATIF artifacts; green image builds do not prove callback reachab
   code, Google or GitHub and arrives as a contributor.
 - A gcpbatch trial launched from the hosted UI is graded; the docker lane shows the
   allowlist reason.
-- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker`, `finish-worker` and
-  `identity-sync`.
+- Cloud Logging shows entries labelled `api`, `web`, `worker`, `score-worker` and
+  `finish-worker`.
 - The API's startup log has no `capability off:` line, and an admin's
   `GET /health/capabilities` lists nothing `off` (below).
 
@@ -803,10 +803,10 @@ Unix-socket URL requires that socket on this host.
 ## Host state: none (2026-10-05)
 
 No control-plane container binds a host data path. `compose.yaml` gives `api`, `worker`,
-`score-worker`, `finish-worker` and `identity-sync` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
+`score-worker` and `finish-worker` one `tmpfs` at `/run/ge` (512 MiB cap, mode 0700, uid 65532) and sets
 `GE_DATA_DIR=/run/ge` in the same file, so every data-dir path points there and a file a
 process writes is in memory and is gone with the container. The secret does not carry
-`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the five
+`GE_DATA_DIR`; a value left in it is overridden by the compose file. Each of the four
 runs with a read-only root filesystem, so a write anywhere else fails instead of landing
 in the container layer on the boot disk, and `TMPDIR=/run/ge` sends a library's temp
 files (an upload's spool, for one) to the same folder. The static guard
@@ -917,8 +917,8 @@ Its private file and mode-0700 host directory belong to the worker's UID/GID
 65532:65532; a root-owned mode-0600 file remains unreadable through the mount.
 Follow the single [admission-key procedure](../../infra/beast/runner-publications.md#generate-and-distribute-trust)
 to generate that pair once and upload its halves; boot repairs the VM file and
-directory ownership. Only worker mounts this directory; API and identity-sync
-share its trusted VM cloud identity and can retrieve the admission private
+directory ownership. Only worker mounts this directory; the API
+shares its trusted VM cloud identity and can retrieve the admission private
 secret. Filesystem mounts do not isolate their cloud authority. The independent
 catalog host receives no admission private key. The worker uses its key to
 authorize a needed image build; no VM process receives the publication private key.
@@ -949,7 +949,7 @@ without the rows still closes every job, since the reconcile finds each end with
 
 ## Alerts (2026-10-18)
 
-Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker` and `identity-sync`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`).
+Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, whose address is `alert_email` in `dev.auto.tfvars`. It is committed there because an apply that omitted it deleted the channel. The channel is keyed `primary`, so a new address updates it in place; keyed by address, the change failed because GCP refuses to delete a channel its policies still name. The alerts read the `gcplogs` lines of `api`, `worker`, `score-worker` and `finish-worker`, where `ge_core.process_logging` puts the level third (`2026-10-18 23:27:19,768 ERROR [logger] …`). A failed WorkOS identity sync logs `identity sync pass failed` from `worker` (the `workos-identity` row), and a failed webhook catch-up logs from `api`.
 
 - **GE critical log line**: a CRITICAL line, at most one email per 5 minutes. Expect `worker refused to poll`, `worker crashed` or `worker stalled`. A stall is followed by every thread's stack in the same container's lines; the worker then exits 70 and compose restarts it.
 - **GE error log lines**: ERROR lines in a 5-minute window, one incident per service and logger, closed after 30 quiet minutes. Read the lines with `jsonPayload.message=~"^[^ ]+ [^ ]+ ERROR "` on that service.
@@ -964,7 +964,7 @@ Every alert in `infra/control-plane/dev` emails the "GE dev alerts" channel, who
 
 Since 2026-11-05 a Usage group follows, as SQL rows over Log Analytics: users online, page views and people by area, and the busiest, slowest and 5xx API routes (`okf/architectures/gcp-control-plane.md`, Usage observability). For a question no chart answers, open Logging > Log Analytics on the `_Default` view. Start from a row's `sql` in `dashboard.tf`: its `WITH lines` prefix parses each `api_request` or `page_view` line's JSON into `line`. For example, accounts active in the last 10 minutes are `SELECT DISTINCT JSON_VALUE(line.user) FROM lines WHERE timestamp > TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 10 MINUTE)` after the `api_request` prefix. Names come from Settings > People. A `page_view` line's `user` is the WorkOS user id the web session holds, so join it to `identities.subject` for the internal id; an `api_request` line's `user` is already the internal id. Logs from before the bucket's upgrade (2026-11-05 19:45 UTC) are not in the view. Work in flight and plugin launches are in Settings > Activity in the app, not here.
 
-CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. `identity-sync` is a shell loop and writes none. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines. The chart rounds up to the top of a 10-point band, so a process at 3% reads about 10 and one at 21% about 30: it separates a pinned process from a quiet one, and the log line holds the exact share.
+CPU by process reads the `process_cpu percent=` line that `ge_core.process_logging.start_cpu_line` writes once a minute in the API and every worker process, where 100 is one full core. Workflow stalls counts Temporal's `Workflow task exceeded` and `workflow didn't yield` lines. The chart rounds up to the top of a 10-point band, so a process at 3% reads about 10 and one at 21% about 30: it separates a pinned process from a quiet one, and the log line holds the exact share.
 
 ### Memory
 

@@ -78,6 +78,10 @@ covers:
   - "services/api/scripts/reconcile_workos_identities.py"
   - "services/api/src/ge_api/services/identity_lifecycle.py"
   - "services/api/src/ge_api/services/identity.py"
+  - "services/api/src/ge_api/services/identity_sync.py"
+  - "services/api/src/ge_api/services/workos_webhook.py"
+  - "services/api/src/ge_api/routers/workos_webhook.py"
+  - "web/src/app/api/workos/webhook/route.ts"
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
@@ -683,16 +687,22 @@ authorization and durable evidence rules.
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 14 unconditional rows and four that settings gate (`remote-lane-reconcile`,
-  `secret-gc` and `harness-release-sync` on by default, `usage-close` off). An owner that
+  holds 14 unconditional rows and five that settings gate (`remote-lane-reconcile`,
+  `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
+  when the WorkOS key and client id are set). An owner that
   needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
   Campaign, orphan, status, credential and repair reads remain registry rows.
-- `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
-  `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
-  preserve missed work. The CLI follow-up timer in
+- WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
+  service and its shell loop are deleted). A signed `user.deleted` webhook
+  (`web/src/app/api/workos/webhook/route.ts` relays it to
+  `services/api/src/ge_api/routers/workos_webhook.py`) is a hint that runs the Events API
+  catch-up `IdentityLifecycle.drain` from its stored cursor. A webhook WorkOS never delivers
+  is recovered by the registry's `workos-identity` row (`JobService.sync_workos_identities`,
+  cadence `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS`, 300 s by default), which also fills
+  missing profiles. The CLI follow-up timer in
   `infra/systemd/user/ge-cli-run-followup.timer` also reruns
   `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
   runs.

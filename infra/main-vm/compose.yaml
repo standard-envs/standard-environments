@@ -140,18 +140,6 @@ services:
           create_host_path: false
     command: [python, -m, ge_worker.main]
 
-  # A failed pass logs and waits for the next; People shows the sync as stale.
-  identity-sync:
-    <<: *control-plane
-    environment: *database
-    entrypoint: [sh, -c]
-    command:
-      - >-
-        while :; do
-        python services/api/scripts/reconcile_workos_identities.py;
-        sleep "$${GE_API_IDENTITY_SYNC_INTERVAL_SECONDS:?set in control-plane.env}";
-        done
-
   web:
     image: ${GE_WEB_IMAGE:?set in deploy.env}
     network_mode: host

@@ -1,15 +1,12 @@
 #!/usr/bin/env python
-"""Apply one WorkOS deletion page, then fill accounts missing email or names."""
+"""Drain WorkOS deletions, then fill accounts missing email or names (one pass)."""
 
 import asyncio
 import logging
 import os
 
 from ge_api.db.session import dispose_engine, get_sessionmaker
-from ge_api.services.identity import DatabasePrincipalRepository
-from ge_api.services.identity_lifecycle import IdentityLifecycle, WorkOSDeletionFeed
-from ge_api.services.workos_users import WorkOSUsers
-from ge_core.adapters.oidc_identity import workos_provider
+from ge_api.services.identity_sync import sync_identities
 from ge_core.config import Settings
 from ge_core.process_logging import configure_process_logging
 
@@ -17,19 +14,15 @@ logger = logging.getLogger("ge_identity_sync")
 
 
 async def run() -> None:
-    """Deletions first, so a subject deleted in this page is never filled."""
-    provider = workos_provider(Settings().identity)
-    api_key = os.environ.get("WORKOS_API_KEY", "")
-    feed = WorkOSDeletionFeed(api_key)
+    """The pass the worker's `workos-identity` row also runs; prints what it did."""
     try:
-        sessions = get_sessionmaker()
-        count = await IdentityLifecycle(sessions, provider).reconcile(feed.fetch)
-        print(f"Committed {count} WorkOS deletion events")
-        repository = DatabasePrincipalRepository(
-            sessions, workos_users=WorkOSUsers(api_key, provider)
+        result = await sync_identities(
+            get_sessionmaker(),
+            Settings().identity,
+            os.environ.get("WORKOS_API_KEY", ""),
         )
-        filled = await repository.recover_missing_profiles()
-        print(f"Filled {filled} account profiles from WorkOS")
+        print(f"Committed {result.deleted} WorkOS deletion events")
+        print(f"Filled {result.filled} account profiles from WorkOS")
     finally:
         await dispose_engine()
 

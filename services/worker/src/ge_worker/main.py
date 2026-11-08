@@ -69,7 +69,7 @@ from ge_worker.control_lease import (
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
-from ge_worker.schedules import ensure_reconcile
+from ge_worker.schedules import ensure_reconcile, identity_sync_every
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -256,6 +256,9 @@ async def serve(settings: WorkerSettings) -> None:
                 settings,
                 deployment=get_settings().deployment,
                 dispatcher_id=temporal.dispatcher_workflow_id,
+                identity_sync=identity_sync_every(
+                    get_api_settings(), get_settings().identity
+                ),
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds

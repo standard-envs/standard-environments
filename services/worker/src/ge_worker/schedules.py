@@ -10,6 +10,8 @@ from temporalio.client import Client, ScheduleListActionStartWorkflow
 from temporalio.common import WorkflowIDConflictPolicy
 from temporalio.service import RPCError, RPCStatusCode
 
+from ge_api.settings import ApiSettings
+from ge_core.config import IdentitySettings
 from ge_worker.settings import WorkerSettings
 from ge_worker.workflows.payloads import ReconcileInput, ReconcileRow
 
@@ -34,7 +36,19 @@ class Sweep:
     method: str
 
 
-def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
+def identity_sync_every(
+    api: ApiSettings, identity: IdentitySettings
+) -> timedelta | None:
+    """The identity sync's cadence, or None while the WorkOS key or client is unset."""
+    key = api.workos_api_key
+    if key is None or not key.get_secret_value() or not identity.workos_client_id:
+        return None
+    return timedelta(seconds=api.identity_sync_interval_seconds)
+
+
+def housekeeping(
+    settings: WorkerSettings, identity_sync: timedelta | None = None
+) -> tuple[Sweep, ...]:
     """The Schedule rows; the reconcile interval paces credentials and the estate."""
     reconcile = timedelta(seconds=max(settings.reconcile_interval_seconds, 60))
     rows = [
@@ -73,6 +87,9 @@ def housekeeping(settings: WorkerSettings) -> tuple[Sweep, ...]:
         # Only the worker can read a lane's phase report; the `ge-billing` job prices
         # what this closes, so its schedule runs after this one.
         rows.append(Sweep("usage-close", timedelta(hours=6), "close_usage_attempts"))
+    if identity_sync is not None:
+        # Recovers a lost `user.deleted` webhook and fills profiles WorkOS has not sent.
+        rows.append(Sweep("workos-identity", identity_sync, "sync_workos_identities"))
     if settings.harness_release_sync_interval_seconds > 0:
         sync_every = timedelta(
             seconds=max(settings.harness_release_sync_interval_seconds, 60)
@@ -118,11 +135,12 @@ async def ensure_reconcile(
     *,
     deployment: str,
     dispatcher_id: str,
+    identity_sync: timedelta | None = None,
 ) -> None:
     """Delete this deployment's retired recurring Schedules (or a pre-deployment,
     unsuffixed one), then start its one reconcile loop or hand the running one the
     current registry."""
-    rows = housekeeping(settings)
+    rows = housekeeping(settings, identity_sync)
     async for entry in await client.list_schedules():
         action = entry.schedule.action if entry.schedule else None
         ours = entry.id.endswith(f".{deployment}") or "." not in entry.id

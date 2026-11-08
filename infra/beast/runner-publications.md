@@ -260,7 +260,7 @@ GE_RUNNER_PUBLICATION__ADMISSION_PUBLIC_KEY_FILE=/etc/ge/runner-builder/runner-a
 
 The evaluator also needs the publication public PEM configured above. The signer
 gets no admission private key. The hosted control-plane processes share the VM
-runtime service account: API and identity-sync can retrieve the admission private
+runtime service account: the API can retrieve the admission private
 secret using that identity. Only worker mounts its directory. This is a trusted
 VM boundary, not per-process cloud credential isolation; the VM cannot retrieve
 the publication private key. Keep the independent catalog host denied both
