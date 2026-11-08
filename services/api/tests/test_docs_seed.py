@@ -434,6 +434,23 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         "tasks-create-benchmark",
         "tasks-build-agent",
     }
+    trimmed_tasks = await edit(
+        client,
+        tasks_draft,
+        title="Tasks",
+        targets=[
+            t for t in tasks_draft["targets"] if t["key"] != "tasks-build-agent"
+        ],
+    )
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.status_code == 200, repeated.text
+    tasks_after_reimport = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_tasks['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert tasks_after_reimport["revision_id"] == trimmed_tasks["revision_id"]
+    assert tasks_after_reimport["targets"] == trimmed_tasks["targets"]
     run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
     assert run_targets == {
         "runs": "runs-section-0",
