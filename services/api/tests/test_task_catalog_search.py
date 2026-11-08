@@ -12,12 +12,16 @@ from ge_api.db.tables import (
     CanonicalDatasetPublication,
     CanonicalDatasetTask,
     Task,
+    TaskMetadataDocument,
     TaskTaxonomyAssignment,
 )
+from ge_api.db.tables.task_metadata import SEARCH_LINES
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
+    matched_lines,
+    pattern_problem,
     search_catalog,
 )
 from ge_core.conversation_tools import OPERATIONS
@@ -464,3 +468,271 @@ async def test_the_admission_predicate_agrees_with_run_readiness(
     readiness = await run_readiness(session, [task])
 
     assert admitted is readiness[task.task_id].runnable
+
+
+def metadata_record(
+    *,
+    summary: str = "Compose a short video of a cat in an airport terminal.",
+    deliverable: str = "An h264 mp4 video at /app/output.mp4.",
+    software: tuple[str, ...] = (),
+    servers: tuple[str, ...] = (),
+    difficulty: str | None = None,
+    grading: str = "judge",
+) -> dict:
+    """A document as `task-metadata export` writes it, copied from a2-bench/0005."""
+    return {
+        "mcp": {
+            "count": len(servers),
+            "hints": [],
+            "gateway": None,
+            "servers": [
+                {
+                    "via": "task.toml",
+                    "name": name,
+                    "endpoint": "/usr/local/bin/apex-mcp",
+                    "transport": "stdio",
+                }
+                for name in servers
+            ],
+            "tool_count": None,
+            "declaration": "declared" if servers else "none",
+            "declared_entries": len(servers),
+        },
+        "task": "0005",
+        "shape": {
+            "steps": 0,
+            "language": None,
+            "artifacts": 1,
+            "file_types": {"mp4": 1},
+            "required_keys": [],
+            "files_mentioned": ["/app/output.mp4"],
+        },
+        "schema": 1,
+        "dataset": "a2-bench",
+        "grading": {
+            "nop": "untested",
+            "style": grading,
+            "metric": None,
+            "oracle": "untested",
+            "criteria": None,
+            "evidence": ["tests:judge prompt"],
+            "has_solution": True,
+            "separate_verifier": True,
+        },
+        "declared": {
+            "tags": ["video-generation"],
+            "title": None,
+            "domain": None,
+            "source": None,
+            "authors": ["Skywork/A2-Bench"],
+            "license": "Apache-2.0",
+            "category": None,
+            "difficulty": difficulty,
+            "description": "Elements-to-Video.",
+        },
+        "judgment": {
+            "skills": ["motion plausibility"],
+            "summary": summary,
+            "keywords": ["image-to-video"],
+            "software": list(software),
+            "deliverable": deliverable,
+            "instruction_language": "en",
+        },
+        "extractor": "0.1.0",
+        "task_name": "a2-bench/0005",
+        "environment": {
+            "cpus": 2,
+            "gpus": 0,
+            "compose": False,
+            "workdir": None,
+            "internet": "public",
+            "gpu_types": [],
+            "memory_mb": 4096,
+            "storage_mb": None,
+            "allowed_hosts": None,
+            "agent_timeout_sec": 3600,
+            "verifier_timeout_sec": 900,
+        },
+        "task_version": "1.0.1",
+        "instruction_chars": 1647,
+        "instruction_sha256": "6b10473fa0dfab6233d98d7c47d918596ac12503f05ff9a1c4adbd1d6a12139f",  # noqa: E501
+    }
+
+
+def describe(session, task: Task, **record: object) -> None:
+    """Give *task* the generated document the import would store for it."""
+    session.add(
+        TaskMetadataDocument(
+            task_id=task.task_id,
+            digest=task.digest,
+            instruction_sha256="0" * 64,
+            document=metadata_record(**record),
+            generator={"plugin": "0.1.6", "model": "claude-haiku-5-5"},
+        )
+    )
+
+
+async def test_the_search_text_is_one_named_line_per_field(session, users) -> None:
+    """A line break inside a value stays in its line, so `^name:` holds to a field."""
+    task = (await _catalog(session, 1))[0]
+    describe(
+        session,
+        task,
+        summary="First part.\nSecond part.",
+        servers=("slack", "filesystem"),
+        difficulty="hard",
+    )
+    await session.flush()
+
+    text = await session.scalar(
+        sa.select(TaskMetadataDocument.search_text).where(
+            TaskMetadataDocument.task_id == task.task_id
+        )
+    )
+
+    lines = text.split("\n")
+    assert [line.split(":", 1)[0] for line in lines] == [
+        name for name, _value in SEARCH_LINES
+    ]
+    assert "summary: First part. Second part." in lines
+    assert 'mcp_servers: ["slack", "filesystem"]' in lines
+    assert "difficulty: hard" in lines
+    assert "grading: judge" in lines
+
+
+async def test_a_keyword_reaches_generated_metadata(session, users) -> None:
+    """A word only the generated summary holds still finds its task."""
+    described, _plain = await _catalog(session, 2)
+    describe(session, described, summary="Recover a corrupted Postgres replica")
+
+    page = await _search(session, CatalogFilters(q="postgres replica"))
+
+    assert _names(page) == {described.name}
+
+
+async def test_a_keyword_matches_a_value_and_never_a_line_name(session, users) -> None:
+    """Every document has a `software` line, so the word alone must not match all."""
+    described = (await _catalog(session, 1))[0]
+    describe(session, described, summary="Compose a short video.")
+
+    page = await _search(session, CatalogFilters(q="software"))
+
+    assert _names(page) == set()
+
+
+async def test_a_keyword_is_plain_text_in_metadata(session, users) -> None:
+    """Regular expression characters in a keyword mean themselves."""
+    match, other = await _catalog(session, 2)
+    describe(session, match, summary="Build a C++ (gcc) parser")
+    describe(session, other, summary="Build a C parser")
+
+    page = await _search(session, CatalogFilters(q="C++ (gcc)"))
+
+    assert _names(page) == {match.name}
+
+
+async def test_a_row_carries_its_document_and_none_without_one(session, users) -> None:
+    """A task with no metadata keeps its place in search, holding nothing extra."""
+    described, plain = await _catalog(session, 2)
+    describe(session, described, servers=("slack",))
+
+    rows = {row.task.name: row for row in (await _search(session)).rows}
+
+    assert rows[described.name].metadata["mcp"]["count"] == 1
+    assert rows[plain.name].metadata is None
+
+
+async def test_every_pattern_has_to_hold(session, users) -> None:
+    """Several patterns narrow, like one grep piped into the next."""
+    both, one = await _catalog(session, 2)
+    describe(session, both, summary="Migrate a Postgres schema")
+    describe(session, one, summary="Tune Postgres indexes")
+
+    page = await _search(session, CatalogFilters(patterns=("postgres", "migrat")))
+
+    assert _names(page) == {both.name}
+
+
+async def test_a_pattern_holds_to_one_field_by_its_line_name(session, users) -> None:
+    """`^name:` reads that field alone, so a mention elsewhere does not count."""
+    server, mention = await _catalog(session, 2)
+    describe(session, server, servers=("slack", "filesystem"))
+    describe(session, mention, summary="Summarize a Slack thread")
+
+    page = await _search(session, CatalogFilters(patterns=(r"^mcp_servers:.*slack",)))
+
+    assert _names(page) == {server.name}
+
+
+async def test_a_pattern_can_end_at_the_end_of_a_field(session, users) -> None:
+    """`$` is the end of the line, which is how a fact is matched exactly."""
+    hard, harder = await _catalog(session, 2)
+    describe(session, hard, difficulty="hard")
+    describe(session, harder, difficulty="hard-ish")
+
+    page = await _search(session, CatalogFilters(patterns=(r"^difficulty: hard$",)))
+
+    assert _names(page) == {hard.name}
+
+
+async def test_a_task_with_no_metadata_cannot_match_a_pattern(session, users) -> None:
+    """Patterns read the document, so a task without one is left out."""
+    described, plain = await _catalog(session, 2)
+    describe(session, described)
+    plain.summary = "A cat in an airport terminal"
+
+    page = await _search(session, CatalogFilters(patterns=("terminal",)))
+
+    assert _names(page) == {described.name}
+
+
+async def test_a_pattern_narrows_beside_the_other_filters(session, users) -> None:
+    """A benchmark filter and a pattern both have to hold."""
+    mine = (await _catalog(session, 1, name="bench-a", seed="a"))[0]
+    theirs = (await _catalog(session, 1, name="bench-b", seed="b"))[0]
+    describe(session, mine, summary="Rotate the keys")
+    describe(session, theirs, summary="Rotate the keys")
+
+    page = await _search(
+        session, CatalogFilters(patterns=("rotate",), benchmarks=("bench-a",))
+    )
+
+    assert _names(page) == {mine.name}
+
+
+async def test_a_familiar_word_boundary_means_a_word(session, users) -> None:
+    """In Postgres `\\b` is a backspace, so the usual spelling would find nothing."""
+    word, longer = await _catalog(session, 2)
+    describe(session, word, software=("Go",))
+    describe(session, longer, summary="Going through the ledgers")
+
+    page = await _search(session, CatalogFilters(patterns=(r"\bgo\b",)))
+
+    assert _names(page) == {word.name}
+
+
+async def test_the_matched_lines_are_the_ones_a_pattern_found(session, users) -> None:
+    """Grep shows why a task matched: its lines holding any pattern."""
+    task = (await _catalog(session, 1))[0]
+    describe(session, task, summary="Page the on-call", servers=("slack",))
+    await session.flush()
+
+    found = await matched_lines(session, [task.task_id], ("on-call", r"^mcp_servers:"))
+
+    assert found[task.task_id] == (
+        "summary: Page the on-call",
+        'mcp_servers: ["slack"]',
+    )
+
+
+async def test_a_broken_pattern_is_named_and_leaves_the_session_usable(
+    session, users
+) -> None:
+    """The model reads the database's reason, and the chat's transaction survives."""
+    await _catalog(session, 1)
+    await session.flush()
+
+    problem = await pattern_problem(session, ("fine", "(unclosed"))
+
+    assert "(unclosed" in problem and "parentheses" in problem
+    assert (await _search(session)).total == 1

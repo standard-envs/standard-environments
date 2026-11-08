@@ -1,0 +1,18 @@
+goal = "mimic_scenario"
+
+[user]
+opening = "I want to test agents on what my procurement team does all day. They work out of Slack, Gmail and Oracle Fusion. Can you build a benchmark that looks like that?"
+persona = "You run procurement at a manufacturer and are weighing AI agents for your team. You know your team's tools well and nothing about evals."
+brief = """You want 12 tasks that look like your team's day: the agent has to work across Slack, Gmail and
+Oracle Fusion together, using those systems as tools. A task that only mentions them in its text does
+not count. You have no API keys to hand out, so no task may need one."""
+
+[count]
+min = 12
+max = 12
+
+[constraints]
+no_required_keys = true
+
+[constraints.lines]
+mcp_servers = "(?=.*slack)(?=.*gmail)(?=.*oracle_fusion)"

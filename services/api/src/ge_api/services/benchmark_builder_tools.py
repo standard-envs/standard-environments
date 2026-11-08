@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, fields
 from datetime import UTC, datetime
 from typing import Any
@@ -19,7 +19,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
-from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
+from ge_api.db.tables import (
+    CustomBenchmark,
+    CustomBenchmarkTask,
+    Task,
+    TaskMetadataDocument,
+)
 from ge_api.db.tables.task_qa import (
     BENCHMARK_PICKS,
     TaskQaProposal,
@@ -46,7 +51,10 @@ from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
     CatalogRow,
+    best_summary,
     catalog_tasks,
+    grep_catalog,
+    pattern_problem,
     search_catalog,
 )
 from ge_api.services.task_qa import append_event
@@ -132,6 +140,22 @@ def _declared(task: Task) -> dict[str, Any]:
     return {row.name: getattr(task, row.name) for row in fields(DeclaredLimits)}
 
 
+def _metadata_facts(document: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """A search row's facts from a generated document; `read_task` has it all."""
+    if document is None:
+        return None
+    judgment = document["judgment"]
+    return {
+        "deliverable": judgment.get("deliverable"),
+        "software": judgment.get("software"),
+        "skills": judgment.get("skills"),
+        "mcp_servers": [server["name"] for server in document["mcp"]["servers"]],
+        "grading": document["grading"].get("style"),
+        "internet": document["environment"].get("internet"),
+        "steps": document["shape"].get("steps"),
+    }
+
+
 def _task_row(row: CatalogRow) -> dict[str, Any]:
     """One search result; `digest` is what a list stores for this version."""
     task = row.task
@@ -140,14 +164,29 @@ def _task_row(row: CatalogRow) -> dict[str, Any]:
         "digest": task.digest,
         "name": task.qualified_name,
         "title": task.title,
-        "summary": task.summary,
+        "summary": best_summary(task, row.metadata),
         "difficulty": task.difficulty,
         "benchmark": row.benchmark,
         "labels": row.labels,
         "declared": _declared(task),
         "readiness": row.readiness.model_dump(mode="json"),
         "graded_trial_count": row.graded_trial_count,
+        "metadata": _metadata_facts(row.metadata),
     }
+
+
+def _catalog_filters(args: dict[str, Any], **search: Any) -> CatalogFilters:
+    """The filters a search and a grep share, beside what *search* looks for."""
+    return CatalogFilters(
+        domains=_strings(args.get("domains")),
+        capabilities=_strings(args.get("capabilities")),
+        environments=_strings(args.get("environments")),
+        benchmarks=_strings(args.get("benchmarks")),
+        limits={name: args[name] for name in LIMIT_COLUMNS if name in args},
+        no_required_keys=args.get("no_required_keys", False),
+        include_not_runnable=args.get("include_not_runnable", False),
+        **search,
+    )
 
 
 @dataclass(slots=True)
@@ -216,6 +255,7 @@ class BuilderTools:
                 _strings(args.get("domains")),
                 _strings(args.get("capabilities")),
                 search_tasks=True,
+                search_metadata=True,
             ),
         )
         return {
@@ -241,16 +281,7 @@ class BuilderTools:
         seed = args.get("seed", str(self.conversation.session_id))
         page = await search_catalog(
             self.db,
-            CatalogFilters(
-                q=args.get("q", ""),
-                domains=_strings(args.get("domains")),
-                capabilities=_strings(args.get("capabilities")),
-                environments=_strings(args.get("environments")),
-                benchmarks=_strings(args.get("benchmarks")),
-                limits={name: args[name] for name in LIMIT_COLUMNS if name in args},
-                no_required_keys=args.get("no_required_keys", False),
-                include_not_runnable=args.get("include_not_runnable", False),
-            ),
+            _catalog_filters(args, q=args.get("q", "")),
             seed=seed,
             limit=PAGE_SIZE,
             offset=offset,
@@ -264,8 +295,42 @@ class BuilderTools:
             "untrusted": UNTRUSTED,
         }
 
+    async def grep_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
+        """One page of public tasks whose metadata holds every pattern, each with the
+        lines that matched."""
+        patterns = tuple(args["patterns"])
+        if problem := await pattern_problem(self.db, patterns):
+            raise HTTPException(422, problem)
+        offset = args.get("offset", 0)
+        seed = args.get("seed", str(self.conversation.session_id))
+        page = await grep_catalog(
+            self.db,
+            _catalog_filters(args, patterns=patterns),
+            seed=seed,
+            limit=PAGE_SIZE,
+            offset=offset,
+        )
+        return {
+            "items": [
+                {
+                    "task_id": hit.task.task_id,
+                    "name": hit.task.qualified_name,
+                    "benchmark": hit.benchmark,
+                    "summary": best_summary(hit.task, hit.metadata),
+                    "matched": hit.matched,
+                }
+                for hit in page.hits
+            ],
+            "total": page.total,
+            "by_benchmark": page.by_benchmark,
+            "seed": seed,
+            "next_offset": _next_offset(offset, page.total),
+            "untrusted": UNTRUSTED,
+        }
+
     async def read_task(self, args: dict[str, Any]) -> dict[str, Any]:
-        """A public task's first instruction and `task.toml`, as untrusted text."""
+        """A public task's first instruction, `task.toml` and generated metadata, all
+        untrusted text."""
         task_id = UUID(args["task_id"])
         found_task = await catalog_tasks(self.db, [task_id], include_not_runnable=True)
         task = found_task[task_id][0] if task_id in found_task else None
@@ -278,6 +343,7 @@ class BuilderTools:
         instruction = found.as_posix()
         entries = await read_manifest(self.storage, task.archive_digest)
         source = {"task_id": task.task_id, "name": task.qualified_name}
+        generated = await self.db.get(TaskMetadataDocument, task_id)
         return {
             "untrusted": UNTRUSTED,
             "instruction": QaTools.text_window(
@@ -290,6 +356,7 @@ class BuilderTools:
             "task_toml": (
                 await read_manifest_file(self.storage, entries, "task.toml")
             ).content,
+            "metadata": generated.document if generated else None,
         }
 
     async def _lists(self) -> list[TaskQaProposal]:

@@ -9,6 +9,7 @@ import pytest
 import sqlalchemy as sa
 from fastapi import HTTPException
 from test_dataset_reads_api import _classify, _digest, _member, _publication
+from test_task_catalog_search import describe
 
 from ge_api.db.tables import (
     CanonicalDatasetTask,
@@ -199,6 +200,133 @@ async def test_read_task_marks_its_text_untrusted(session, users) -> None:
     assert read["instruction"]["content"] == INSTRUCTION.decode()
     assert read["instruction"]["source"]["path"] == "instruction.md"
     assert read["task_toml"] == TASK_TOML.decode()
+    assert read["metadata"] is None
+
+
+async def test_read_task_returns_the_whole_generated_document(session, users) -> None:
+    """A candidate's read carries every generated fact, beside its own text."""
+    storage = Storage()
+    dataset = await _publication(session, name="bench", seed="doc", task_count=1)
+    task = _bundled(await _member(session, dataset, ordinal=0, seed="doc"), storage)
+    describe(session, task, servers=("slack",), difficulty="hard")
+    await session.flush()
+
+    read = await _tools(session, storage).call(
+        "read_task", {"task_id": str(task.task_id)}
+    )
+
+    assert read["metadata"]["mcp"]["servers"][0]["name"] == "slack"
+    assert read["metadata"]["declared"]["difficulty"] == "hard"
+
+
+async def test_search_tasks_prefers_the_generated_summary(session, users) -> None:
+    """A row reads the generated summary and adds the facts a pick turns on."""
+    dataset = await _publication(session, name="bench", seed="gen", task_count=1)
+    task = _admit(await _member(session, dataset, ordinal=0, seed="gen"))
+    task.summary = "An author's one-liner"
+    describe(
+        session,
+        task,
+        summary="Recover a Postgres replica after a failover",
+        deliverable="A recovery report.",
+        software=("PostgreSQL",),
+        servers=("slack", "filesystem"),
+        grading="deterministic",
+    )
+    await session.flush()
+
+    row = (await _tools(session).call("search_tasks", {}))["items"][0]
+
+    assert row["summary"] == "Recover a Postgres replica after a failover"
+    assert row["metadata"] == {
+        "deliverable": "A recovery report.",
+        "software": ["PostgreSQL"],
+        "skills": ["motion plausibility"],
+        "mcp_servers": ["slack", "filesystem"],
+        "grading": "deterministic",
+        "internet": "public",
+        "steps": 0,
+    }
+
+
+async def test_search_tasks_keeps_the_authors_summary_without_metadata(
+    session, users
+) -> None:
+    """A task with no document shows its author's summary and no `metadata`."""
+    dataset = await _publication(session, name="bench", seed="old", task_count=1)
+    task = _admit(await _member(session, dataset, ordinal=0, seed="old"))
+    task.summary = "An author's one-liner"
+    await session.flush()
+
+    row = (await _tools(session).call("search_tasks", {}))["items"][0]
+
+    assert (row["summary"], row["metadata"]) == ("An author's one-liner", None)
+
+
+async def test_search_benchmarks_counts_what_metadata_finds(session, users) -> None:
+    """The per-benchmark count agrees with what a task search would return."""
+    dataset = await _publication(session, name="bench", seed="cnt", task_count=2)
+    match = _admit(await _member(session, dataset, ordinal=0, seed="cnt"))
+    _admit(await _member(session, dataset, ordinal=1, seed="cnt"))
+    describe(session, match, summary="Recover a Postgres replica")
+    await session.flush()
+
+    found = await _tools(session).call("search_benchmarks", {"q": "postgres"})
+
+    assert [row["matching_task_count"] for row in found["items"]] == [1]
+
+
+async def test_grep_tasks_returns_the_lines_that_matched(session, users) -> None:
+    """A hit says what it is and why it matched, and stays small."""
+    dataset = await _publication(session, name="bench", seed="grep", task_count=2)
+    match = _admit(await _member(session, dataset, ordinal=0, seed="grep"))
+    other = _admit(await _member(session, dataset, ordinal=1, seed="grep"))
+    describe(session, match, summary="Page the on-call", servers=("slack",))
+    describe(session, other, summary="Page the on-call")
+    await session.flush()
+
+    found = await _tools(session).call(
+        "grep_tasks", {"patterns": ["on-call", r"^mcp_servers:.*slack"]}
+    )
+
+    assert (found["total"], found["by_benchmark"]) == (1, {"bench": 1})
+    assert found["next_offset"] is None
+    assert found["untrusted"] == UNTRUSTED
+    assert found["items"] == [
+        {
+            "task_id": str(match.task_id),
+            "name": match.qualified_name,
+            "benchmark": "bench",
+            "summary": "Page the on-call",
+            "matched": ["summary: Page the on-call", 'mcp_servers: ["slack"]'],
+        }
+    ]
+
+
+async def test_grep_tasks_takes_the_filters_a_search_takes(session, users) -> None:
+    """A limit narrows a grep the same way it narrows a search."""
+    dataset = await _publication(session, name="bench", seed="lim", task_count=2)
+    small = _admit(await _member(session, dataset, ordinal=0, seed="lim"))
+    large = _admit(await _member(session, dataset, ordinal=1, seed="lim"))
+    small.declared_cpus, large.declared_cpus = 1, 8
+    describe(session, small)
+    describe(session, large)
+    await session.flush()
+
+    found = await _tools(session).call(
+        "grep_tasks", {"patterns": ["terminal"], "max_cpus": 2}
+    )
+
+    assert [row["task_id"] for row in found["items"]] == [str(small.task_id)]
+
+
+async def test_grep_tasks_tells_the_model_its_pattern_is_broken(session, users) -> None:
+    """A bad regular expression comes back as a refusal the model can read and fix."""
+    with pytest.raises(HTTPException) as refused:
+        await _tools(session).call("grep_tasks", {"patterns": ["(unclosed"]})
+
+    assert refused.value.status_code == 422
+    assert "(unclosed" in refused.value.detail
 
 
 async def test_read_task_says_when_a_task_has_no_instruction(session, users) -> None:
@@ -303,6 +431,10 @@ async def test_read_task_refuses_a_superseded_version(session, users) -> None:
         ("search_benchmarks", {"limit": 500}),
         ("read_task", {}),
         ("taxonomy", {"q": "x"}),
+        ("grep_tasks", {}),
+        ("grep_tasks", {"patterns": []}),
+        ("grep_tasks", {"patterns": [""]}),
+        ("grep_tasks", {"patterns": ["x"], "q": "y"}),
     ],
 )
 def test_a_malformed_call_is_named_before_it_runs(name, arguments) -> None:

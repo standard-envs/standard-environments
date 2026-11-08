@@ -86,6 +86,9 @@ def _meets(member: Entry, constraints: Entry) -> bool:
         value = member["limits"].get(name)
         if value is None or value > bound:
             return False
+    for line, pattern in constraints.get("lines", {}).items():
+        if not re.search(pattern, (member["lines"] or {}).get(line, ""), re.IGNORECASE):
+            return False
     return not constraints.get("no_required_keys") or member["no_required_keys"]
 
 

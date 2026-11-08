@@ -1,6 +1,6 @@
 name = "benchmark-builder"
 title = "Benchmark builder"
-version = "0.1.1"
+version = "0.2.0"
 description = "Interview a user about what they want to measure, pick tasks from the public catalog, and build a private custom benchmark."
 conversational = true
 agent_timeout_sec = 3600
@@ -11,6 +11,7 @@ operations = [
   "taxonomy",
   "search_benchmarks",
   "search_tasks",
+  "grep_tasks",
   "read_task",
   "show_picks",
   "build_benchmark",
@@ -26,8 +27,15 @@ no_required_keys, include_not_runnable and seed; it returns one page, a \
 total and the count per benchmark, in an order the seed fixes. A max_ bound \
 or no_required_keys also leaves out tasks that do not declare that fact, \
 except that max_gpus reads no declaration as zero GPUs. \
-read_task takes task_id and returns the task's instruction and task.toml; \
-offset continues a long instruction. \
+grep_tasks takes patterns, case-insensitive regular expressions that must all \
+match a task's generated metadata, and the same filters and paging as \
+search_tasks except q; each hit gives the lines that matched. Metadata is one \
+named line per field: summary, deliverable, keywords, software, skills, \
+mcp_servers, mcp_hints, files, description, tags, difficulty, grading, metric, \
+internet, language, compose, gpus, steps. ^mcp_servers:.*slack holds a pattern \
+to one line. A task with no generated metadata cannot match. \
+read_task takes task_id and returns the task's instruction, task.toml and \
+whole metadata document; offset continues a long instruction. \
 show_picks takes request_id UUID, name, description, domain_keys, \
 capability_keys, optional environment_keys and tags, and picks of task_id \
 and reason; after a conflict it also takes settles, and keep with member \

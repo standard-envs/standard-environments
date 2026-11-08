@@ -680,7 +680,8 @@ tools, so it does not see these two (the rule at `TASK_QA_SPEC`).
 `conversation_tools.OPERATIONS` is the registry: a row has a name, a handler key, a write flag,
 an optional JSON Schema for its arguments and an optional role, which `runtime_tool` requires of
 the session's owner. Handler `builder` reaches `BuilderTools`
-(`okf/architectures/benchmark-builder.md`). A manifest naming an unknown operation, or listing
+(`okf/architectures/benchmark-builder.md`). The builder's `search_tasks` and `grep_tasks` rows share
+one filter schema, `_CATALOG_FILTERS`, so a new filter reaches both. A manifest naming an unknown operation, or listing
 operations with no description, fails at load. The agent sees one `ge` tool whose `operation` enum
 is the plugin's list, and Task QA's spec is held byte-identical by a hash in
 `test_conversation_tools.py`. A plugin with no operations gets no tool. The container refuses an

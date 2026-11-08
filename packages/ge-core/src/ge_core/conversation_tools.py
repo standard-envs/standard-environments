@@ -51,6 +51,25 @@ def _arguments(*required: str, **properties: Any) -> dict[str, Any]:
     }
 
 
+#: What narrows a catalog search and a grep alike.
+_CATALOG_FILTERS: dict[str, Any] = {
+    "domains": _TERMS,
+    "capabilities": _TERMS,
+    "environments": _TERMS,
+    "benchmarks": _TERMS,
+    "max_agent_timeout_sec": _BOUND,
+    "max_cpus": _BOUND,
+    "max_memory_mb": _BOUND,
+    "max_gpus": _BOUND,
+    "max_mcp_servers": _BOUND,
+    "max_instruction_bytes": _BOUND,
+    "no_required_keys": {"type": "boolean"},
+    "include_not_runnable": {"type": "boolean"},
+    "seed": {"type": "string", "minLength": 1},
+    "offset": _OFFSET,
+}
+
+
 OPERATIONS: dict[str, Operation] = {
     row.name: row
     for row in (
@@ -97,22 +116,15 @@ OPERATIONS: dict[str, Operation] = {
         Operation(
             "search_tasks",
             "builder",
+            arguments=_arguments(q={"type": "string"}, **_CATALOG_FILTERS),
+        ),
+        Operation(
+            "grep_tasks",
+            "builder",
             arguments=_arguments(
-                q={"type": "string"},
-                domains=_TERMS,
-                capabilities=_TERMS,
-                environments=_TERMS,
-                benchmarks=_TERMS,
-                max_agent_timeout_sec=_BOUND,
-                max_cpus=_BOUND,
-                max_memory_mb=_BOUND,
-                max_gpus=_BOUND,
-                max_mcp_servers=_BOUND,
-                max_instruction_bytes=_BOUND,
-                no_required_keys={"type": "boolean"},
-                include_not_runnable={"type": "boolean"},
-                seed={"type": "string", "minLength": 1},
-                offset=_OFFSET,
+                "patterns",
+                patterns={**_TERMS, "minItems": 1},
+                **_CATALOG_FILTERS,
             ),
         ),
         Operation(

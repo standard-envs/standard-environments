@@ -1,7 +1,7 @@
 # The benchmark-builder evals: one Harbor task per folder under cases/. The agent runs the shipped
 # skill against a frozen catalog and a simulated user who holds a hidden brief. A new case is a new
 # folder and a version bump.
-version = "0.1.1"
+version = "0.2.0"
 dataset = "benchmark-builder"
 schema_version = "1.4"
 canary = "81ef0b6e-ba41-4a80-a99b-9ae04d0fcf07"

@@ -1,0 +1,35 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T21:02:39Z"
+  kind: reread
+  status: pass
+  method: "Read each note in full; checked the Operations, Catalog search, Rules users see, Table, frozen catalog and grade passages against task_catalog_search.py, benchmark_builder_tools.py, dataset_filters.py, task_metadata.py, snapshot.py, world/catalog.py and rubric/checks.py. The list-and-build section and the import steps are unchanged and were not re-read against code."
+  details: "Added grep_tasks, generated summaries and metadata blocks on search rows, the search_text column, the q match on metadata, and the [constraints.lines] case field."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T21:02:39Z"
+  kind: reread
+  status: pass
+  method: "Read each note in full; checked the Operations, Catalog search, Rules users see, Table, frozen catalog and grade passages against task_catalog_search.py, benchmark_builder_tools.py, dataset_filters.py, task_metadata.py, snapshot.py, world/catalog.py and rubric/checks.py. The list-and-build section and the import steps are unchanged and were not re-read against code."
+  details: "Added grep_tasks, generated summaries and metadata blocks on search rows, the search_text column, the q match on metadata, and the [constraints.lines] case field."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T21:02:39Z"
+  kind: reread
+  status: pass
+  method: "Read each note in full; checked the Operations, Catalog search, Rules users see, Table, frozen catalog and grade passages against task_catalog_search.py, benchmark_builder_tools.py, dataset_filters.py, task_metadata.py, snapshot.py, world/catalog.py and rubric/checks.py. The list-and-build section and the import steps are unchanged and were not re-read against code."
+  details: "Added grep_tasks, generated summaries and metadata blocks on search rows, the search_text column, the q match on metadata, and the [constraints.lines] case field."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T21:02:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because conversation_tools.py and dataset_filters.py changed. Read the registry paragraph of task-qa.md and the keyword-search paragraph of dataset-taxonomy-publication.md and added one sentence to each; the rest of both notes was not read."
+  details: "One sentence each: the shared filter schema, and search_metadata, which GET /datasets never sets."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T21:02:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because conversation_tools.py and dataset_filters.py changed. Read the registry paragraph of task-qa.md and the keyword-search paragraph of dataset-taxonomy-publication.md and added one sentence to each; the rest of both notes was not read."
+  details: "One sentence each: the shared filter schema, and search_metadata, which GET /datasets never sets."

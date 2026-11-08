@@ -1,0 +1,16 @@
+{
+ "slug": "excel-through-openpyxl",
+ "goal": "metadata_only",
+ "sort": null,
+ "count": {
+  "min": 8,
+  "max": 8
+ },
+ "constraints": {
+  "no_required_keys": true,
+  "lines": {
+   "software": "openpyxl"
+  }
+ },
+ "opening": "I need a benchmark of spreadsheet work where the agent edits real workbooks with openpyxl."
+}

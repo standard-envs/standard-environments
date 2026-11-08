@@ -1,5 +1,6 @@
 """Shared publication and membership predicates for benchmark discovery."""
 
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from uuid import UUID
@@ -12,6 +13,7 @@ from ge_api.db.tables import CanonicalDatasetTask as Membership
 from ge_api.db.tables import (
     Dataset,
     Task,
+    TaskMetadataDocument,
     TaskTaxonomyAssignment,
 )
 from ge_api.services.visibility import visible_to
@@ -25,6 +27,8 @@ class PublicationFilters:
     domains: tuple[str, ...] = ()
     capabilities: tuple[str, ...] = ()
     search_tasks: bool = False
+    #: Also match *q* in generated metadata; only the builder's search asks for it.
+    search_metadata: bool = False
 
     @property
     def filters_tasks(self) -> bool:
@@ -175,6 +179,17 @@ def task_text_set(q: str) -> sa.Select[tuple[UUID]]:
     return query.where(sa.or_(*matches))
 
 
+def metadata_text_set(q: str) -> sa.Select[tuple[UUID]]:
+    """Tasks whose generated metadata holds *q* in a field's value. A line's name does
+    not count, or a search for `software` would be every document."""
+    literal = re.sub(r"(\W)", r"\\\1", q)
+    return sa.select(TaskMetadataDocument.task_id).where(
+        TaskMetadataDocument.search_text.regexp_match(
+            f"(?n)^[a-z_]+: .*{literal}", flags="i"
+        )
+    )
+
+
 def metadata_match(filters: PublicationFilters) -> sa.ColumnElement[bool]:
     return sa.or_(
         Publication.name.icontains(filters.q, autoescape=True),
@@ -194,7 +209,10 @@ def matching_members(
     if filters.capabilities:
         conditions.append(taxonomy_match(TaxonomyAxis.CAPABILITY, filters.capabilities))
     if filters.q and filters.search_tasks:
-        conditions.append(sa.or_(metadata_match(filters), task_text_match(filters.q)))
+        text = [metadata_match(filters), task_text_match(filters.q)]
+        if filters.search_metadata:
+            text.append(Task.task_id.in_(metadata_text_set(filters.q)))
+        conditions.append(sa.or_(*text))
     return (
         sa.select(Membership.dataset_id, Task.task_id)
         .join(

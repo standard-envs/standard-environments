@@ -21,6 +21,7 @@ from ge_api.db.tables import (
     Task,
     TaskMetadataDocument,
 )
+from ge_api.db.tables.task_metadata import SEARCH_TEXT
 from ge_api.services import task_metadata_import
 from ge_api.services.task_metadata_import import import_task_metadata
 from ge_api.testing import write_bundle
@@ -42,6 +43,19 @@ def test_the_migration_follows_its_parent_and_cascades_from_tasks() -> None:
     # migration, and test_exactly_one_alembic_head owns that (test_migrations.py).
     assert module.down_revision == "9f3d7a2c4e61"
     assert '"task_metadata_documents"' in source and 'ondelete="CASCADE"' in source
+
+
+def test_the_search_text_migration_holds_the_models_expression() -> None:
+    """The migration keeps its own copy, which must be what the model says is stored."""
+    path = Path(
+        "services/api/migrations/versions/20261108_task_metadata_search_text.py"
+    )
+    spec = importlib.util.spec_from_file_location("task_metadata_search_text", path)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    assert module.SEARCH_TEXT == SEARCH_TEXT
 
 
 def _digest(seed: str) -> str:
