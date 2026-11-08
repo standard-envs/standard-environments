@@ -57,9 +57,9 @@ Thresholds are `IMPLICIT_SHARE` (0.40), `EXPLICIT_FLOOR` (0.05), `EXPLICIT_MARKE
 | Class | Meaning |
 | --- | --- |
 | `implicit` | Unmarked call 2 reads at least 40% of the prompt. |
-| `explicit-only` | Unmarked is under 5%, marked is at least 40%, and both modes share a provider. |
+| `explicit-only` | Unmarked is under 5%, marked is at least 40%, and both modes share a provider, on at least two paired repeats. One repeat never gets this class. |
 | `marking-hurts` | Unmarked is at least 40% and marked is under half of that on every repeat. One repeat never gets this class. |
-| `flaky` | One mode flips between at least 40% and under 5% across repeats, or the drop is not on every repeat. Not a row. |
+| `flaky` | One mode flips between at least 40% and under 5% across repeats, or the drop is not on every repeat, or too few paired repeats finished to apply another class (check `stopped_before_cap`). Not a row. |
 | `neither` | Both modes stay under 5% on every repeat. Retest with a longer gap before trusting it. The default gap is 12 seconds; 3 seconds hides slow providers. |
 | `provider-confound` | The two modes were served by different providers. Not a marker effect. |
 | `error` | Any call was not HTTP 200. |
