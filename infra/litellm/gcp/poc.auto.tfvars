@@ -1,6 +1,8 @@
 project_id       = "general-envs-poc-20260824"
 region           = "us-east1"
 environment_name = "poc"
+# The address Settings shows beside a gateway key (needs a CNAME to ghs.googlehosted.com).
+runtime_public_domain = "gateway.standardenvs.com"
 # The main VM calls LiteLLM management as the GE runtime account (KTD1).
 management_invoker_members = ["serviceAccount:ge-dev-runtime@general-envs-poc-20260824.iam.gserviceaccount.com"]
 # The principal's laptop calls LiteLLM management by impersonating the control client.

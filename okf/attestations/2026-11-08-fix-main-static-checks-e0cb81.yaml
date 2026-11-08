@@ -1,0 +1,42 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/fix-main-static-checks"
+  at: "2026-11-08T22:14:17Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because services/api/openapi.json changed. Searched each note for docs/seed and SeedUpdate: none mention them. The notes were not re-read; the regenerated file only adds the /docs/seed/update route and its SeedUpdate schema, which PR 1652 added in code."
+  details: "openapi.json regenerated to include the route PR 1652 added."

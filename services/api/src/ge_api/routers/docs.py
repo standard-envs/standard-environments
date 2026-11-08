@@ -570,3 +570,11 @@ async def get_image(
 async def seed_pages(principal: CurrentUser, session: DbSession) -> dict:
     """Import checked-in guides as private drafts without replacing existing pages."""
     return await docs_seed.import_guides(session, principal)
+
+
+@router.post("/seed/update")
+async def update_seed_pages(
+    body: content.SeedUpdate, principal: CurrentUser, session: DbSession
+) -> dict:
+    """Bring every checked-in guide's draft to its file, publishing on request."""
+    return await docs_seed.update_guides(session, principal, publish=body.publish)

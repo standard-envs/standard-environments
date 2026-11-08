@@ -2,12 +2,22 @@
 
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
-import { MessageSquare } from "lucide-react";
+import { Info, Lightbulb, MessageSquare, OctagonAlert, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { DocsBlock, DocsInline } from "@/data/docs-client";
 import { API_BASE_URL } from "@/lib/api-base";
+import { DocsCode, DocsCodeTabs, docsCodeLabel } from "./docs-code";
 import { DocsDiagram } from "./docs-diagram";
+import styles from "./docs-blocks.module.css";
 
 const colors: Record<string, string> = { gray: "#787774", brown: "#9f6b53", red: "#c73631", orange: "#bc6b21", yellow: "#a98116", green: "#337b54", blue: "#2874ad", purple: "#8053a8", pink: "#b54b82" };
+
+/** A quote given one of these backgrounds is a callout; any other quote stays a quote. */
+const CALLOUTS: Record<string, { label: string; Icon: LucideIcon }> = {
+  blue: { label: "Note", Icon: Info },
+  green: { label: "Tip", Icon: Lightbulb },
+  yellow: { label: "Warning", Icon: TriangleAlert },
+  red: { label: "Danger", Icon: OctagonAlert },
+};
 
 /** Admit ordinary web and local links while excluding executable protocols. */
 export function docsSafeHref(value: string): string | undefined {
@@ -20,10 +30,10 @@ function inlineContent(items: DocsInline[] = []): ReactNode {
   return items.map(/** Render one persisted inline span. */ (item, index) => {
     if (item.type === "link") {
       const href = docsSafeHref(item.href ?? "");
-      return href ? <a key={index} href={href} className="text-accent underline">{inlineContent(item.content)}</a> : <Fragment key={index}>{inlineContent(item.content)}</Fragment>;
+      return href ? <a key={index} href={href} className={styles.link}>{inlineContent(item.content)}</a> : <Fragment key={index}>{inlineContent(item.content)}</Fragment>;
     }
     let text: ReactNode = item.text ?? "";
-    if (item.styles?.code) text = <code className="rounded bg-panel px-1 font-mono text-sm">{text}</code>;
+    if (item.styles?.code) text = <code className={styles.inlineCode}>{text}</code>;
     if (item.styles?.bold) text = <strong>{text}</strong>;
     if (item.styles?.italic) text = <em>{text}</em>;
     if (item.styles?.underline) text = <u>{text}</u>;
@@ -121,7 +131,7 @@ function boundedSpan(value: unknown): number {
 function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[] | undefined> }) {
   const widths = content.columnWidths?.map(/** Discard invalid preview widths. */ (width) => typeof width === "number" && width > 0 && width <= 4096 ? width : undefined);
   const occupiedUntil: number[] = [];
-  return <div className="overflow-auto"><table className={`border-collapse text-left ${widths?.some(/** Detect any explicit column width. */ (width) => width !== undefined) ? "" : "w-full"}`}>
+  return <div className={styles.tableFrame}><table className={`${styles.table} ${widths?.some(/** Detect any explicit column width. */ (width) => width !== undefined) ? "" : "w-full"}`}>
     {widths?.length ? <colgroup>{widths.map(/** Apply each retained width to its column. */ (width, index) => <col key={index} style={width === undefined ? undefined : { width }} />)}</colgroup> : null}
     <tbody>{content.rows.map(/** Render a row while tracking spans from previous rows. */ (row, index) => {
       let column = 0;
@@ -139,19 +149,36 @@ function Table({ content }: { content: Exclude<DocsBlock["content"], DocsInline[
       const Cell = headerRow || headerColumn ? "th" : "td";
       const alignment = props?.textAlignment;
       const backgroundColor = colors[String(props?.backgroundColor)];
-      return <Cell key={cellIndex} scope={headerRow ? "col" : headerColumn ? "row" : undefined} colSpan={colspan} rowSpan={rowspan} className={`border border-border p-2 ${headerRow || headerColumn ? "bg-panel font-semibold" : ""}`} style={{ textAlign: alignment === "left" || alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{inlineContent(Array.isArray(cell) ? cell : cell.content)}</Cell>;
+      return <Cell key={cellIndex} scope={headerRow ? "col" : headerColumn ? "row" : undefined} colSpan={colspan} rowSpan={rowspan} data-header={headerRow || headerColumn || undefined} style={{ textAlign: alignment === "left" || alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined }}>{inlineContent(Array.isArray(cell) ? cell : cell.content)}</Cell>;
     })}</tr>;
     })}</tbody>
   </table></div>;
 }
 
+/** Options the block list hands one block because of its neighbours. */
+type BlockPlacement = { listNumber?: number; step?: boolean; codeHeader?: ReactNode };
+type BlockContext = { onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; revealBlockId?: string };
+
+/** Read the stored source of a code block. */
+function codeSource(block: DocsBlock): string {
+  return Array.isArray(block.content) ? docsInlineText(block.content) : "";
+}
+
+/** Tell whether a block renders in a code window rather than as a diagram. */
+function isCodeWindow(block: DocsBlock): boolean {
+  return block.type === "codeBlock" && block.props?.language !== "mermaid";
+}
+
 /** Render a single read-only block using its persisted ID as its deep-link anchor. */
-function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: { block: DocsBlock; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix: string; listNumber?: number }) {
+function Block({ block, context, placement = {} }: { block: DocsBlock; context: BlockContext; placement?: BlockPlacement }) {
+  const { onBlockClick, selectedBlockId, idPrefix, revealBlockId } = context;
+  const { listNumber, step, codeHeader } = placement;
   const content = Array.isArray(block.content) ? inlineContent(block.content) : null;
+  const callout = block.type === "quote" ? CALLOUTS[String(block.props?.backgroundColor)] : undefined;
   let body: ReactNode;
   if (block.type === "heading") {
     const level = Number(block.props?.level ?? 1);
-    body = level === 1 ? <h2 className="text-xl font-semibold leading-snug mt-2">{content}</h2> : level === 2 ? <h3 className="text-lg font-semibold leading-snug mt-2">{content}</h3> : <h4 className="text-base font-semibold leading-snug mt-2">{content}</h4>;
+    body = level === 1 ? <h2 className={styles.h1}>{content}</h2> : level === 2 ? <h3 className={styles.h2}>{content}</h3> : <h4 className={styles.h3}>{content}</h4>;
   } else if (block.type === "image") {
     const src = docsImageUrl(block.props?.url);
     const width = Number(block.props?.previewWidth);
@@ -159,60 +186,69 @@ function Block({ block, onBlockClick, selectedBlockId, idPrefix, listNumber }: {
     const name = String(block.props?.name ?? "") || "Documentation image";
     body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
-    body = block.props?.language === "mermaid" ? <DocsDiagram code={Array.isArray(block.content) ? docsInlineText(block.content) : ""} /> : <pre className="overflow-auto rounded-lg border border-border-soft bg-panel p-4 text-sm"><code>{content}</code></pre>;
+    body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
+  } else if (callout) {
+    body = <aside role="note" aria-label={callout.label} className={styles.callout} data-kind={callout.label.toLowerCase()}><callout.Icon aria-hidden="true" size={16} className={styles.calloutIcon} /><div data-doc-block-content={block.id} className="min-w-0">{content}</div></aside>;
   } else if (block.type === "quote") {
-    body = <blockquote className="border-l-2 border-border pl-4 italic">{content}</blockquote>;
+    body = <blockquote className={styles.quote}>{content}</blockquote>;
   } else if (block.type === "divider") {
-    body = <hr className="border-border" />;
+    body = <hr className={styles.divider} />;
   } else if (block.type === "table" && block.content && !Array.isArray(block.content)) {
     body = <Table content={block.content} />;
   } else if (block.type === "checkListItem") {
     body = <div className="flex gap-3"><input type="checkbox" disabled checked={Boolean(block.props?.checked)} aria-label={Array.isArray(block.content) ? docsInlineText(block.content) : "Checklist item"} /><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+  } else if (step) {
+    body = <div className={styles.stepHead}><span data-step-number className={styles.stepNumber}>{listNumber}<span className="sr-only">.</span></span><p data-doc-block-content={block.id} className={styles.stepTitle}>{content}</p></div>;
   } else if (block.type === "bulletListItem" || block.type === "numberedListItem") {
-    body = <div className="flex gap-3"><span aria-hidden={block.type === "bulletListItem" ? true : undefined}>{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
+    body = <div className={styles.listItem}><span aria-hidden={block.type === "bulletListItem" ? true : undefined} className={styles.marker}>{block.type === "numberedListItem" ? `${listNumber}.` : "•"}</span><p data-doc-block-content={block.id} className="min-w-0">{content}</p></div>;
   } else {
-    body = <p className="min-h-5 whitespace-pre-wrap">{content}</p>;
+    body = <p className="min-h-5">{content}</p>;
   }
   const alignment = block.props?.textAlignment;
-  const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: colors[String(block.props?.backgroundColor)] ? `${colors[String(block.props?.backgroundColor)]}24` : undefined } as const;
-  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id}  className={`group/doc-block relative scroll-mt-20 rounded py-1 pr-7 ${selectedBlockId === block.id ? "bg-accent/10 ring-1 ring-accent" : ""}`}>
+  const backgroundColor = callout ? undefined : colors[String(block.props?.backgroundColor)];
+  const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined } as const;
+  const childContext = <DocsBlocks blocks={block.children ?? []} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} revealBlockId={revealBlockId} />;
+  const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "table", "codeBlock"].includes(block.type) || Boolean(callout);
+  return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} data-block-type={block.type} className={`group/doc-block relative scroll-mt-20 rounded pr-7 ${selectedBlockId === block.id ? styles.selected : ""}`}>
     {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
       <summary className="cursor-pointer"><div data-doc-block-content={block.id} style={blockStyle}>{body}</div></summary>
-      <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>
+      <div className="ml-5">{childContext}</div>
     </details> : <>
-      <div data-doc-block-content={["bulletListItem", "numberedListItem", "checkListItem", "image", "table"].includes(block.type) || block.type === "codeBlock" && block.props?.language === "mermaid" ? undefined : block.id} style={blockStyle}>{body}</div>
-      {!!block.children?.length && <div className="ml-5"><DocsBlocks blocks={block.children} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} /></div>}
+      <div data-doc-block-content={contentOnInner ? undefined : block.id} style={blockStyle}>{body}</div>
+      {!!block.children?.length && <div className={step ? styles.stepBody : "ml-5"}>{childContext}</div>}
     </>}
   </div>;
 }
 
 /** Read-only rendering shared by published pages, previews, and revision history. */
-export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "" }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string }) {
+export function DocsBlocks({ blocks, onBlockClick, selectedBlockId, idPrefix = "", revealBlockId }: { blocks: DocsBlock[]; onBlockClick?: (id: string) => void; selectedBlockId?: string | null; idPrefix?: string; revealBlockId?: string }) {
+  const context: BlockContext = { onBlockClick, selectedBlockId, idPrefix, revealBlockId };
   const rendered: ReactNode[] = [];
-  let listItems: ReactNode[] = [];
-  let listKind: "numbered" | "bullet" | undefined;
-  let listKey = "";
-  let listNumber = 0;
-  /** Close a contiguous run without merging different list kinds. */
-  function flushList() {
-    if (!listKind || !listItems.length) return;
-    const List = listKind === "numbered" ? "ol" : "ul";
-    rendered.push(<List key={`list-${listKey}`} role="list" className="list-none space-y-1">{listItems}</List>);
-    listItems = [];
-    listKind = undefined;
-    listNumber = 0;
-  }
-  for (const block of blocks) {
+  let index = 0;
+  while (index < blocks.length) {
+    const block = blocks[index]!;
     const kind = block.type === "numberedListItem" ? "numbered" : block.type === "bulletListItem" ? "bullet" : undefined;
-    if (kind !== listKind) flushList();
     if (kind) {
-      if (!listKind) { listKind = kind; listKey = block.id; }
-      const start = block.props?.start;
-      listNumber = kind === "numbered" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : listNumber + 1 : 0;
-      listItems.push(<li key={block.id} value={kind === "numbered" ? listNumber : undefined}><Block block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} listNumber={listNumber} /></li>);
-    } else rendered.push(<Block key={block.id} block={block} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} />);
+      const run: { block: DocsBlock; number: number }[] = [];
+      let number = 0;
+      for (; index < blocks.length && blocks[index]!.type === block.type; index++) {
+        const item = blocks[index]!;
+        const start = item.props?.start;
+        number = kind === "numbered" ? typeof start === "number" && Number.isInteger(start) && start >= 1 && start <= 100_000 ? start : number + 1 : 0;
+        run.push({ block: item, number });
+      }
+      const List = kind === "numbered" ? "ol" : "ul";
+      const steps = kind === "numbered" && run.some(/** Detect items with nested detail. */ (item) => item.block.children?.length);
+      rendered.push(<List key={`list-${block.id}`} role="list" data-steps={steps || undefined} className={steps ? styles.steps : styles.list}>{run.map(/** Render one list item. */ (item) => <li key={item.block.id} value={kind === "numbered" ? item.number : undefined} className={steps ? styles.step : undefined}><Block block={item.block} context={context} placement={{ listNumber: item.number, step: steps }} /></li>)}</List>);
+    } else if (isCodeWindow(block) && index + 1 < blocks.length && isCodeWindow(blocks[index + 1]!)) {
+      const group: DocsBlock[] = [];
+      for (; index < blocks.length && isCodeWindow(blocks[index]!); index++) group.push(blocks[index]!);
+      rendered.push(<DocsCodeTabs key={`tabs-${block.id}`} items={group.map(/** Label each sample for its tab. */ (item) => ({ id: item.id, label: docsCodeLabel(codeSource(item), item.props?.language) }))} revealBlockId={revealBlockId} renderPanel={/** Draw one sample with the shared tab strip when it is showing. */ (id, tabs) => <Block block={group.find(/** Find this panel's block. */ (item) => item.id === id)!} context={context} placement={{ codeHeader: tabs }} />} />);
+    } else {
+      rendered.push(<Block key={block.id} block={block} context={context} />);
+      index++;
+    }
   }
-  flushList();
-  return <div className="docs-blocks space-y-1 whitespace-pre-wrap break-words text-sm leading-[1.6]">{rendered}</div>;
+  return <div className={`docs-blocks whitespace-pre-wrap ${styles.blocks}`}>{rendered}</div>;
 }

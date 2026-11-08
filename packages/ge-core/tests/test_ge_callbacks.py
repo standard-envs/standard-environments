@@ -10,7 +10,10 @@ import types
 from datetime import UTC, datetime
 from pathlib import Path
 
+import litellm
 import pytest
+from litellm.exceptions import AuthenticationError
+from litellm.types.utils import CredentialItem
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -210,3 +213,43 @@ async def test_stamped_row_built_by_get_logging_payload_carries_served_by_on_bot
     assert row.get("prompt_tokens") == 5000
     assert metadata["spend_logs_metadata"]["served_by"] == "Wafer"
     assert metadata["spend_logs_metadata"]["route"] == call_type
+
+
+async def test_guard_refuses_a_named_credential_holding_no_key(monkeypatch) -> None:
+    """A missing credential must never fall back to the gateway's own provider key."""
+    monkeypatch.setattr(litellm, "credential_list", [])
+
+    with pytest.raises(AuthenticationError):
+        await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+            {"litellm_credential_name": "ge-gw-cred-x", "model": "openrouter/*"},
+            "acompletion",
+        )
+
+
+async def test_guard_passes_a_named_credential_holding_a_key(monkeypatch) -> None:
+    """A saved key, or a retired one's dead value, goes on to the provider."""
+    item = CredentialItem(
+        credential_name="ge-gw-cred-x",
+        credential_info={},
+        credential_values={"api_key": "ge-revoked"},
+    )
+    monkeypatch.setattr(litellm, "credential_list", [item])
+    kwargs = {"litellm_credential_name": "ge-gw-cred-x", "model": "anthropic/*"}
+
+    returned = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "acompletion"
+    )
+
+    assert returned is kwargs
+
+
+async def test_guard_ignores_a_call_naming_no_credential(monkeypatch) -> None:
+    """Job and platform entries carry their own key and are not this guard's concern."""
+    monkeypatch.setattr(litellm, "credential_list", [])
+    kwargs = {"api_key": "sk-entry", "model": "openrouter/deepseek/deepseek-v4-flash"}
+
+    returned = await _callbacks().proxy_handler_instance.async_pre_call_deployment_hook(
+        kwargs, "acompletion"
+    )
+
+    assert returned is kwargs
