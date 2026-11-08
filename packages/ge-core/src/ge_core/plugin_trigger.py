@@ -1,5 +1,5 @@
 """What a triggered plugin's intake and the worker agree on: the notices it is handed,
-the events it returns, and how the worker finds the intake the manifest names."""
+the events it returns, and how a function a manifest names is found in the plugin."""
 
 from __future__ import annotations
 
@@ -9,9 +9,9 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 
-from ge_core.run_plugins import Plugin, PluginManifestError
+from ge_core.run_plugins import Plugin, PluginManifestError, entry_parts
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,13 +69,11 @@ def subscription_path(project: str, base: str, deployment: str) -> str:
     return f"projects/{project}/subscriptions/{base}-{deployment}"
 
 
-def load_intake(found: Plugin) -> Intake:
-    """The intake function *found*'s manifest names, its package imported from the
-    plugin folder under a name no other plugin's shares."""
-    spec = found.manifest.trigger
-    if spec is None:
-        raise PluginManifestError(f"{found.name}: the plugin has no trigger")
-    package = (found.folder / spec.package).resolve()
+def load_plugin_function(found: Plugin, entry: str) -> Callable[..., Any]:
+    """The function *entry* (`<package folder>:<function>`) names, its package imported
+    from the plugin folder under a name no other plugin's shares."""
+    folder, function = entry_parts(entry)
+    package = (found.folder / folder).resolve()
     where = hashlib.sha256(str(package).encode()).hexdigest()[:12]
     module_name = f"ge_plugin_intake_{found.name.replace('-', '_')}_{where}"
     module = sys.modules.get(module_name)
@@ -86,7 +84,7 @@ def load_intake(found: Plugin) -> Intake:
             submodule_search_locations=[str(package)],
         )
         if module_spec is None or module_spec.loader is None:
-            raise PluginManifestError(f"{found.name}: cannot import {spec.package}")
+            raise PluginManifestError(f"{found.name}: cannot import {folder}")
         module = importlib.util.module_from_spec(module_spec)
         sys.modules[module_name] = module
         try:
@@ -94,9 +92,29 @@ def load_intake(found: Plugin) -> Intake:
         except BaseException:
             del sys.modules[module_name]
             raise
-    entry = getattr(module, spec.function, None)
-    if not callable(entry):
-        raise PluginManifestError(
-            f"{found.name}: {spec.package} has no function {spec.function}"
-        )
-    return entry
+    found_function = getattr(module, function, None)
+    if not callable(found_function):
+        raise PluginManifestError(f"{found.name}: {folder} has no function {function}")
+    return found_function
+
+
+def load_intake(found: Plugin) -> Intake:
+    """The intake function *found*'s manifest names."""
+    spec = found.manifest.trigger
+    if spec is None:
+        raise PluginManifestError(f"{found.name}: the plugin has no trigger")
+    return cast(Intake, load_plugin_function(found, spec.intake))
+
+
+def google_token(credentials: Any) -> Callable[[], str]:
+    """A token supplier over *credentials*, refreshed when it has expired."""
+
+    def token() -> str:
+        """A valid access token of the credentials' account."""
+        if not credentials.valid:
+            from google.auth.transport.requests import Request
+
+            credentials.refresh(Request())
+        return str(credentials.token)
+
+    return token

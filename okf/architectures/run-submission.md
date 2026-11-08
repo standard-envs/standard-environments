@@ -2699,7 +2699,8 @@ The import records that store's scope beside its private snapshot digest; the co
   folder and a native log beside an ATIF stay in storage. The recorded listing counts them under
   `omitted_unrecorded`, and a regrade still reads every file. Its named objects sit beside each other under `plugin-runs/<analysis_id>/`: the
   result document `result.json` (`plugin_exec.result_name`) and the run's traces under
-  `traces/` (`plugin_exec.trace_name`). Deleting the analysis removes that prefix, and the
+  `traces/` (`plugin_exec.trace_name`; a plugin with several roles keeps each role's under
+  `traces/roles/<role>/`). Deleting the analysis removes that prefix, and the
   worker's `plugin_run_finish` removes it again when a run ends after its row was deleted.
   Hash-named files are written only through the CAS client; no batch-bucket store exists.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
@@ -3352,7 +3353,8 @@ A plugin whose manifest declares `[[roles]]` is picked role by role (2026-11-08)
 `default`, and launch is refused as `not_set_up` until every role is picked. Launch freezes every role's pick
 (the first role's on the `analyses` row, later roles' in `analysis_role_picks`) and one
 `plugin_run_gateway_routes` row per role, keyed (run, role); see "Roles" in
-[the run-analysis plugin](run-analysis-plugin.md).
+[the run-analysis plugin](run-analysis-plugin.md). The execution runs the roles in order, and
+its timeout holds every role's agent limit (`plugin_exec.execution_timeout`).
 
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
@@ -3473,7 +3475,9 @@ In the execution, the trusted entrypoint (`python -m ge_core.plugin_exec`) build
 the skill in the CLI's skill folder, its inputs at `$HOME/<[inputs] folder>` and the CLI's own
 sign-in. The inputs sit outside every CLI's skill folder (`plugin_exec.stage_inputs`) because
 codex scans and watches its skill folder recursively; a run-group analysis with its inputs
-there ran out of file descriptors (2026-10-27). The entrypoint then runs the CLI once inside a Cloud Run
+there ran out of file descriptors (2026-10-27). They are staged once in a trusted folder beside
+the HOMEs, and the HOME gets that folder: moved when nothing else reads it, copied when a later
+role or a plugin step does. The entrypoint then runs the CLI once inside a Cloud Run
 sandbox (`sandbox do --allow-egress`, HOME bind-mounted): the sandbox sees no container
 environment and cannot reach the metadata server (probed live 2026-10-11). Afterwards the
 entrypoint reads back only link-free regular files: it stores the report files the manifest
@@ -3483,6 +3487,11 @@ the same account, as model listing decides) as a new secret version, and writes
 The worker named-object client uses its impersonated credentials for late-output cleanup.
 The worker and API VM runtime each have a custom `storage.objects.delete` grant restricted
 to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`.
+A plugin with several roles repeats the HOME and the sandbox for each role that runs, in order
+(2026-11-08): a later role runs only if the role before wrote its `prompt_file`, the report is the
+first role's files with the later roles' laid over them, the token counts add up, and the plugin's
+`[step]` runs in this trusted parent before the first role and after the last; see
+[the run-analysis plugin](run-analysis-plugin.md).
 Claude errors-only terminal results retain newline-joined diagnostics through the
 same result-text projection as Task QA, before existing masking and tail limits.
 The token counts are every agent session's, lead and subagents: once the CLI exits, before
