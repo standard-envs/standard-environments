@@ -942,6 +942,33 @@ def test_a_catalog_vendor_that_echoes_the_key_is_not_persisted() -> None:
     assert {row["catalog"]["vendor"] for row in result.records} == {"Acme [redacted]"}
 
 
+def test_a_gateway_copy_does_not_flag_a_direct_model_as_double_counted() -> None:
+    """Only direct calls decide double-counting; gateway inflation is reported apart."""
+
+    def call2(placement: str, prompt: int, via: str | None = None) -> dict:
+        """One call-2 record, optionally from the gateway."""
+        record = {
+            "status": 200,
+            "model": "acme/m",
+            "call": 2,
+            "placement": placement,
+            "prompt": prompt,
+            "usage_raw": {"prompt_tokens": prompt},
+        }
+        if via:
+            record["via"] = via
+        return record
+
+    held = [call2("unmarked", 5000), call2("system-and-last", 5100)]
+    assert (
+        probe._double_counted([*held, call2("system-and-last", 9000, "litellm")])
+        is False
+    )
+    assert probe._double_counted(
+        [call2("unmarked", 5000), call2("system-and-last", 8000)]
+    )
+
+
 def test_chat_bodies_mark_only_the_named_placement() -> None:
     """Unmarked has no marker. System marks the prefix. Both marks the user too."""
 

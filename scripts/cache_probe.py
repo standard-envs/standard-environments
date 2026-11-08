@@ -422,6 +422,8 @@ def run_probe(
                 break
             unmarked_prompt: int | None = None
             inflated = False
+            # A custom marker row is checked only when system-and-last inflates usage;
+            # the one such row, google/*, was measured in gemini_placements.jsonl.
             for placement in ("unmarked", "system-and-last"):
                 if stopped or not allow():
                     stopped = True
@@ -551,6 +553,8 @@ def select_models(
         for row in models
         if isinstance(row, dict) and _lists_cache_price(row, upstream)
     ]
+    # Ids and pin tags name models and endpoints sent back to the host that returned
+    # them, and that host already holds the key; vendor, provider and error are text.
     if selector == "cache-price":
         return [str(row["id"]) for row in priced if row.get("id")]
     by_author: dict[str, list[tuple[float, str]]] = defaultdict(list)
@@ -1540,9 +1544,11 @@ def _prompt(record: Mapping[str, Any]) -> int | None:
 
 
 def _prompts(records: Sequence[Mapping[str, Any]], placement: str) -> list[int]:
-    """Call-2 prompt_tokens for one placement."""
+    """Direct call-2 prompt_tokens for one placement; gateway copies excluded."""
     found: list[int] = []
     for record in records:
+        if record.get("via") == "litellm":
+            continue
         if record.get("call") != 2 or _placement(record) != placement:
             continue
         prompt = _prompt(record)
