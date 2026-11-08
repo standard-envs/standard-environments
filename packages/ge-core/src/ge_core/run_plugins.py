@@ -73,6 +73,16 @@ class PluginManifestError(ValueError):
     """A plugin folder whose manifest cannot be used, named by its folder."""
 
 
+#: `<package folder in the plugin>:<function>`, how a manifest names a function.
+ENTRY_PATTERN = r"^[A-Za-z0-9_][A-Za-z0-9_./-]*:[A-Za-z_][A-Za-z0-9_]*$"
+
+
+def entry_parts(entry: str) -> tuple[str, str]:
+    """The package folder and the function an `ENTRY_PATTERN` entry names."""
+    package, _, function = entry.partition(":")
+    return package, function
+
+
 class _Strict(BaseModel):
     """Manifest tables refuse unknown keys, so a typo fails at load."""
 
@@ -175,6 +185,21 @@ class RoleSpec(_Strict):
 
     name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
     harnesses: tuple[str, ...] = ()
+    #: A path in the previous role's report folder: this role runs only if that role
+    #: wrote it, and its text is this role's prompt. None runs after one that ran.
+    prompt_file: str | None = None
+
+    @model_validator(mode="after")
+    def prompt_inside_report(self) -> RoleSpec:
+        """The prompt file is read from the previous role's report folder, so it is a
+        normalized path inside it."""
+        if self.prompt_file is not None and not is_normalized_relative(
+            self.prompt_file
+        ):
+            raise ValueError(
+                f"role {self.name!r}: prompt_file must be a normalized relative path"
+            )
+        return self
 
     @model_validator(mode="after")
     def known_harnesses(self) -> RoleSpec:
@@ -217,19 +242,32 @@ class TriggerSpec(_Strict):
     #: The subscription's base name; a deployment pulls `<subscription>-<deployment>`.
     subscription: str = Field(pattern=r"^[a-z][a-z0-9-]{2,200}$")
     #: `<package folder in the plugin>:<function>`, for example `src/intake:ingest`.
-    intake: str = Field(
-        pattern=r"^[A-Za-z0-9_][A-Za-z0-9_./-]*:[A-Za-z_][A-Za-z0-9_]*$"
-    )
+    intake: str = Field(pattern=ENTRY_PATTERN)
 
     @property
     def package(self) -> str:
         """The intake's package folder, relative to the plugin folder."""
-        return self.intake.partition(":")[0]
+        return entry_parts(self.intake)[0]
 
     @property
     def function(self) -> str:
         """The intake function's name in that package."""
-        return self.intake.partition(":")[2]
+        return entry_parts(self.intake)[1]
+
+
+class StepSpec(_Strict):
+    """Trusted code the run calls in the job, outside the agents' sandbox: `before` runs
+    ahead of the first role and `after` once the roles are done; each is optional."""
+
+    before: str | None = Field(default=None, pattern=ENTRY_PATTERN)
+    after: str | None = Field(default=None, pattern=ENTRY_PATTERN)
+
+    @model_validator(mode="after")
+    def names_a_function(self) -> StepSpec:
+        """A step with neither function would do nothing."""
+        if self.before is None and self.after is None:
+            raise ValueError("a step names before or after")
+        return self
 
 
 class PluginManifest(_Strict):
@@ -252,15 +290,26 @@ class PluginManifest(_Strict):
     #: declared is one implicit role (`DEFAULT_ROLE`).
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
+    step: StepSpec | None = None
 
     @model_validator(mode="after")
     def declared_roles(self) -> PluginManifest:
-        """Role names are unique, and only a one-shot plugin has more than one pick."""
+        """Role names are unique, only a one-shot plugin has more than one pick, and the
+        first role, which starts the run, has no prompt file to wait for."""
         names = [role.name for role in self.roles]
         if len(set(names)) != len(names):
             raise ValueError("role names must be unique")
         if self.roles and self.conversational:
             raise ValueError("a conversational plugin has one pick, not roles")
+        if self.roles and self.roles[0].prompt_file is not None:
+            raise ValueError("the first role starts the run, so it has no prompt_file")
+        return self
+
+    @model_validator(mode="after")
+    def stepped_one_shot(self) -> PluginManifest:
+        """A step runs in a one-shot plugin's job; a conversational plugin has none."""
+        if self.step is not None and self.conversational:
+            raise ValueError("a conversational plugin has no step")
         return self
 
     @model_validator(mode="after")
@@ -441,6 +490,16 @@ def _load(folder: Path) -> Plugin:
             raise PluginManifestError(
                 f"{name}: trigger intake {manifest.trigger.package} is not a package"
             )
+    for which, declared in (
+        ("before", manifest.step.before if manifest.step else None),
+        ("after", manifest.step.after if manifest.step else None),
+    ):
+        if declared is not None:
+            package = _inside(folder, entry_parts(declared)[0], name)
+            if not (package / "__init__.py").is_file():
+                raise PluginManifestError(
+                    f"{name}: step {which} {entry_parts(declared)[0]} is not a package"
+                )
     if manifest.inputs is None or manifest.instruction is None:
         return Plugin(manifest, folder, entry, folders, (), "")
     rules = _inside(folder, manifest.inputs.omit_suffixes_from, name)

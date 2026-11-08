@@ -19,7 +19,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Protocol, cast
@@ -53,6 +53,14 @@ from ge_core.pinned_clis import (
 )
 from ge_core.plugin_atif import AtifLimitExceeded, atif_bytes
 from ge_core.plugin_atif import mask_trajectory as mask_trajectory
+from ge_core.plugin_step import (
+    RoleFiles,
+    RoleOutcome,
+    StepContext,
+    StepOutcome,
+    load_step,
+)
+from ge_core.plugin_trigger import google_token
 from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -65,6 +73,7 @@ from ge_core.run_plugins import (
     plugins_root,
 )
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
+from ge_core.skill_refinement import is_normalized_relative
 
 logger = logging.getLogger(__name__)
 
@@ -445,6 +454,51 @@ def _report_files(
     return files
 
 
+async def upload_report(
+    found: Plugin,
+    out: Path,
+    storage: ObjectStorage,
+    material: Sequence[str] = (),
+) -> list[LayerEntry]:
+    """The files *found* records from *out*, each uploaded; none when there are none or
+    (`ReportWithheld`) when one holds a *material* value."""
+    # Review note: no race here. `sandbox do` deletes the sandbox when its command
+    # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
+    files = _report_files(found, out, material)
+    if files:
+        _report_manifest(files)  # refused before any upload, as filing would refuse it
+    for entry in files:
+        assert entry.digest is not None
+        await storage.put_file(out / entry.path, expected_digest=entry.digest)
+    return files
+
+
+def _report_manifest(files: Sequence[LayerEntry]) -> bytes:
+    """The layer manifest of *files* and their folders, refused past what a reader
+    opens."""
+    folders = report_folders(entry.path for entry in files)
+    if len(files) + len(folders) > MAX_BUNDLE_ENTRIES:
+        raise ReportTooLarge(f"the report holds more than {MAX_BUNDLE_ENTRIES} entries")
+    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
+    body = encode_layer_manifest(sorted(entries, key=lambda entry: entry.path))
+    # Filing refuses the same manifest, so nothing is uploaded for one it would.
+    if len(body) > MAX_REPORT_MANIFEST_BYTES:
+        raise ReportTooLarge("the report's manifest is past the 16 MiB a reader opens")
+    return body
+
+
+async def store_manifest(
+    files: Sequence[LayerEntry], storage: ObjectStorage
+) -> str | None:
+    """The uploaded *files* stored as one layer; None when there are none."""
+    if not files:
+        return None
+    manifest = await storage.put_bytes(
+        _report_manifest(files), content_type=CONTENT_TYPE
+    )
+    return manifest.digest
+
+
 async def store_report(
     found: Plugin,
     out: Path,
@@ -453,22 +507,9 @@ async def store_report(
 ) -> str | None:
     """The files *found* records from *out*, stored as one layer; None when none or when
     one holds a *material* value (`ReportWithheld`)."""
-    # Review note: no race here. `sandbox do` deletes the sandbox when its command
-    # exits, so nothing the agent ran still writes this tree; `put_file` checks digests.
-    files = _report_files(found, out, material)
-    if not files:
-        return None
-    folders = report_folders(entry.path for entry in files)
-    entries = [*files, *(LayerEntry(folder, directory=True) for folder in folders)]
-    body = encode_layer_manifest(sorted(entries, key=lambda entry: entry.path))
-    # Filing refuses the same manifest, so nothing is uploaded for one it would.
-    if len(body) > MAX_REPORT_MANIFEST_BYTES:
-        raise ReportTooLarge("the report's manifest is past the 16 MiB a reader opens")
-    for entry in files:
-        assert entry.digest is not None
-        await storage.put_file(out / entry.path, expected_digest=entry.digest)
-    manifest = await storage.put_bytes(body, content_type=CONTENT_TYPE)
-    return manifest.digest
+    return await store_manifest(
+        await upload_report(found, out, storage, material), storage
+    )
 
 
 def _trace_files(
@@ -802,9 +843,10 @@ async def store_traces(
     material: Sequence[str],
     store: TraceStore,
     conversions: Mapping[tuple[int, int], Converted] | None = None,
+    prefix: str = "",
 ) -> int:
-    """Keep every trace file of a run, masked in bounded pieces, whole and uncapped, and
-    beside each HOME trace its trajectory from *conversions*; how many were kept."""
+    """Keep every trace file of a run under *prefix*, masked in bounded pieces, whole,
+    and beside each HOME trace its trajectory from *conversions*; how many were kept."""
     kept = 0
     used: set[str] = set()
     seen: set[tuple[int, int]] = set()
@@ -836,7 +878,9 @@ async def store_traces(
                 # Review (PR 883), edge case: a stream failing midway leaves its masked
                 # object cut short (logged below); the job's account may only create,
                 # by the principal's choice, so it cannot delete it.
-                with store.open_write(trace_name(analysis_id, name)) as target:
+                with store.open_write(
+                    trace_name(analysis_id, f"{prefix}{name}")
+                ) as target:
                     if path.suffix == ".db":
                         mask_native(
                             path,
@@ -857,7 +901,11 @@ async def store_traces(
             and name.startswith("home/")
         ):
             kept += _keep_trajectory(
-                analysis_id, name, conversions.get(identity), material, store
+                analysis_id,
+                f"{prefix}{name}",
+                conversions.get(identity),
+                material,
+                store,
             )
     return kept
 
@@ -873,8 +921,9 @@ STAGE_RESERVE_SEC = 3600
 
 
 def execution_timeout(found: Plugin) -> int:
-    """The Cloud Run execution's timeout: the agent's, plus staging and finishing."""
-    return found.manifest.agent_timeout_sec + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
+    """The Cloud Run execution's timeout: each role's agent, plus staging, finishing."""
+    agents = found.manifest.agent_timeout_sec * len(found.role_names)
+    return agents + STAGE_RESERVE_SEC + FINISH_RESERVE_SEC
 
 
 def staged_input_digest(path: Path, max_bytes: int) -> str:
@@ -1252,6 +1301,431 @@ def credential_command(
     return ["/bin/sh", "-c", _WITH_KEY, field, *argv]
 
 
+@dataclass(frozen=True)
+class _Exited:
+    """How a role's CLI ended, and what the run keeps of what it left in its HOME."""
+
+    out: Path
+    env: dict[str, str]
+    material: tuple[str, ...]
+    stdout_path: Path
+    stderr_path: Path
+    exit_code: int
+    timed_out: bool
+    usage: dict[str, int] | None
+    #: Whether Harbor's agent converts this role's sessions (`conversions` holds them).
+    converted: bool
+
+
+@dataclass
+class _Role:
+    """A role of the run: its route and row, and the HOME and logs it ran in, which stay
+    until the run ends so the step can read its report folder."""
+
+    route: RoleRoute
+    row: PinnedCli
+    home: Path
+    logs: Path
+    conversions: dict[tuple[int, int], Converted] = field(default_factory=dict)
+    exited: _Exited | None = None
+    checked: tempfile.TemporaryDirectory[str] | None = None
+
+
+@dataclass(frozen=True)
+class _Finished:
+    """A role's result once its CLI exited: its exit code, why it failed if it did, and
+    the report files it uploaded."""
+
+    exit_code: int
+    error: str | None = None
+    files: tuple[LayerEntry, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Job:
+    """What every role of one run shares."""
+
+    order: PluginOrder
+    found: Plugin
+    storage: ObjectStorage
+    skill: tuple[str, str]
+    work: Path
+    launcher: Path
+
+
+class PlacementRefused(ValueError):
+    """A file `before` named could not be put in a role's HOME."""
+
+
+def order_routes(order: PluginOrder, found: Plugin) -> tuple[RoleRoute, ...]:
+    """Every role's route in the plugin's order; the first role's are the order's own
+    fields, and the order's later roles must be the plugin's."""
+    later = tuple(route.role for route in order.roles)
+    if later != found.role_names[1:]:
+        raise ValueError(
+            f"the order's later roles {list(later)} are not the plugin's later roles"
+            f" {list(found.role_names[1:])}"
+        )
+    first = RoleRoute(
+        role=found.role_names[0],
+        cli=order.cli,
+        model=order.model,
+        effort=order.effort,
+        credential=order.credential,
+        secret_version=order.secret_version,
+        gateway_base_url=order.gateway_base_url,
+    )
+    return (first, *order.roles)
+
+
+def _role_row(route: RoleRoute) -> PinnedCli:
+    """The pinned row *route*'s CLI runs plugins with."""
+    row = pinned_cli(route.cli)
+    if row is None or row.run is None:
+        raise ValueError(f"{route.cli} cannot run plugins")
+    return row
+
+
+def _job_project(order: PluginOrder) -> str:
+    """The Google project of the run's secrets, which is the job's own."""
+    parts = order.secret_version.split("/")
+    return parts[1] if len(parts) > 3 and parts[0] == "projects" else order.cas_project
+
+
+def _no_token() -> str:
+    """The token of a run handed no Google credentials."""
+    raise RuntimeError("this run has no Google credentials for its step")
+
+
+def _checked_files(returned: object, roles: Sequence[str]) -> RoleFiles:
+    """What `before` returned, refused unless it maps the plugin's roles to paths that
+    stay inside a HOME."""
+    if not isinstance(returned, Mapping):
+        raise ValueError("it must return a mapping of role to files")
+    for role, files in returned.items():
+        if role not in roles:
+            raise ValueError(
+                f"it names no role {role!r}; the plugin's are {list(roles)}"
+            )
+        for relative, source in files.items():
+            if not is_normalized_relative(relative):
+                raise ValueError(f"{relative!r} is not a path inside a HOME")
+            if not (
+                isinstance(source, str)
+                or (isinstance(source, Path) and source.exists())
+            ):
+                raise ValueError(f"{relative!r} must be text or an existing local path")
+    return cast(RoleFiles, returned)
+
+
+def _place(home: Path, files: Mapping[str, Path | str]) -> None:
+    """Put *files* in *home*: text written 0600, a local file or folder copied with its
+    links left as links; nothing the platform already wrote is replaced."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for relative, source in files.items():
+        target = home.joinpath(*PurePosixPath(relative).parts)
+        if os.path.lexists(target):
+            raise PlacementRefused(f"{relative!r} is already in the role's HOME")
+        target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if isinstance(source, str):
+            with os.fdopen(os.open(target, flags, 0o600), "w", encoding="utf-8") as out:
+                out.write(source)
+        elif source.is_dir():
+            shutil.copytree(source, target, symlinks=True)
+        else:
+            shutil.copy2(source, target, follow_symlinks=False)
+
+
+def _prompt_text(out: Path, relative: str, material: Sequence[str]) -> str | None:
+    """The text of the plain file *relative* in a report folder, None when absent; one
+    past the report limit or holding a *material* value is refused."""
+    path = out.joinpath(*PurePosixPath(relative).parts)
+    if not plain_file(out, path):
+        return None
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
+    limit = report_file_limit(relative)
+    with os.fdopen(os.open(path, flags), "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return None
+        data = handle.read(limit + 1)
+    if len(data) > limit:
+        raise ReportTooLarge(
+            f"a prompt file is past the {limit // (1024 * 1024)} MiB a reader can open"
+        )
+    if _holds_credential([data], material):
+        raise ReportWithheld("a prompt file held the run's credential")
+    return data.decode("utf-8", errors="replace")
+
+
+#: Shown in place of a step's error that holds a credential shape anywhere.
+_STEP_WITHHELD = "its error looked like it held a credential; it is not shown"
+
+
+def _step_error(which: str, exc: BaseException, material: Sequence[str]) -> str:
+    """Why the *which* step failed, as a result shows it: its error's tail, checked
+    whole for a credential first."""
+    said = f"{type(exc).__name__}: {exc}".encode()
+    if _holds_credential([said], material):
+        return f"the plugin's {which} step failed: {_STEP_WITHHELD}"
+    shown = _cut(said[-ERROR_TAIL_BYTES:], whole=len(said) <= ERROR_TAIL_BYTES)
+    return f"the plugin's {which} step failed: {shown}"
+
+
+def _sum_usage(parts: Iterable[dict[str, int] | None]) -> dict[str, int] | None:
+    """The roles' token counts summed; None when any is unknown or a total overflows."""
+    totals: dict[str, int] = {}
+    for part in parts:
+        if part is None:
+            return None
+        for key, value in part.items():
+            totals[key] = totals.get(key, 0) + value
+    if any(total > MAX_TOKEN_COUNT for total in totals.values()):
+        return None  # usage the columns cannot hold is lost, never the report
+    return totals or None
+
+
+async def _run_role(
+    job: _Job,
+    role: _Role,
+    *,
+    secret: str,
+    binary: Path,
+    staged: Path,
+    move_inputs: bool,
+    files: Mapping[str, Path | str],
+    prompt: str | None,
+    on_rotation: Callable[[str], Awaitable[None]] | None,
+) -> _Exited:
+    """Run one role's CLI once in a sandbox holding only its HOME (skill, inputs and the
+    step's *files* installed), given *prompt* or the plugin's own instruction."""
+    route, run, home, logs = role.route, role.row.run, role.home, role.logs
+    assert run is not None
+    found = job.found
+    signin = secret if route.credential is CredentialKind.SIGNIN else None
+    skills = home / run.skills_dir
+    staged_input = _staged_input(job.skill, found)
+    await job.storage.materialise_dir(
+        job.skill[0], skills, select=lambda entry: not staged_input(entry)
+    )
+    # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
+    # sandbox argv), so a skill's relative `inputs/...` paths, such as
+    # trace-to-skill's, resolve here; before, they named no existing folder.
+    inputs = home / found.inputs.folder
+    if staged.exists():
+        if move_inputs:
+            shutil.move(staged, inputs)
+        else:
+            shutil.copytree(staged, inputs, symlinks=True)
+    out = home / found.report.folder
+    out.mkdir()
+    env = {**child_env(role.row, home), "PATH": SANDBOX_PATH}
+    env.update(
+        routed_env(
+            run,
+            credential=route.credential,
+            base_url=route.gateway_base_url,
+            model=route.model,
+        )
+    )
+    write_gateway_files(home, run, base_url=route.gateway_base_url)
+    # A runner row runs its image's interpreter over the include folder holding its
+    # project, from a prompt file, and keeps results in the folder its globs name.
+    project = graph_project(skills / job.skill[1], run) if run.command else None
+    command = credential_command(
+        [str(binary), *run.command[1:]],
+        home=home,
+        run=run,
+        credential=route.credential,
+        secret=secret,
+    )
+    _place(home, files)
+    if prompt is None:
+        prompt = found.instruction(
+            job.order.target,
+            list(job.order.target_ids),
+            model=route.model,
+            skill_dir=str(skills / job.skill[1]),
+            out=str(out),
+            inputs=str(inputs),
+        )
+    values: dict[str, str] = {}
+    if project is not None:
+        channel = gateway_channel(run)
+        (home / RUN_DIR).mkdir()
+        (home / PROMPT_FILE).write_text(prompt)
+        values = {
+            "project": str(project),
+            "prompt_file": str(home / PROMPT_FILE),
+            "run_dir": str(home / RUN_DIR),
+            **({"provider": channel.harbor_provider} if channel else {}),
+        }
+    argv = run.argv_for(
+        prompt=prompt, model=route.model, effort=route.effort, values=values
+    )
+    launch = sandboxed([*command, *argv], home=home, env=env, launcher=job.launcher)
+    # The CLI's output stays outside the mounted HOME, out of the agent's reach.
+    stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
+    with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
+        process = await asyncio.create_subprocess_exec(
+            *launch, stdout=stdout, stderr=stderr
+        )
+        timed_out = False
+        try:
+            exit_code = await asyncio.wait_for(
+                process.wait(), found.manifest.agent_timeout_sec
+            )
+        except TimeoutError:
+            # Stopped, not returned: a refresh it made still goes back below.
+            # Review (PR 827), edge case: an agent outliving this kill writes only
+            # what it could before; rotated_signin judges the file, no report is
+            # read on this path, and the container exits once the result is out.
+            process.kill()
+            await process.wait()
+            exit_code, timed_out = -1, True
+    listing = listing_row(route.cli)
+    rotated = (
+        rotated_signin(listing, home, signin)
+        if signin is not None and listing is not None
+        else None
+    )
+    # The values a prompt-injected agent could print, before and after a refresh.
+    material = credential_material(secret, signin=signin is not None)
+    if rotated is not None:
+        material += credential_material(rotated, signin=True)
+    if rotated is not None and on_rotation is not None:
+        # A refresh the CLI made, judged as model listing judges one, goes back.
+        try:
+            await on_rotation(rotated)
+        except Exception as exc:
+            # A lost refresh costs a re-login; a lost report costs the run.
+            logger.warning("refreshed sign-in not handed back: %s", type(exc).__name__)
+    # Every session is read by Harbor once, before the result: a subagent's spend is
+    # only in its own file, and the result is written before any trace is uploaded.
+    conversion = _conversion(
+        run, route.model, logs.parent, events=stdout_path, project=project
+    )
+    if conversion is not None:
+        convert_traces(home, logs, run.traces, conversion, role.conversions)
+    lead = parse_usage(stdout_path)
+    usage = session_usage(role.conversions) if role.conversions else lead
+    if usage is not None and role.conversions and lead:
+        # Sessions are files the agent can rewrite; the CLI's stdout, outside its
+        # reach, is each count's floor.
+        usage = {key: max(value, lead.get(key, 0)) for key, value in usage.items()}
+    return _Exited(
+        out=out,
+        env=env,
+        material=material,
+        stdout_path=stdout_path,
+        stderr_path=stderr_path,
+        exit_code=exit_code,
+        timed_out=timed_out,
+        usage=usage,
+        converted=conversion is not None,
+    )
+
+
+async def _finish_role(
+    job: _Job, role: _Role, *, first: bool, input_digest: str | None
+) -> _Finished:
+    """A role's result once its CLI has exited, its report files uploaded. The first
+    role's report must pass the plugin's own check and exist; a later role's only adds.
+    """
+    found, exited = job.found, role.exited
+    assert exited is not None
+    material = exited.material
+    if exited.timed_out:
+        timeout = found.manifest.agent_timeout_sec
+        return _Finished(-1, f"the agent did not finish in {timeout}s")
+    if exited.exit_code != 0:
+        return _Finished(exited.exit_code, _tail(exited.stderr_path, material))
+    check_home, check_out, check_env = role.home, exited.out, exited.env
+    preparation_fields = None
+    isolated = None
+    try:
+        if first and found.report.prepare_check:
+            isolated = tempfile.TemporaryDirectory(
+                prefix="ge-plugin-verified-", dir=job.work
+            )
+            role.checked = isolated  # later readers get what was checked and filed
+            check_home = Path(isolated.name)
+            check_out = check_home / found.report.folder
+            copy_check_report(found, exited.out, check_out, material)
+            # Review (#1320), shown invalid: the agent could edit its copy,
+            # so the check needs a fresh one. The largest selection staged in
+            # 136 s from a laptop, and the job holds an hour for staging.
+            check_inputs = await stage_inputs(job.storage, job.skill, found, check_home)
+            order_path = check_home / "order.json"
+            order_path.write_text(
+                json.dumps(
+                    {
+                        "target": job.order.target,
+                        "target_ids": job.order.target_ids,
+                    }
+                )
+            )
+            preparation_fields = {
+                "order": str(order_path),
+                "inputs": str(check_inputs),
+            }
+            check_env = {**child_env(role.row, check_home), "PATH": SANDBOX_PATH}
+        if first:
+            failed = await final_check(
+                found,
+                skill=job.skill,
+                home=check_home,
+                out=check_out,
+                env=check_env,
+                launcher=job.launcher,
+                logs=role.logs,
+                material=material,
+                input_digest=input_digest,
+                preparation_fields=preparation_fields,
+            )
+            if failed is not None:
+                return _Finished(0, failed)
+        try:
+            files = await upload_report(found, check_out, job.storage, material)
+        except (ReportTooLarge, ReportWithheld) as exc:
+            return _Finished(0, str(exc))
+        # An empty report uses the agent's last message as its reason.
+        run = role.row.run
+        assert run is not None
+        error = (
+            last_message(exited.stdout_path, material, harness=run.harbor_agent)
+            if first and not files
+            else None
+        )
+        return _Finished(0, error, tuple(files))
+    except (ReportTooLarge, ReportWithheld) as exc:
+        return _Finished(0, str(exc))
+
+
+def _report_tree(found: Plugin, role: _Role) -> Path:
+    """*role*'s report folder as checked: a prepare check's copy, if it made one."""
+    if role.checked is not None:
+        return Path(role.checked.name) / found.report.folder
+    return cast(_Exited, role.exited).out
+
+
+def _prompt_tree(found: Plugin, role: _Role, prompt_file: str) -> Path:
+    """The folder holding *prompt_file*: a check's copy has recorded files only."""
+    if found.records(prompt_file):
+        return _report_tree(found, role)
+    return cast(_Exited, role.exited).out
+
+
+def _discard(role: _Role) -> None:
+    """Remove a role's HOME, logs, checked report and the trajectories made of it."""
+    if role.checked is not None:
+        role.checked.cleanup()
+    for converted in role.conversions.values():
+        if converted.trajectory is not None:
+            shutil.rmtree(converted.trajectory.parent, ignore_errors=True)
+    shutil.rmtree(role.home, ignore_errors=True)
+    shutil.rmtree(role.logs, ignore_errors=True)
+
+
 async def run_plugin(
     order: PluginOrder,
     *,
@@ -1264,231 +1738,244 @@ async def run_plugin(
     on_rotation: Callable[[str], Awaitable[None]] | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
     traces: TraceStore | None = None,
+    role_binaries: Mapping[str, Path] | None = None,
+    role_secret: Callable[[str], str] | None = None,
+    token: Callable[[], str] | None = None,
 ) -> PluginResult:
-    """Install the skill in a fresh HOME, run the CLI once in a sandbox holding only
-    that HOME, store its report, hand the result to *on_result*, then keep traces."""
-    row = pinned_cli(order.cli)
-    if row is None or row.run is None:
-        raise ValueError(f"{order.cli} cannot run plugins")
-    harness = row.run.harbor_agent
+    """Run the plugin's roles in order, each in a sandbox holding only its own HOME,
+    between its `before` and `after` steps; file the result, then keep every trace."""
+    routes = order_routes(order, found)
+    rows = [_role_row(route) for route in routes]
+    binaries = [binary]
+    for route in routes[1:]:
+        later_binary = (role_binaries or {}).get(route.role)
+        if later_binary is None or role_secret is None:
+            raise ValueError(f"this run has no binary or secret for role {route.role}")
+        binaries.append(later_binary)
     skill = skill_reference_parts(order.skill)
     if skill is None:
         raise ValueError(f"not a skill reference: {order.skill!r}")
-    signin = secret if order.credential is CredentialKind.SIGNIN else None
-    home = plugin_home(work, row, order.credential, secret)
-    logs = Path(tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=work.resolve()))
-    conversions: dict[tuple[int, int], Converted] = {}
+    before, after = load_step(found)
+    many = len(routes) > 1
+    specs = {role.name: role for role in found.manifest.roles}
+    work.mkdir(mode=0o700, parents=True, exist_ok=True)
+    job = _Job(order, found, storage, skill, work.resolve(), launcher)
+    run_root = Path(tempfile.mkdtemp(prefix="ge-plugin-trusted-", dir=job.work))
+    roles: list[_Role] = []
     try:
-        skills = home / row.run.skills_dir
-        staged_input = _staged_input(skill, found)
-        await storage.materialise_dir(
-            skill[0], skills, select=lambda entry: not staged_input(entry)
-        )
-        # Review (PR 1234), shown invalid: the agent works in HOME (`--workdir` in the
-        # sandbox argv), so a skill's relative `inputs/...` paths, such as
-        # trace-to-skill's, resolve here; before, they named no existing folder.
-        inputs = await stage_inputs(storage, skill, found, home)
+        # Staged once, in this trusted parent, outside every HOME: the step reads it and
+        # each HOME gets a copy (the folder itself when nothing else reads it).
+        staged = await stage_inputs(storage, skill, found, run_root)
         integrity = found.report.input_integrity
         input_digest = (
-            staged_input_digest(inputs / integrity.path, integrity.max_bytes)
+            staged_input_digest(staged / integrity.path, integrity.max_bytes)
             if integrity is not None and order.target == integrity.target
             else None
         )
-        out = home / found.report.folder
-        out.mkdir()
-        env = {**child_env(row, home), "PATH": SANDBOX_PATH}
-        env.update(
-            routed_env(
-                row.run,
-                credential=order.credential,
-                base_url=order.gateway_base_url,
-                model=order.model,
-            )
+        step_work = run_root / "work"
+        step_work.mkdir()
+        context = StepContext(
+            plugin=found.name,
+            analysis_id=order.analysis_id,
+            target_ids=order.target_ids,
+            project=_job_project(order),
+            token=token or _no_token,
+            inputs=staged,
+            work=step_work,
         )
-        write_gateway_files(home, row.run, base_url=order.gateway_base_url)
-        # A runner row runs its image's interpreter over the include folder holding its
-        # project, from a prompt file, and keeps results in the folder its globs name.
-        project = graph_project(skills / skill[1], row.run) if row.run.command else None
-        command = credential_command(
-            [str(binary), *row.run.command[1:]],
-            home=home,
-            run=row.run,
-            credential=order.credential,
-            secret=secret,
+        first_material = credential_material(
+            secret, signin=order.credential is CredentialKind.SIGNIN
         )
-        prompt = found.instruction(
-            order.target,
-            list(order.target_ids),
-            model=order.model,
-            skill_dir=str(skills / skill[1]),
-            out=str(out),
-            inputs=str(inputs),
-        )
-        values: dict[str, str] = {}
-        if project is not None:
-            channel = gateway_channel(row.run)
-            (home / RUN_DIR).mkdir()
-            (home / PROMPT_FILE).write_text(prompt)
-            values = {
-                "project": str(project),
-                "prompt_file": str(home / PROMPT_FILE),
-                "run_dir": str(home / RUN_DIR),
-                **({"provider": channel.harbor_provider} if channel else {}),
-            }
-        argv = row.run.argv_for(
-            prompt=prompt, model=order.model, effort=order.effort, values=values
-        )
-        launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
-        # The CLI's output stays outside the mounted HOME, out of the agent's reach.
-        stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
-        with stdout_path.open("wb") as stdout, stderr_path.open("wb") as stderr:
-            process = await asyncio.create_subprocess_exec(
-                *launch, stdout=stdout, stderr=stderr
-            )
-            timeout = found.manifest.agent_timeout_sec
-            timed_out = False
+        outcomes = {name: RoleOutcome(name) for name in found.role_names}
+        merged: dict[str, LayerEntry] = {}
+        failure: tuple[int, str | None] | None = None
+        files: RoleFiles = {}
+        if before is not None:
             try:
-                exit_code = await asyncio.wait_for(process.wait(), timeout)
-            except TimeoutError:
-                # Stopped, not returned: a refresh it made still goes back below.
-                # Review (PR 827), edge case: an agent outliving this kill writes only
-                # what it could before; rotated_signin judges the file, no report is
-                # read on this path, and the container exits once the result is out.
-                process.kill()
-                await process.wait()
-                exit_code, timed_out = -1, True
-        listing = listing_row(order.cli)
-        rotated = (
-            rotated_signin(listing, home, signin)
-            if signin is not None and listing is not None
-            else None
-        )
-        # The values a prompt-injected agent could print, before and after a refresh.
-        material = credential_material(secret, signin=signin is not None)
-        if rotated is not None:
-            material += credential_material(rotated, signin=True)
-        if rotated is not None and on_rotation is not None:
-            # A refresh the CLI made, judged as model listing judges one, goes back.
-            try:
-                await on_rotation(rotated)
+                files = _checked_files(
+                    await asyncio.to_thread(before, context), found.role_names
+                )
             except Exception as exc:
-                # A lost refresh costs a re-login; a lost report costs the run.
-                logger.warning(
-                    "refreshed sign-in not handed back: %s", type(exc).__name__
-                )
-        # Every session is read by Harbor once, before the result: a subagent's spend is
-        # only in its own file, and the result is written before any trace is uploaded.
-        conversion = _conversion(
-            row.run, order.model, logs.parent, events=stdout_path, project=project
-        )
-        if conversion is not None:
-            convert_traces(home, logs, row.run.traces, conversion, conversions)
-        lead = parse_usage(stdout_path)
-        usage = session_usage(conversions) if conversions else lead
-        if usage is not None and conversions and lead:
-            # Sessions are files the agent can rewrite; the CLI's stdout, outside its
-            # reach, is each count's floor.
-            usage = {key: max(value, lead.get(key, 0)) for key, value in usage.items()}
-
-        async def ended() -> PluginResult:
-            """The run's result once the CLI has exited, its report stored."""
-            if timed_out:
-                return PluginResult(
-                    exit_code=-1,
-                    usage=usage,
-                    error=f"the agent did not finish in {timeout}s",
-                )
-            if exit_code != 0:
-                return PluginResult(
-                    exit_code=exit_code, usage=usage, error=_tail(stderr_path, material)
-                )
-            check_home, check_out, check_env = home, out, env
-            preparation_fields = None
-            isolated = None
-            try:
-                if found.report.prepare_check:
-                    isolated = tempfile.TemporaryDirectory(
-                        prefix="ge-plugin-verified-", dir=work.resolve()
-                    )
-                    check_home = Path(isolated.name)
-                    check_out = check_home / found.report.folder
-                    copy_check_report(found, out, check_out, material)
-                    # Review (#1320), shown invalid: the agent could edit its copy,
-                    # so the check needs a fresh one. The largest selection staged in
-                    # 136 s from a laptop, and the job holds an hour for staging.
-                    check_inputs = await stage_inputs(storage, skill, found, check_home)
-                    order_path = check_home / "order.json"
-                    order_path.write_text(
-                        json.dumps(
-                            {"target": order.target, "target_ids": order.target_ids}
-                        )
-                    )
-                    preparation_fields = {
-                        "order": str(order_path),
-                        "inputs": str(check_inputs),
-                    }
-                    check_env = {**child_env(row, check_home), "PATH": SANDBOX_PATH}
-                failed = await final_check(
-                    found,
-                    skill=skill,
-                    home=check_home,
-                    out=check_out,
-                    env=check_env,
-                    launcher=launcher,
-                    logs=logs,
-                    material=material,
-                    input_digest=input_digest,
-                    preparation_fields=preparation_fields,
-                )
-                if failed is not None:
-                    return PluginResult(exit_code=0, usage=usage, error=failed)
-                try:
-                    report = await store_report(found, check_out, storage, material)
-                except (ReportTooLarge, ReportWithheld) as exc:
-                    return PluginResult(exit_code=0, usage=usage, error=str(exc))
-                # An empty report uses the agent’s last message as its reason.
-                error = (
-                    last_message(stdout_path, material, harness=harness)
-                    if report is None
-                    else None
-                )
-                return PluginResult(
-                    exit_code=0, report=report, usage=usage, error=error
-                )
-            except (ReportTooLarge, ReportWithheld) as exc:
-                return PluginResult(exit_code=0, usage=usage, error=str(exc))
-            finally:
-                if isolated is not None:
-                    isolated.cleanup()
-
+                failure = (1, _step_error("before", exc, first_material))
+        attempting = routes[0].role
         try:
-            result = await ended()
-            if on_result is not None:
-                # Written before the traces: their upload is uncapped, and a container
-                # killed during it must still leave the result the run is filed from.
-                await on_result(result)
-            return result
-        finally:
-            if traces is not None:
+            for index, (route, row) in enumerate(zip(routes, rows, strict=True)):
+                attempting = route.role
+                if failure is not None:
+                    break
+                prompt: str | None = None
+                role_secret_value = secret
+                if index:
+                    spec = specs[route.role]
+                    if spec.prompt_file is not None:
+                        try:
+                            prompt = _prompt_text(
+                                _prompt_tree(found, roles[-1], spec.prompt_file),
+                                spec.prompt_file,
+                                cast(_Exited, roles[-1].exited).material,
+                            )
+                        except (ReportTooLarge, ReportWithheld) as exc:
+                            # The prompt sits in the role's folder: withhold that too.
+                            before_role = roles[-1].route.role
+                            outcomes[before_role] = replace(
+                                outcomes[before_role], report=None
+                            )
+                            message = f"{route.role}: {exc}" if many else str(exc)
+                            outcomes[route.role] = RoleOutcome(
+                                route.role, error=str(exc)
+                            )
+                            failure = (1, message)
+                            break
+                        if prompt is None:
+                            break  # not asked for: it and every role after it stay out
+                    assert role_secret is not None
+                    role_secret_value = role_secret(route.secret_version)
+                home = plugin_home(job.work, row, route.credential, role_secret_value)
+                try:
+                    logs = Path(
+                        tempfile.mkdtemp(prefix="ge-plugin-logs-", dir=job.work)
+                    )
+                except BaseException:
+                    shutil.rmtree(home, ignore_errors=True)
+                    raise
+                role = _Role(route, row, home, logs)
+                roles.append(role)
+                try:
+                    role.exited = await _run_role(
+                        job,
+                        role,
+                        secret=role_secret_value,
+                        binary=binaries[index],
+                        staged=staged,
+                        move_inputs=not many and before is None and after is None,
+                        files=files.get(route.role, {}),
+                        prompt=prompt,
+                        on_rotation=on_rotation if index == 0 else None,
+                    )
+                except PlacementRefused as exc:
+                    text = f"the plugin's before step failed: {exc}"
+                    outcomes[route.role] = RoleOutcome(route.role, error=text)
+                    failure = (1, f"{route.role}: {text}" if many else text)
+                    break
+                finished = await _finish_role(
+                    job, role, first=index == 0, input_digest=input_digest
+                )
+                ok = finished.exit_code == 0 and finished.error is None
+                if index == 0 and not finished.files:
+                    ok = False
+                outcomes[route.role] = RoleOutcome(
+                    route.role,
+                    ran=True,
+                    exit_code=finished.exit_code,
+                    error=finished.error
+                    or (None if ok else "the role wrote no report"),
+                    # Only a report that passed its checks reaches the trusted step.
+                    report=_report_tree(found, role) if ok else None,
+                    scanned=frozenset(entry.path for entry in finished.files)
+                    if ok
+                    else frozenset(),
+                )
+                merged.update({entry.path: entry for entry in finished.files})
+                if not ok:
+                    named = finished.error
+                    if named is not None and many:
+                        named = f"{route.role}: {named}"
+                    # A later refusal exits 0; earlier files would still file as ready.
+                    failure = (finished.exit_code or (1 if index else 0), named)
+                    break
+        except Exception as exc:
+            # A one-role plugin with no step fails as it always has.
+            if not many and before is None and after is None:
+                raise
+            text = f"the plugin failed to run: {type(exc).__name__}"
+            last = roles[-1] if roles and roles[-1].route.role == attempting else None
+            exited_role = last.exited if last is not None else None
+            outcomes[attempting] = RoleOutcome(
+                attempting,
+                ran=exited_role is not None,
+                exit_code=exited_role.exit_code if exited_role is not None else None,
+                error=text,
+            )
+            failure = (1, f"{attempting}: {text}" if many else text)
+        usage = _sum_usage(role.exited.usage for role in roles if role.exited)
+        stored: str | None = None
+        try:
+            stored = await store_manifest(list(merged.values()), storage)
+        except ReportTooLarge as exc:
+            failure = failure or (0, str(exc))
+        except Exception as exc:
+            if not many and before is None and after is None:
+                raise
+            failure = failure or (1, f"the report was not stored: {type(exc).__name__}")
+        if after is not None:
+            outcome = StepOutcome(
+                outcomes,
+                None
+                if failure is None
+                else (failure[1] or "the first role wrote no report"),
+            )
+            try:
+                await asyncio.to_thread(after, context, outcome)
+            except Exception as exc:
+                message = _step_error("after", exc, first_material)
+                failure = (
+                    (failure[0] or 1, f"{failure[1]}; {message}")
+                    if failure is not None and failure[1]
+                    else (1, message)
+                )
+        if failure is not None:
+            result = PluginResult(
+                exit_code=failure[0], report=stored, usage=usage, error=failure[1]
+            )
+        else:
+            result = PluginResult(exit_code=0, report=stored, usage=usage)
+        if on_result is not None:
+            # Written before the traces: their upload is uncapped, and a container
+            # killed during it must still leave the result the run is filed from.
+            await on_result(result)
+        return result
+    finally:
+        if traces is not None:
+            for role in roles:
+                if role.exited is None:
+                    continue
                 try:
                     await store_traces(
                         order.analysis_id,
-                        home=home,
-                        logs=logs,
-                        globs=row.run.traces,
-                        material=material,
+                        home=role.home,
+                        logs=role.logs,
+                        globs=cast(PluginRun, role.row.run).traces,
+                        material=role.exited.material,
                         store=traces,
-                        conversions=conversions if conversion is not None else None,
+                        conversions=role.conversions if role.exited.converted else None,
+                        prefix=f"roles/{role.route.role}/" if many else "",
                     )
                 except Exception as exc:
                     # Lost traces cost the trace; never the run's result.
                     logger.warning("traces not kept: %s", type(exc).__name__)
-    finally:
-        for converted in conversions.values():
-            if converted.trajectory is not None:
-                shutil.rmtree(converted.trajectory.parent, ignore_errors=True)
-        shutil.rmtree(home, ignore_errors=True)
-        shutil.rmtree(logs, ignore_errors=True)
+        for role in roles:
+            _discard(role)
+        shutil.rmtree(run_root, ignore_errors=True)
+
+
+def job_token() -> Callable[[], str]:
+    """The job's own Google access token, from its application default credentials,
+    which are not read until a step asks."""
+    supply: Callable[[], str] | None = None
+
+    def token() -> str:
+        """A valid access token of the job's account."""
+        nonlocal supply
+        if supply is None:
+            import google.auth
+
+            from ge_core.gcp_batch.credentials import CLOUD_PLATFORM_SCOPE
+
+            credentials, _ = google.auth.default(scopes=(CLOUD_PLATFORM_SCOPE,))
+            supply = google_token(credentials)
+        return supply()
+
+    return token
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1514,6 +2001,12 @@ def main(argv: list[str] | None = None) -> int:
     binary = plugin_binary(order.cli)
     if binary is None:
         raise SystemExit(f"this image carries no {order.cli}")
+    role_binaries = {}
+    for route in order.roles:
+        later = plugin_binary(route.cli)
+        if later is None:
+            raise SystemExit(f"this image carries no {route.cli}")
+        role_binaries[route.role] = Path(later)
     found = ordered_plugin(order, root)
     storage = GcsStorage(order.cas_bucket, project=order.cas_project)
     named = GcsNamedObjectStore(order.cas_bucket, project=order.cas_project)
@@ -1550,6 +2043,9 @@ def main(argv: list[str] | None = None) -> int:
             on_rotation=rotated,
             on_result=written,
             traces=named,
+            role_binaries=role_binaries,
+            role_secret=read_secret_version,
+            token=job_token(),
         )
 
     result = asyncio.run(_run())

@@ -1,0 +1,70 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:05Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Running the roles' paragraphs, the 'A trusted step' section and the added known-gap bullet against plugin_exec.order_routes, run_plugin, _run_role, _finish_role, _prompt_text, _place, _checked_files, store_manifest and job_token, plugin_step.py and run_plugins.RoleSpec/StepSpec; test_plugin_steps.py (50 cases) has 48 fail on the base commit and all pass here. The rest of the note was not re-read."
+  details: "Alert triage PR 3a (2026-11-08): later roles run in order behind prompt_file, and a [step] with before and after runs outside the sandbox."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:06Z"
+  kind: reread
+  status: pass
+  method: "Read the four added passages (traces/roles/<role>, the execution timeout sentence, inputs staged once in a trusted folder, the several-role paragraph) against plugin_exec.run_plugin, _run_role, store_traces(prefix=) and execution_timeout; test_each_role_that_ran_keeps_its_traces_under_its_name and test_the_executions_timeout_holds_every_role_an_agent_may_run fail on the base commit. The rest of the note was not re-read."
+  details: "A plugin with several roles repeats the HOME and sandbox per role, keeps traces under roles/<role>/, and its execution timeout holds every role."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found only the run_plugins.py source path in the front matter. The note was not otherwise read."
+  details: "run-submission.md gained text on several-role plugin runs; this note's own text was not changed."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched each for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found none. The notes were not otherwise read."
+  details: "run-submission.md gained text on several-role plugin runs; none of these notes' own text was changed."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched each for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found none. The notes were not otherwise read."
+  details: "run-submission.md gained text on several-role plugin runs; none of these notes' own text was changed."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched each for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found none. The notes were not otherwise read."
+  details: "run-submission.md gained text on several-role plugin runs; none of these notes' own text was changed."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T21:22:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because run-submission.md changed; searched each for prompt_file, [step], execution_timeout, roles/, store_traces, run_plugin, [[roles]] and 'later role' and found none. The notes were not otherwise read."
+  details: "run-submission.md gained text on several-role plugin runs; none of these notes' own text was changed."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:15:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the roles and trusted-step sections against plugin_exec.run_plugin, _finish_role and RoleOutcome.report_file after merging main; not the rest of the note."
+  details: "A later role's refused report fails the run nonzero; report_file returns only scanned files; merged main's Everyone-mode credential check."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:34:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet and the prompt-file text against _finish_role, _report_tree and run_plugin; not the rest of the note."
+  details: "A prepare check's copy is kept until the run ends and is what after and the next prompt read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:43:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet against _prompt_tree, _report_tree and copy_check_report; not the rest of the note."
+  details: "An unrecorded prompt_file is read from the agent's folder because a prepare check's copy holds recorded files only."

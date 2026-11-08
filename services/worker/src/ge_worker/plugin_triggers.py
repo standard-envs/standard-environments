@@ -26,6 +26,7 @@ from ge_core.plugin_trigger import (
     TriggerContext,
     TriggerEvent,
     TriggerMessage,
+    google_token,
     load_intake,
     subscription_path,
 )
@@ -131,20 +132,6 @@ class TriggerConsumer:
                 logger.warning("%s trigger refused: %s", name, scrub(str(exc)))
                 return False
         return True
-
-
-def google_token(credentials: Any) -> Callable[[], str]:
-    """A token supplier over *credentials*, refreshed when it has expired."""
-
-    def token() -> str:
-        """A valid access token of the credentials' account."""
-        if not credentials.valid:
-            from google.auth.transport.requests import Request
-
-            credentials.refresh(Request())
-        return str(credentials.token)
-
-    return token
 
 
 def triggered_plugins() -> tuple[Plugin, ...]:
