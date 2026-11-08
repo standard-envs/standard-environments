@@ -51,6 +51,7 @@ from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
     CatalogRow,
+    GrepTooSlow,
     best_summary,
     catalog_tasks,
     grep_catalog,
@@ -217,6 +218,8 @@ class BuilderTools:
             raise HTTPException(413, str(exc)) from exc
         except TaskTreeUnavailable as exc:
             raise HTTPException(409, str(exc)) from exc
+        except GrepTooSlow as exc:
+            raise HTTPException(422, str(exc)) from exc
 
     async def taxonomy(self, args: dict[str, Any]) -> dict[str, Any]:
         """The controlled vocabulary the search filters and a benchmark's fields use."""

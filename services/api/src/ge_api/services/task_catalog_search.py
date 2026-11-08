@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -44,6 +45,13 @@ LIMIT_COLUMNS: Mapping[str, Any] = {
 #: Postgres's SQLSTATE for a regular expression it cannot compile.
 INVALID_REGULAR_EXPRESSION = "2201B"
 
+#: Postgres's SQLSTATE for a statement its time limit cancelled.
+QUERY_CANCELED = "57014"
+
+#: How long one statement of a grep may run. Over 152,842 real records an ordinary
+#: pattern took at most 0.71 s unindexed, and four back-references passed 30 s.
+GREP_TIME_LIMIT_MS = 30_000
+
 #: The familiar word boundaries as Postgres spells them; alone, it reads `\b` as a
 #: backspace and `\B` as a backslash, so the usual spellings would find nothing.
 WORD_BOUNDARIES = {"b": r"\y", "B": r"\Y"}
@@ -60,6 +68,10 @@ def grep_regex(pattern: str) -> str:
         pattern,
     )
     return f"(?n){words}"
+
+
+class GrepTooSlow(Exception):
+    """A grep ran past `GREP_TIME_LIMIT_MS`; the message is written for the agent."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -132,6 +144,18 @@ def public_catalog_task() -> tuple[sa.ColumnElement[bool], ...]:
     )
 
 
+def pattern_match_set(patterns: Sequence[str]) -> sa.Select[tuple[UUID]]:
+    """Tasks whose generated metadata holds every one of *patterns*."""
+    return sa.select(TaskMetadataDocument.task_id).where(
+        *[
+            TaskMetadataDocument.search_text.regexp_match(
+                grep_regex(pattern), flags="i"
+            )
+            for pattern in patterns
+        ]
+    )
+
+
 def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
     """Each match once, under the first of its current benchmarks by name."""
     conditions = list(public_catalog_task())
@@ -155,18 +179,7 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
             )
         )
     if filters.patterns:
-        conditions.append(
-            Task.task_id.in_(
-                sa.select(TaskMetadataDocument.task_id).where(
-                    *[
-                        TaskMetadataDocument.search_text.regexp_match(
-                            grep_regex(pattern), flags="i"
-                        )
-                        for pattern in filters.patterns
-                    ]
-                )
-            )
-        )
+        conditions.append(Task.task_id.in_(pattern_match_set(filters.patterns)))
     conditions.extend(
         LIMIT_COLUMNS[name] <= bound for name, bound in filters.limits.items()
     )
@@ -347,6 +360,30 @@ async def matched_lines(
     return {task_id: tuple(held) for task_id, held in found.items()}
 
 
+@asynccontextmanager
+async def _grep_time_limit(
+    session: AsyncSession, patterns: Sequence[str]
+) -> AsyncIterator[None]:
+    """Hold the enclosed reads to `GREP_TIME_LIMIT_MS`; the savepoint keeps a cancelled
+    read from ending the chat's transaction, and the setting goes back after it."""
+    setting = "statement_timeout"
+    try:
+        async with session.begin_nested():
+            earlier = await session.scalar(sa.select(sa.func.current_setting(setting)))
+            await session.execute(
+                sa.select(sa.func.set_config(setting, f"{GREP_TIME_LIMIT_MS}ms", True))
+            )
+            yield
+            await session.execute(sa.select(sa.func.set_config(setting, earlier, True)))
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED:
+            raise
+        raise GrepTooSlow(
+            f"Stopped after {GREP_TIME_LIMIT_MS / 1000:g} s: {', '.join(patterns)}. "
+            "A chain of back-references is what runs this long; search without one."
+        ) from exc
+
+
 async def grep_catalog(
     session: AsyncSession,
     filters: CatalogFilters,
@@ -356,12 +393,13 @@ async def grep_catalog(
     offset: int,
 ) -> GrepPage:
     """A page of the tasks whose metadata holds every pattern, ordered by *seed*."""
-    by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
-    ids = list(picked)
+    async with _grep_time_limit(session, filters.patterns):
+        by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
+        ids = list(picked)
+        lines = await matched_lines(session, ids, filters.patterns)
     found = await session.scalars(sa.select(Task).where(Task.task_id.in_(ids)))
     read = {task.task_id: task for task in found}
     documents = await _documents(session, ids)
-    lines = await matched_lines(session, ids, filters.patterns)
     return GrepPage(
         hits=tuple(
             GrepHit(

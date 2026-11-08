@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: Named by the impact check because conversation_tools.py and dataset_filters.py changed. Read the registry paragraph of task-qa.md and the keyword-search paragraph of dataset-taxonomy-publication.md and added one sentence to each; the rest of both notes was not read."
   details: "One sentence each: the shared filter schema, and search_metadata, which GET /datasets never sets."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T22:08:44Z"
+  kind: reread
+  status: pass
+  method: "Read both notes in full and checked the Catalog search passage, Rules users see and the Table list against task_catalog_search.py, the migration and the model in this branch. Did not re-read the import code, which this change does not touch."
+  details: "Grep's 30 s statement limit and its refusal, and the pg_trgm index on search_text."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/builder-metadata-grep"
+  at: "2026-11-08T22:08:44Z"
+  kind: reread
+  status: pass
+  method: "Read both notes in full and checked the Catalog search passage, Rules users see and the Table list against task_catalog_search.py, the migration and the model in this branch. Did not re-read the import code, which this change does not touch."
+  details: "Grep's 30 s statement limit and its refusal, and the pg_trgm index on search_text."

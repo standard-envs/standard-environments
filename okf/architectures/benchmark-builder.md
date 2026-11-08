@@ -80,7 +80,13 @@ so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` a
 Postgres's `\y` and `\Y`, because Postgres reads them as a backspace and a backslash and the usual
 spellings would find nothing. A pattern
 Postgres cannot compile answers 422 with its reason, checked in a savepoint so the chat's transaction
-survives. Grep sets no timeout of its own, and its page is `PAGE_SIZE` rows, the same as a search's.
+survives. Each statement of a grep runs under `GREP_TIME_LIMIT_MS` (30 s), set in a savepoint and put
+back after it, so the rest of the turn keeps its own setting; one past the limit answers 422 naming the
+patterns. Postgres only backtracks on a back-reference, so that is what reaches the limit: three took
+9.5 s over all 152,842 real records and four passed 30 s, while an ordinary pattern took 0.71 s at most
+with no index. A `q` runs an escaped literal, which holds no back-reference, so it has no limit. The
+page is `PAGE_SIZE` rows, the same as a search's. Both reads use the trigram index on `search_text`,
+because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves.
 
 ## The list and the build
 
@@ -141,6 +147,8 @@ tab.
   the list is what they want; any other reply gets a revised list. There is no confirm button.
 - Grep cannot find a task with no generated metadata, including a new version of a public task until
   the next import. Ordinary search still returns it, with its author's summary and no `metadata` block.
+- A grep that runs past 30 s stops and tells the agent which patterns did it, in every builder chat on
+  every harness, since the broker tool enforces it and none of it reads the lane.
 - A search result shows the model-written summary when one exists. It can be wrong, and the agent
   is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.

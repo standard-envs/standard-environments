@@ -67,6 +67,12 @@ class TaskMetadataDocument(Base):
             "instruction_sha256 ~ '^[0-9a-f]{64}$'", name="instruction_sha256_format"
         ),
         digest_check("digest"),
+        sa.Index(
+            "ix_task_metadata_documents_search_text",
+            "search_text",
+            postgresql_using="gin",
+            postgresql_ops={"search_text": "gin_trgm_ops"},
+        ),
     )
     task_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
     digest: Mapped[str] = mapped_column(sa.Text)

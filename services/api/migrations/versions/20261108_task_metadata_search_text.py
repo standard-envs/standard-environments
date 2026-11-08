@@ -38,7 +38,9 @@ SEARCH_TEXT = (
 
 
 def upgrade() -> None:
-    """Add the generated column; the rewrite locks a table only the import writes."""
+    """Add the generated column and its trigram index; the rewrite and the build lock
+    a table only the import writes."""
+    op.execute("CREATE EXTENSION IF NOT EXISTS pg_trgm")
     op.add_column(
         "task_metadata_documents",
         sa.Column(
@@ -48,8 +50,20 @@ def upgrade() -> None:
             nullable=False,
         ),
     )
+    op.create_index(
+        "ix_task_metadata_documents_search_text",
+        "task_metadata_documents",
+        ["search_text"],
+        postgresql_using="gin",
+        postgresql_ops={"search_text": "gin_trgm_ops"},
+    )
 
 
 def downgrade() -> None:
-    """Drop the column, which the documents can always rebuild."""
+    """Drop the index, the column the documents can rebuild, and the extension."""
+    op.drop_index(
+        "ix_task_metadata_documents_search_text",
+        table_name="task_metadata_documents",
+    )
     op.drop_column("task_metadata_documents", "search_text")
+    op.execute("DROP EXTENSION IF EXISTS pg_trgm")

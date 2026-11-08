@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
 from test_dataset_reads_api import CURATOR, _classify, _digest, _member, _publication
 
 from ge_api.db.tables import (
@@ -16,11 +17,13 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
 )
 from ge_api.db.tables.task_metadata import SEARCH_LINES
+from ge_api.services.dataset_filters import metadata_text_set
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
     CatalogFilters,
     matched_lines,
+    pattern_match_set,
     pattern_problem,
     search_catalog,
 )
@@ -598,6 +601,27 @@ async def test_the_search_text_is_one_named_line_per_field(session, users) -> No
     assert 'mcp_servers: ["slack", "filesystem"]' in lines
     assert "difficulty: hard" in lines
     assert "grading: judge" in lines
+
+
+@pytest.mark.parametrize(
+    "reads",
+    [
+        pytest.param(lambda: pattern_match_set([r"^mcp_servers:.*slack"]), id="grep"),
+        pytest.param(lambda: metadata_text_set("slack"), id="keyword"),
+    ],
+)
+async def test_both_metadata_reads_can_use_the_trigram_index(
+    session, users, reads
+) -> None:
+    """Each read renders an operator the index serves, so neither scans every row."""
+    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
+    sql = reads().compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+
+    plan = await session.scalar(sa.text(f"EXPLAIN (FORMAT JSON) {sql}"))
+
+    assert "ix_task_metadata_documents_search_text" in str(plan)
 
 
 async def test_a_keyword_reaches_generated_metadata(session, users) -> None:

@@ -24,7 +24,7 @@ from ge_api.db.tables.task_qa import (
     TaskQaSession,
     TaskQaTurn,
 )
-from ge_api.services import benchmark_builder_tools, forks
+from ge_api.services import benchmark_builder_tools, forks, task_catalog_search
 from ge_api.services.authoring import create_or_resume_draft, write_draft_file
 from ge_api.services.benchmark_builder_tools import UNTRUSTED, BuilderTools
 from ge_api.services.bundles import ingest_bundle
@@ -327,6 +327,42 @@ async def test_grep_tasks_tells_the_model_its_pattern_is_broken(session, users) 
 
     assert refused.value.status_code == 422
     assert "(unclosed" in refused.value.detail
+
+
+async def test_grep_tasks_stops_a_pattern_past_the_time_limit(
+    session, users, monkeypatch
+) -> None:
+    """A runaway pattern is refused, and the chat's transaction carries on."""
+    monkeypatch.setattr(task_catalog_search, "GREP_TIME_LIMIT_MS", 50)
+    dataset = await _publication(session, name="bench", seed="slow", task_count=1)
+    task = _admit(await _member(session, dataset, ordinal=0, seed="slow"))
+    # An odd run of `a`: three groups repeated cannot fill it, so every split is tried.
+    describe(session, task, summary="a" * 301 + "b")
+    await session.flush()
+    before = await session.scalar(sa.text("SHOW statement_timeout"))
+    runaway = r"^summary: (a+)(a+)(a+)\1\2\3b$"
+
+    with pytest.raises(HTTPException) as refused:
+        await _tools(session).call("grep_tasks", {"patterns": [runaway]})
+
+    assert refused.value.status_code == 422
+    assert runaway in refused.value.detail
+    assert "back-reference" in refused.value.detail
+    assert await session.scalar(sa.text("SHOW statement_timeout")) == before
+
+
+async def test_grep_tasks_leaves_the_chats_own_time_limit_alone(session, users) -> None:
+    """The limit binds a grep's reads, so a later read in the turn keeps the setting."""
+    dataset = await _publication(session, name="bench", seed="keep", task_count=1)
+    task = _admit(await _member(session, dataset, ordinal=0, seed="keep"))
+    describe(session, task, summary="Page the on-call")
+    await session.flush()
+    await session.execute(sa.text("SET LOCAL statement_timeout = '7s'"))
+
+    found = await _tools(session).call("grep_tasks", {"patterns": ["on-call"]})
+
+    assert found["total"] == 1
+    assert await session.scalar(sa.text("SHOW statement_timeout")) == "7s"
 
 
 async def test_read_task_says_when_a_task_has_no_instruction(session, users) -> None:
