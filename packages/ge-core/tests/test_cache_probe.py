@@ -461,7 +461,7 @@ def test_system_only_override_renders_the_point_dict() -> None:
         "google/*",
         "class usage-inflated",
         "2026-11-07",
-        probe._SYSTEM_ONLY,
+        probe.SYSTEM_ONLY_POINTS,
     )
 
     rendered = probe._render_row(row)
@@ -977,6 +977,12 @@ def test_an_oversized_integer_count_is_not_recorded() -> None:
     )
     assert record["prompt"] is None
     assert record["completion"] == 1
+
+
+def test_a_zero_prompt_count_is_an_unknown_cost() -> None:
+    """A success reporting zero prompt tokens has an unknown cost, not a free one."""
+    record = {"prompt": 0, "completion": 0, "usage_raw": {"cost": None}}
+    assert probe._call_cost(record, (1e-6, 2e-6, 3e-6)) is None
 
 
 def test_a_repeated_model_id_runs_its_experiment_once() -> None:

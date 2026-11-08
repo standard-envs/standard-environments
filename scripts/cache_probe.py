@@ -26,7 +26,11 @@ from urllib.parse import urlsplit
 
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_core.models.provider_upstreams import PROVIDER_UPSTREAMS, provider_upstream
+from ge_core.models.provider_upstreams import (
+    PROVIDER_UPSTREAMS,
+    SYSTEM_ONLY_POINTS,
+    provider_upstream,
+)
 
 #: Unmarked call 2 at or above this share caches on its own.
 IMPLICIT_SHARE = 0.40
@@ -106,7 +110,6 @@ _VERB = (
     "measures",
     "outlasts",
 )
-_SYSTEM_ONLY = ({"location": "message", "role": "system"},)
 
 
 @dataclass(frozen=True, slots=True)
@@ -938,7 +941,7 @@ def _rows_for(
     # ProviderUpstream.cache_marker_points is the reader: cache_control_points()
     # returns the first matching row and provider_sync hands it to LiteLLM, so a
     # row pasted from here takes effect with no second reader in this script.
-    system_only = [dict(point) for point in _SYSTEM_ONLY]
+    system_only = [dict(point) for point in SYSTEM_ONLY_POINTS]
     if (
         item.cls == "usage-inflated"
         and item.exact_placement == "system-only"
@@ -952,7 +955,7 @@ def _rows_for(
                 item.model,
                 evidence,
                 probed_on,
-                _SYSTEM_ONLY,
+                SYSTEM_ONLY_POINTS,
             )
         )
     return rows
@@ -1058,7 +1061,7 @@ def _placement_pair(
             return call2, False
         if call == 1:
             # A non-200 with no usage stops the run (cost unknown). One that reports
-            # a cost was never recorded (74 of 74 were 200), so only this pair ends.
+            # a cost was never recorded in the sampled calls, so only this pair ends.
             if record.get("status") != 200:
                 return call2, False
             pause(gap_seconds)
@@ -1630,6 +1633,7 @@ def _finite_count(value: object) -> int | float | None:
 
 def _positive(value: object) -> float | None:
     """A positive float, or None when the catalog value is blank or not numeric."""
+    # The catalog is read before any paid call, so a hostile price costs nothing yet.
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, (int, float)):
@@ -1659,8 +1663,8 @@ def _call_cost(
 ) -> float | None:
     """Reported cost, else the catalog price with cache writes at their own rate.
     None when the price or the token counts are unknown."""
-    # A reported zero stands: none of 74 recorded calls reported one with tokens, and
-    # the catalog price would overcount cached calls, which report far less.
+    # A reported zero stands: no recorded call reported one with tokens, and the
+    # catalog price would overcount cached calls, which report far less.
     usage = record.get("usage_raw")
     if isinstance(usage, dict) and "cost" in usage and usage["cost"] is not None:
         raw = usage["cost"]
@@ -1686,6 +1690,8 @@ def _call_cost(
         or not isinstance(prompt, int)
         or not isinstance(completion, int)
     ):
+        return None
+    if prompt <= 0:
         return None
     # Cache writes bill at the write rate; an unreported count takes the bound.
     write_rate = max(rate[0], rate[2]) if len(rate) > 2 else rate[0]
