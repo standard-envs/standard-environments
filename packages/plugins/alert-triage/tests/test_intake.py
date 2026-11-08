@@ -1,0 +1,277 @@
+"""Alert triage's intake, loaded as the worker loads it, over Gmail's recorded responses:
+a notice yields the alerts that passed DMARC from a pinned sender, and the cursor's move."""
+
+from __future__ import annotations
+
+import copy
+import json
+import shutil
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from ge_api.testing import write_triggered_plugin
+from ge_core.plugin_trigger import (
+    StateEntry,
+    TriggerBatch,
+    TriggerContext,
+    TriggerMessage,
+    load_intake,
+)
+from ge_core.run_plugins import plugin
+
+HERE = Path(__file__).parent
+DATA = HERE / "data" / "gmail"
+MAILBOX = "recipient@example.com"
+CURSOR_KEY = f"gmail-history:{MAILBOX}"
+AIKIDO_LABEL = "Label_3514298311578272133"
+GCP_LABEL = "Label_4938176943291652122"
+NOTICE = TriggerMessage({}, json.dumps({"emailAddress": MAILBOX, "historyId": "3867730"}).encode())
+
+
+def _recorded(name: str) -> Any:
+    """A response Gmail returned, as recorded (history files carry their status)."""
+    return json.loads((DATA / name).read_text())
+
+
+class Mailbox:
+    """Gmail's recorded responses behind `httpx.MockTransport`, by route."""
+
+    def __init__(self) -> None:
+        """Start with the Aikido alert added under its label, and nothing under GCP's."""
+        self.added = {AIKIDO_LABEL: ["m-aikido"], GCP_LABEL: []}
+        self.messages = {"m-aikido": _recorded("message-aikidio.json")}
+        self.history_status = 200
+        self.down = False
+        self.requests: list[httpx.Request] = []
+        self.secrets: Any = None
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Answer one Gmail call the way the API did when it was recorded."""
+        self.requests.append(request)
+        if self.down:
+            raise httpx.ConnectError("gmail is down")
+        path = request.url.path.removeprefix("/gmail/v1/users/me")
+        if path == "/labels":
+            return httpx.Response(200, json=_recorded("labels.json"))
+        if path == "/profile":
+            return httpx.Response(200, json=_recorded("profile.json"))
+        if path == "/history":
+            if self.history_status != 200:
+                recorded = _recorded("history-too-old.json")
+                return httpx.Response(recorded["status"], json=recorded["body"])
+            ids = self.added[request.url.params["labelId"]]
+            body = copy.deepcopy(_recorded("history-added.json")["body"])
+            body["history"][0]["messagesAdded"] = [{"message": {"id": mail_id, "threadId": mail_id}} for mail_id in ids]
+            if not ids:
+                body = _recorded("history-empty.json")["body"]
+            return httpx.Response(200, json=body)
+        if path == "/messages":
+            label = request.url.params["labelIds"]
+            return httpx.Response(200, json={"messages": [{"id": i} for i in self.added[label]]})
+        mail_id = path.removeprefix("/messages/")
+        if mail_id not in self.messages:
+            error = {"code": 404, "message": "Requested entity was not found."}
+            return httpx.Response(404, json={"error": error})
+        return httpx.Response(200, json={**self.messages[mail_id], "id": mail_id})
+
+    def header(self, mail_id: str, name: str, value: str) -> None:
+        """Replace one header of a stored message."""
+        for header in self.messages[mail_id]["payload"]["headers"]:
+            if header["name"].lower() == name:
+                header["value"] = value
+
+
+@pytest.fixture
+def mailbox() -> Mailbox:
+    """A mailbox holding one recorded Aikido alert."""
+    return Mailbox()
+
+
+@pytest.fixture
+def ingest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  # noqa: ANN201
+    """The shipped intake, imported through a plugin folder as the worker imports it,
+    with Gmail answered by *mailbox*."""
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(
+        HERE.parent / "src" / "intake",
+        folder / "intake",
+        ignore=shutil.ignore_patterns("__pycache__"),
+    )
+    function = load_intake(plugin("alert-triage", tmp_path / "plugins"))
+    from_package = function.__globals__
+
+    def gmail_client(secrets):  # noqa: ANN001, ANN202
+        """A client on the recorded mailbox, in place of the Secret Manager sign-in."""
+        mailbox.secrets = secrets
+        from_gmail = from_package["GmailClient"]
+        return from_gmail(
+            token=lambda: "tok",
+            base_url="https://gmail.test",
+            transport=httpx.MockTransport(mailbox.handle),
+        )
+
+    monkeypatch.setitem(from_package, "gmail_client", gmail_client)
+    return function
+
+
+def _context(cursor: int | None = 3862249, *, age: timedelta = timedelta(minutes=5)):  # noqa: ANN202
+    """The worker's context: a stored cursor written *age* ago, or none."""
+    state = {CURSOR_KEY: StateEntry(str(cursor), datetime.now(UTC) - age)} if cursor is not None else {}
+    return TriggerContext("alert-triage", "proj", state, lambda: "tok")
+
+
+def test_the_first_notice_only_sets_where_the_cursor_starts(ingest, mailbox) -> None:
+    """With no cursor nothing is read: the mailbox's own history id becomes it."""
+    batch = ingest(_context(None), [NOTICE])
+
+    assert batch == TriggerBatch((), {CURSOR_KEY: "3867730"})
+    assert not any("/messages" in str(r.url) for r in mailbox.requests)
+
+
+def test_a_recorded_aikido_alert_that_passed_dmarc_is_one_event(ingest, mailbox) -> None:
+    """The event's key is the Gmail message id, its verdict names the pinned sender and
+    carries the alert, and the cursor moves to what the history covered."""
+    batch = ingest(_context(), [NOTICE])
+
+    [event] = batch.events
+    assert event.key == "m-aikido"
+    verdict = dict(event.verdict)
+    assert (verdict["sender"], verdict["source"], verdict["mailbox"]) == (
+        "hello@aikido.dev",
+        "aikido",
+        MAILBOX,
+    )
+    assert verdict["auth_result"].startswith("dmarc=pass")
+    assert verdict["source_ref"] == "52083655"
+    assert verdict["subject"] == "davidbzyk: Aikido detected a new critical issue"
+    assert "undici" in verdict["text"]
+    assert batch.state == {CURSOR_KEY: "3864281"}
+
+
+def test_a_google_alert_is_an_event_unless_it_is_the_agents_own(ingest, mailbox) -> None:
+    """The second pinned sender starts a run, except for the agent's own failure alerts."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-gcp", "m-own"]}
+    mailbox.messages = {
+        "m-gcp": _recorded("message-google-cloud-error-messages.json"),
+        "m-own": _recorded("message-google-cloud-error-messages.json"),
+    }
+    mailbox.header("m-own", "subject", "[ALERT] alert-triage: the job failed")
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [(e.key, e.verdict["source"]) for e in batch.events] == [("m-gcp", "gcp")]
+    assert batch.events[0].verdict["source_ref"] == "0.oeo5ywy8j87u"
+
+
+def test_a_failed_dmarc_starts_no_event_and_the_cursor_still_moves(ingest, mailbox) -> None:
+    """Mail that claims a pinned sender without passing for its domain is dropped."""
+    mailbox.header(
+        "m-aikido",
+        "authentication-results",
+        "mx.google.com; dmarc=fail (p=REJECT) header.from=aikido.dev",
+    )
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert batch.events == ()
+    assert batch.state == {CURSOR_KEY: "3864281"}
+
+
+def test_a_passing_dmarc_for_another_domain_starts_no_event(ingest, mailbox) -> None:
+    """The pass must be for the sender's own domain."""
+    mailbox.header(
+        "m-aikido",
+        "authentication-results",
+        "mx.google.com; dmarc=pass (p=REJECT) header.from=attacker.example",
+    )
+
+    assert ingest(_context(), [NOTICE]).events == ()
+
+
+def test_a_sender_that_is_not_pinned_starts_no_event_even_with_a_dmarc_pass(ingest, mailbox) -> None:
+    """Only the exact addresses in the policy start work: another address whose own
+    domain passes DMARC is still no alert."""
+    mailbox.header("m-aikido", "from", "Someone <someone@example.com>")
+    mailbox.header(
+        "m-aikido",
+        "authentication-results",
+        "mx.google.com; dmarc=pass (p=REJECT) header.from=example.com",
+    )
+
+    assert ingest(_context(), [NOTICE]).events == ()
+
+
+def test_an_address_that_only_starts_with_a_pinned_one_is_no_alert(ingest, mailbox) -> None:
+    """A lookalike domain does not match the pinned address."""
+    mailbox.header("m-aikido", "from", "Aikido <hello@aikido.dev.evil.example>")
+    mailbox.header(
+        "m-aikido",
+        "authentication-results",
+        "mx.google.com; dmarc=pass (p=REJECT) header.from=aikido.dev.evil.example",
+    )
+
+    assert ingest(_context(), [NOTICE]).events == ()
+
+
+def test_one_message_under_two_labels_is_one_event(ingest, mailbox) -> None:
+    """The ids of every label's history are folded before any message is read."""
+    mailbox.added[GCP_LABEL] = ["m-aikido"]
+
+    assert [e.key for e in ingest(_context(), [NOTICE]).events] == ["m-aikido"]
+
+
+def test_an_expired_history_lists_the_labels_from_before_the_cursors_time(ingest, mailbox) -> None:
+    """A cursor older than Gmail keeps history re-lists recent mail, and starts over
+    at the mailbox's current history id."""
+    mailbox.history_status = 404
+
+    batch = ingest(_context(age=timedelta(days=9)), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-aikido"]
+    assert batch.state == {CURSOR_KEY: "3867730"}
+    listed = [r for r in mailbox.requests if r.url.path.endswith("/messages")]
+    assert listed and all("after" in r.url.params["q"] for r in listed)
+
+
+def test_the_cursor_never_moves_back(ingest, mailbox) -> None:
+    """A history that covers less than what is stored leaves the stored cursor."""
+    batch = ingest(_context(cursor=4_000_000), [NOTICE])
+
+    assert batch.state == {CURSOR_KEY: "4000000"}
+
+
+def test_gmail_being_down_raises_so_pubsub_redelivers(ingest, mailbox) -> None:
+    """No batch comes back, so no state is stored and nothing is launched."""
+    mailbox.down = True
+
+    with pytest.raises(httpx.ConnectError):
+        ingest(_context(), [NOTICE])
+
+
+def test_a_message_deleted_since_gmail_listed_it_is_skipped_and_the_cursor_moves(ingest, mailbox) -> None:
+    """Retrying cannot bring it back, so it must not hold up the alerts behind it."""
+    mailbox.added[AIKIDO_LABEL] = ["m-deleted", "m-aikido"]
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [event.key for event in batch.events] == ["m-aikido"]
+    assert int(batch.state[CURSOR_KEY]) > 3862249
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_the_secret_reader_is_closed_when_the_read_ends(ingest, mailbox, down: bool) -> None:
+    """Its connections go with the call, whether Gmail answered or not."""
+    mailbox.down = down
+
+    if down:
+        with pytest.raises(httpx.ConnectError):
+            ingest(_context(), [NOTICE])
+    else:
+        ingest(_context(), [NOTICE])
+
+    assert mailbox.secrets._http.is_closed

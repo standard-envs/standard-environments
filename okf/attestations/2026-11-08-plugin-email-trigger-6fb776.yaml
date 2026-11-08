@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Runs a trigger starts' section and its known-gap bullet against ge_core.plugin_trigger, plugin_events.py, plugin_triggers.py and the alert-triage intake; the rest of the note, including step 4 which another lane rewrites, was not re-read."
+  details: "Plugin triggers (2026-11-07): an event target, the worker's trigger consumer, one run per event key, the Gmail intake."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:01Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Trigger-started runs' subsection against ge_worker.plugin_triggers.handle and main.py; the rest of the note was not re-read."
+  details: "Trigger-started runs (2026-11-07): the consumer, its outcomes (off, refusal, failure) and the switch."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:02Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Plugin trigger subscriptions' section against plugin_trigger.tf and tests/plugin_trigger.tftest.hcl (terraform test passed); the rest of the note was not re-read."
+  details: "Plugin trigger subscriptions (2026-11-07): pull subscriptions on an existing topic, the worker's subscriber and secret-accessor grants."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:03Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-30 row, its acceptance record and the review-trigger list against plugin_events.launch_event, the intake's senders.py and _active_launch; the rest of the note was not re-read."
+  details: "TM-30 now covers an email-started run (no click, third-party text as input) and says the principal's acceptance was recorded for click-launched runs."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:03Z"
+  kind: reread
+  status: pass
+  method: "Read the new 'Plugin triggers' subsection against deployment_switches.py, env.example and the env-secret step in 'After a merge that changes the VM's config'; the rest of the note was not re-read."
+  details: "GE_WORKER_PLUGIN_TRIGGER_PROJECT, a fifth prod-only switch, and its rollout through ge-main-control-plane-env."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:04Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against analysis_events, plugin_inputs.event_inputs and staging_target; the rest of the note was not re-read."
+  details: "The event analysis target: key, verdict and event.json."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed; searched each for subscription, pubsub, plugin trigger, event consumer, Secret Manager and gmail and found none. Neither note was otherwise read."
+  details: "gcp-control-plane.md gained a section on plugin trigger subscriptions; neither note describes them."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md changed; searched each for subscription, pubsub, plugin trigger, event consumer, Secret Manager and gmail and found none. Neither note was otherwise read."
+  details: "gcp-control-plane.md gained a section on plugin trigger subscriptions; neither note describes them."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because security-threat-model.md changed (TM-30 and the review triggers) and test_migrations.py gained a jsonb exception; searched for analysis_events, target_kind, jsonb, TM-30 and plugin_trigger and found only a stamp history about other threat-model rows. The note was not otherwise read."
+  details: "TM-30 gained an email-started run; Skill2Env's own rows are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/services/analyses.py changed (an event target's resolve_target branch and two spec fields); searched for AnalysisTarget, target_kind, resolve_target and event target; the refinement and jobs-target passages are untouched. Neither note was otherwise read."
+  details: "analyses.py gained the event target; no passage in either note describes a target this change alters."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because services/api/services/analyses.py changed (an event target's resolve_target branch and two spec fields); searched for AnalysisTarget, target_kind, resolve_target and event target; the refinement and jobs-target passages are untouched. Neither note was otherwise read."
+  details: "analyses.py gained the event target; no passage in either note describes a target this change alters."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/plugin-email-trigger"
+  at: "2026-11-08T02:00:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analysis-view.tsx gained a heading for an event run; searched for analysis-view, targetKind and AnalysisTarget and found only the source listing. The note was not otherwise read."
+  details: "analysis-view.tsx gained an event-run heading; the note's Analyze board design is unchanged."

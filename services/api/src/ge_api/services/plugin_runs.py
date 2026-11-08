@@ -23,6 +23,7 @@ from ge_api.comparison_limits import (
 from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
+    AnalysisEvent,
     AnalysisJob,
     AnalysisRolePick,
     AnalysisSource,
@@ -778,12 +779,23 @@ async def launch_plugin_run(
     if overlay_id is not None or spec.kind in (
         AnalysisTarget.COMPARISON,
         AnalysisTarget.REFINEMENT,
+        AnalysisTarget.EVENT,
     ):
         analysis.public_inputs = False
     if isinstance(target, CompletedRound):
         place_round(analysis, target, None)
     session.add(analysis)
     await session.flush()
+    if spec.kind is AnalysisTarget.EVENT:
+        assert spec.event_key is not None and spec.event_verdict is not None
+        session.add(
+            AnalysisEvent(
+                analysis_id=analysis.analysis_id,
+                plugin=found.name,
+                event_key=spec.event_key,
+                verdict=dict(spec.event_verdict),
+            )
+        )
     # Review (PR 1614), shown not to fail: a key edited between pricing and the lock
     # leaves an old `credential_secret_ref`, and worker activation prices it again.
     session.add_all(gateway_routes)
@@ -933,7 +945,21 @@ async def _active_launch(
     overlay_id: UUID | None = None,
 ) -> Analysis | None:
     """The caller's queued launch of plugin *name* on exactly *spec*, locked so two
-    clicks cannot both start one; a second click returns it."""
+    clicks cannot both start one; a second click returns it. An event's key is unique
+    to its plugin, so its run is returned in any status, for any caller."""
+    if spec.kind == AnalysisTarget.EVENT:
+        await session.execute(
+            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
+            {"scope": f"plugin-run:{name}:event:{spec.event_key}"},
+        )
+        return await session.scalar(
+            sa.select(Analysis)
+            .join(AnalysisEvent, AnalysisEvent.analysis_id == Analysis.analysis_id)
+            .where(
+                AnalysisEvent.plugin == name,
+                AnalysisEvent.event_key == spec.event_key,
+            )
+        )
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.
     target = spec.refinement_id or spec.round_id or spec.group_id

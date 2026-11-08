@@ -1138,3 +1138,78 @@ async def ship_local_run(session: AsyncSession, job: Any, storage: Any) -> None:
     shipped = await ship_run_folder(job, storage)
     assert shipped is not None, "the job has no run folder in the worker layout"
     record_shipped(job, shipped)
+
+
+def write_triggered_plugin(
+    root: Path, name: str = "event-demo", *, subscription: str = "event-demo-events"
+) -> Path:
+    """A one-shot plugin under *root* that reads `event` targets and declares a trigger
+    whose intake is a stub; returns its folder."""
+    folder = root / name
+    (folder / "intake").mkdir(parents=True)
+    (folder / "SKILL.md").write_text("Triage the event.\n")
+    (folder / "fetch-rules.toml").write_text('archive_suffixes = [".zip"]\n')
+    (folder / "instruction.md").write_text(
+        "Use {skill} on {target} with {model}: skill in {skill_dir}, inputs in "
+        "{inputs}, report in {out}.\n"
+    )
+    (folder / "intake" / "__init__.py").write_text(
+        "from ge_core.plugin_trigger import TriggerBatch\n\n\n"
+        "def ingest(context, messages):\n"
+        '    """A stub intake."""\n'
+        "    return TriggerBatch()\n"
+    )
+    (folder / "plugin.toml").write_text(
+        f'name = "{name}"\ntitle = "Event demo"\nversion = "0.1.0"\n'
+        'description = "A plugin started by events."\ntargets = ["event"]\n'
+        "agent_timeout_sec = 600\n\n"
+        f'[skill]\nname = "{name}"\nentry = "SKILL.md"\n\n'
+        '[inputs]\nfolder = "inputs"\nomit_suffixes_from = "fetch-rules.toml"\n\n'
+        '[report]\nfolder = "report"\nfiles = ["SUMMARY.md"]\n\n'
+        '[instruction]\ntemplate = "instruction.md"\n\n'
+        '[instruction.target]\nevent = "{id}"\n\n'
+        f'[trigger]\nsubscription = "{subscription}"\nintake = "intake:ingest"\n'
+    )
+    return folder
+
+
+#: A sign-in reaches its own harness directly, so a run on it needs no gateway.
+FAKE_SIGN_IN = (
+    '{"token": {"access_token": "fake-plugin-access", "refresh_token": '
+    '"fake-plugin-refresh", "token_type": "Bearer", "expiry": "2099-01-01T00:00:00Z"}, '
+    '"auth_method": "fake", "id_token": "fake.id.token"}'
+)
+
+
+async def save_triggered_plugin_settings(
+    client: Any,
+    name: str = "event-demo",
+    launch: str = "admins",
+    admin: str = "dev-admin",
+) -> str:
+    """Save *admin*'s antigravity sign-in as plugin *name*'s pick; the credential id."""
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "antigravity",
+            "kind": "oauth_subscription",
+            "label": "agy",
+            "secret": FAKE_SIGN_IN,
+        },
+        headers=as_user(admin),
+    )
+    assert created.status_code == 201, created.text
+    credential_id = created.json()["credential_id"]
+    saved = await client.put(
+        f"/settings/plugins/{name}",
+        json={
+            "launch": launch,
+            "agent": "antigravity-cli",
+            "model": "antigravity/gemini-4-argon",
+            "picked_model": "gemini-4-argon",
+            "credential_id": credential_id,
+        },
+        headers=as_user(admin),
+    )
+    assert saved.status_code == 200, saved.text
+    return str(credential_id)

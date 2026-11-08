@@ -25,6 +25,7 @@ from ge_api.comparison_limits import (
 )
 from ge_api.db.tables import (
     Analysis,
+    AnalysisEvent,
     AnalysisJob,
     AnalysisSource,
     AnalysisTrial,
@@ -77,6 +78,8 @@ from ge_core.run_plugins import (
 
 #: The recorded responses' file name inside the inputs folder (`ra_fetch.RecordedApi`).
 RESPONSES_FILE = "responses.json"
+#: An event run's input: the intake's verdict, inside the inputs folder.
+EVENT_FILE = "event.json"
 #: Where a run's files sit inside the inputs folder.
 _RUN_FILES = "files/"
 #: Lineage rows read per call while recording a run group's whole lineage.
@@ -291,6 +294,8 @@ async def record_inputs(
         return await refinement_inputs(session, reads, principal, spec.refinement_id)
     if spec.kind == AnalysisTarget.COMPARISON:
         return await comparison_inputs(session, reads, principal, spec)
+    if spec.kind == AnalysisTarget.EVENT:
+        return await event_inputs(reads, spec)
     recorder = _Recorder(session, reads, principal)
     if spec.kind is AnalysisTarget.ROUND:
         assert spec.round_id is not None
@@ -618,6 +623,13 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
             .order_by(AnalysisSource.source_analysis_id)
         )
     )
+    event = (
+        await session.get(AnalysisEvent, analysis.analysis_id)
+        if analysis.target_kind == AnalysisTarget.EVENT
+        else None
+    )
+    if analysis.target_kind == AnalysisTarget.EVENT and event is None:
+        raise ValueError("event execution has no stored verdict")
     refinement_id = None
     if analysis.target_kind == AnalysisTarget.REFINEMENT:
         from ge_api.db.tables.skill_refinements import SkillRefinement
@@ -638,6 +650,8 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         trial_ids=trial_ids,
         analysis_ids=source_ids,
         baseline_analysis_id=analysis.baseline_analysis_id,
+        event_key=event.event_key if event else None,
+        event_verdict=event.verdict if event else None,
     )
     launcher = analysis.submitted_by
     if launcher is None:
@@ -726,6 +740,13 @@ async def stage_plugin_run(
                 entries,
             ), recorded
     return await publish_skill(found, reads.services.storage, entries), recorded
+
+
+async def event_inputs(reads: RunReads, spec: AnalysisTargetSpec) -> list[LayerEntry]:
+    """The intake's verdict as the run's one input file, in the CAS."""
+    body = json.dumps(spec.event_verdict, sort_keys=True).encode()
+    stored = await reads.services.storage.put_bytes(body)
+    return [LayerEntry(EVENT_FILE, stored.digest, len(body))]
 
 
 async def comparison_inputs(
