@@ -220,10 +220,10 @@ environments keep the old behavior.
 `packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
 this fails at the pin move.
 
-## 2026-11-07 langgraph gateway patches (awaiting the pin move)
+## 2026-11-07 langgraph gateway patches
 
-harbor-patches branch `langgraph-gateway`, off `patched/v0.24.0` at `1924151c`, holds two
-patches that the `langgraph` plugin harness relies on; the pin has not moved to them yet.
+harbor-patches branch `langgraph-gateway`, off `patched/v0.24.0` at `1924151c`, held two
+patches that the `langgraph` plugin harness relies on; harbor-patches PR 79 merged them and the pin moved to `60847aaa`.
 `langgraph-gateway`: the LangGraph agent declares a passthrough `MODEL_CONNECTION`, so the key
 and base URL a run config (`--ae`) gives for the model's provider reach the runner under their
 standard names and win over the host's environment; a bare gateway alias is addressed in the

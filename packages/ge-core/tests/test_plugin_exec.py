@@ -491,7 +491,12 @@ async def test_staged_inputs_sit_outside_every_clis_skill_folder(
     await run_plugin(
         _order(
             skill, CredentialKind.SIGNIN if signs_in else CredentialKind.API_KEY
-        ).model_copy(update={"cli": harness}),
+        ).model_copy(
+            update={
+                "cli": harness,
+                "gateway_base_url": None if signs_in else "https://gateway.example",
+            }
+        ),
         found=_with_check(found, ()),
         storage=storage,
         secret=SIGNED_IN if signs_in else "sk-x",
@@ -621,15 +626,22 @@ async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
 
 
 def test_every_plugin_rows_gateway_channel_is_the_job_routes() -> None:
-    """A plugin row's channel, chosen by its API-key variable, is the one the same
-    harness's job route uses, so the two tables cannot name different protocols."""
-    from ge_core.harbor.provider_support import gateway_channel_for
+    """A plugin row's channel is the one the same harness's job route uses, where the
+    job table offers a route; langgraph's stays blocked for task-supplied projects."""
+    from ge_core.harbor.provider_support import (
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        gateway_channel_for,
+    )
     from ge_core.plugin_exec import gateway_channel
 
     keyed = [
         row.run
         for row in PINNED_CLIS
-        if row.run is not None and row.run.api_key_env is not None
+        if row.run is not None
+        and row.run.api_key_env is not None
+        and row.run.harbor_agent is not None
+        and PINNED_HARNESS_PROVIDER_SUPPORT[row.run.harbor_agent].gateway_blocker
+        is None
     ]
     assert keyed
     for run in keyed:
