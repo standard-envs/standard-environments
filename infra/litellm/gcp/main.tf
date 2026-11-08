@@ -102,7 +102,8 @@ resource "google_sql_database_instance" "litellm" {
       ssl_mode     = "ENCRYPTED_ONLY"
     }
     backup_configuration {
-      enabled = false
+      enabled                        = true
+      point_in_time_recovery_enabled = true
     }
   }
   depends_on = [google_project_service.apis]
@@ -397,6 +398,20 @@ resource "google_cloud_run_v2_service_iam_member" "runtime_public" {
   location = var.region
   role     = "roles/run.invoker"
   member   = "allUsers"
+}
+
+resource "google_cloud_run_domain_mapping" "runtime_proxy" {
+  count    = var.runtime_public_domain == "" ? 0 : 1
+  name     = var.runtime_public_domain
+  location = var.region
+
+  metadata {
+    namespace = var.project_id
+  }
+
+  spec {
+    route_name = google_cloud_run_v2_service.runtime_proxy.name
+  }
 }
 
 # -- CheaperInference catalog refresh ----------------------------------------

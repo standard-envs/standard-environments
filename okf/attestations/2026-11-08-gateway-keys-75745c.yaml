@@ -1,0 +1,105 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Gateway keys sections (platform-gateway.md, oidc-byok-vaulting.md) and the rotate-or-tear-down bullets (platform-gateway-cloud-run.md) against ge_core/models/gateway_keys.py, the LiteLlmRouteLifecycle gateway-key methods, ge_api/services/gateway_keys.py, the facade in services/gateway-runtime, the guard in infra/litellm/callbacks/ge_callbacks.py and infra/litellm/gcp, and against the proof logs in .notes/plans/probes/2026-11-08-gateway-keys. The rest of each body was not re-read."
+  details: "Gateway keys (2026-11-08): a key made in Settings calls any model on one saved API key through a named LiteLLM credential and two catch-all entries; the facade prefixes the model and removes the prefix from responses; replace patches the credential, revoke blanks it and never deletes it; a guard callback refuses a named credential holding no key; backups and point-in-time recovery are on."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Gateway keys sections (platform-gateway.md, oidc-byok-vaulting.md) and the rotate-or-tear-down bullets (platform-gateway-cloud-run.md) against ge_core/models/gateway_keys.py, the LiteLlmRouteLifecycle gateway-key methods, ge_api/services/gateway_keys.py, the facade in services/gateway-runtime, the guard in infra/litellm/callbacks/ge_callbacks.py and infra/litellm/gcp, and against the proof logs in .notes/plans/probes/2026-11-08-gateway-keys. The rest of each body was not re-read."
+  details: "Gateway keys (2026-11-08): a key made in Settings calls any model on one saved API key through a named LiteLLM credential and two catch-all entries; the facade prefixes the model and removes the prefix from responses; replace patches the credential, revoke blanks it and never deletes it; a guard callback refuses a named credential holding no key; backups and point-in-time recovery are on."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the new Gateway keys sections (platform-gateway.md, oidc-byok-vaulting.md) and the rotate-or-tear-down bullets (platform-gateway-cloud-run.md) against ge_core/models/gateway_keys.py, the LiteLlmRouteLifecycle gateway-key methods, ge_api/services/gateway_keys.py, the facade in services/gateway-runtime, the guard in infra/litellm/callbacks/ge_callbacks.py and infra/litellm/gcp, and against the proof logs in .notes/plans/probes/2026-11-08-gateway-keys. The rest of each body was not re-read."
+  details: "Gateway keys (2026-11-08): a key made in Settings calls any model on one saved API key through a named LiteLLM credential and two catch-all entries; the facade prefixes the model and removes the prefix from responses; replace patches the credential, revoke blanks it and never deletes it; a guard callback refuses a named credential holding no key; backups and point-in-time recovery are on."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/gateway-keys"
+  at: "2026-11-08T20:52:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because a shared file changed (db/tables, settings.py, schemas.py, docs seed, docs-targets, the facade, .env.local.example). Searched these notes for gateway_login_models, every-table claims, Settings section lists, api-keys, facade body or stream handling, and LITELLM env settings; nothing they state changes. The bodies were not re-read."
+  details: "Attestation only: two new tables, a new Settings section with its own routes and targets, and a gateway-key branch in the facade; the facade's route allowlist and every path these notes describe are unchanged."
