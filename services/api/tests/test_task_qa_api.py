@@ -35,13 +35,15 @@ from ge_api.testing import as_user
 from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
-from ge_core.run_plugins import plugins_root
+from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
 @pytest.fixture
-async def qa(client, session, users, bundle_storage, tmp_path, monkeypatch):
-    """A real private bundle and configured admin plugin, without any model call."""
+async def qa(client, api_app, session, users, bundle_storage, tmp_path, monkeypatch):
+    """A real private bundle and configured admin plugin, without any model call. The
+    deployment has its gateway, which an API-key conversation must run through."""
+    _with_gateway(api_app, monkeypatch)
 
     async def admit(*args, **kwargs):
         """Catalog admission is covered by plugin settings tests."""
@@ -1512,12 +1514,11 @@ async def test_comparison_freezes_prompt_revision_and_refuses_changed_judge(
 
 
 async def test_an_api_key_conversation_freezes_a_gateway_route_on_its_session(
-    client, session, api_app, qa, monkeypatch
+    client, session, qa
 ):
-    """Where the gateway is set up, a conversation on an API key is routed through it
-    like a plugin run, keyed on its session; without one it keeps the key direct."""
-    direct, context = qa
-    _with_gateway(api_app, monkeypatch)
+    """A conversation on an API key is routed through the gateway like a plugin run,
+    keyed on its session."""
+    first, context = qa
 
     response = await client.post(
         "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
@@ -1525,11 +1526,86 @@ async def test_an_api_key_conversation_freezes_a_gateway_route_on_its_session(
 
     assert response.status_code == 201, response.text
     session_id = UUID(response.json()["session_id"])
-    route = await session.get(PluginRunGatewayRoute, session_id)
+    route = await session.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
     assert route is not None
     assert (route.cli_model, route.key_alias, route.token_id) == (
         "gpt-6-luna",
         f"ge-job-{session_id}",
         None,
     )
-    assert await session.get(PluginRunGatewayRoute, UUID(direct["session_id"])) is None
+    assert await session.get(
+        PluginRunGatewayRoute, (UUID(first["session_id"]), DEFAULT_ROLE)
+    )
+
+
+async def test_a_conversation_on_another_providers_key_runs_the_id_the_key_serves(
+    client, session, qa
+):
+    """Claude Code on an OpenAI key, picked as the roster offers it, runs `gpt-6-luna`
+    on the OpenAI entry through the Anthropic channel."""
+    _, context = qa
+    credential = await _credential(
+        client, provider="openai", secret="sk-proj-" + "Zq9Wm3x" * 7
+    )
+    saved = await client.put(
+        "/settings/plugins/task-qa",
+        json={
+            "launch": "admins",
+            "agent": "claude-code",
+            "model": "openai/gpt-6-luna",
+            "picked_model": "openai/gpt-6-luna",
+            "credential_id": credential,
+        },
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = await client.post(
+        "/task-qa/sessions", json={"context": context}, headers=as_user(ADMIN)
+    )
+
+    assert response.status_code == 201, response.text
+    session_id = UUID(response.json()["session_id"])
+    row = await session.get(TaskQaSession, session_id)
+    route = await session.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
+    assert row is not None and route is not None
+    assert (row.agent, row.model) == ("claude-code", "gpt-6-luna")
+    assert (route.protocol, route.model, route.cli_model, route.upstream_model) == (
+        "anthropic_compatible",
+        "openai/gpt-6-luna",
+        "gpt-6-luna",
+        "openai/gpt-6-luna",
+    )
+
+
+async def test_a_conversation_on_an_api_key_with_no_gateway_is_refused(
+    client, session, users, monkeypatch
+):
+    """With no gateway in the deployment an API-key conversation is refused and stores
+    no route (this suite's session override does not roll back the session row)."""
+
+    async def admit(*args, **kwargs):
+        """Catalog admission is covered by plugin settings tests."""
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+    credential = await _credential(client)
+    saved = await client.put(
+        "/settings/plugins/task-qa",
+        json={"launch": "admins", **CODEX_PICK, "credential_id": credential},
+        headers=as_user(ADMIN),
+    )
+    assert saved.status_code == 200, saved.text
+
+    response = await client.post(
+        "/task-qa/sessions", json={"context": {}}, headers=as_user(ADMIN)
+    )
+
+    assert response.status_code == 409, response.text
+    assert "through the gateway" in response.json()["detail"]
+    assert (
+        await session.scalar(
+            sa.select(sa.func.count()).select_from(PluginRunGatewayRoute)
+        )
+        == 0
+    )

@@ -295,6 +295,61 @@ it.each([
   expect(readSettings).toHaveBeenCalled();
 });
 
+/** A plugin that declares roles shows one picker per role and saves each role's pick. */
+it("saves a separate pick for each role a plugin declares", async () => {
+  const user = userEvent.setup();
+  const picked = {
+    agent: "antigravity-cli",
+    model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "medium" },
+    pickedModel: AGY_MODEL.providerModelId,
+  };
+  const roled: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    launch: "admins",
+    clis: ["antigravity-cli"],
+    roles: [
+      { role: "graph", clis: ["antigravity-cli"], ...picked },
+      { role: "executor", clis: ["antigravity-cli"], ...picked },
+    ],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([roled]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(roled);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [AGY_ROSTER] });
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const graph = await screen.findByRole("group", { name: "how the graph role runs" });
+  const executor = screen.getByRole("group", { name: "how the executor role runs" });
+  expect(screen.queryByRole("group", { name: "how its runs are made" })).not.toBeInTheDocument();
+  expect(await within(executor).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+  await user.selectOptions(within(executor).getByRole("combobox", { name: "antigravity-cli route" }), AGY_SECOND_CREDENTIAL_ID);
+  expect(within(graph).getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("alert-triage", {
+    launch: "admins",
+    agent: null,
+    model: null,
+    credentialId: null,
+    agentOptions: {},
+    pickedModel: null,
+    rolePicks: {
+      graph: picked,
+      executor: { ...picked, credentialId: AGY_SECOND_CREDENTIAL_ID },
+    },
+  });
+  expect(screen.queryByText("Launches wait until a CLI, model and credential are picked.")).not.toBeInTheDocument();
+});
+
 /** An admin opens a run under recent runs and saves one of its kept files. */
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
   const user = userEvent.setup();

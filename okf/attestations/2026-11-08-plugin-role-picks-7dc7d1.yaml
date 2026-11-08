@@ -1,0 +1,168 @@
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages that describe plugin settings, launch, the plugin route and its release (run-analysis-plugin.md in full; run-submission.md 'In-app plugin runs'; task-qa.md the gateway-route paragraph; platform-gateway.md the 'Plugin runs' bullet; auth-byok-run-security-spec.md 'In-app plugin runs spend an admin's credential'; worker-loop.md 'Plugin runs') against plugin_runs.save_settings/launch_plugin_run/freeze_gateway_route/queued_run_refusal, ge_worker.plugin_runs launch/finish/release_route, with test_plugin_roles_api.py, test_plugin_role_runs.py and test_run_plugins.py. The rest of each body was not re-read."
+  details: "Plugin roles (2026-11-08): a manifest may declare [[roles]]; a pick per role in plugin_role_settings, a launch's picks in analyses and analysis_role_picks, one plugin_run_gateway_routes row per role keyed (run, role) and named by route_id; the order carries later roles in roles; each role's key minted, handed over, released and revoked on its own."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/live-events.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:15:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for tables/__init__, gateway_routes, settings, schemas, credentials.revoke and worker service.py. Searched each body for plugin_settings, plugin_run_gateway_routes, PluginSettings, plugin run, settings/plugins, one pick and revoke; read the hits in oidc-byok-vaulting.md (plugin credential handout, unchanged) and temporal-orchestration.md (mark_revoked_runs repeats each poll's check, still true, now over every role's payer). The other bodies have no passage on plugin settings, routes or run revocation. Not re-read otherwise."
+  details: "Plugin roles (2026-11-08): the diff changes plugin settings, launch, the plugin gateway route and its release."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:16:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched both bodies for plugin_run_gateway_routes, gateway route and keyed on the session; neither describes the Task QA route or its key. Not re-read otherwise."
+  details: "task-qa.md changed: one clause names the Task QA route's default role."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/layer3-roles"
+  at: "2026-11-08T17:16:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because task-qa.md changed. Searched both bodies for plugin_run_gateway_routes, gateway route and keyed on the session; neither describes the Task QA route or its key. Not re-read otherwise."
+  details: "task-qa.md changed: one clause names the Task QA route's default role."

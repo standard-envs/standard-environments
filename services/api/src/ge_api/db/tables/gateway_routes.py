@@ -8,6 +8,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.engine.default import DefaultExecutionContext
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -19,6 +20,7 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.models.load_settings import MAX_ARGUMENT_CHARACTERS, LoadSettingValues
 from ge_core.models.sampling import SamplingValues
 from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.run_plugins import DEFAULT_ROLE, role_route_id
 
 if TYPE_CHECKING:
     from ge_api.db.tables.jobs import JobSubmission
@@ -261,6 +263,12 @@ class GatewayLoginModel(Base):
     removed_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
+def _own_route_id(context: DefaultExecutionContext) -> UUID:
+    """A route row's `route_id` when none is given: its role's `role_route_id`."""
+    values = context.get_current_parameters()
+    return role_route_id(values["run_id"], values.get("role", DEFAULT_ROLE))
+
+
 class PluginRunGatewayRoute(Base):
     """A plugin run's or Task QA session's own-key gateway route: frozen at launch,
     its key minted when the worker starts the run and revoked when the run ends."""
@@ -282,6 +290,18 @@ class PluginRunGatewayRoute(Base):
     #: The plugin run's analysis id, or a Task QA session's id. No foreign key: a run
     #: deleted while it executes keeps this row, so its finish still revokes the key.
     run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    #: The plugin role this route serves; a run holds one route per role.
+    role: Mapped[str] = mapped_column(
+        sa.Text,
+        primary_key=True,
+        default=DEFAULT_ROLE,
+        server_default=DEFAULT_ROLE,
+    )
+    #: The id the gateway knows this route by (`role_route_id`): its key alias, secret
+    #: and revoke backoff are named by it, so one run's roles never share a key.
+    route_id: Mapped[UUID] = mapped_column(
+        sa.Uuid, nullable=False, unique=True, default=_own_route_id
+    )
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_alias: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     #: The provider-qualified model, as job routes name it (`anthropic/<id>`).

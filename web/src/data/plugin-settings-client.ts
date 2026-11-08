@@ -24,6 +24,17 @@ export interface PluginSettings extends PluginPick {
   /** The CLIs that can run a plugin; the picker offers only these. */
   readonly clis: readonly string[];
   readonly updatedAt: string | null;
+  /** Set when the saved pick is a gateway route, so the picker reopens on it. */
+  readonly gateway?: "litellm" | null;
+  /** The plugin's declared roles, each picked on its own; none for a plugin with one pick. */
+  readonly roles?: readonly PluginRole[];
+}
+
+/** One declared role of a plugin: its saved pick and the CLIs it may run on. */
+export interface PluginRole extends PluginPick {
+  readonly role: string;
+  readonly clis: readonly string[];
+  readonly gateway?: "litellm" | null;
 }
 
 /** The CLI, model id, credential and options a plugin's runs use. */
@@ -37,12 +48,17 @@ export interface PluginPick {
   readonly pickedModel: string | null;
 }
 
-export type PluginSettingsWrite = PluginPick & Pick<PluginSettings, "launch">;
+export type PluginSettingsWrite = PluginPick &
+  Pick<PluginSettings, "launch"> & {
+    /** The pick of each declared role, by role name; left out for a plugin with one pick. */
+    readonly rolePicks?: Readonly<Record<string, PluginPick>>;
+  };
 
-/** Why a plugin cannot run on *request*'s route; null when it can. */
+/** Why a plugin cannot run on *request*'s route; null when it can. Only a pick with no
+ * credential of the admin's own (a platform-funded route) is refused. */
 export function routeRefusal(request: RunLaunchRequest): string | null {
-  if (request.gateway || typeof request.selection !== "string" || !request.credentialId) {
-    return "Plugins run with your own sign-in or API key; gateway and OpenRouter routes are not offered.";
+  if (!request.credentialId) {
+    return "Plugins run on your own sign-in or API key; platform-funded routes are not offered.";
   }
   return null;
 }
@@ -59,15 +75,33 @@ export function pickFromRequest(request: RunLaunchRequest, target: RunTargetSele
 }
 
 /** The picker selection a saved pick reopens on; none when nothing was picked. */
-export function selectionOf(saved: PluginPick): RunTargetSelection | null {
+export function selectionOf(
+  saved: PluginPick & Pick<PluginSettings, "gateway">,
+): RunTargetSelection | null {
   if (!saved.agent || !saved.pickedModel) return null;
   return {
     harness: saved.agent,
     providerModelId: saved.pickedModel,
+    ...(saved.gateway ? { gateway: saved.gateway } : {}),
     ...(saved.credentialId ? { credentialId: saved.credentialId } : {}),
     ...(Object.keys(saved.agentOptions).length > 0 ? { options: saved.agentOptions } : {}),
   };
 }
+
+const pickWire = {
+  agent: z.string().nullable(),
+  model: z.string().nullable(),
+  credential_id: z.string().uuid().nullable(),
+  agent_options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
+  picked_model: z.string().nullable(),
+};
+
+const roleWireSchema = z.object({
+  role: z.string(),
+  clis: z.array(z.string()),
+  gateway: z.literal("litellm").nullish(),
+  ...pickWire,
+});
 
 const pluginWireSchema = z.object({
   conversational: z.boolean().default(false),
@@ -77,13 +111,11 @@ const pluginWireSchema = z.object({
   description: z.string(),
   targets: z.array(z.string()),
   launch: z.enum(["everyone", "admins", "off"]),
-  agent: z.string().nullable(),
-  model: z.string().nullable(),
-  credential_id: z.string().uuid().nullable(),
-  agent_options: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])),
-  picked_model: z.string().nullable(),
+  ...pickWire,
   clis: z.array(z.string()),
   updated_at: z.string().nullable(),
+  gateway: z.literal("litellm").nullish(),
+  roles: z.array(roleWireSchema).default([]),
 });
 
 /** One plugin's wire form, mapped to the client's names. */
@@ -102,6 +134,28 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
     pickedModel: wire.picked_model,
     clis: wire.clis,
     updatedAt: wire.updated_at,
+    gateway: wire.gateway,
+    roles: wire.roles.map((role) => ({
+      role: role.role,
+      clis: role.clis,
+      agent: role.agent,
+      model: role.model,
+      credentialId: role.credential_id,
+      agentOptions: role.agent_options,
+      pickedModel: role.picked_model,
+      gateway: role.gateway,
+    })),
+  };
+}
+
+/** One pick as the API takes it; nothing picked is null, not an empty string. */
+function pickWrite(pick: PluginPick) {
+  return {
+    agent: pick.agent || null,
+    model: pick.model || null,
+    credential_id: pick.credentialId || null,
+    agent_options: pick.agentOptions,
+    picked_model: pick.pickedModel,
   };
 }
 
@@ -128,11 +182,10 @@ export async function savePluginSettings(plugin: string, write: PluginSettingsWr
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       launch: write.launch,
-      agent: write.agent || null,
-      model: write.model || null,
-      credential_id: write.credentialId || null,
-      agent_options: write.agentOptions,
-      picked_model: write.pickedModel,
+      ...pickWrite(write),
+      ...(write.rolePicks
+        ? { roles: Object.fromEntries(Object.entries(write.rolePicks).map(([role, pick]) => [role, pickWrite(pick)])) }
+        : {}),
     }),
   });
   return fromWire(pluginWireSchema.parse(await parsed(response)));

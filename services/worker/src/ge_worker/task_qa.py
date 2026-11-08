@@ -30,6 +30,7 @@ from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_core.run_plugins import DEFAULT_ROLE
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -37,6 +38,7 @@ from ge_worker.metering import (
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
+    NO_ROUTE,
     PluginRunDeps,
     Seen,
     activate_gateway,
@@ -163,8 +165,12 @@ class TaskQaActivities:
             credential_id = credential.credential_id
             owner, plugin = row.owner_id, row.plugin
             route = await db.get(
-                PluginRunGatewayRoute, row.session_id, with_for_update=True
+                PluginRunGatewayRoute,
+                (row.session_id, DEFAULT_ROLE),
+                with_for_update=True,
             )
+            if kind is CredentialKind.API_KEY and route is None:
+                raise ValueError(NO_ROUTE)
             # Each generation gets its own key; minting it revokes the previous one.
             # Review (PR 1614), edge case: a commit failing after the mint leaves the
             # key live until the next mint revokes its alias or 16 days pass; nothing

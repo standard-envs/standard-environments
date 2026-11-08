@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
@@ -25,6 +25,7 @@ from ge_core.layer_manifest import (
     LayerEntry,
     encode_layer_manifest,
 )
+from ge_core.pinned_clis import plugin_harnesses
 from ge_core.ports.storage import ObjectStorage
 
 # This pure core contract keeps manifest editability and candidate scope identical;
@@ -43,6 +44,15 @@ _PLUGINS_RELATIVE = Path("packages") / "plugins"
 
 #: The analysis targets a plugin may accept (`ge_api.analysis_targets.AnalysisTarget`).
 TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement"]
+#: The one role a plugin with no `[[roles]]` runs in: its single pick, kept in
+#: `plugin_settings`, with the gateway route a run froze for it.
+DEFAULT_ROLE = "default"
+
+
+def role_route_id(run_id: UUID, role: str) -> UUID:
+    """The id the gateway knows a run's *role* route by: the run's own for the default
+    role, so a one-role run keeps its key names, and one derived per role otherwise."""
+    return run_id if role == DEFAULT_ROLE else uuid5(run_id, role)
 
 
 def plugin_run_workflow_id(analysis_id: UUID | str) -> str:
@@ -159,6 +169,22 @@ class FindingsSpec(_Strict):
     suggestions: str | None = None
 
 
+class RoleSpec(_Strict):
+    """One pick a run makes beside its others: a name, and the harnesses it may run on
+    (none listed means any harness that runs plugins)."""
+
+    name: str = Field(pattern=r"^[a-z0-9][a-z0-9-]{0,62}$")
+    harnesses: tuple[str, ...] = ()
+
+    @model_validator(mode="after")
+    def known_harnesses(self) -> RoleSpec:
+        """A role names only harnesses that run plugins, so a typo fails at load."""
+        unknown = [name for name in self.harnesses if name not in plugin_harnesses()]
+        if unknown:
+            raise ValueError(f"role {self.name!r} names unknown harnesses {unknown}")
+        return self
+
+
 class InstructionSpec(_Strict):
     """The agent's instruction template, and how each target kind is named to it."""
 
@@ -200,6 +226,19 @@ class PluginManifest(_Strict):
     report: ReportSpec | None = None
     findings: FindingsSpec | None = None
     instruction: InstructionSpec | None = None
+    #: Each pick a run makes, in order; the first role's CLI runs the plugin. None
+    #: declared is one implicit role (`DEFAULT_ROLE`).
+    roles: tuple[RoleSpec, ...] = ()
+
+    @model_validator(mode="after")
+    def declared_roles(self) -> PluginManifest:
+        """Role names are unique, and only a one-shot plugin has more than one pick."""
+        names = [role.name for role in self.roles]
+        if len(set(names)) != len(names):
+            raise ValueError("role names must be unique")
+        if self.roles and self.conversational:
+            raise ValueError("a conversational plugin has one pick, not roles")
+        return self
 
     @model_validator(mode="after")
     def run_contract(self) -> PluginManifest:
@@ -256,6 +295,11 @@ class Plugin:
     def targets(self) -> tuple[str, ...]:
         """The analysis target kinds the plugin reads."""
         return self.manifest.targets
+
+    @property
+    def role_names(self) -> tuple[str, ...]:
+        """The plugin's roles in order; the implicit one if none is declared."""
+        return tuple(role.name for role in self.manifest.roles) or (DEFAULT_ROLE,)
 
     @property
     def skill(self) -> SkillSpec:
@@ -477,6 +521,11 @@ def copy_skill(found: Plugin, dest: Path) -> None:
             (dest / baked).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(found.folder / source, dest / baked)
     (dest / "VERSION").write_bytes(_version_file(found))
+
+
+def published_skill_files(found: Plugin) -> tuple[str, ...]:
+    """The paths *found*'s skill folder holds once published (`skill_layout`)."""
+    return tuple(_disk_layout(found))
 
 
 async def publish_skill(

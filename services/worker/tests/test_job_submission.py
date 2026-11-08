@@ -8054,6 +8054,64 @@ async def test_the_reconcile_retries_an_ended_plugin_runs_failed_revoke(
     assert [route.job_id for route in lifecycle.released] == [ended.run_id] * 2
 
 
+async def test_the_reconcile_backs_off_one_roles_failed_revoke_not_its_sibling(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A run's roles share a run id but each route has its own gateway id, so a revoke
+    that fails for one role backs off that route alone and its sibling is revoked."""
+    from uuid import uuid4
+
+    from ge_api.db.tables import PluginRunGatewayRoute
+    from ge_core.run_plugins import role_route_id
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "ci-plugin-roles"
+    )
+    run_id = uuid4()
+    routes = []
+    for role in ("reader", "writer"):
+        route_id = role_route_id(run_id, role)
+        routes.append(
+            PluginRunGatewayRoute(
+                run_id=run_id,
+                role=role,
+                route_id=route_id,
+                gateway_id=lifecycle.gateway_id,
+                key_alias=f"ge-job-{route_id}",
+                model="cheaperinference/gpt-6-luna",
+                cli_model="gpt-6-luna",
+                protocol="openai_compatible",
+                secret_ref=f"plugin-run-key:{route_id}",
+                token_id=f"token-{route_id}",
+                credential_id=credential.credential_id,
+                credential_secret_ref=credential.secret_ref,
+                provider=credential.provider,
+                upstream_model="openai/gpt-6-luna",
+                deployment_alias="ge-own-roles",
+                input_cost_per_token=1e-6,
+                output_cost_per_token=5e-6,
+                catalog_observed_at=datetime.now(UTC),
+                ended_at=datetime.now(UTC),
+            )
+        )
+    session.add_all(routes)
+    await session.flush()
+    lifecycle.failed_releases = 1
+
+    assert await service._sweep_ended_plugin_routes(session, 5) == 2
+    await session.flush()
+
+    (failed,) = [route for route in routes if route.released_at is None]
+    (revoked,) = [route for route in routes if route.released_at is not None]
+    assert set(service._gateway_release_backoff) == {failed.route_id}
+    assert await service._sweep_ended_plugin_routes(session, 5) == 0
+    service._gateway_release_backoff.clear()
+    assert await service._sweep_ended_plugin_routes(session, 5) == 1
+    assert failed.released_at is not None and revoked.released_at is not None
+    released = sorted(route.job_id for route in lifecycle.released)
+    assert released == sorted([routes[0].route_id, routes[1].route_id, failed.route_id])
+
+
 async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(
     session, users, bundle_storage, tmp_path, monkeypatch
 ) -> None:

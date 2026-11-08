@@ -1,0 +1,12 @@
+{
+  "answer_written": "I wrote `2.4.1` to /app/answer.txt as the fixed version of `toypkg`. The researcher subagent reported it from advisory TOY-2026-0001, looked up with its `lookup_advisory` tool. I did not verify the advisory independently.",
+  "usage": {
+    "input_tokens": 19560,
+    "output_tokens": 386,
+    "total_tokens": 19946,
+    "cache_read_tokens": 0
+  },
+  "usage_source": "callbacks",
+  "result_bytes": 2744,
+  "subagents_bytes": 2010
+}

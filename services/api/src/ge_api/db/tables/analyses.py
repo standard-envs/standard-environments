@@ -243,6 +243,52 @@ class PluginSettings(Base):
     updated_at: Mapped[datetime] = created_at()
 
 
+class PluginRoleSettings(Base):
+    """An admin's pick for one declared role of a plugin (`[[roles]]` in its manifest),
+    with the columns `plugin_settings` keeps for a plugin's one implicit role."""
+
+    __tablename__ = "plugin_role_settings"
+
+    plugin: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("plugin_settings.plugin", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    agent_options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = created_at()
+
+
+class AnalysisRolePick(Base):
+    """A launch's pick for a role after the first, copied from the plugin's settings at
+    the click; the first role's pick is the analysis row's own columns."""
+
+    __tablename__ = "analysis_role_picks"
+    __table_args__ = (sa.Index("ix_analysis_role_picks_credential", "credential_id"),)
+
+    analysis_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    agent: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    effort: Mapped[str | None] = mapped_column(sa.Text)
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+
+
 class AnalysisSource(Base):
     """An immutable source report selected for a comparison synthesis."""
 

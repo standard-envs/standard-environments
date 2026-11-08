@@ -220,6 +220,23 @@ environments keep the old behavior.
 `packages/ge-core/tests/test_harbor_pin.py` reads the installed Harbor, so a later replay that loses
 this fails at the pin move.
 
+## 2026-11-07 langgraph gateway patches
+
+harbor-patches branch `langgraph-gateway`, off `patched/v0.24.0` at `1924151c`, held two
+patches that the `langgraph` plugin harness relies on; harbor-patches PR 79 merged them and the pin moved to `60847aaa`.
+`langgraph-gateway`: the LangGraph agent declares a passthrough `MODEL_CONNECTION`, so the key
+and base URL a run config (`--ae`) gives for the model's provider reach the runner under their
+standard names and win over the host's environment; a bare gateway alias is addressed in the
+one protocol the run config's own base URL names (`anthropic:` or `openai:`); and the Python
+runner reads `--graph` and `--graph-path` from `langgraph.json` when they are not given.
+`langgraph-atif`: `populate_context_post_run` reads the `summary.json` beside `result.json`
+(size-capped, type-checked), so a conversion built from the logs alone reports the answer and
+the callback usage, the subagent's calls included. `test_a_langgraph_run_converts_through_harbor_with_its_subagent_and_usage`
+in `packages/ge-core/tests/test_plugin_exec.py` runs both through `plugin_exec.harbor_conversion`
+and fails until the pin moves to a commit that has them. When it moves, re-derive the langgraph
+rows of the harness registry and `okf/research/harbor-gateway-route-matrix.md`: the adapter now
+forwards a base URL.
+
 ## 2026-11-05 pin move for the stale judge reason
 
 The pin moved from `1d2f441c` to `1ce49a2d`, the head of `patched/v0.24.0` after harbor-patches PR

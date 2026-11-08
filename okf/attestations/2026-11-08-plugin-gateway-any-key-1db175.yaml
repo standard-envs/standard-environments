@@ -1,0 +1,42 @@
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/plugin-gateway-any-key"
+  at: "2026-11-08T15:40:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for plugin, API key, gateway, route_not_offered, gateway_required, routed_env and freeze_gateway_route; it states no plugin API-key route. Not read otherwise."
+  details: "Named because a note it depends on changed (every plugin API key now runs through the gateway); this one's text is unchanged."

@@ -1,0 +1,71 @@
+[
+  {
+    "tool_call_id": "toolu_01PbYEFG99rsev6MVySoucBm",
+    "tool_name": "task",
+    "agent_name": "researcher",
+    "parent_tool_call_id": null,
+    "messages": [
+      {
+        "type": "system",
+        "content": "Use lookup_advisory and report the fixed version."
+      },
+      {
+        "type": "human",
+        "content": "Look up the package `toypkg`'s advisory and the fixed version that resolves it. Return only the fixed version string (and briefly note the source you used). Research only; do not create or modify any files."
+      },
+      {
+        "type": "ai",
+        "content": "",
+        "tool_calls": [
+          {
+            "name": "lookup_advisory",
+            "args": {
+              "package": "toypkg"
+            },
+            "id": "toolu_01SHvrh1SaVsyw7qRyZhrbuQ",
+            "type": "tool_call"
+          }
+        ],
+        "name": "researcher",
+        "usage_metadata": {
+          "input_tokens": 3434,
+          "output_tokens": 54,
+          "total_tokens": 3488,
+          "input_token_details": {
+            "audio": 0,
+            "cache_read": 0,
+            "cache_creation": 0
+          },
+          "output_token_details": {
+            "audio": 0,
+            "reasoning": 0
+          }
+        }
+      },
+      {
+        "type": "tool",
+        "content": "toypkg: TOY-2026-0001, fixed in 2.4.1",
+        "tool_call_id": "toolu_01SHvrh1SaVsyw7qRyZhrbuQ",
+        "name": "lookup_advisory"
+      },
+      {
+        "type": "ai",
+        "content": "2.4.1\n\nSource: the `lookup_advisory` tool, which returned advisory TOY-2026-0001 for `toypkg` with the fix in 2.4.1.",
+        "usage_metadata": {
+          "input_tokens": 3518,
+          "output_tokens": 59,
+          "total_tokens": 3577,
+          "input_token_details": {
+            "audio": 0,
+            "cache_read": 0,
+            "cache_creation": 0
+          },
+          "output_token_details": {
+            "audio": 0,
+            "reasoning": 0
+          }
+        }
+      }
+    ]
+  }
+]

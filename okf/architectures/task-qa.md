@@ -202,9 +202,11 @@ next to run plugins and skill2env. It reads the session rows as they are and wri
 Changing the harness or credential applies to new conversations; existing sessions
 keep their frozen credential while it remains healthy and its owner active.
 Off, clearing the configured credential, and credential revocation still stop them.
-A session on an API key the gateway can reach goes through the platform gateway like a
-plugin run (2026-11-07): `create_session` freezes a `plugin_run_gateway_routes` row keyed on the
-session id with the key's admitted price, and each generation's launch mints a fresh gateway
+A session on an API key always goes through the platform gateway like a plugin run
+(2026-11-07), the key being any provider's the gateway can call: where the deployment has no
+gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
+session has no route (created before the rule) fails with "start it again". `create_session` freezes a `plugin_run_gateway_routes` row keyed on the
+session id and the `default` role (a conversational plugin has no roles) with the key's admitted price, and each generation's launch mints a fresh gateway
 key for the CLI's model into the generation secret, revoking the previous generation's key.
 The order carries `gateway_base_url`, and the runtime sets the CLI's gateway address from it.
 A price older than admission allows is fetched again at launch. Finish revokes the key only
@@ -709,9 +711,13 @@ the session; the next message restarts it from its last checkpoint. Shell, brows
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 
-The image installs every pinned row with run instructions into `/opt/ge/conversation-clis`:
+The image installs every pinned row with run instructions and a download into
+`/opt/ge/conversation-clis`:
 Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.296,
-Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. One-shot Codex keeps
+Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. The `langgraph`
+row (2026-11-07) is a runner row for one-shot plugins only: it names an interpreter the
+image already holds (`[cli.run] command`), so nothing is installed or version-checked for
+it, and it has no conversation adapter. One-shot Codex keeps
 its existing runtime; Claude, Antigravity and Grok one-shot plugins use their pinned binaries.
 The Claude row sets `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. Without it, `--print` stops any
 background agent still running ten minutes after the last turn ends, so the report goes unwritten

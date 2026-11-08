@@ -26,7 +26,7 @@ import logging
 import time
 import zipfile
 from collections import OrderedDict, deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
@@ -40,7 +40,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
-from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    PluginRoleSettings,
+    PluginSettings,
+    User,
+    UserCredential,
+)
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
@@ -65,6 +71,7 @@ from ge_api.schemas import (
     CredentialModelsRefreshRead,
     CredentialOptionRead,
     CredentialUsageRead,
+    PluginRoleRead,
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
@@ -111,7 +118,9 @@ from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     load,
+    picks_through_gateway,
     plugin_clis,
+    plugin_role_settings,
     plugin_settings,
     save_settings,
 )
@@ -136,12 +145,13 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
+from ge_core.pinned_clis import pinned_cli
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
 from ge_core.ports.secrets import SecretStore
-from ge_core.run_plugins import Plugin
+from ge_core.run_plugins import Plugin, published_skill_files
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -1000,9 +1010,59 @@ async def write_own_profile(
     return _own_profile(await save_profile(session, principal.user_id, body))
 
 
-def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRead:
+def _role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
+    """What a role may pick: its own harnesses the plugin can run, or all it can."""
+    runnable = plugin_clis(
+        conversational=False, skill_files=published_skill_files(found)
+    )
+    names = {row.name for name in runnable if (row := pinned_cli(name)) is not None}
+    if not harnesses:
+        return list(runnable)
+    return [
+        harness
+        for harness in harnesses
+        if (row := pinned_cli(harness)) is not None and row.name in names
+    ]
+
+
+def _role_reads(
+    found: Plugin,
+    saved: Mapping[str, PluginRoleSettings],
+    credentials: Mapping[UUID, UserCredential],
+) -> list[PluginRoleRead]:
+    """A plugin's declared roles with their saved picks; an unsaved role shows empty."""
+    reads = []
+    for spec in found.manifest.roles:
+        row = saved.get(spec.name)
+        credential = (
+            credentials.get(row.credential_id) if row and row.credential_id else None
+        )
+        reads.append(
+            PluginRoleRead(
+                role=spec.name,
+                clis=_role_clis(found, spec.harnesses),
+                agent=row.agent if row else None,
+                model=row.model if row else None,
+                credential_id=row.credential_id if row else None,
+                agent_options=row.agent_options if row else {},
+                picked_model=row.picked_model if row else None,
+                gateway="litellm"
+                if row and picks_through_gateway(row.agent, credential)
+                else None,
+            )
+        )
+    return reads
+
+
+def _plugin_read(
+    found: Plugin,
+    row: PluginSettings | None,
+    credential: UserCredential | None = None,
+    roles: list[PluginRoleRead] | None = None,
+) -> PluginSettingsRead:
     """One shipped plugin with its settings; an unsaved one shows the defaults."""
     return PluginSettingsRead(
+        roles=roles or [],
         plugin=found.name,
         conversational=found.manifest.conversational,
         title=found.manifest.title,
@@ -1021,8 +1081,16 @@ def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRea
         credential_id=row.credential_id if row else None,
         agent_options=row.agent_options if row else {},
         picked_model=row.picked_model if row else None,
-        clis=list(plugin_clis(conversational=found.manifest.conversational)),
+        clis=list(
+            plugin_clis(
+                conversational=found.manifest.conversational,
+                skill_files=published_skill_files(found),
+            )
+        ),
         updated_at=row.updated_at if row else None,
+        gateway="litellm"
+        if row and picks_through_gateway(row.agent, credential)
+        else None,
     )
 
 
@@ -1036,7 +1104,29 @@ async def list_plugin_settings(
 ) -> list[PluginSettingsRead]:
     """Admins only: who may launch each plugin, and its agent, model and credential."""
     found = await plugin_settings(session)
-    return [_plugin_read(item, row) for item, row in found]
+    saved = await plugin_role_settings(session, [item.name for item, _ in found])
+    ids = [row.credential_id for _, row in found if row and row.credential_id]
+    ids += [
+        role.credential_id
+        for roles in saved.values()
+        for role in roles.values()
+        if role.credential_id
+    ]
+    credentials = {
+        credential.credential_id: credential
+        for credential in await session.scalars(
+            sa.select(UserCredential).where(UserCredential.credential_id.in_(ids))
+        )
+    }
+    return [
+        _plugin_read(
+            item,
+            row,
+            credentials.get(row.credential_id) if row and row.credential_id else None,
+            _role_reads(item, saved[item.name], credentials),
+        )
+        for item, row in found
+    ]
 
 
 def _source_scoped_diagnostics(row: Analysis) -> bool:
@@ -1303,6 +1393,16 @@ async def put_plugin_settings(
                 agent_options=body.agent_options,
                 picked_model=body.picked_model,
             ),
+            roles={
+                role: PluginPick(
+                    agent=write.agent,
+                    model=write.model,
+                    credential_id=write.credential_id,
+                    agent_options=write.agent_options,
+                    picked_model=write.picked_model,
+                )
+                for role, write in body.roles.items()
+            },
         )
     except PluginRunRefused as exc:
         code = (
@@ -1316,4 +1416,22 @@ async def put_plugin_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="choose one of your own saved credentials",
         ) from exc
-    return _plugin_read(load(name), row)
+    found = load(name)
+    saved = (await plugin_role_settings(session, [name]))[name]
+    credentials = {
+        credential.credential_id: credential
+        for credential in await session.scalars(
+            sa.select(UserCredential).where(
+                UserCredential.credential_id.in_(
+                    [r.credential_id for r in saved.values() if r.credential_id]
+                    + ([row.credential_id] if row.credential_id else [])
+                )
+            )
+        )
+    }
+    return _plugin_read(
+        found,
+        row,
+        credentials.get(row.credential_id) if row.credential_id else None,
+        _role_reads(found, saved, credentials),
+    )

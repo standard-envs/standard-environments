@@ -35,11 +35,13 @@ from ge_core.plugin_exec import (
     PluginResult,
     execution_timeout,
     gateway_env,
+    graph_project,
     ordered_plugin,
     parse_usage,
     run_plugin,
     stage_inputs,
     stage_run_files,
+    write_gateway_files,
 )
 from ge_core.run_plugins import (
     RUN_FILES_LIST,
@@ -118,6 +120,8 @@ def _fake_codex(
         "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
         "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
         "    'base_url': os.environ.get('OPENAI_BASE_URL'),\n"
+        "    'config': (home / '.codex/config.toml').read_text()\n"
+        "        if (home / '.codex/config.toml').exists() else None,\n"
         "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
         "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
@@ -259,6 +263,10 @@ def test_main_uses_pinned_claude_when_base_binary_is_absent(tmp_path, monkeypatc
     assert launches == [("claude-code", pinned)]
 
 
+#: `_run`'s default address: the gateway's for an API-key order, none for a sign-in.
+_GATEWAY_BY_KIND: object = object()
+
+
 async def _run(
     tmp_path: Path,
     credential: CredentialKind,
@@ -272,9 +280,14 @@ async def _run(
     check: tuple[str, ...] = (),
     traces: LocalNamedObjectStore | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
-    gateway_base_url: str | None = None,
+    gateway_base_url: str | None | object = _GATEWAY_BY_KIND,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
-    """One run against the fake codex; its result, what it saw, and the store."""
+    """One run against the fake codex: its result, what it saw, and the store. An
+    API-key order names the gateway, the only way a key reaches a CLI."""
+    if gateway_base_url is _GATEWAY_BY_KIND:
+        gateway_base_url = (
+            "https://gateway.example" if credential is CredentialKind.API_KEY else None
+        )
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
     found = _with_check(found, check)
@@ -450,8 +463,12 @@ def _listing_cli(tmp_path: Path) -> tuple[Path, Path]:
         "from pathlib import Path\n"
         "home = Path(os.environ['HOME'])\n"
         "files = [p for p in home.rglob('*') if p.is_file()]\n"
+        "argv = sys.argv[1:]\n"
+        "flag = '--instruction-file'\n"
+        "named = argv.index(flag) + 1 if flag in argv else 0\n"
         f"Path({str(seen)!r}).write_text(json.dumps({{\n"
-        "    'argv': sys.argv[1:], 'home': str(home),\n"
+        "    'argv': argv, 'home': str(home),\n"
+        "    'prompt_file': Path(argv[named]).read_text() if named else '',\n"
         "    'files': sorted(p.relative_to(home).as_posix() for p in files),\n"
         "}))\n"
     )
@@ -468,19 +485,28 @@ async def test_staged_inputs_sit_outside_every_clis_skill_folder(
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
     binary, seen_path = _listing_cli(tmp_path)
+    row = pinned_cli(harness)
+    assert row is not None and row.run is not None
+    # A harness with no sign-in of its own (the langgraph runner) runs on an API key.
+    signs_in = bool(row.signin_file or row.run.signin_env)
     await run_plugin(
-        _order(skill, CredentialKind.SIGNIN).model_copy(update={"cli": harness}),
+        _order(
+            skill, CredentialKind.SIGNIN if signs_in else CredentialKind.API_KEY
+        ).model_copy(
+            update={
+                "cli": harness,
+                "gateway_base_url": None if signs_in else "https://gateway.example",
+            }
+        ),
         found=_with_check(found, ()),
         storage=storage,
-        secret=SIGNED_IN,
+        secret=SIGNED_IN if signs_in else "sk-x",
         work=tmp_path / "work",
         binary=binary,
         launcher=_fake_sandbox(tmp_path),
     )
     seen = json.loads(seen_path.read_text())
 
-    row = pinned_cli(harness)
-    assert row is not None and row.run is not None
     assert f"{row.run.skills_dir}/{found.skill.name}/SKILL.md" in seen["files"]
     roots = [cli.run.skills_dir for cli in PINNED_CLIS if cli.run is not None]
     staged = [PurePosixPath(p) for p in seen["files"] if p.endswith("round.json")]
@@ -488,7 +514,8 @@ async def test_staged_inputs_sit_outside_every_clis_skill_folder(
     assert not any(staged[0].is_relative_to(root) for root in roots)
     folder = staged[0].parent.parent
     assert not any(part.startswith(".") for part in folder.parts)
-    assert f"{seen['home']}/{folder}/" in " ".join(seen["argv"])
+    # The prompt names the staged folder, in argv or, for a runner, in its prompt file.
+    assert f"{seen['home']}/{folder}/" in " ".join([*seen["argv"], seen["prompt_file"]])
 
 
 async def test_a_signin_is_a_private_file_in_home_and_never_in_the_report(
@@ -523,19 +550,70 @@ async def test_a_gateway_run_reaches_the_cli_at_the_gateway_address(
     tmp_path: Path,
 ) -> None:
     """A gateway-routed run hands the CLI its gateway key and the gateway's address
-    for the CLI's protocol; a direct run sets no address."""
+    for the CLI's protocol; a sign-in run sets no address."""
     _, routed, _ = await _run(
         tmp_path / "routed",
         CredentialKind.API_KEY,
         gateway_base_url="https://gateway.example",
     )
-    _, direct, _ = await _run(tmp_path / "direct", CredentialKind.API_KEY)
+    _, signed_in, _ = await _run(tmp_path / "signin", CredentialKind.SIGNIN)
 
     assert (routed["api_key"], routed["base_url"]) == (
         "sk-x",
         "https://gateway.example/v1",
     )
-    assert direct["base_url"] is None
+    assert signed_in["base_url"] is None
+
+
+async def test_a_codex_gateway_run_reads_the_gateway_as_a_named_provider(
+    tmp_path: Path,
+) -> None:
+    """A routed run's HOME holds a named provider at the gateway's address and no key,
+    since the built-in one sends a compaction item gateways reject; a sign-in's none."""
+    import tomllib
+
+    _, routed, _ = await _run(tmp_path / "routed", CredentialKind.API_KEY)
+    _, signed_in, _ = await _run(tmp_path / "signin", CredentialKind.SIGNIN)
+
+    config = tomllib.loads(routed["config"])
+    assert config["model_provider"] == "ge_gateway"
+    assert config["model_providers"]["ge_gateway"] == {
+        "name": "GE gateway",
+        "base_url": "https://gateway.example/v1",
+        "env_key": "OPENAI_API_KEY",
+        "wire_api": "responses",
+        "requires_openai_auth": False,
+    }
+    assert "sk-x" not in routed["config"]
+    assert signed_in["config"] is None
+
+
+def test_a_row_with_only_data_gets_its_gateway_files(tmp_path: Path) -> None:
+    """A new CLI's files are a row's `gateway_files`: written under HOME at the
+    channel's address with no code edit, and none without a gateway address."""
+    run = dataclasses.replace(
+        pinned_cli("codex").run,
+        gateway_files={"conf/new-cli.toml": "url = {base_url}\n"},
+    )
+
+    write_gateway_files(tmp_path / "none", run, base_url=None)
+    write_gateway_files(tmp_path, run, base_url="https://gateway.example")
+
+    assert not (tmp_path / "none").exists()
+    assert (tmp_path / "conf/new-cli.toml").read_text() == (
+        "url = https://gateway.example/v1\n"
+    )
+
+
+async def test_an_api_key_order_with_no_gateway_address_is_refused(
+    tmp_path: Path,
+) -> None:
+    """An API key reaches a CLI only as the run's gateway key, so an order carrying
+    one with no gateway address is refused before the key is written anywhere."""
+    with pytest.raises(ValueError, match="only through the gateway"):
+        await _run(tmp_path, CredentialKind.API_KEY, gateway_base_url=None)
+
+    assert not list((tmp_path / "work").glob("**/.plugin-api-key"))
 
 
 async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
@@ -546,6 +624,30 @@ async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
             CredentialKind.SIGNIN,
             gateway_base_url="https://gateway.example",
         )
+
+
+def test_every_plugin_rows_gateway_channel_is_the_job_routes() -> None:
+    """A plugin row's channel is the one the same harness's job route uses, where the
+    job table offers a route; langgraph's stays blocked for task-supplied projects."""
+    from ge_core.harbor.provider_support import (
+        PINNED_HARNESS_PROVIDER_SUPPORT,
+        gateway_channel_for,
+    )
+    from ge_core.plugin_exec import gateway_channel
+
+    keyed = [
+        row.run
+        for row in PINNED_CLIS
+        if row.run is not None
+        and row.run.api_key_env is not None
+        and row.run.harbor_agent is not None
+        and PINNED_HARNESS_PROVIDER_SUPPORT[row.run.harbor_agent].gateway_blocker
+        is None
+    ]
+    assert keyed
+    for run in keyed:
+        assert run.harbor_agent is not None
+        assert gateway_channel(run) == gateway_channel_for(run.harbor_agent)
 
 
 def test_claude_codes_gateway_env_pins_every_model_to_the_runs() -> None:
@@ -2115,8 +2217,10 @@ def test_conversion_forwards_run_metadata_and_resolves_event_source(
         model: str,
         scratch: Path,
         events: Path | None,
+        project: Path | None,
     ) -> plugin_exec.Converted:
         """Record the metadata and per-call context delivered for conversion."""
+        assert project is None  # a vendor CLI's row runs no project
         calls.append((path, found_identity, run, model, scratch, events))
         return converted
 
@@ -2436,3 +2540,279 @@ def test_the_execution_timeout_holds_staging() -> None:
     assert execution_timeout(found) == (
         found.manifest.agent_timeout_sec + FINISH_RESERVE_SEC + STAGE_RESERVE_SEC
     )
+
+
+#: The three files Harbor's runner wrote for one toy deep-agent run, and its project
+#: (`data/langgraph_live/README.md`).
+LANGGRAPH_RUN = Path(__file__).parent / "data" / "langgraph_live"
+#: The folder a runner row's `{run_dir}` names, where its trace globs look.
+RUN_DIR = "harness-run"
+
+
+def _langgraph_home(tmp_path: Path) -> tuple[Path, Path]:
+    """A HOME holding what the runner wrote, and the project it ran."""
+    home = tmp_path / "home"
+    (home / RUN_DIR).mkdir(parents=True)
+    for name in ("result.json", "subagents.json", "summary.json"):
+        shutil.copy(LANGGRAPH_RUN / name, home / RUN_DIR / name)
+    project = home / "langgraph" / "toy-agent"
+    shutil.copytree(LANGGRAPH_RUN / "toy-agent", project)
+    return home, project
+
+
+def test_a_langgraph_run_converts_through_harbor_with_its_subagent_and_usage(
+    tmp_path: Path,
+) -> None:
+    """Harbor's langgraph agent, built after the run from only its logs, a model and
+    the project, makes a valid ATIF trajectory of the coordinator's `result.json` with
+    the subagent's own steps embedded, and the run's usage from `summary.json`."""
+    from harbor.utils.trajectory_validator import validate_trajectory
+
+    from ge_core.plugin_exec import harbor_conversion
+
+    row = pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    home, project = _langgraph_home(tmp_path)
+    result = home / RUN_DIR / "result.json"
+    info = result.stat()
+
+    converted = harbor_conversion(
+        result,
+        (info.st_dev, info.st_ino),
+        run=row.run,
+        model="claude-x",
+        scratch=tmp_path,
+        project=project,
+    )
+
+    assert converted is not None and converted.trajectory is not None
+    try:
+        trajectory = json.loads(converted.trajectory.read_text())
+        assert validate_trajectory(trajectory)
+        assert trajectory["agent"]["name"] == "langgraph"
+        assert [step["source"] for step in trajectory["steps"]] == [
+            "user",
+            "agent",
+            "agent",
+            "agent",
+        ]
+        [subagent] = trajectory["subagent_trajectories"]
+        assert subagent["agent"]["name"] == "researcher"
+        assert [
+            call["function_name"]
+            for step in subagent["steps"]
+            for call in step.get("tool_calls", [])
+        ] == ["lookup_advisory"]
+        # The coordinator's `task` result points at the subagent that did the work.
+        assert trajectory["steps"][1]["observation"]["results"][0][
+            "subagent_trajectory_ref"
+        ] == [{"trajectory_id": subagent["trajectory_id"]}]
+        # Five model calls, two of them the subagent's: all in the run's counts.
+        assert (converted.input, converted.cached, converted.output) == (
+            19_560,
+            0,
+            386,
+        )
+    finally:
+        shutil.rmtree(converted.trajectory.parent)
+
+
+def test_a_sibling_over_the_atif_bound_is_left_out_not_the_trajectory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Siblings are the agent's own files, bounded as the trace is; one too large costs
+    its part of the trajectory (the subagents), never the whole conversion."""
+    from ge_core import plugin_atif
+    from ge_core.plugin_exec import harbor_conversion
+
+    row = pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    home, project = _langgraph_home(tmp_path)
+    result = home / RUN_DIR / "result.json"
+    padded = json.loads((home / RUN_DIR / "subagents.json").read_text())
+    padded[0]["padding"] = "x" * 4096
+    (home / RUN_DIR / "subagents.json").write_text(json.dumps(padded))
+    monkeypatch.setattr(plugin_atif, "MAX_ATIF_BYTES", 4000)
+    info = result.stat()
+
+    converted = harbor_conversion(
+        result,
+        (info.st_dev, info.st_ino),
+        run=row.run,
+        model="claude-x",
+        scratch=tmp_path,
+        project=project,
+    )
+
+    assert converted is not None and converted.trajectory is not None
+    try:
+        trajectory = json.loads(converted.trajectory.read_text())
+        assert trajectory.get("subagent_trajectories") is None
+        assert [step["source"] for step in trajectory["steps"]][0] == "user"
+    finally:
+        shutil.rmtree(converted.trajectory.parent)
+
+
+def test_a_sibling_that_is_a_link_is_never_followed(tmp_path: Path) -> None:
+    """The agent writes beside its trace; a link there could name any file the trusted
+    side can read, so only a regular file under the trace's folder is copied."""
+    from ge_core.plugin_exec import harbor_conversion
+
+    row = pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    home, project = _langgraph_home(tmp_path)
+    secret = tmp_path / "secret.json"
+    secret.write_text(json.dumps([{"tool_call_id": "stolen"}]))
+    (home / RUN_DIR / "subagents.json").unlink()
+    (home / RUN_DIR / "subagents.json").symlink_to(secret)
+    result = home / RUN_DIR / "result.json"
+    info = result.stat()
+
+    converted = harbor_conversion(
+        result,
+        (info.st_dev, info.st_ino),
+        run=row.run,
+        model="claude-x",
+        scratch=tmp_path,
+        project=project,
+    )
+
+    assert converted is not None and converted.trajectory is not None
+    try:
+        trajectory = json.loads(converted.trajectory.read_text())
+        assert trajectory.get("subagent_trajectories") is None
+    finally:
+        shutil.rmtree(converted.trajectory.parent)
+
+
+def _fake_langgraph_runner(tmp_path: Path) -> tuple[Path, Path]:
+    """A runner that records what it saw in `seen.json`, then writes the three files a
+    real run writes where its argv names them, and the project beside them."""
+    seen = tmp_path / "seen.json"
+    binary = tmp_path / "bin" / "python"
+    binary.parent.mkdir(parents=True)
+    binary.write_text(
+        f"#!{sys.executable}\n"
+        "import json, os, shutil, sys\n"
+        "from pathlib import Path\n"
+        "argv = sys.argv[1:]\n"
+        "flags = {a: argv[i + 1] for i, a in enumerate(argv) if a.startswith('--')}\n"
+        "project = Path(flags['--project-dir'])\n"
+        f"fixtures = Path({str(LANGGRAPH_RUN)!r})\n"
+        "shutil.copytree(fixtures / 'toy-agent', project, dirs_exist_ok=True)\n"
+        "out = Path(flags['--result-path']).parent\n"
+        "for name in ('result.json', 'subagents.json', 'summary.json'):\n"
+        "    shutil.copy(fixtures / name, out / name)\n"
+        f"Path({str(seen)!r}).write_text(json.dumps({{\n"
+        "    'argv': argv,\n"
+        "    'prompt': Path(flags['--instruction-file']).read_text(),\n"
+        "    'api_key': os.environ.get('ANTHROPIC_API_KEY'),\n"
+        "    'base_url': os.environ.get('ANTHROPIC_BASE_URL'),\n"
+        "    'openai_key': os.environ.get('OPENAI_API_KEY'),\n"
+        "    'home': os.environ['HOME'], 'cwd': os.getcwd(),\n"
+        "}))\n"
+    )
+    binary.chmod(0o755)
+    return binary, seen
+
+
+async def _langgraph_run(
+    tmp_path: Path, *, traces: LocalNamedObjectStore | None = None
+) -> tuple[PluginResult, dict, dict]:
+    """One run of the langgraph row against the fake runner, with an API key routed
+    through the gateway: its result, what the runner saw, the sandbox's flags."""
+    storage = LocalFileStorage(tmp_path / "cas")
+    found, skill = await _staged(storage)
+    binary, seen = _fake_langgraph_runner(tmp_path)
+    launcher = _fake_sandbox(tmp_path)
+    order = _order(skill, CredentialKind.API_KEY).model_copy(
+        update={
+            "cli": "langgraph",
+            "model": "claude-x",
+            "effort": None,
+            "gateway_base_url": "https://gateway.example",
+        }
+    )
+    result = await run_plugin(
+        order,
+        found=_with_check(found, ()),
+        storage=storage,
+        secret="gateway-key-1234",
+        work=tmp_path / "work",
+        binary=binary,
+        launcher=launcher,
+        traces=traces,
+    )
+    flags = json.loads((tmp_path / "launch.json").read_text())["flags"]
+    return result, json.loads(seen.read_text()), {"flags": flags}
+
+
+async def test_a_langgraph_run_reaches_the_gateway_and_never_carries_a_key_in_its_env(
+    tmp_path: Path,
+) -> None:
+    """The runner is given the gateway's address in its environment and its key through
+    the private key file, never as an env flag or in argv; its model is addressed in
+    the protocol the row speaks, and its prompt is a file in HOME."""
+    result, seen, launch = await _langgraph_run(tmp_path)
+
+    assert (result.exit_code, result.error) == (0, None)
+    assert seen["base_url"] == "https://gateway.example"
+    assert seen["api_key"] == "gateway-key-1234"
+    assert seen["openai_key"] is None
+    env_flags = [f for f in launch["flags"] if "=" in f and not f.startswith("type=")]
+    assert "ANTHROPIC_BASE_URL=https://gateway.example" in env_flags
+    assert not any("gateway-key-1234" in flag for flag in launch["flags"])
+    assert not any(flag.startswith("ANTHROPIC_API_KEY=") for flag in env_flags)
+    assert not any("gateway-key-1234" in part for part in seen["argv"])
+    argv = seen["argv"]
+    assert argv[argv.index("--model") + 1] == "anthropic:claude-x"
+    assert argv[argv.index("--project-dir") + 1].startswith(seen["home"])
+    assert argv[argv.index("--instruction-file") + 1].startswith(seen["home"])
+    assert "analyze" in seen["prompt"].lower()
+    assert seen["cwd"] == seen["home"]
+
+
+def test_a_graph_runs_from_the_include_folder_holding_its_config(
+    tmp_path: Path,
+) -> None:
+    """`publish_skill` nests an include under its name, so the project is that folder
+    and not the skill's root, where the runner would find no `langgraph.json`."""
+    row = pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    (tmp_path / "graph").mkdir()
+    (tmp_path / "graph" / "langgraph.json").write_text("{}")
+    (tmp_path / "scripts").mkdir()
+
+    assert graph_project(tmp_path, row.run) == tmp_path / "graph"
+
+
+async def test_a_langgraph_run_reports_what_its_summary_and_subagents_cost(
+    tmp_path: Path,
+) -> None:
+    """Usage is Harbor's reading of the run's own `summary.json`: the coordinator's
+    calls and the subagent's, from the conversion made after the runner exits."""
+    result, _, _ = await _langgraph_run(tmp_path)
+
+    assert result.usage == {
+        "input_tokens": 19_560,
+        "cached_input_tokens": 0,
+        "output_tokens": 386,
+    }
+
+
+async def test_a_langgraph_run_keeps_its_files_and_the_trajectory_by_the_result(
+    tmp_path: Path,
+) -> None:
+    """Every file the runner wrote is kept as a trace, and the trajectory Harbor made of
+    `result.json` is kept beside it, with the subagent's steps in it."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+
+    await _langgraph_run(tmp_path, traces=store)
+
+    kept = _kept(tmp_path / "bucket")
+    for name in ("result.json", "subagents.json", "summary.json"):
+        assert f"home/{RUN_DIR}/{name}" in kept
+    trajectory = json.loads(kept[f"home/{RUN_DIR}/result.json.trajectory.json"])
+    assert [t["agent"]["name"] for t in trajectory["subagent_trajectories"]] == [
+        "researcher"
+    ]

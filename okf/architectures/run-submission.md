@@ -3309,13 +3309,41 @@ An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs wh
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
-the admin's own sign-in or API key for that CLI's provider; platform and OpenRouter routes
-are refused with the reason. Since 2026-11-07 an API key whose provider has an own-key
-gateway row is routed through the gateway: launch freezes a `plugin_run_gateway_routes` row
-for the CLI's own model id, priced by `admit_own_key_price` as a job's own-key route is. `POST /analyses/launch` checks the settings, the credential's
+the admin's own sign-in for that CLI's provider, or on an API key of any provider the gateway
+can call (a CLI whose row takes no key, Antigravity and Grok Build, takes a sign-in only);
+platform-funded routes are refused with the reason. Since 2026-11-07 every API key is routed
+through the gateway, and none reaches a CLI directly: launch freezes a
+`plugin_run_gateway_routes` row for the CLI's own model id, priced by `admit_own_key_price`
+as a job's own-key route is, the CLI keeping its own protocol and the key's provider being the
+upstream. A deployment with no gateway, or user-funded routing off, refuses the launch
+(`gateway_required`).
+
+Since 2026-11-07 a fifth row, `langgraph`, is a runner row (`[cli.run] command`): it has no
+vendor binary, so it pins no artifact and `pinned_clis` install, check and verify skip it.
+`plugin_binary` resolves it to the image's `python`, which runs Harbor's own
+`harbor.agents.installed.langgraph_runner` over the plugin's skill folder as a LangGraph
+project (its `langgraph.json` and graph module; the runner picks the one graph, or the one
+named). `run_plugin` writes the prompt to `HOME/prompt.txt`, makes `HOME/harness-run/`, and
+fills the row's argv with `{project}`, `{prompt_file}`, `{run_dir}` and `{provider}`; the
+model is addressed as `anthropic:<model>`. The row speaks the Anthropic protocol
+(`api_key_env = ANTHROPIC_API_KEY`), so a gateway-routed run sets only `ANTHROPIC_BASE_URL`
+in the sandbox and the gateway key reaches it through the private key file, as any CLI's
+does. The row takes no sign-in. The runner writes `result.json`, `subagents.json` and
+`summary.json` into `harness-run/`. The `plugin-run` image carries deepagents and the
+chat-model packages through ge-core's `langgraph-runner` extra, which the API package
+requests. The row is offered only to a plugin one of whose `[skill] include` folders holds `langgraph.json`, and that folder is the project it runs
+(`[cli.run] project_file`); settings and launch refuse it for any other.
+`POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
+
+A plugin whose manifest declares `[[roles]]` is picked role by role (2026-11-08): the pick of each lives in
+`plugin_role_settings`, a plugin with none keeps its one pick in `plugin_settings` as the implicit role
+`default`, and launch is refused as `not_set_up` until every role is picked. Launch freezes every role's pick
+(the first role's on the `analyses` row, later roles' in `analysis_role_picks`) and one
+`plugin_run_gateway_routes` row per role, keyed (run, role); see "Roles" in
+[the run-analysis plugin](run-analysis-plugin.md).
 
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
@@ -3402,8 +3430,8 @@ retries through worker restarts with no attempt cap, so a run staged across seve
 is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
 [temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
-or for a gateway-routed run the key it mints for the CLI's model after writing the login's
-entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+or, for an API-key run (every one is gateway-routed), the key it mints for the CLI's model after
+writing the login's entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the
@@ -3477,6 +3505,15 @@ container killed during that upload still leaves the result the run is filed fro
   copied into this repo. A conversion that fails or writes nothing keeps a sibling
   `<path>.atif-status.json` receipt with the failure type, without exception text.
   The native trace remains available; conversion failure never fails the plugin run.
+  A row's `harbor_siblings` are files beside the converted trace that the agent's post-run
+  step also reads: `harbor_conversion` copies each into the same logs place, as a regular
+  file under the trace's folder within the same ATIF bounds, and leaves out a link or an
+  oversized one, so the trajectory is written without it. LangGraph's are `subagents.json`
+  (each subagent's own messages, embedded as ATIF subagent trajectories linked from the
+  coordinator's `task` result) and `summary.json` (every model call's token totals, the
+  subagent's included). A runner row's conversion is also given the skill folder as the
+  agent's project path (`project_path`), which Harbor's langgraph agent validates and does
+  not run. Its counts are `summary.json`'s, read by `populate_context_post_run`.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
 and never through one of the run's own values. A private-key block is held until its END

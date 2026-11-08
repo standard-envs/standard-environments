@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -24,9 +24,11 @@ from ge_api.db.base import current_deployment
 from ge_api.db.tables import (
     Analysis,
     AnalysisJob,
+    AnalysisRolePick,
     AnalysisSource,
     AnalysisTrial,
     CompletedRound,
+    PluginRoleSettings,
     PluginRunGatewayRoute,
     PluginSettings,
     SkillOverlay,
@@ -68,34 +70,41 @@ from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialRole,
+    provider_display_name,
 )
 from ge_core.models.model_providers import (
+    ModelProvider,
     litellm_byok_provider,
+    own_key_model,
     provider_for_harness,
 )
 from ge_core.models.model_shapes import login_deployment_alias
-from ge_core.pinned_clis import pinned_cli, plugin_harnesses
+from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.plugin_exec import gateway_channel
-from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS
+from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
+    DEFAULT_ROLE,
     Plugin,
     PluginManifestError,
     load_plugins,
     plugin,
     plugins_root,
+    published_skill_files,
+    role_route_id,
 )
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
-PLUGIN_CLIS = plugin_harnesses()
 
 
-def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
+def plugin_clis(
+    *, conversational: bool, skill_files: tuple[str, ...]
+) -> tuple[str, ...]:
     """Match settings choices and admission to the plugin's runtime requirements."""
     from ge_core.conversation import conversation_clis
 
-    return conversation_clis() if conversational else PLUGIN_CLIS
+    return conversation_clis() if conversational else plugin_harnesses_for(skill_files)
 
 
 #: A plugin run uses the admin's own sign-in or API key; no platform or OpenRouter
@@ -135,14 +144,21 @@ def load(name: str) -> Plugin:
         raise PluginRunRefused(str(exc), code="unknown_plugin") from exc
 
 
-def _refusal(row: PluginSettings | None, principal: Principal) -> str | None:
-    """Why *principal* may not launch under *row*; None when they may."""
+def _refusal(
+    row: PluginSettings | None,
+    picks: Mapping[str, PluginPick],
+    principal: Principal,
+) -> str | None:
+    """Why *principal* may not launch under *row* and the plugin's role *picks*; None
+    when they may."""
     launch = row.launch if row is not None else PluginLaunch.EVERYONE
     if launch == PluginLaunch.OFF:
         return "off"
     if launch == PluginLaunch.ADMINS and not principal.is_admin:
         return "admins_only"
-    if row is None or not (row.agent and row.model and row.credential_id):
+    if row is None or not all(
+        pick.agent and pick.model and pick.credential_id for pick in picks.values()
+    ):
         return "not_set_up"
     return None
 
@@ -158,6 +174,12 @@ logger = logging.getLogger(__name__)
 
 #: What a launcher hears about an unusable analysis credential they do not own.
 _UNUSABLE = "the analysis credential is not usable; an admin must replace it"
+
+#: Why an API-key run is refused where the deployment cannot route it.
+_NO_GATEWAY = (
+    "an API key reaches a plugin's CLI only through the gateway, and this "
+    "deployment has none set up or user-funded routing is off"
+)
 
 _REFUSALS = {
     "off": "an admin has switched this plugin off",
@@ -208,18 +230,25 @@ async def queued_run_refusal(
     )
     if launcher is None:
         return "the run's launcher is suspended"
+    found = load(name)
     row = await session.get(PluginSettings, name)
-    refusal = _refusal(row, launcher)
+    picks = await saved_picks(session, found, row)
+    refusal = _refusal(row, picks, launcher)
     if refusal is not None:
         return _REFUSALS[refusal]
     if _round_forbidden(analysis.target_kind, launcher):
         return "analyzing a round requires the contributor role"
-    assert row is not None
-    if analysis.credential_id is None or row.credential_id != analysis.credential_id:
-        return "an admin withdrew the credential this run was queued with"
-    return await _override_credential_refusal(
-        session, analysis.skill_overlay_id, analysis.credential_id
-    )
+    queued = await analysis_picks(session, analysis, found)
+    for role, saved in picks.items():
+        credential_id = queued[role].credential_id if role in queued else None
+        if credential_id is None or saved.credential_id != credential_id:
+            return "an admin withdrew the credential this run was queued with"
+        refusal = await _override_credential_refusal(
+            session, analysis.skill_overlay_id, credential_id
+        )
+        if refusal is not None:
+            return refusal
+    return None
 
 
 async def launch_options(
@@ -228,8 +257,9 @@ async def launch_options(
     """The plugin's targets, and why *principal* may not launch it, if they may not."""
     found = load(name)
     row = await session.get(PluginSettings, name)
+    picks = await saved_picks(session, found, row)
     return LaunchOptions(
-        found.name, found.version, found.targets, _refusal(row, principal)
+        found.name, found.version, found.targets, _refusal(row, picks, principal)
     )
 
 
@@ -244,33 +274,204 @@ class PluginPick:
     picked_model: str | None = None
 
 
+def pick_of(row: PluginSettings | PluginRoleSettings | None) -> PluginPick:
+    """The pick a settings row saved; a role never saved has an empty one."""
+    if row is None:
+        return PluginPick(None, None, None)
+    return PluginPick(
+        row.agent,
+        row.model,
+        row.credential_id,
+        dict(row.agent_options),
+        row.picked_model,
+    )
+
+
+async def saved_picks(
+    session: AsyncSession, found: Plugin, row: PluginSettings | None
+) -> dict[str, PluginPick]:
+    """Each of the plugin's roles' saved pick, in manifest order; a plugin with no roles
+    has its one pick in its settings row."""
+    if not found.manifest.roles:
+        return {DEFAULT_ROLE: pick_of(row)}
+    saved = {
+        role.role: role
+        for role in await session.scalars(
+            sa.select(PluginRoleSettings).where(PluginRoleSettings.plugin == found.name)
+        )
+    }
+    return {name: pick_of(saved.get(name)) for name in found.role_names}
+
+
+@dataclass(frozen=True)
+class FrozenPick:
+    """A role's pick as its launch froze it on the analysis."""
+
+    agent: str | None
+    model: str | None
+    picked_model: str | None
+    effort: str | None
+    credential_id: UUID | None
+
+
+async def analysis_picks(
+    session: AsyncSession, analysis: Analysis, found: Plugin
+) -> dict[str, FrozenPick]:
+    """Each role's pick a launch froze: the first role's are the analysis row's own
+    columns, every later role's a row of `analysis_role_picks`."""
+    picks = {
+        found.role_names[0]: FrozenPick(
+            analysis.agent,
+            analysis.model,
+            analysis.picked_model,
+            analysis.effort,
+            analysis.credential_id,
+        )
+    }
+    for later in await session.scalars(
+        sa.select(AnalysisRolePick).where(
+            AnalysisRolePick.analysis_id == analysis.analysis_id
+        )
+    ):
+        picks[later.role] = FrozenPick(
+            later.agent,
+            later.model,
+            later.picked_model,
+            later.effort,
+            later.credential_id,
+        )
+    return picks
+
+
+# Review (PR 1640), shown not to hold: a revoked later-role key stops a launched run.
+# `revoke_credential` cancels every queued analysis naming the key in any role, and a
+# launched run stays `queued` until it files (`test_revoking_a_later_roles_credential`).
+async def extra_role_payers(
+    session: AsyncSession, analysis_id: UUID
+) -> list[str | None]:
+    """The owner of the credential each later role of a run pays with; None for one
+    whose credential is gone, which `parties_active` counts as inactive."""
+    return list(
+        await session.scalars(
+            sa.select(UserCredential.user_id)
+            .select_from(AnalysisRolePick)
+            .outerjoin(
+                UserCredential,
+                UserCredential.credential_id == AnalysisRolePick.credential_id,
+            )
+            .where(AnalysisRolePick.analysis_id == analysis_id)
+        )
+    )
+
+
+def _check_role(found: Plugin, role: str, agent: str | None) -> None:
+    """Refuse a harness the plugin's manifest does not allow for *role*."""
+    allowed = next(
+        (spec.harnesses for spec in found.manifest.roles if spec.name == role), ()
+    )
+    if agent is None or not allowed:
+        return
+    rows = {row.name for name in allowed if (row := pinned_cli(name)) is not None}
+    chosen = pinned_cli(agent)
+    if chosen is None or chosen.name not in rows:
+        raise PluginRunRefused(
+            f"{agent} cannot take the {role} role; choose {', '.join(allowed)}",
+            code="role_harness",
+        )
+
+
+def _gateway_pair(
+    agent: str, credential: UserCredential
+) -> tuple[ModelProvider, GatewayChannel]:
+    """The key's own-key row (the upstream) and the harness's gateway channel (its own
+    protocol); a refusal names the one that is missing."""
+    row = pinned_cli(agent)
+    channel = gateway_channel(row.run) if row is not None and row.run else None
+    if channel is None:
+        raise PluginRunRefused(
+            f"{agent} takes a sign-in only; it has no API-key gateway route",
+            code="route_not_offered",
+        )
+    own_key = litellm_byok_provider(credential.provider)
+    if own_key is None or own_key.upstream is None:
+        raise PluginRunRefused(
+            f"the gateway cannot call {provider_display_name(credential.provider)} "
+            "API keys",
+            code="route_not_offered",
+        )
+    return own_key, channel
+
+
 def _check_route(
     agent: str | None,
     credential: UserCredential | None,
     *,
+    skill_files: tuple[str, ...],
     conversational: bool = False,
 ) -> None:
-    """Refuse a CLI with no run instructions, or a credential it cannot run with."""
+    """Refuse a CLI with no run instructions, or a credential it cannot run with: a
+    sign-in of its own provider, or an API key the gateway can call."""
     if agent is None:
         return
-    allowed = plugin_clis(conversational=conversational)
+    allowed = plugin_clis(conversational=conversational, skill_files=skill_files)
     if agent not in allowed:
         raise PluginRunRefused(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
             code="cli_cannot_run",
         )
+    if credential is None:
+        return
+    if credential.kind is CredentialKind.API_KEY:
+        _gateway_pair(agent, credential)
+        return
     provider = provider_for_harness(agent)
-    if credential is not None and (
+    if (
         credential.kind not in PLUGIN_CREDENTIAL_KINDS
         or provider is None
         or credential.provider != provider.credential_provider
         or credential.kind not in provider.credential_kinds
     ):
         raise PluginRunRefused(
-            f"plugins run {agent} with its own sign-in or API key; "
-            "gateway and OpenRouter routes are not offered",
+            f"plugins run {agent} on its own provider's sign-in, or on an API key "
+            "the gateway can call",
             code="route_not_offered",
         )
+
+
+def picks_through_gateway(agent: str | None, credential: UserCredential | None) -> bool:
+    """Whether the picker offers this pick as a gateway route: an API key that is not
+    the harness's own provider's (`agents` lists the native one as a plain route)."""
+    if credential is None or credential.kind is not CredentialKind.API_KEY:
+        return False
+    provider = provider_for_harness(agent) if agent else None
+    return provider is None or credential.provider != provider.credential_provider
+
+
+@dataclass(frozen=True)
+class PickedModel:
+    """A saved pick as a run freezes it: the name the catalog check reads, the CLI's
+    own model id (what the run's key serves), and the id to store beside the name."""
+
+    name: str
+    cli_model: str
+    stored: str | None
+
+
+def picked_model(
+    model: str, picked: str | None, credential: UserCredential
+) -> PickedModel:
+    """A pick as the key's own-key row names it, as a job's does (`own_key_model`); the
+    picker saves a gateway selection id (`agents._own_key_choices`). Others are kept."""
+    own_key = (
+        litellm_byok_provider(credential.provider)
+        if credential.kind is CredentialKind.API_KEY
+        else None
+    )
+    named = own_key_model(own_key, picked or model) if own_key else None
+    if own_key is None or named is None:
+        return PickedModel(model, picked or model, picked)
+    cli_model = named.removeprefix(f"{own_key.harbor_model_prefix}/")
+    return PickedModel(named, cli_model, cli_model)
 
 
 async def save_settings(
@@ -280,34 +481,66 @@ async def save_settings(
     *,
     launch: PluginLaunch,
     pick: PluginPick,
+    roles: Mapping[str, PluginPick] | None = None,
 ) -> PluginSettings:
-    """An admin's settings for *name*; the credential must be their own sign-in or
-    key for the CLI's provider."""
+    """An admin's settings for *name*; each credential must be their own sign-in or
+    key for the CLI's provider. A plugin with roles takes a *roles* pick for each and
+    none in *pick*; one without takes only *pick*."""
     found = load(name)
     if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
         raise PluginRunRefused(
             "Conversational plugins are admin-only in this release", code="admins_only"
         )
-    credential = None
-    if pick.credential_id is not None:
-        credential = await read_credential(
-            session, credential_id=pick.credential_id, user_id=principal.user_id
+    given = dict(roles or {})
+    if unknown := sorted(set(given) - {spec.name for spec in found.manifest.roles}):
+        raise PluginRunRefused(f"{name} has no role {unknown[0]}", code="unknown_role")
+    if found.manifest.roles and pick != PluginPick(None, None, None):
+        raise PluginRunRefused(f"{name} is picked role by role", code="role_pick")
+    checked: dict[str, UserCredential | None] = {}
+    for role, saved in (given or {DEFAULT_ROLE: pick}).items():
+        credential = None
+        if saved.credential_id is not None:
+            credential = await read_credential(
+                session, credential_id=saved.credential_id, user_id=principal.user_id
+            )
+        _check_route(
+            saved.agent,
+            credential,
+            conversational=found.manifest.conversational,
+            skill_files=published_skill_files(found),
         )
-    _check_route(pick.agent, credential, conversational=found.manifest.conversational)
+        _check_role(found, role, saved.agent)
+        checked[role] = credential
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
         row = PluginSettings(plugin=name)
         session.add(row)
     row.launch = launch
+    row.updated_by = principal.user_id
+    row.updated_at = datetime.now(UTC)
+    if not found.manifest.roles:
+        _write_pick(row, pick)
+    await session.flush()
+    for spec in found.manifest.roles:
+        saved_role = await session.get(
+            PluginRoleSettings, (name, spec.name), with_for_update=True
+        )
+        if saved_role is None:
+            saved_role = PluginRoleSettings(plugin=name, role=spec.name)
+            session.add(saved_role)
+        _write_pick(saved_role, given.get(spec.name, PluginPick(None, None, None)))
+        saved_role.updated_at = row.updated_at
+    await session.flush()
+    return row
+
+
+def _write_pick(row: PluginSettings | PluginRoleSettings, pick: PluginPick) -> None:
+    """Save *pick* on a settings row."""
     row.agent = pick.agent
     row.model = pick.model
     row.credential_id = pick.credential_id
     row.agent_options = dict(pick.agent_options)
     row.picked_model = pick.picked_model
-    row.updated_by = principal.user_id
-    row.updated_at = datetime.now(UTC)
-    await session.flush()
-    return row
 
 
 async def _validate_comparison(
@@ -392,10 +625,10 @@ async def launch_plugin_run(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"
         )
     row = await session.get(PluginSettings, name)
-    refusal = _refusal(row, principal)
+    picks = await saved_picks(session, found, row)
+    refusal = _refusal(row, picks, principal)
     if refusal is not None:
         raise PluginRunRefused(_REFUSALS[refusal], code=refusal)
-    assert row is not None and row.agent and row.model
     if _round_forbidden(spec.kind, principal):
         raise PluginRunRefused(
             "analyzing a round requires the contributor role", code="forbidden"
@@ -404,19 +637,19 @@ async def launch_plugin_run(
         target = await resolve_target(session, spec, principal)
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
-    credential = (
-        await session.get(UserCredential, row.credential_id)
-        if row.credential_id
-        else None
-    )
-    if credential is None:
-        raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
-    _check_route(row.agent, credential)
+    credentials: dict[str, UserCredential] = {}
     # Review (PR 827), by design: saving their own credential is the owner's consent to
     # sponsor runs, and a role change does not withdraw it; revoking the credential
     # stops queued and running analyses, and any admin can switch the plugin off.
-    if not await parties_active(session, credential.user_id):
-        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+    for role, saved in picks.items():
+        credential = await session.get(UserCredential, saved.credential_id)
+        if credential is None:
+            raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
+        _check_route(saved.agent, credential, skill_files=published_skill_files(found))
+        _check_role(found, role, saved.agent)
+        if not await parties_active(session, credential.user_id):
+            raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+        credentials[role] = credential
     previous = (
         await session.get(Analysis, previous_analysis_id)
         if previous_analysis_id
@@ -469,54 +702,53 @@ async def launch_plugin_run(
             await read_recommendations(session, services.storage, previous)
         except AnalysisRefused as exc:
             raise PluginRunRefused(str(exc), code="target_missing") from exc
+    admitted: dict[str, PickedModel] = {}
+    gateway_routes: list[PluginRunGatewayRoute] = []
+    analysis_id = uuid4()
+    distinct = {item.credential_id: item for item in credentials.values()}
     try:
-        health = credential_health(credential)
-        if health not in RUNNABLE_HEALTH:
-            raise CredentialUnusable(f"the plugin's credential is {health.value}")
-        await CredentialPreflight(
-            session,
-            services.secrets,
-            user_id=credential.user_id,
-            enabled=services.settings.secrets.live_probe,
-        )([credential.credential_id])
-        # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI
-        # id (settings `pickFromRequest`); only a hand-built admin request splits them.
-        await validate_models_for_selected_credential(
-            session,
-            models=[row.model],
-            selected={CredentialRole.AGENT: credential},
-            catalogs=api.credential_model_catalogs,
-            service=catalogs,
-            agents=[row.agent],
-        )
-        analysis_id = uuid4()
-        gateway_route = await freeze_gateway_route(
-            session,
-            services,
-            catalogs,
-            credential,
-            run_id=analysis_id,
-            cli=row.agent,
-            cli_model=row.picked_model or row.model,
-        )
+        for item in distinct.values():
+            health = credential_health(item)
+            if health not in RUNNABLE_HEALTH:
+                raise CredentialUnusable(f"the plugin's credential is {health.value}")
+            await CredentialPreflight(
+                session,
+                services.secrets,
+                user_id=item.user_id,
+                enabled=services.settings.secrets.live_probe,
+            )([item.credential_id])
+        for role, saved in picks.items():
+            admitted[role], frozen = await _admit_role(
+                session,
+                services,
+                api,
+                catalogs,
+                role=role,
+                saved=saved,
+                credential=credentials[role],
+                run_id=analysis_id,
+            )
+            if frozen is not None:
+                gateway_routes.append(frozen)
     except (CredentialUnusable, JobSubmissionRefused) as exc:
         # The launcher may not own the credential: a fixed message, the detail logged.
         logger.warning("plugin run credential check refused: %s", exc)
         raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
     # As `submit_task_job`: the network checks run unlocked, then a revoke and this
-    # queueing serialize and the row is read again under the lock.
-    await lock_credential_admission_scope(
-        session, credential_id=credential.credential_id
-    )
-    await session.refresh(credential)
-    if credential_health(credential) not in RUNNABLE_HEALTH:
-        raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
-    refusal = await _override_credential_refusal(
-        session, overlay_id, credential.credential_id
-    )
-    if refusal:
-        raise PluginRunRefused(refusal, code="credential_unusable")
+    # queueing serialize; each row is read again under the lock, in id order.
+    for item in sorted(distinct.values(), key=lambda item: item.credential_id):
+        await lock_credential_admission_scope(session, credential_id=item.credential_id)
+        await session.refresh(item)
+        if credential_health(item) not in RUNNABLE_HEALTH:
+            raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+        refusal = await _override_credential_refusal(
+            session, overlay_id, item.credential_id
+        )
+        if refusal:
+            raise PluginRunRefused(refusal, code="credential_unusable")
     from ge_api.services.analyses import target_owner_only
+
+    first, *later = picks
 
     analysis = Analysis(
         owner_only=target_owner_only(target)
@@ -528,11 +760,11 @@ async def launch_plugin_run(
         target_kind=spec.kind,
         group_id=spec.group_id,
         producer=f"{found.name}@{found.version}",
-        model=row.model,
-        agent=row.agent,
-        picked_model=row.picked_model,
-        effort=_effort(row.agent_options),
-        credential_id=credential.credential_id,
+        model=admitted[first].name,
+        agent=picks[first].agent,
+        picked_model=admitted[first].stored,
+        effort=_effort(picks[first].agent_options),
+        credential_id=credentials[first].credential_id,
         submitted_by=principal.user_id,
         status=AnalysisStatus.QUEUED,
         previous_analysis_id=previous_analysis_id,
@@ -554,8 +786,19 @@ async def launch_plugin_run(
     await session.flush()
     # Review (PR 1614), shown not to fail: a key edited between pricing and the lock
     # leaves an old `credential_secret_ref`, and worker activation prices it again.
-    if gateway_route is not None:
-        session.add(gateway_route)
+    session.add_all(gateway_routes)
+    session.add_all(
+        AnalysisRolePick(
+            analysis_id=analysis.analysis_id,
+            role=role,
+            agent=picks[role].agent,
+            model=admitted[role].name,
+            picked_model=admitted[role].stored,
+            effort=_effort(picks[role].agent_options),
+            credential_id=credentials[role].credential_id,
+        )
+        for role in later
+    )
     session.add_all(
         AnalysisJob(analysis_id=analysis.analysis_id, job_id=job_id)
         for job_id in spec.job_ids
@@ -572,6 +815,44 @@ async def launch_plugin_run(
     return analysis
 
 
+async def _admit_role(
+    session: AsyncSession,
+    services: Services,
+    api: ApiSettings,
+    catalogs: ModelCatalogService | None,
+    *,
+    role: str,
+    saved: PluginPick,
+    credential: UserCredential,
+    run_id: UUID,
+) -> tuple[PickedModel, PluginRunGatewayRoute | None]:
+    """One role's pick as its run would use it: the model the key's catalog serves, and
+    the gateway route frozen for it (None for a sign-in)."""
+    assert saved.agent and saved.model
+    # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI id
+    # (settings `pickFromRequest`); only a hand-built admin request splits them.
+    pick = picked_model(saved.model, saved.picked_model, credential)
+    await validate_models_for_selected_credential(
+        session,
+        models=[pick.name],
+        selected={CredentialRole.AGENT: credential},
+        catalogs=api.credential_model_catalogs,
+        service=catalogs,
+        agents=[saved.agent],
+    )
+    route = await freeze_gateway_route(
+        session,
+        services,
+        catalogs,
+        credential,
+        run_id=run_id,
+        cli=saved.agent,
+        cli_model=pick.cli_model,
+        role=role,
+    )
+    return pick, route
+
+
 async def freeze_gateway_route(
     session: AsyncSession,
     services: Services,
@@ -581,27 +862,21 @@ async def freeze_gateway_route(
     run_id: UUID,
     cli: str,
     cli_model: str,
+    role: str = DEFAULT_ROLE,
 ) -> PluginRunGatewayRoute | None:
-    """The run's own-key gateway route, priced now; None keeps the credential direct:
-    a sign-in, a provider or CLI the gateway cannot reach, or no gateway here."""
+    """The run's own-key gateway route for *role*, priced now; None for a sign-in. An
+    API key reaches a CLI only through the gateway, so it is refused where none can."""
+    if credential.kind is not CredentialKind.API_KEY:
+        return None
     lifecycle = services.gateway_route_lifecycle
-    row = litellm_byok_provider(credential.provider)
-    cli_row = pinned_cli(cli)
-    channel = (
-        gateway_channel(cli_row.run)
-        if cli_row is not None and cli_row.run is not None
-        else None
-    )
     if (
-        credential.kind is not CredentialKind.API_KEY
-        or lifecycle is None
+        lifecycle is None
         or catalogs is None
         or not services.settings.cheaperinference_byok_enabled
-        or row is None
-        or row.upstream is None
-        or channel is None
     ):
-        return None
+        raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
+    row, channel = _gateway_pair(cli, credential)
+    assert row.upstream is not None
     # The CLI runs the provider's own id, so that id is what the key must serve.
     named = f"{row.harbor_model_prefix}/{cli_model}"
     upstream_model = f"{row.upstream.litellm_provider}/{cli_model}"
@@ -613,14 +888,17 @@ async def freeze_gateway_route(
         for protocol, definition in GATEWAY_PROTOCOL_DEFINITIONS.items()
         if definition == channel
     )
+    route_id = role_route_id(run_id, role)
     return PluginRunGatewayRoute(
         run_id=run_id,
+        role=role,
+        route_id=route_id,
         gateway_id=lifecycle.gateway_id,
-        key_alias=f"ge-job-{run_id}",
+        key_alias=f"ge-job-{route_id}",
         model=named,
         cli_model=cli_model,
         protocol=protocol.value,
-        secret_ref=lifecycle.secret_ref(run_id),
+        secret_ref=lifecycle.secret_ref(route_id),
         credential_id=credential.credential_id,
         provider=credential.provider,
         upstream_model=upstream_model,
@@ -768,6 +1046,18 @@ async def plugin_settings(
         )
     }
     return [(item, rows.get(item.name)) for item in found]
+
+
+async def plugin_role_settings(
+    session: AsyncSession, names: Sequence[str]
+) -> dict[str, dict[str, PluginRoleSettings]]:
+    """The saved role picks of the named plugins, by plugin and then role."""
+    saved: dict[str, dict[str, PluginRoleSettings]] = {name: {} for name in names}
+    for row in await session.scalars(
+        sa.select(PluginRoleSettings).where(PluginRoleSettings.plugin.in_(names))
+    ):
+        saved[row.plugin][row.role] = row
+    return saved
 
 
 async def cancel_plugin_run(

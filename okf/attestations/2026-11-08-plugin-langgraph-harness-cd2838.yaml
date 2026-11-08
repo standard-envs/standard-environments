@@ -1,0 +1,42 @@
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by uv.lock, whose diff moves only the harbor and harbor-rewardkit pins to 60847aaa. Searched these notes for harbor and langgraph; the notes were not re-read."
+  details: "Harbor pin move to 60847aaa; no text changes."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by uv.lock, whose diff moves only the harbor and harbor-rewardkit pins to 60847aaa. Searched these notes for harbor and langgraph; the notes were not re-read."
+  details: "Harbor pin move to 60847aaa; no text changes."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by uv.lock, whose diff moves only the harbor and harbor-rewardkit pins to 60847aaa. Searched these notes for harbor and langgraph; the notes were not re-read."
+  details: "Harbor pin move to 60847aaa; no text changes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by uv.lock, whose diff moves only the harbor and harbor-rewardkit pins to 60847aaa. Searched these notes for harbor and langgraph; the notes were not re-read."
+  details: "Harbor pin move to 60847aaa; no text changes."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T16:50:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by uv.lock, whose diff moves only the harbor and harbor-rewardkit pins to 60847aaa. Searched these notes for harbor and langgraph; the notes were not re-read."
+  details: "Harbor pin move to 60847aaa; no text changes."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/plugin-langgraph-harness"
+  at: "2026-11-08T17:03:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by services/api/pyproject.toml, whose diff adds one ge-core extra for the plugin-run image. Searched this note for langgraph and for ge-core extras; the note was not re-read."
+  details: "API package requests the langgraph-runner extra; no text changes."
