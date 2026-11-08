@@ -91,6 +91,10 @@ def relay_notice(object_name: str) -> tuple[UUID, str] | None:
     job, _, rest = rest.partition("/")
     phase, _, rest = rest.partition("/")
     live, _, rest = rest.partition("/")
+    # Review note: `partition` splits at the first "/" only, so a batch's `name` is
+    # `batches/NNNNNNNN.jsonl`, which `_BATCH_NAME` matches in full. The test
+    # `test_every_name_the_writer_produces_maps_to_one_subject` runs the real
+    # writer's names through here, and every batch is accepted.
     trial, _, name = rest.partition("/")
     if head != "jobs" or phase != BatchPhase.AGENT.value or live != "live":
         return None

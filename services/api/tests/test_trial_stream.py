@@ -1321,6 +1321,7 @@ async def test_a_job_notice_seals_the_local_stream_when_the_watcher_is_deaf(
     original_read_meta = trials_router.read_meta
 
     def read_then_announce(path):
+        """Read the meta, then tell the test the open read is done."""
         meta = original_read_meta(path)
         initial_read.set()
         return meta
@@ -1357,6 +1358,7 @@ async def test_the_local_stream_asks_the_watcher_for_no_timeouts(
     asked: dict[str, object] = {}
 
     async def watcher(*_args, **kwargs):
+        """Record what the stream asks the watcher for, then report nothing."""
         asked.update(kwargs)
         await asyncio.Event().wait()
         yield set()
@@ -1390,6 +1392,7 @@ async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
     original_identify = TrialStreamWakes.identify
 
     def identify(self, subjects):
+        """Scope the stream's hints, then record its key and say it is scoped."""
         original_identify(self, subjects)
         keys.append(self.key)
         scoped.set()
@@ -1397,6 +1400,7 @@ async def test_a_status_change_on_an_unrelated_job_does_not_wake_a_quiet_stream(
     monkeypatch.setattr(TrialStreamWakes, "identify", identify)
 
     async def deaf_watcher(*_args, **_kwargs):
+        """A watcher that never reports a change."""
         await asyncio.Event().wait()
         yield set()
 

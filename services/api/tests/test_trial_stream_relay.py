@@ -208,6 +208,7 @@ def on_waits(monkeypatch, *actions) -> None:
     original = TrialStreamWakes.until_woken
 
     async def moving_world(self, *also):
+        """Run the next queued action, then wait as the stream would."""
         if pending:
             await pending.pop(0)()
         await original(self, *also)
@@ -221,6 +222,7 @@ def positive_stream_sleeps(monkeypatch) -> list[float]:
     original = asyncio.sleep
 
     async def spy(delay, *args):
+        """Record a positive delay the trials router asks for, then sleep."""
         if delay > 0 and "routers/trials.py" in sys._getframe(1).f_code.co_filename:
             sleeps.append(delay)
         return await original(delay, *args)
@@ -379,6 +381,7 @@ async def test_an_idle_relay_stream_waits_for_a_notice_with_no_timer(
     counted = 0
 
     async def counting(self, *args, **kwargs):
+        """Count one relay step read, then make it."""
         nonlocal counted
         counted += 1
         return await original_steps(self, *args, **kwargs)
@@ -386,11 +389,13 @@ async def test_an_idle_relay_stream_waits_for_a_notice_with_no_timer(
     monkeypatch.setattr(LiveRelayReader, "steps", counting)
 
     async def the_vm_pushes() -> None:
+        """Record the reads so far, push step 2 and announce the write."""
         reads.append(counted)
         await vm.step(2, "preview two")
         announce_relay_write(job)
 
     async def the_run_ends() -> None:
+        """Record the reads so far, then ship, finish and announce the job."""
         reads.append(counted)
         await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
         await _finish(session, job, stream_task)
@@ -427,6 +432,7 @@ async def test_a_notice_for_another_trial_wakes_nothing(
     woken: list[bool] = []
 
     async def other_writes_then_the_end() -> None:
+        """Announce other trials' writes, record if one woke the stream, then end."""
         worker_wakes.receive(None, 0, QUEUE_CHANNEL, relay_subject(job.job_id, "other"))
         worker_wakes.receive(None, 0, QUEUE_CHANNEL, relay_subject(uuid4(), TRIAL_NAME))
         woken.append(
@@ -466,6 +472,7 @@ async def test_a_burst_of_hints_costs_one_authorization(
     count = 0
 
     async def counted(*args):
+        """Count one authorization check, then make it."""
         nonlocal count
         count += 1
         checks.append(count)
@@ -474,10 +481,12 @@ async def test_a_burst_of_hints_costs_one_authorization(
     monkeypatch.setattr(trials_router, "may_continue_trial_stream", counted)
 
     async def ten_hints() -> None:
+        """Send ten hints for this job at once."""
         for _ in range(10):
             command_wakes.receive(None, 0, COMMAND_CHANNEL, f"job:{job.job_id}")
 
     async def the_run_ends() -> None:
+        """Mark the end of the burst's pass, then ship, finish and announce the job."""
         checks.append(0)  # marks where the burst's pass is over
         await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
         await _finish(session, job, stream_task)
@@ -599,6 +608,7 @@ async def test_a_bucket_stream_stops_when_a_draft_editor_is_revoked(
         return checks < 2
 
     async def pushed_after_revocation() -> None:
+        """Push step 2 after the grant is gone and announce the write."""
         await vm.step(2, "pushed after revocation")
         announce_relay_write(job)
 
@@ -857,6 +867,7 @@ async def test_a_stream_held_by_an_unreadable_batch_says_so(
     await vm.store.write(second, b"not json\n")
 
     async def the_run_ends() -> None:
+        """Ship the trajectory, finish the job and announce it."""
         await vm.ship(job, [{"step_id": 1, "source": "agent", "message": "final"}])
         await _finish(session, job, stream_task)
         announce_job(job)

@@ -367,6 +367,7 @@ async def replica(isolated_engine, tmp_path, monkeypatch):
     )
 
     async def no_dispose() -> None:
+        """Leave the shared test engine open when the app shuts down."""
         return None
 
     monkeypatch.setattr(main_module, "get_sessionmaker", lambda *_args: factory)
@@ -444,6 +445,7 @@ def _watch_scoping(monkeypatch) -> asyncio.Event:
     original = TrialStreamWakes.identify
 
     def identify(self, subjects):
+        """Scope the stream's hints, then say it is scoped."""
         original(self, subjects)
         scoped.set()
 
@@ -457,6 +459,7 @@ def _watch_waiting(monkeypatch) -> asyncio.Event:
     original = TrialStreamWakes.until_woken
 
     async def until_woken(self, *also):
+        """Say the stream is waiting, then wait as the stream would."""
         waiting.set()
         await original(self, *also)
 
@@ -470,6 +473,7 @@ def _count_authorizations(monkeypatch) -> list[int]:
     original = trials_router.may_continue_trial_stream
 
     async def counted(*args):
+        """Count one authorization check, then make it."""
         checks.append(len(checks) + 1)
         return await original(*args)
 

@@ -113,6 +113,7 @@ async def test_an_idle_shared_stream_stops_on_a_revoking_hint(
         """One step at the first read, then an idle bucket."""
 
         def __init__(self):
+            """Start with no reads."""
             self.reads = 0
 
         async def steps(self, name, *, after_sequence, after_step):
