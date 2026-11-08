@@ -26,7 +26,8 @@ SATURATION_DEADLINE = 5
 class HeldStore:
     """A store whose `exists` counts calls in flight, yielding once or holding each.
 
-    With `hold` set a call waits in `held` for the test's answer; else it says yes.
+    With `hold` set a call waits in `held` for the test's answer; else it says yes
+    unless the digest is in `missing`.
     """
 
     def __init__(self, bound: int, *, hold: bool = False) -> None:
@@ -34,6 +35,7 @@ class HeldStore:
         self.upload_concurrency = bound
         self.hold = hold
         self.held: dict[str, asyncio.Future[bool]] = {}
+        self.missing: set[str] = set()
         self.saturated = asyncio.Event()
         self.started = 0
         self.in_flight = 0
@@ -48,7 +50,7 @@ class HeldStore:
         try:
             if not self.hold:
                 await asyncio.sleep(0)
-                return True
+                return digest not in self.missing
             answer = asyncio.get_running_loop().create_future()
             self.held[digest] = answer
             if self.in_flight == self.upload_concurrency:
@@ -189,6 +191,43 @@ async def test_a_storage_error_surfaces_alone_not_as_an_exception_group(
 
     assert raised.value is failure
     assert store.cancelled == 3
+    assert _stray_tasks() == []
+
+
+async def test_an_absent_digest_after_the_first_wave_still_refuses(
+    canonical_import: ValidatedDatasetImport,
+) -> None:
+    """The last of 40 digests, reached only after the first wave, is still checked."""
+    store = HeldStore(4)
+    validated = _declaring(canonical_import, 40)
+    store.missing = {_digests(validated)[-1]}
+
+    with pytest.raises(PublicationRefused) as refused:
+        await _publisher(store)._require_declared_objects_present(validated)
+
+    assert refused.value.code == "publication_conflict"
+    assert store.started == 40
+    assert _stray_tasks() == []
+
+
+async def test_a_refusal_wins_over_a_storage_error_answered_with_it(
+    canonical_import: ValidatedDatasetImport,
+) -> None:
+    """An absent digest and a storage error landing together surface as the refusal."""
+    store = HeldStore(4, hold=True)
+    validated = _declaring(canonical_import, 40)
+    check = asyncio.create_task(
+        _publisher(store)._require_declared_objects_present(validated)
+    )
+    await store.saturate()
+
+    digests = _digests(validated)
+    store.held[digests[0]].set_exception(OSError("injected storage failure"))
+    store.held[digests[1]].set_result(False)
+    with pytest.raises(PublicationRefused) as refused:
+        await check
+
+    assert refused.value.code == "publication_conflict"
     assert _stray_tasks() == []
 
 

@@ -877,7 +877,7 @@ async def read_import_attempts(
 def _first_publication_error(
     group: BaseExceptionGroup[BaseException],
 ) -> BaseException:
-    """The exception to re-raise from a cancelled upload `TaskGroup`.
+    """The exception to re-raise from a cancelled upload or presence-check `TaskGroup`.
 
     `PublicationRefused` first when the group holds one: it is the domain
     refusal callers handle, and a transient neighbour must not be allowed to
