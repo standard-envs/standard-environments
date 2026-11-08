@@ -2,7 +2,7 @@ import { z } from "zod";
 import { READ_KINDS } from "../../../../../../services/zero/src/kinds";
 import { groupListArgs, pageSelection } from "../../../../../../services/zero/src/queries";
 import { authConfiguration } from "@/lib/auth-config";
-import { MAX_BODY_BYTES } from "@/lib/request-limits";
+import { readBoundedBody } from "@/lib/request-limits";
 
 export const dynamic = "force-dynamic";
 const requestSchema = z.object({
@@ -20,26 +20,10 @@ export async function POST(request: Request): Promise<Response> {
   if (!authorization || authorization.length > 8192 || !/^Bearer [A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(authorization)) {
     return Response.json({ detail: "Sync token required" }, { status: 401, headers: NO_STORE });
   }
-  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return Response.json({ detail: "Request too large" }, { status: 413, headers: NO_STORE });
-  const reader = request.body?.getReader();
-  if (!reader) return Response.json({ detail: "Invalid request" }, { status: 400, headers: NO_STORE });
-  const parts: Uint8Array[] = [];
-  let bytes = 0;
   let validated = false;
   try {
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      bytes += part.value.byteLength;
-      if (bytes > MAX_BODY_BYTES) {
-        await reader.cancel();
-        return Response.json({ detail: "Request too large" }, { status: 413, headers: NO_STORE });
-      }
-      parts.push(part.value);
-    }
-    const body = new Uint8Array(bytes);
-    let offset = 0;
-    for (const part of parts) { body.set(part, offset); offset += part.byteLength; }
+    const body = await readBoundedBody(request);
+    if (body === null) return Response.json({ detail: "Request too large" }, { status: 413, headers: NO_STORE });
     const parsed = requestSchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(body)));
     if (!parsed.success) return Response.json({ detail: "Invalid resources" }, { status: 400, headers: NO_STORE });
     validated = true;
@@ -50,7 +34,5 @@ export async function POST(request: Request): Promise<Response> {
     return new Response(response.body, { status: response.status, headers: { ...NO_STORE, "Content-Type": "application/json" } });
   } catch {
     return Response.json({ detail: validated ? "Authorization unavailable" : "Invalid request" }, { status: validated ? 503 : 400, headers: NO_STORE });
-  } finally {
-    reader.releaseLock();
   }
 }

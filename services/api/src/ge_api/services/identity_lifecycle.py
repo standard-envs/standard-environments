@@ -68,6 +68,7 @@ class WorkOSDeletionFeed:
         self._transport = transport
 
     async def fetch(self, after: str | None) -> list[DeletionEvent]:
+        """One Events API page of `user.deleted` events after *after*, oldest first."""
         params = {"events": "user.deleted", "limit": str(PAGE_SIZE), "order": "asc"}
         if after:
             params["after"] = after

@@ -21,7 +21,8 @@ it("forwards the raw bytes and the signature, with no cookie or authorization, a
   expect(fetch).toHaveBeenCalledTimes(1);
   const [target, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
   expect(target).toBe("http://127.0.0.1:8001/workos/webhook");
-  expect(init).toMatchObject({ method: "POST", headers: { "WorkOS-Signature": signature, "Content-Type": "application/json" }, redirect: "error" });
+  expect(init).toMatchObject({ method: "POST", redirect: "error" });
+  expect(init.headers).toStrictEqual({ "WorkOS-Signature": signature, "Content-Type": "application/json" });
   expect(init.signal).toBeInstanceOf(AbortSignal);
   expect(Buffer.from(init.body as Uint8Array).equals(body)).toBe(true);
 });
@@ -42,6 +43,16 @@ it("refuses a body over the shared limit before the API sees any of it", async (
   const streamed = new Request(url, { method: "POST", body: "x".repeat(MAX_BODY_BYTES + 1) });
   expect((await POST(streamed)).status).toBe(413);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+it("releases the upstream body it does not forward, so an error answer frees its connection", async () => {
+  vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
+  const cancel = vi.fn();
+  const upstream = new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("detail")); }, cancel });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(upstream, { status: 401 })));
+  const response = await POST(new Request(url, { method: "POST", headers: { "Workos-Signature": signature }, body }));
+  expect(response.status).toBe(401);
+  expect(cancel).toHaveBeenCalledTimes(1);
 });
 
 it("answers 503 when the API cannot be reached, so WorkOS retries the delivery", async () => {
