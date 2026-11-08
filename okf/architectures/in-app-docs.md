@@ -285,6 +285,10 @@ bindings are omitted, so a key an existing guide still holds keeps working there
 `POST /docs/seed/update` moves it. One page matching multiple starter slugs causes a conflict
 response before any guide is created. Its response identifies created and existing pages.
 
+A retired page has revisions but no draft or published pointer, and a published slug stays with
+its page, so import and update bring a guide with that slug back on the same page and count it
+as created. A retired legacy guide has nothing to give up, so import skips it.
+
 `POST /docs/seed/update` is the operator's way to move edited files onto existing pages: it
 creates missing guides, appends a draft revision where content differs and leaves unchanged
 guides alone. With `publish` it also publishes them, all or nothing in one transaction.

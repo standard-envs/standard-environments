@@ -661,6 +661,54 @@ async def test_import_leaves_a_moved_key_until_update_moves_it(
     assert [target["key"] for target in moved] == ["campaigns"]
 
 
+async def _retire_page(session, page_id):
+    """Leave a page as production holds it: slug history but no draft or live copy."""
+    from uuid import UUID
+
+    from ge_api.db.tables.docs import DocPage
+
+    page = await session.get_one(DocPage, UUID(page_id))
+    page.revision_id = page.published_revision_id = None
+    await session.flush()
+
+
+async def test_update_brings_a_guide_back_on_the_retired_page_holding_its_slug(
+    client, users, session, monkeypatch
+):
+    """A retired page keeps its slug, so the guide returns on that same page."""
+    old = await create(client, slug="alpha", targets=[])
+    await publish(client, old)
+    await _retire_page(session, old["id"])
+    _seed(monkeypatch, _guide("alpha", "campaigns"), _guide("beta", parent="alpha"))
+    result = await _update(client, publish=True)
+    assert result.status_code == 200, result.text
+    assert result.json()["created"] == ["alpha", "beta"]
+    assert result.json()["published"] == ["alpha", "beta"]
+    assert (await _draft(client, "alpha"))["id"] == old["id"]
+    assert (await _update(client, publish=True)).json()["unchanged"] == [
+        "alpha",
+        "beta",
+    ]
+
+
+async def test_import_handles_retired_pages_holding_guide_and_legacy_slugs(
+    client, users, session, monkeypatch
+):
+    """Import revives a guide's retired page and skips a retired legacy one."""
+    guide = await create(client, slug="alpha", targets=[])
+    legacy = await create(client, slug="starting-runs", targets=[])
+    await publish(client, guide)
+    await publish(client, legacy)
+    await _retire_page(session, guide["id"])
+    await _retire_page(session, legacy["id"])
+    _seed(monkeypatch, _guide("alpha", "run-agent"))
+    imported = await client.post("/docs/seed", headers=ADMIN)
+    assert imported.status_code == 200, imported.text
+    assert [page["id"] for page in imported.json()["created"]] == [guide["id"]]
+    held = (await _draft(client, "alpha"))["targets"]
+    assert [target["key"] for target in held] == ["run-agent"]
+
+
 async def test_update_refuses_one_page_matching_two_guides(client, users, monkeypatch):
     """A page renamed onto another guide's slug stops the update before any write."""
     page = await create(client, slug="alpha", targets=[])

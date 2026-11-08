@@ -1,0 +1,13 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/docs-guides-on-retired-pages"
+  at: "2026-11-08T23:55:45Z"
+  kind: reread
+  status: pass
+  method: "Read the Starter guides section of in-app-docs.md against import_guides, update_guides, _draftless_pages and _guide_page; the rest of the note was not re-read."
+  details: "States that a guide whose slug belongs to a retired page comes back on that page and counts as created, and that import skips a retired legacy guide."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-guides-on-retired-pages"
+  at: "2026-11-08T23:55:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because test_docs_seed.py changed. Searched the note for retired and deleted pages and found only the legacy split-target sentence, which still holds; the rest was not read."

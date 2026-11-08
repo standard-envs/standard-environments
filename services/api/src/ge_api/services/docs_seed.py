@@ -37,6 +37,25 @@ async def _known_slugs(session: AsyncSession) -> dict[str, UUID]:
     }
 
 
+async def _draftless_pages(session: AsyncSession) -> set[UUID]:
+    """List retired pages, which keep their slug history but hold no draft."""
+    return set(
+        await session.scalars(
+            sa.select(DocPage.id).where(DocPage.revision_id.is_(None))
+        )
+    )
+
+
+async def _guide_page(session: AsyncSession, page_id: UUID | None) -> DocPage:
+    """Reuse the retired page holding a guide's slug, or add a new page."""
+    if page_id is not None:
+        return await session.get_one(DocPage, page_id)
+    page = DocPage()
+    session.add(page)
+    await session.flush()
+    return page
+
+
 def _guide_values(entry: dict[str, Any], known: dict[str, UUID]) -> dict[str, Any]:
     """Resolve a guide file's parent slug into the page snapshot's parent ID."""
     values = {key: value for key, value in entry.items() if key != "parent_slug"}
@@ -144,7 +163,9 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
     source = load_seed_guides()
     known = await _known_slugs(session)
     _guide_owners(source, known)
-    retired = await _retire_legacy_split_targets(session, principal, known, source)
+    draftless = await _draftless_pages(session)
+    live = {slug: page for slug, page in known.items() if page not in draftless}
+    retired = await _retire_legacy_split_targets(session, principal, live, source)
     target_rows = await session.scalars(
         sa.select(DocRevision.targets).join(
             DocPage, DocPage.revision_id == DocRevision.id
@@ -154,11 +175,11 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
     created = []
     existing = []
     for entry in source:
-        if entry["slug"] in known:
+        if entry["slug"] in live:
             await _claim_retired_targets(
-                session, principal, known[entry["slug"]], entry, retired, occupied
+                session, principal, live[entry["slug"]], entry, retired, occupied
             )
-            existing.append(known[entry["slug"]])
+            existing.append(live[entry["slug"]])
             continue
         values = _guide_values(entry, known)
         # A key an existing guide holds stays there, so its help link keeps working.
@@ -170,9 +191,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
         ]
         occupied.update(target["key"] for target in values["targets"])
         body = docs_content.PageIn.model_validate(values)
-        page = DocPage()
-        session.add(page)
-        await session.flush()
+        page = await _guide_page(session, known.get(entry["slug"]))
         revision = await docs_pages.append_revision(session, page, body, principal)
         known[entry["slug"]] = page.id
         created.append(docs_pages.page_out(page, revision, "draft"))
@@ -223,6 +242,7 @@ async def update_guides(
     await docs_pages.write_lock(session)
     source = load_seed_guides()
     known = await _known_slugs(session)
+    draftless = await _draftless_pages(session)
     managed_keys = {
         target["key"] for entry in source for target in entry.get("targets", [])
     }
@@ -242,13 +262,11 @@ async def update_guides(
     for entry in source:
         slug = entry["slug"]
         body = docs_content.PageIn.model_validate(_guide_values(entry, known))
-        if slug in known:
+        if slug in known and known[slug] not in draftless:
             page, draft = await docs_pages.page_revision(session, known[slug], "draft")
             status = "unchanged" if _matches(draft, body) else "updated"
         else:
-            page, status = DocPage(), "created"
-            session.add(page)
-            await session.flush()
+            page, status = await _guide_page(session, known.get(slug)), "created"
             known[slug] = page.id
         result[status].append(slug)
         pages.append((slug, page))
