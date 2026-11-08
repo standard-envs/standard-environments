@@ -57,6 +57,9 @@ sources:
   - "services/api/src/ge_api/services/custom_benchmark_reads.py"
   - "services/api/src/ge_api/custom_benchmark_limits.py"
   - "services/api/src/ge_api/services/forks.py"
+  - "services/api/src/ge_api/services/fork_run_returns.py"
+  - "services/api/src/ge_api/db/tables/task_run_returns.py"
+  - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/services/custom_benchmark_run_scores.py"
   - "services/api/src/ge_api/services/run_group_membership.py"
@@ -236,6 +239,9 @@ covers:
   - "services/api/src/ge_api/schemas.py"
   - "services/api/src/ge_api/services/custom_benchmarks.py"
   - "services/api/src/ge_api/services/forks.py"
+  - "services/api/src/ge_api/services/fork_run_returns.py"
+  - "services/api/src/ge_api/db/tables/task_run_returns.py"
+  - "services/api/migrations/versions/20261108_task_run_returns.py"
   - "services/api/src/ge_api/services/private_versions.py"
   - "services/api/src/ge_api/routers/custom_benchmarks.py"
   - "services/api/src/ge_api/routers/forks.py"
@@ -453,6 +459,12 @@ code points, as the API's `max_length` counts them, not UTF-16 units. The taxono
 form reopened after a deploy reads the new one. A failed registry refetch keeps
 the cached taxonomy controls, with the error and a Retry above them. The client keeps each
 term's `definition` (2026-11-06), which the Analyze board's Sector card shows beside sector names.
+
+## Returning a fork's runs
+
+Removing a fork from a benchmark keeps its runs, but they then count nowhere: a Library benchmark admits only runs of its own task family, and a fork is a private task of another name. An admin can send them back with `POST /forks/{id}/return-runs` (`services/fork_run_returns.py`, 2026-11-08) and undo that with `DELETE` on the same path; each writes or removes one `task_run_returns` row, and a repeat changes nothing. The return is refused (422) unless the task is a fork at version 1, saved from no draft, whose parent has `benchmark` visibility, because any other fork ran different files or has no Library task to return to. An unknown id is a 404.
+
+A returned fork also counts as its parent, at the parent's version (`run_family` in `services/run_visibility.py`), in every read that asks which runs belong to a benchmark, on every lane: rounds, Library leaderboards and model groups (`community_scope`), the catalog's run counts, the benchmark's Runs list and a run's benchmark column. The parent's graded-run count adds them, the run lists behind it (`POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`) show them, and the fork's count keeps them. Its runs read as a public task's do (`returned_fork` in `services/visibility.py`), so any signed-in account sees them and a visitor sees a graded one, except an owner-only run. That holds only while the parent keeps `benchmark` visibility: an author who makes the parent private takes the fork's page and runs out of public view and out of the parent's benchmarks, though the return row stays. Each return, undo and deletion of a returned fork queues the parent's family in `score_refresh_queue`, which marks the boards holding it. A repeated return queues nothing. A later score change on a returned fork marks the parent's boards too (`mark_family_boards`). `run_family` is a union of `tasks` and `task_run_returns`, and each return row copies the parent's org, name and version and the fork's digest so the join can use an index on both tables. The fork keeps its private visibility, but while it is returned any signed-in account can open its task page, and it stays listed in `/tasks` as a published member is, so a returned run's "Open task" link works (`returned_fork` in `_task_access`, `services/task_access.py`). That grant is for reading only: `runnable_to` does not include it. No trial row is rewritten.
 
 ## Membership
 
@@ -1074,7 +1086,16 @@ member that had run stayed selectable through its runs: RandomBench's setup kept
 they left, and one, `algotune-lyapunov-stability-fork`, whose grader wrote speedups up to
 905 as `reward`, lifted three rows' means to 4.01, 1.87 and 1.01.
 
-Model groups saves a separate shared task-family list and ordered named groups.
+Model groups saves a separate shared task-family list and ordered named groups. On a custom
+benchmark, a save that selects every task the editor is offered stores `follows_members` in the definition
+(`validate_model_settings`, 2026-11-08), and each member added later joins every group, so its
+rows show as unfinished until that task is run. A reader who cannot see a new member does not
+get it and reads the setup live, because a stored page is served only to a reader who sees
+everything it covers. A saved task the reader cannot see still refuses the setup. A narrower
+selection, and any Library dataset's setup, stays the fixed list the editor saved. A member that
+later leaves drops out either way. A custom benchmark's save token moves with the tasks on offer
+(`_version`), so an editor opened before a member change gets a conflict on save instead of
+quietly changing whether the setup follows. Standard groups are unchanged.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
 range and allowed harness versions. Matching runs contribute across days and allowed
 versions; new versions outside the saved boundaries remain excluded. Each group appears

@@ -3,9 +3,11 @@ No draft, gate or review sits in between; review is for publication."""
 
 from __future__ import annotations
 
+from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, status
 
-from ge_api.deps import Contributor, DbSession, Storage
+from ge_api.deps import Admin, Contributor, DbSession, Storage
 
 # Reviewed (2026-09-30): routers share HTTP helpers directly, as studio_control
 # imports from endpoints and tasks from authoring; both routes answer a benchmark
@@ -15,12 +17,18 @@ from ge_api.routers.custom_benchmarks import (
     benchmark_read,
     http_error,
 )
-from ge_api.schemas import ForkRequest, ForkResult
+from ge_api.schemas import ForkRequest, ForkResult, ForkRunReturnRead
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
     CustomBenchmarkInvalid,
     CustomBenchmarkNotFound,
     owned_detail,
+)
+from ge_api.services.fork_run_returns import (
+    ForkRunReturnMissing,
+    ForkRunReturnRefused,
+    return_runs,
+    undo_return,
 )
 from ge_api.services.forks import ForkRefused, ForkSourceMissing, fork_for_user
 from ge_api.services.task_reads import task_reads
@@ -77,3 +85,42 @@ async def create_forks(
         forks=await task_reads(session, batch.forks),
         benchmark=(benchmark_read(detail, principal) if detail is not None else None),
     )
+
+
+@router.post(
+    "/{fork_task_id}/return-runs",
+    response_model=ForkRunReturnRead,
+    responses={
+        404: {"description": "No task has this id"},
+        422: {"description": "The task is not an unedited fork of a Library task"},
+    },
+    summary="Count an unedited fork's runs on its source benchmark (admins)",
+)
+async def return_fork_runs(
+    fork_task_id: UUID, principal: Admin, session: DbSession
+) -> ForkRunReturnRead:
+    """Its runs join the source task's benchmarks, readable as any public task's are."""
+    try:
+        row = await return_runs(session, principal, fork_task_id)
+    except ForkRunReturnMissing as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except ForkRunReturnRefused as exc:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)
+        ) from exc
+    read = ForkRunReturnRead.model_validate(row)
+    await session.commit()
+    return read
+
+
+@router.delete(
+    "/{fork_task_id}/return-runs",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Stop counting a fork's runs on its source benchmark (admins)",
+)
+async def undo_fork_run_return(
+    fork_task_id: UUID, _principal: Admin, session: DbSession
+) -> None:
+    """Undoes a return; a fork that was never returned changes nothing."""
+    await undo_return(session, fork_task_id)
+    await session.commit()

@@ -76,7 +76,7 @@ The receipt every write returns, a Pydantic model:
 - `size_bytes`: method-specific. `put_bytes`, `put_file`, `put_stream` and `put_dir` report the object's full size, already stored or not; `put_dir_layered` reports only the bytes newly stored, so a tree that shares its files with an earlier one reports near zero.
 - `content_type`: optional MIME type.
 
-`ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `stat`, `delete`, `iter_digests`, `sweep_staging`, `url_for`, `upload_url`, `put_staged`, `open_staged`, `publish_staged`, `drop_staged` and `clear_staged`.
+`ObjectStorage` is the `runtime_checkable` Protocol every adapter implements: `put_bytes`, `put_file`, `put_stream`, `put_dir`, `put_dir_layered`, `materialise_dir`, `extract_dir`, `open_reader`, `read_range`, `get_prefix`, `exists`, `stat`, `delete`, `iter_digests`, `sweep_staging`, `url_for`, `upload_url`, `put_staged`, `open_staged`, `publish_staged`, `drop_staged` and `clear_staged`, plus the read-only `upload_concurrency` property: how many objects a caller may have in flight at once, the setting of that name on both adapters.
 
 ### Layer manifests (`packages/ge-core/src/ge_core/layer_manifest.py`)
 A directory stored by `put_dir_layered` is one manifest object plus one blob per file. The manifest is canonical JSON, `{"entries": [...], "version": 3}`, with content type `application/vnd.ge.layer-manifest+json`:
@@ -123,6 +123,7 @@ disk work (hashing, staging, materialisation) stays on asyncio's default executo
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
 bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
 directory materialisation bound and `upload_concurrency` are unchanged.
+`upload_concurrency` (default 32) also bounds how many declared objects a dataset publish checks with `exists` at once; like the pool size it must be positive, refused when settings load.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of

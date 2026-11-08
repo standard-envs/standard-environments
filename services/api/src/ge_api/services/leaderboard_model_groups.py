@@ -236,16 +236,25 @@ def _definition(context: ModelGroupContext) -> dict[str, Any]:
     }
 
 
+def _offered(context: ModelGroupContext) -> set[tuple[str, str]]:
+    """The task families this viewer can choose from."""
+    return {(task.org, task.name) for task in context.tasks}
+
+
 def _version(context: ModelGroupContext) -> str:
-    """An independent concurrency token unaffected by legacy leaderboard settings."""
-    return canonical_run_group_digest(_definition(context))
+    """An independent concurrency token unaffected by legacy leaderboard settings; on a
+    benchmark it moves with the tasks on offer, so a stale editor's save is refused."""
+    definition = _definition(context)
+    if context.members is not None:
+        definition["offered"] = [list(family) for family in sorted(_offered(context))]
+    return canonical_run_group_digest(definition)
 
 
 def _families(
     context: ModelGroupContext, definition: dict[str, Any]
 ) -> dict[tuple[str, str], str]:
-    """Resolve fixed saved families, refusing a saved task the viewer cannot see; a
-    family that left the benchmark is dropped, as Standard's groups drop it."""
+    """Resolve the saved families, refusing a saved task the viewer cannot see and
+    dropping one that left; a following setup also takes members added since."""
     visible = {(task.org, task.name) for task in context.tasks}
     current = {str(task.task_id): (task.org, task.name) for task in context.tasks}
     families = {}
@@ -264,6 +273,9 @@ def _families(
                 "saved model-group tasks are unavailable; choose visible tasks"
             )
         families[tuple(value)] = str(task_id)
+    if definition.get("follows_members"):
+        for key, task in _newest_tasks(context).items():
+            families.setdefault(key, str(task.task_id))
     if definition["task_ids"] and not families:
         raise BenchmarkRevisionNotFound(
             "every saved model-group task left the benchmark; choose current tasks"
@@ -422,12 +434,17 @@ def validate_model_settings(
             raise CustomBenchmarkInvalid(
                 "select allowed harness versions for each group"
             )
-    return {
+    definition: dict[str, Any] = {
         "task_ids": [str(tid) for tid in body.task_ids],
         "task_families": {
             str(tid): [tasks[tid].org, tasks[tid].name] for tid in body.task_ids
         },
     }
+    # Every task on offer means the whole benchmark, so new members join it; a narrower
+    # selection, or a Library dataset's, stays the fixed list the editor saved.
+    if context.members is not None and selected and selected == _offered(context):
+        definition["follows_members"] = True
+    return definition
 
 
 async def write_model_settings(

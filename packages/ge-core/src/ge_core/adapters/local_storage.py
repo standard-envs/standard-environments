@@ -56,6 +56,7 @@ from ge_core.ports.storage import (
     enforce_materialisation_logical_size,
 )
 from ge_core.storage_stream import (
+    DEFAULT_UPLOAD_CONCURRENCY,
     STREAM_CHUNK_BYTES,
     CorruptObject,
     HashingReader,
@@ -140,9 +141,20 @@ class LocalFileStorage:
         """Local disk failures are not outages a retry gets past."""
         return False
 
-    def __init__(self, root: Path) -> None:
+    def __init__(
+        self, root: Path, *, upload_concurrency: int = DEFAULT_UPLOAD_CONCURRENCY
+    ) -> None:
+        """Open the store at *root*; *upload_concurrency* must be positive."""
+        if upload_concurrency < 1:
+            raise ValueError("upload_concurrency must be positive")
         self._root = Path(root)
         self._root.mkdir(parents=True, exist_ok=True)
+        self._upload_concurrency = upload_concurrency
+
+    @property
+    def upload_concurrency(self) -> int:
+        """The `StorageSettings.upload_concurrency` this store was opened with."""
+        return self._upload_concurrency
 
     # -- addressing ------------------------------------------------------
 

@@ -1404,6 +1404,15 @@ async def test_parallel_layering_returns_the_same_receipt_as_serial(
     )
 
 
+async def test_upload_concurrency_is_exposed_as_opened() -> None:
+    """A caller fans out by the bound the adapter was opened with."""
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=FakeStorageClient(), upload_concurrency=8
+    )
+
+    assert storage.upload_concurrency == 8
+
+
 async def test_upload_concurrency_must_be_positive() -> None:
     client = FakeStorageClient()
     with pytest.raises(ValueError, match="upload_concurrency"):

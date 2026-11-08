@@ -497,6 +497,11 @@ class RecordingStorage:
         self._inner = inner
         self.calls: list[str] = []
 
+    @property
+    def upload_concurrency(self) -> int:
+        """The inner store's bound."""
+        return self._inner.upload_concurrency
+
     async def put_bytes(
         self, data: bytes, *, content_type: str | None = None
     ) -> StoredObject:

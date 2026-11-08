@@ -51,7 +51,11 @@ from ge_api.services.retained_metrics import (
 )
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.run_group_membership import group_job_membership
-from ge_api.services.run_visibility import HARBOR_RUN_KIND, pinned_version_of
+from ge_api.services.run_visibility import (
+    HARBOR_RUN_KIND,
+    pinned_version_of,
+    run_family,
+)
 from ge_api.services.score_state import scores_state
 from ge_api.services.trial_policy import (
     authoritative_trial,
@@ -213,8 +217,9 @@ class RoundScope:
 
 def community_scope(dataset_id: UUID) -> RoundScope:
     """The public scope: the dataset's public tasks, in one communal pool, each filled
-    by a run of any indexed version of that task up to the pinned one."""
-    ran = sa.orm.aliased(Task, name="ran_task")
+    by a run of any indexed version of that task, or of its returned forks, up to the
+    pinned one."""
+    ran = run_family("ran_task")
     pinned = sa.orm.aliased(Task, name="pinned_task")
 
     def members(statement: sa.Select[Any]) -> sa.Select[Any]:
@@ -225,9 +230,11 @@ def community_scope(dataset_id: UUID) -> RoundScope:
                 ran,
                 # The run's own indexed version: a run attached by name carries bytes
                 # no task row names, so its score is not comparable and stays off.
-                sa.and_(ran.task_id == Trial.task_id, ran.digest == Trial.task_digest),
+                sa.and_(
+                    ran.c.task_id == Trial.task_id, ran.c.digest == Trial.task_digest
+                ),
             )
-            .join(pinned, pinned_version_of(ran, pinned))
+            .join(pinned, pinned_version_of(ran.c, pinned))
             .join(
                 CanonicalDatasetTask,
                 sa.and_(
@@ -249,8 +256,8 @@ def community_scope(dataset_id: UUID) -> RoundScope:
         # option would change only this key, e.g. to the submitter for solo launches.
         round_pool=sa.literal_column("'community'", sa.Text),
         slot_task_id=CanonicalDatasetTask.task_id,
-        task_version=ran.version,
-        is_outdated=sa.cast(ran.version < pinned.version, sa.Integer),
+        task_version=ran.c.version,
+        is_outdated=sa.cast(ran.c.version < pinned.version, sa.Integer),
     )
 
 

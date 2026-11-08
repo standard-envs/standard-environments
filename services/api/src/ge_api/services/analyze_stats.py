@@ -41,6 +41,7 @@ from ge_api.db.tables import (
     RunGroup,
     RunGroupTask,
     Task,
+    TaskRunReturn,
     Trial,
     TrialGrade,
     TrialOutcome,
@@ -2046,8 +2047,10 @@ async def follow_dataset(
 
 
 def _setup_families(definition: Mapping[str, Any]) -> set[Family] | None:
-    """The task families a model setup saved; None when a saved task has none stored
-    (an older save), so the setup reads its tasks as they are now."""
+    """The task families a model setup saved; None when it reads its tasks as they are
+    now: it follows its members, or a saved task has no family (an older save)."""
+    if definition.get("follows_members"):
+        return None
     families = definition.get("task_families", {})
     held: set[Family] = set()
     for task_id in definition.get("task_ids", []):
@@ -2305,12 +2308,27 @@ async def family_owners(
     }
 
 
+async def _with_returned_parents(
+    session: AsyncSession, families: Iterable[Family]
+) -> set[Family]:
+    """*families* plus the family each returned fork among them counts under."""
+    changed = set(families)
+    if not changed:
+        return changed
+    parents = await session.execute(
+        sa.select(TaskRunReturn.parent_org, TaskRunReturn.parent_name)
+        .join(Task, Task.task_id == TaskRunReturn.fork_task_id)
+        .where(sa.tuple_(Task.org, Task.name).in_(sorted(changed)))
+    )
+    return changed | {(org, name) for org, name in parents}
+
+
 async def mark_family_boards(
     session: AsyncSession, families: Iterable[Family], why: str = DATA
 ) -> list[tuple[str, UUID]]:
-    """Mark stale every stored board holding one of these families; returns the
-    (kind, owner) of each owner whose boards were marked. Nothing is rebuilt."""
-    changed = set(families)
+    """Mark stale every stored board holding one of these families or the parent of a
+    returned fork among them; returns each owner marked. Nothing is rebuilt."""
+    changed = await _with_returned_parents(session, families)
     owners: list[tuple[str, UUID]] = []
     for kind in BOARD_OWNERS:
         for owner_id in await kind.holdings(session, changed, None):

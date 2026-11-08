@@ -30,6 +30,9 @@ from ge_api.services.task_access import (
     shared_task,
 )
 from ge_api.services.task_access import (
+    returned_fork as returned_fork,
+)
+from ge_api.services.task_access import (
     runnable_to as runnable_to,
 )
 from ge_api.services.task_access import (
@@ -213,15 +216,17 @@ def ran_a_draft(job_id: sa.ColumnExpressionArgument[UUID | None]) -> sa.Exists:
 
 
 def public_task_trial_clause() -> sa.ColumnElement[bool]:
-    """THE public-task set (benchmark, or listed+accepted) for Trial rows;
-    shared so trials/traces/runs cannot drift apart again (PR 102)."""
-    return _trial_on(public_task_clause())
+    """THE public-task set (benchmark, listed+accepted, or a returned fork) for Trial
+    rows; shared so trials/traces/runs cannot drift apart again (PR 102)."""
+    return _trial_on(sa.or_(public_task_clause(), returned_fork()))
 
 
 def signed_in_trial_clause() -> sa.ColumnElement[bool]:
-    """A Trial every signed-in user may read: on a public task or a published
-    benchmark's member (`public_member`), with the same evidence and review checks."""
-    return _trial_on(sa.or_(public_task_clause(), public_member(Task.task_id)))
+    """A Trial every signed-in user may read: on a public task, a returned fork or a
+    published benchmark's member, with the same evidence and review checks."""
+    return _trial_on(
+        sa.or_(public_task_clause(), returned_fork(), public_member(Task.task_id))
+    )
 
 
 def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:

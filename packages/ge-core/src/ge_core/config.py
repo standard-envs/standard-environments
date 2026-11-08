@@ -45,7 +45,11 @@ from ge_core.gcp_batch.placement import (
 )
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE
 from ge_core.relay.connector_config import RELAY_HOST_PATTERN
-from ge_core.storage_stream import UPLOAD_CHUNK_BYTES, validate_upload_chunk
+from ge_core.storage_stream import (
+    DEFAULT_UPLOAD_CONCURRENCY,
+    UPLOAD_CHUNK_BYTES,
+    validate_upload_chunk,
+)
 
 SERVICE_ACCOUNT_EMAIL_PATTERN = r"^[a-z0-9-]+@[a-z0-9-]+\.iam\.gserviceaccount\.com$"
 
@@ -136,7 +140,7 @@ class StorageSettings(BaseModel):
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
-    #: How many objects a layered upload may have in flight at once.
+    #: How many objects a layered upload or a publish's presence check has in flight.
     #:
     #: Measured on the 480-member APEX publication: the uploader put one object
     #: at a time and moved 11.3 GB in 28 minutes, which is ~7 MB/s on a
@@ -145,7 +149,7 @@ class StorageSettings(BaseModel):
     #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
     #: guidance and leaves the API-call bound (`http_pool_size`) as the outer
     #: limit. Set to 1 to get the old strictly-serial behaviour back.
-    upload_concurrency: int = 32
+    upload_concurrency: int = Field(default=DEFAULT_UPLOAD_CONCURRENCY, gt=0)
     #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
     upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
 

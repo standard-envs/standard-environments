@@ -26,6 +26,8 @@ SMALL_OBJECT_BYTES = 2 * 1024 * 1024
 STREAM_CHUNK_BYTES = 1024 * 1024
 #: GCS resumable uploads send this much per request; Google requires a 256 KiB multiple.
 UPLOAD_CHUNK_BYTES = 8 * 1024 * 1024
+#: Objects a caller may have in flight at once, unless `StorageSettings` says otherwise.
+DEFAULT_UPLOAD_CONCURRENCY = 32
 _UPLOAD_CHUNK_QUANTUM = 256 * 1024
 
 
