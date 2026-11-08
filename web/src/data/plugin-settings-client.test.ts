@@ -76,6 +76,20 @@ describe("selectionOf", () => {
     expect(selectionOf(saved)).toEqual(target);
     expect(selectionOf({ ...saved, agent: null })).toBeNull();
   });
+
+  it("reopens a saved gateway pick as a gateway route", () => {
+    const saved = {
+      agent: "claude-code",
+      model: "openai/gpt-6-luna",
+      credentialId: CREDENTIAL,
+      agentOptions: {},
+      pickedModel: "openai/gpt-6-luna",
+      gateway: "litellm" as const,
+    };
+
+    expect(selectionOf(saved)?.gateway).toBe("litellm");
+    expect(selectionOf({ ...saved, gateway: null })?.gateway).toBeUndefined();
+  });
 });
 
 const ANALYSIS = "7718d80d-9351-4edb-b264-0d892d36518c";

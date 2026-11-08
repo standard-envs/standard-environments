@@ -111,6 +111,7 @@ from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     load,
+    picks_through_gateway,
     plugin_clis,
     plugin_settings,
     save_settings,
@@ -1000,7 +1001,11 @@ async def write_own_profile(
     return _own_profile(await save_profile(session, principal.user_id, body))
 
 
-def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRead:
+def _plugin_read(
+    found: Plugin,
+    row: PluginSettings | None,
+    credential: UserCredential | None = None,
+) -> PluginSettingsRead:
     """One shipped plugin with its settings; an unsaved one shows the defaults."""
     return PluginSettingsRead(
         plugin=found.name,
@@ -1023,6 +1028,9 @@ def _plugin_read(found: Plugin, row: PluginSettings | None) -> PluginSettingsRea
         picked_model=row.picked_model if row else None,
         clis=list(plugin_clis(conversational=found.manifest.conversational)),
         updated_at=row.updated_at if row else None,
+        gateway="litellm"
+        if row and picks_through_gateway(row.agent, credential)
+        else None,
     )
 
 
@@ -1036,7 +1044,21 @@ async def list_plugin_settings(
 ) -> list[PluginSettingsRead]:
     """Admins only: who may launch each plugin, and its agent, model and credential."""
     found = await plugin_settings(session)
-    return [_plugin_read(item, row) for item, row in found]
+    ids = [row.credential_id for _, row in found if row and row.credential_id]
+    credentials = {
+        credential.credential_id: credential
+        for credential in await session.scalars(
+            sa.select(UserCredential).where(UserCredential.credential_id.in_(ids))
+        )
+    }
+    return [
+        _plugin_read(
+            item,
+            row,
+            credentials.get(row.credential_id) if row and row.credential_id else None,
+        )
+        for item, row in found
+    ]
 
 
 def _source_scoped_diagnostics(row: Analysis) -> bool:
@@ -1316,4 +1338,9 @@ async def put_plugin_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="choose one of your own saved credentials",
         ) from exc
-    return _plugin_read(load(name), row)
+    credential = (
+        await session.get(UserCredential, row.credential_id)
+        if row.credential_id
+        else None
+    )
+    return _plugin_read(load(name), row, credential)

@@ -420,7 +420,29 @@ async def test_a_saved_pick_reads_back_as_saved(client, session, users) -> None:
         **CODEX_PICK,
         "credential_id": credential_id,
     }
-    assert not {"gateway", "exact", "harness_version", "compaction"} & set(read)
+    assert read["gateway"] is None
+    assert not {"exact", "harness_version", "compaction"} & set(read)
+
+
+async def test_a_cross_provider_pick_reads_back_as_a_gateway_route(
+    client, session, users
+) -> None:
+    """A key that is not the harness's own provider's reopens as the gateway route the
+    picker offered, on both the save's answer and the list."""
+    openai = await _credential(client)
+
+    saved = await _save(client, openai, agent="claude-code", model="openai/gpt-6-luna")
+    listed = next(
+        row
+        for row in (
+            await client.get("/settings/plugins", headers=as_user(ADMIN))
+        ).json()
+        if row["plugin"] == "run-analysis"
+    )
+
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["gateway"] == "litellm"
+    assert listed["gateway"] == "litellm"
 
 
 async def test_operator_cancels_private_analysis_without_read_access(

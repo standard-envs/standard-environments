@@ -24,6 +24,8 @@ export interface PluginSettings extends PluginPick {
   /** The CLIs that can run a plugin; the picker offers only these. */
   readonly clis: readonly string[];
   readonly updatedAt: string | null;
+  /** Set when the saved pick is a gateway route, so the picker reopens on it. */
+  readonly gateway?: "litellm" | null;
 }
 
 /** The CLI, model id, credential and options a plugin's runs use. */
@@ -60,11 +62,14 @@ export function pickFromRequest(request: RunLaunchRequest, target: RunTargetSele
 }
 
 /** The picker selection a saved pick reopens on; none when nothing was picked. */
-export function selectionOf(saved: PluginPick): RunTargetSelection | null {
+export function selectionOf(
+  saved: PluginPick & Pick<PluginSettings, "gateway">,
+): RunTargetSelection | null {
   if (!saved.agent || !saved.pickedModel) return null;
   return {
     harness: saved.agent,
     providerModelId: saved.pickedModel,
+    ...(saved.gateway ? { gateway: saved.gateway } : {}),
     ...(saved.credentialId ? { credentialId: saved.credentialId } : {}),
     ...(Object.keys(saved.agentOptions).length > 0 ? { options: saved.agentOptions } : {}),
   };
@@ -85,6 +90,7 @@ const pluginWireSchema = z.object({
   picked_model: z.string().nullable(),
   clis: z.array(z.string()),
   updated_at: z.string().nullable(),
+  gateway: z.literal("litellm").nullish(),
 });
 
 /** One plugin's wire form, mapped to the client's names. */
@@ -103,6 +109,7 @@ function fromWire(wire: z.infer<typeof pluginWireSchema>): PluginSettings {
     pickedModel: wire.picked_model,
     clis: wire.clis,
     updatedAt: wire.updated_at,
+    gateway: wire.gateway,
   };
 }
 

@@ -310,6 +310,15 @@ def _check_route(
         )
 
 
+def picks_through_gateway(agent: str | None, credential: UserCredential | None) -> bool:
+    """Whether the picker offers this pick as a gateway route: an API key that is not
+    the harness's own provider's (`agents` lists the native one as a plain route)."""
+    if credential is None or credential.kind is not CredentialKind.API_KEY:
+        return False
+    provider = provider_for_harness(agent) if agent else None
+    return provider is None or credential.provider != provider.credential_provider
+
+
 @dataclass(frozen=True)
 class PickedModel:
     """A saved pick as a run freezes it: the name the catalog check reads, the CLI's
