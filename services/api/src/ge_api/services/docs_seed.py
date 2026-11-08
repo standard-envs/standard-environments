@@ -46,6 +46,11 @@ async def _retire_legacy_split_targets(
         if draft_snapshot is not None:
             await docs_pages.append_revision(session, page, draft_snapshot, principal)
             retired.update(split_keys)
+        elif page.published_revision_id is not None:
+            _, pub_rev = await docs_pages.page_revision(session, legacy_id, "published")
+            retired.update(
+                split_keys & {t["key"] for t in json.loads(pub_rev.targets)}
+            )
     return retired
 
 

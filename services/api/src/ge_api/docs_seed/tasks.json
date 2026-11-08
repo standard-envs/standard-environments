@@ -568,19 +568,7 @@
         },
         {
           "type": "text",
-          "text": "-test, Wilcoxon signed-rank, McNemar for binary pass/fail, Holm step-down multiple-comparison adjustment, and Cohen's ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "d",
-          "styles": {
-            "italic": true
-          }
-        },
-        {
-          "type": "text",
-          "text": "), failure-mode sectors, grader agreement, and ",
+          "text": "-test, Wilcoxon signed-rank, sign test, McNemar for binary pass/fail, Holm step-down multiple-comparison adjustment, minimum detectable effect, and normalized gain), failure-mode sectors, grader agreement, and ",
           "styles": {}
         },
         {
@@ -2449,7 +2437,7 @@
       "content": [
         {
           "type": "text",
-          "text": "Your forked and custom evaluations appear in the ",
+          "text": "Your forked evaluations appear in the ",
           "styles": {}
         },
         {
@@ -2461,36 +2449,24 @@
         },
         {
           "type": "text",
-          "text": " section and the ",
+          "text": " table (with ",
           "styles": {}
         },
         {
           "type": "text",
-          "text": "Evaluations",
-          "styles": {
-            "bold": true
-          }
-        },
-        {
-          "type": "text",
-          "text": " table below with their ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "Forked from",
+          "text": "Task",
           "styles": {
             "code": true
           }
         },
         {
           "type": "text",
-          "text": " provenance, version, and container image readiness (",
+          "text": ", source ",
           "styles": {}
         },
         {
           "type": "text",
-          "text": "Ready",
+          "text": "Benchmark",
           "styles": {
             "code": true
           }
@@ -2502,26 +2478,122 @@
         },
         {
           "type": "text",
-          "text": "Building",
+          "text": "Domain",
           "styles": {
             "code": true
           }
         },
         {
           "type": "text",
-          "text": ", or ",
+          "text": ", ",
           "styles": {}
         },
         {
           "type": "text",
-          "text": "Failed",
+          "text": "Capability",
           "styles": {
             "code": true
           }
         },
         {
           "type": "text",
-          "text": "). Selecting checkboxes in the table (up to 500 evaluations at once) opens the batch action bar where you can launch a run across those evaluations or package them into a new custom benchmark.",
+          "text": ", and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Updated",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " columns), while your authored evaluations appear in the ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Evaluations",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " table below (with ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Task",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Domain",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Capability",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Updated",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Author",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " columns, plus a ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "not runnable",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " warning chip when a version fails admission). Selecting checkboxes in the table (up to 500 evaluations at once) opens the batch action bar where you can launch a run across those evaluations or package them into a new custom benchmark.",
           "styles": {}
         }
       ],
@@ -2610,7 +2682,19 @@
         },
         {
           "type": "text",
-          "text": " launches a single-evaluation trial or inspects historical trials and scores for that evaluation.",
+          "text": " shows historical trials and scores for that evaluation (use the ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Run",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " button in the workbench header to launch a single-evaluation trial).",
           "styles": {}
         }
       ],
@@ -2739,5 +2823,14 @@
       "key": "tasks-runs",
       "block_id": "tasks-workbench-runs-body"
     }
+  ],
+  "source_refs": [
+    "okf/datasets/custom-benchmarks.md",
+    "okf/architectures/repo-imports.md",
+    "okf/architectures/repo-sources.md",
+    "okf/architectures/benchmark-builder.md",
+    "okf/architectures/prompt-workspaces.md",
+    "okf/architectures/skill2env-authoring.md",
+    "okf/architectures/task-orgs.md"
   ]
 }

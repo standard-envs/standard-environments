@@ -401,19 +401,33 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     await publish(client, results)
     await publish(client, benchmarks)
     await publish(client, task_qa)
+    await edit(
+        client,
+        benchmarks,
+        title="Custom Benchmarks",
+        targets=[{"key": "benchmarks", "block_id": "intro"}],
+    )
+    existing_campaigns = await create(
+        client, slug="campaigns", title="Campaigns", targets=[]
+    )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
     created = {page["slug"]: page for page in result.json()["created"]}
-    assert "runs" in created and "campaigns" in created
-    run_keys = {t["key"] for t in created["runs"]["targets"]}
-    assert run_keys == {
-        "runs",
-        "review",
-        "run-agent",
-        "run-grading",
-        "run-execution",
+    assert "runs" in created and existing_campaigns["id"] in result.json()["existing"]
+    run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
+    assert run_targets == {
+        "runs": "runs-section-0",
+        "review": "runs-section-review",
+        "run-agent": "runs-section-agent",
+        "run-grading": "runs-section-grading",
+        "run-execution": "runs-section-execution",
     }
-    assert [t["key"] for t in created["campaigns"]["targets"]] == ["campaigns"]
+    campaigns_draft = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_campaigns['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert [t["key"] for t in campaigns_draft["targets"]] == ["campaigns"]
     benchmarks_draft = (
         await client.get(
             f"/docs/pages/by-id/{benchmarks['id']}?view=draft", headers=ADMIN
@@ -421,7 +435,7 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     ).json()
     assert {t["key"] for t in benchmarks_draft["targets"]} == {"benchmarks", "task-qa"}
     await publish(client, created["runs"])
-    await publish(client, created["campaigns"])
+    await publish(client, campaigns_draft)
     await publish(client, benchmarks_draft)
     starting_runs_pub = (
         await client.get(
