@@ -24,6 +24,10 @@ class HistoryExpired(GmailError):
     """The stored cursor is older than Gmail keeps history (a 404 on history.list)."""
 
 
+class MessageGone(GmailError):
+    """The message has left the mailbox since Gmail listed it (a 404 on messages.get)."""
+
+
 @dataclass(frozen=True)
 class Label:
     """One Gmail label; `name` is its display name, as in `Aikidio`."""
@@ -234,7 +238,12 @@ class GmailClient:
 
     def message(self, message_id: str) -> Message:
         """Return one message with its headers and readable text."""
-        raw = self._checked("GET", f"/messages/{message_id}", params={"format": "full"})
+        response = self._call("GET", f"/messages/{message_id}", params={"format": "full"})
+        raw: dict[str, Any] = response.json()
+        if response.status_code == 404:
+            raise MessageGone(raw.get("error", {}).get("message", response.text))
+        if response.is_error:
+            raise GmailError(raw.get("error", {}).get("message", response.text))
         text, links = _text_and_links(raw["payload"])
         return Message(
             id=raw["id"],

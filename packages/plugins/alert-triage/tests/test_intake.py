@@ -47,6 +47,7 @@ class Mailbox:
         self.history_status = 200
         self.down = False
         self.requests: list[httpx.Request] = []
+        self.secrets: Any = None
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one Gmail call the way the API did when it was recorded."""
@@ -72,6 +73,9 @@ class Mailbox:
             label = request.url.params["labelIds"]
             return httpx.Response(200, json={"messages": [{"id": i} for i in self.added[label]]})
         mail_id = path.removeprefix("/messages/")
+        if mail_id not in self.messages:
+            error = {"code": 404, "message": "Requested entity was not found."}
+            return httpx.Response(404, json={"error": error})
         return httpx.Response(200, json={**self.messages[mail_id], "id": mail_id})
 
     def header(self, mail_id: str, name: str, value: str) -> None:
@@ -103,6 +107,7 @@ def ingest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  
 
     def gmail_client(secrets):  # noqa: ANN001, ANN202
         """A client on the recorded mailbox, in place of the Secret Manager sign-in."""
+        mailbox.secrets = secrets
         from_gmail = from_package["GmailClient"]
         return from_gmail(
             token=lambda: "tok",
@@ -246,3 +251,27 @@ def test_gmail_being_down_raises_so_pubsub_redelivers(ingest, mailbox) -> None:
 
     with pytest.raises(httpx.ConnectError):
         ingest(_context(), [NOTICE])
+
+
+def test_a_message_deleted_since_gmail_listed_it_is_skipped_and_the_cursor_moves(ingest, mailbox) -> None:
+    """Retrying cannot bring it back, so it must not hold up the alerts behind it."""
+    mailbox.added[AIKIDO_LABEL] = ["m-deleted", "m-aikido"]
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [event.key for event in batch.events] == ["m-aikido"]
+    assert int(batch.state[CURSOR_KEY]) > 3862249
+
+
+@pytest.mark.parametrize("down", [False, True])
+def test_the_secret_reader_is_closed_when_the_read_ends(ingest, mailbox, down: bool) -> None:
+    """Its connections go with the call, whether Gmail answered or not."""
+    mailbox.down = down
+
+    if down:
+        with pytest.raises(httpx.ConnectError):
+            ingest(_context(), [NOTICE])
+    else:
+        ingest(_context(), [NOTICE])
+
+    assert mailbox.secrets._http.is_closed

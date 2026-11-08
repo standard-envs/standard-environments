@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ge_core.plugin_trigger import TriggerBatch, TriggerContext, TriggerEvent, TriggerMessage
 
-from .gmail import GmailClient, HistoryExpired
+from .gmail import GmailClient, HistoryExpired, MessageGone
 from .gmail.mailbox import gmail_client
 from .secret_store import SecretStore
 from .senders import Sender, alert_ref, check, load_senders
@@ -55,7 +55,7 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
     """Handle one batch of notices (pointers, so their bodies are ignored); any failure leaves the stored
     cursor alone, so Pub/Sub's redelivery retries it."""
     senders = load_senders(SENDERS)
-    with gmail_client(SecretStore(context.project, token=context.token)) as gmail:
+    with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
         mailbox = gmail.address()
         label_ids = _label_ids(gmail, senders)
         key = f"gmail-history:{mailbox}"
@@ -66,7 +66,12 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
         ids, next_cursor = _added(gmail, int(stored.value), stored.updated_at, label_ids)
         events = []
         for message_id in ids:
-            message = gmail.message(message_id)
+            try:
+                message = gmail.message(message_id)
+            except MessageGone:
+                # Deleted since the listing: nothing to read, and a retry could not bring it back.
+                logger.info("alert mail %s is gone from the mailbox", message_id)
+                continue
             verdict = check(message, senders)
             if verdict.sender is None:
                 continue

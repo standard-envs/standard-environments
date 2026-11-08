@@ -297,6 +297,9 @@ class AnalysisEvent(Base):
     __tablename__ = "analysis_events"
     __table_args__ = (sa.UniqueConstraint("plugin", "event_key"),)
 
+    # Review (PR 1643), by design: deleting a report takes its event row, as a delete
+    # takes its children. That key can then run again only if its mail is read a second
+    # time (a retried batch or an expired cursor) after the admin deleted the report.
     analysis_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("analyses.analysis_id", ondelete="CASCADE"),

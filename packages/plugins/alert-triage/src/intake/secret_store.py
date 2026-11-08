@@ -32,6 +32,18 @@ class SecretStore:
         self._token = token
         self._http = httpx.Client(base_url=base_url, transport=transport, timeout=30.0)
 
+    def close(self) -> None:
+        """Release the HTTP connection pool."""
+        self._http.close()
+
+    def __enter__(self) -> SecretStore:
+        """Use the store as a context manager that closes its pool on exit."""
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Close the pool when the with-block ends."""
+        self.close()
+
     def read(self, name: str) -> str:
         """Return the latest version's text and remember it for masking."""
         path = f"/v1/projects/{self._project}/secrets/{name}/versions/latest:access"

@@ -7,6 +7,7 @@ from .client import (
     HistoryExpired,
     Label,
     Message,
+    MessageGone,
 )
 
-__all__ = ["GmailClient", "GmailError", "History", "HistoryExpired", "Label", "Message"]
+__all__ = ["GmailClient", "GmailError", "History", "HistoryExpired", "Label", "Message", "MessageGone"]
