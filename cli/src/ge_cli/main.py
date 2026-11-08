@@ -645,6 +645,20 @@ def push(
         raise typer.Exit(code=1)
 
 
+def _refusal(reasons: _push.Findings) -> _push.PushRefused:
+    """The refusal for *reasons*, printing every flagged path first: `--allow` asks
+    the author to check each one, so none may hide behind a count."""
+    for reason in reasons:
+        typer.secho(f"  found: {reason}", fg=typer.colors.RED, err=True)
+    if reasons.omitted:
+        typer.secho(f"  found: {reasons.omitted} more", fg=typer.colors.RED, err=True)
+    total = len(reasons) + reasons.omitted
+    return _push.PushRefused(
+        f"{total} flagged; fix them, or pass --allow for any you checked hold no "
+        "real credential"
+    )
+
+
 @dataclass(frozen=True)
 class _Judge:
     """The oracle rung's judge as `se push --trust` names it, passed as one value."""
@@ -670,7 +684,7 @@ def _push_one(
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
-        raise _push.PushRefused(_push.refusal_summary(reasons))
+        raise _refusal(reasons)
     for reason in reasons.allowed:
         typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
     if reasons.allowed.omitted:
@@ -763,7 +777,7 @@ def skills_push(
             skills_dir, bundle, _push.key_prefix(login.key), allow
         )
         if reasons:
-            raise _push.PushRefused(_push.refusal_summary(reasons))
+            raise _refusal(reasons)
         for reason in reasons.allowed:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
         if reasons.allowed.omitted:

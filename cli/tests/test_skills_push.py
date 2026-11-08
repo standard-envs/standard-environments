@@ -221,3 +221,18 @@ def test_an_allowed_credential_in_a_skill_uploads_with_a_notice(
     )
     (upload,) = seen
     assert upload.url.params.get_list("allow") == ["review-security/references/*"]
+
+
+def test_a_skills_refusal_lists_every_flagged_path_for_allow(
+    tmp_path,
+    monkeypatch,
+    login,  # noqa: F811
+) -> None:
+    """Skills take the same `--allow` as tasks, so every path is named here too."""
+    skills = make_skills(tmp_path / "skills")
+    for n in range(12):
+        (skills / "review-security" / f"k{n}.env").write_text("x\n")
+    seen = mock_platform(monkeypatch, lambda _: httpx.Response(201, json=OVERLAY))
+    result = runner.invoke(app, ["skills", "push", str(skills)])
+    assert result.exit_code == 2 and seen == []
+    assert all(f"review-security/k{n}.env" in result.output for n in range(12))

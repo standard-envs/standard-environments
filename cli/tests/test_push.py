@@ -1606,3 +1606,14 @@ def test_the_upload_is_bound_to_the_bundle_that_was_checked(
         "sha256:" + hashlib.sha256(checked).hexdigest()
     )
     assert listed["instruction.md"]["size"] == len(checked)
+
+
+def test_a_refusal_lists_every_flagged_path_for_allow(tmp_path, monkeypatch, login):
+    """`--allow` asks the author to check each path, so none may hide behind a count."""
+    task = make_task(tmp_path / "t")
+    for n in range(12):
+        (task / "environment" / f"k{n}.env").write_text("x\n")
+    seen = mock_platform(monkeypatch, lambda request: httpx.Response(500))
+    result = runner.invoke(app, ["push", str(task)])
+    assert result.exit_code == 1 and seen == []
+    assert all(f"environment/k{n}.env" in result.output for n in range(12))
