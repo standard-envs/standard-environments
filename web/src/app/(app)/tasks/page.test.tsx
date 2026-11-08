@@ -131,7 +131,7 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(viewport).toHaveStyle({ maxHeight: "270px" });
     expect(viewport).toHaveAttribute("tabindex", "0");
     expect(within(viewport).getAllByRole("row")).toHaveLength(7);
@@ -152,7 +152,7 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    const table = await screen.findByRole("table", { name: "My tasks" });
+    const table = await screen.findByRole("table", { name: "Evaluations" });
     expect(await within(table).findByText("Ada Lovelace")).toBeInTheDocument();
     expect(names).toHaveBeenCalledWith(["task-creator"], expect.any(AbortSignal));
     expect(within(table).queryByRole("cell", { name: "code-review-team" })).not.toBeInTheDocument();
@@ -171,7 +171,7 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    const table = await screen.findByRole("table", { name: "My tasks" });
+    const table = await screen.findByRole("table", { name: "Evaluations" });
     expect(await within(table).findByText("Unnamed")).toBeInTheDocument();
     expect(within(table).queryByText("task-creator")).not.toBeInTheDocument();
   });
@@ -187,7 +187,7 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    const table = await screen.findByRole("table", { name: "My tasks" });
+    const table = await screen.findByRole("table", { name: "Evaluations" });
     const author = within(within(table).getAllByRole("row")[1]).getAllByRole("cell")[4];
     expect(author).toHaveTextContent("—");
     if (reason === "missing creator") expect(names).not.toHaveBeenCalled();
@@ -228,7 +228,7 @@ describe("TasksPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(within(viewport).getAllByRole("row")).toHaveLength(51);
     expect(fetch.mock.calls.filter(([query]) => !query.forked).map(([query]) => query.offset)).toEqual([0]);
     await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
@@ -269,7 +269,7 @@ describe("TasksPage", () => {
       ["dev-contributor", { name: "Ada Lovelace", role: "contributor" }],
     ]));
     renderPage();
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     expect(observerOptions?.root).toBe(viewport);
     expect(observerOptions?.rootMargin).toBe("0px 0px 100px 0px");
     scrollTasks(viewport);
@@ -299,7 +299,7 @@ describe("TasksPage", () => {
     const user = userEvent.setup();
     renderPage();
 
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     scrollTasks(viewport);
     expect(await screen.findByRole("alert")).toHaveTextContent("More tasks unavailable");
     expect(within(viewport).getByText("Task 0")).toBeInTheDocument();
@@ -332,7 +332,7 @@ describe("TasksPage", () => {
     let rows = [...manyTasks()];
     const fetch = mockTaskLists((offset) => ({ items: rows.slice(offset, offset + 50), total: rows.length, limit: 50, offset }));
     const { client } = renderPage();
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     scrollTasks(viewport);
     await within(viewport).findByText("Task 59");
     rows = rows.filter((row) => row.name !== "task-0").map((row) => row.name === "task-59" ? { ...row, title: "Updated last task" } : row);
@@ -356,7 +356,7 @@ describe("TasksPage", () => {
     });
     const user = userEvent.setup();
     renderPage();
-    const viewport = await screen.findByRole("region", { name: "My tasks" });
+    const viewport = await screen.findByRole("region", { name: "Evaluations" });
     await user.click(within(viewport).getByRole("checkbox", { name: "Select Task 0" }));
     scrollTasks(viewport);
     await waitFor(() => expect(resolveNext).toBeDefined());
@@ -368,7 +368,7 @@ describe("TasksPage", () => {
     expect(screen.queryByText("Task 59")).not.toBeInTheDocument();
     expect(screen.queryByText("Task 0")).not.toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Run selection" })).not.toBeInTheDocument();
-    expect(screen.getByRole("region", { name: "My tasks" }).scrollTop).toBe(0);
+    expect(screen.getByRole("region", { name: "Evaluations" }).scrollTop).toBe(0);
   });
 
   it("creates a blank draft and opens its workbench", async () => {
@@ -1192,7 +1192,7 @@ describe("TasksPage", () => {
 
     renderPage();
     await screen.findByText("Mine");
-    scrollTasks(await screen.findByRole("region", { name: "My tasks" }));
+    scrollTasks(await screen.findByRole("region", { name: "Evaluations" }));
     await user.click(await screen.findByRole("button", { name: /^Actions for .*page-one/ }));
     await user.click(screen.getByRole("menuitem", { name: "Delete task…" }));
     await user.click(await screen.findByRole("button", { name: "Delete task" }));

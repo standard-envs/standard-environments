@@ -1,0 +1,16 @@
+{
+  "slug": "campaigns",
+  "title": "Campaigns",
+  "position": 5,
+  "blocks": [
+    {"id": "campaigns-scope", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Campaigns", "styles": {"bold": true}}, {"type": "text", "text": " coordinates contributors to evaluate a published benchmark or custom benchmark under one locked harness, model, and judge configuration.", "styles": {}}], "children": []},
+    {"id": "campaigns-section-0", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Campaigns", "styles": {}}], "children": []},
+    {"id": "campaigns-body-0", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Pledge task slices to a shared campaign using your own stored credentials so the full benchmark runs under a single pinned setup.", "styles": {}}], "children": []}
+  ],
+  "targets": [
+    {"key": "campaigns", "block_id": "campaigns-section-0"}
+  ],
+  "source_refs": [
+    "okf/architectures/campaigns.md"
+  ]
+}

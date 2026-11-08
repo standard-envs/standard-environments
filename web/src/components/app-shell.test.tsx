@@ -71,7 +71,7 @@ describe("AppShell narrow-screen controls", () => {
   it("links the app brand to benchmarks while keeping Tasks available", () => {
     render(<AppShell><p>workspace</p></AppShell>);
     expect(screen.getByRole("link", { name: "standard environments" })).toHaveAttribute("href", "/benchmarks");
-    expect(screen.getByRole("link", { name: "Tasks" })).toHaveAttribute("href", "/tasks");
+    expect(screen.getByRole("link", { name: "Evaluations" })).toHaveAttribute("href", "/tasks");
   });
 
   it("keeps palette, theme, and identity controls on a click path", async () => {

@@ -24,7 +24,7 @@ covers:
 The `benchmark-builder` plugin is a conversational plugin (`okf/architectures/task-qa.md`) with
 `evidence = false`. It interviews a user, picks tasks from the public catalog, shows a list, and on
 the user's reply builds a private custom benchmark of forks. It stops at a runnable benchmark: its
-tool set has no launch, publish, share or delete. Chats start from Build with agent on My tasks
+tool set has no launch, publish, share or delete. Chats start from Build with agent on Evaluations
 (`/tasks/build`), and only an admin who can write sees it, like Task QA. The harness, model and
 credential come from Settings → Plugins.
 

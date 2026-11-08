@@ -1,0 +1,27 @@
+{
+  "slug": "runs",
+  "title": "Runs",
+  "position": 4,
+  "blocks": [
+    {"id": "runs-scope", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Runs", "styles": {"bold": true}}, {"type": "text", "text": " tracks active and completed evaluation trials, run groups, trajectories, and verifier grading results.", "styles": {}}], "children": []},
+    {"id": "runs-section-0", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Runs and results", "styles": {}}], "children": []},
+    {"id": "runs-body-0", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Open a run or run group to inspect trial scores, execution stages, agent trajectories, and verifier logs.", "styles": {}}], "children": []},
+    {"id": "runs-section-agent", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Agent", "styles": {}}], "children": []},
+    {"id": "runs-body-agent", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Choose the agent harness, model route, and stored provider credential for the trial.", "styles": {}}], "children": []},
+    {"id": "runs-section-grading", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Grading", "styles": {}}], "children": []},
+    {"id": "runs-body-grading", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Select the judge model and credential when a task grades trajectories or outputs with an LLM rubric.", "styles": {}}], "children": []},
+    {"id": "runs-section-execution", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Execution", "styles": {}}], "children": []},
+    {"id": "runs-body-execution", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Configure the execution lane, attempts per task, concurrency, and retry policy before launching the run.", "styles": {}}], "children": []}
+  ],
+  "targets": [
+    {"key": "runs", "block_id": "runs-section-0"},
+    {"key": "run-agent", "block_id": "runs-section-agent"},
+    {"key": "run-grading", "block_id": "runs-section-grading"},
+    {"key": "run-execution", "block_id": "runs-section-execution"}
+  ],
+  "source_refs": [
+    "okf/architectures/run-submission.md",
+    "okf/architectures/run-outcome-classification.md",
+    "okf/architectures/analyze-board.md"
+  ]
+}

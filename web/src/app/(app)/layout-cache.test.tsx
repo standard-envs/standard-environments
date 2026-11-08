@@ -61,7 +61,7 @@ it("keeps navigation and docs during cache setup, then hides private content on 
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><IdentityProvider initialIdentity={{ userId: "admin-a", role: "admin", displayName: "Admin", canReview: true }}><BenchmarkCacheProvider shell><AccountScopedShell><p>Private route content</p></AccountScopedShell></BenchmarkCacheProvider></IdentityProvider></QueryClientProvider>);
   expect(fake.zeroMount).toHaveBeenCalledTimes(1); expect(fake.liveMount).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("link", { name: "Tasks" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Evaluations" })).toBeVisible();
   expect(screen.getByText("Loading benchmarks…")).toBeVisible();
   expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Open documentation" }));
@@ -74,7 +74,7 @@ it("keeps navigation and docs during cache setup, then hides private content on 
   act(/** Simulate a different account in another tab. */ () => TestChannel.current?.onmessage?.({ data: { identity: true, scope: "other-account" } }));
   expect(screen.getByText("Your account changed in another tab.")).toBeVisible();
   expect(fake.zeroClose).toHaveBeenCalledTimes(1); expect(fake.liveClose).toHaveBeenCalledTimes(1);
-  expect(screen.getByRole("link", { name: "Tasks" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Evaluations" })).toBeVisible();
   expect(screen.queryByText("Private Drafts and Feedback")).not.toBeInTheDocument();
   expect(screen.queryByText("Private route content")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /documentation/i })).not.toBeInTheDocument();

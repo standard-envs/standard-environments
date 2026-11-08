@@ -780,15 +780,15 @@ in many. The public benchmark page has no such column, since its rows are the or
   from `GET /datasets/{id}/tasks`, in the publication's corpus order, forking a
   task held at two ordinals once, and closing the dialog aborts that walk. Close
   stays available while forking and aborts the request in flight; forks that
-  already landed show in My tasks. A chosen benchmark must still be in the live
+  already landed show in Evaluations (`/tasks`). A chosen benchmark must still be in the live
   list, so one archived meanwhile is not resent. The dialog's heading counts the resolved tasks;
   Tab stays inside it (`trapTab` in `lib/modal-focus.ts`, shared with the command
   palette), and closing returns focus to the control that opened it.
-- **My tasks**: "Create custom benchmark", a "My benchmarks" list, and a "Forks"
+- **Evaluations (`/tasks`)**: "Create custom benchmark", a "My benchmarks" list, and a "Forks"
   list (`contributor_id` = me, `benchmark_reference`, `forked=true`), by lineage,
   so a fork its author shared stays listed. The header's count is the caller's own
-  tasks, with the forks named beside it ("0 tasks · 1 fork"). My tasks no longer
-  forks. Selected versions from My tasks and Forks run as a custom benchmark: one
+  tasks, with the forks named beside it ("0 tasks · 1 fork"). Evaluations no longer
+  forks. Selected versions from the Evaluations table and Forks run as a custom benchmark: one
   holding exactly them is reused (`POST /custom-benchmarks/match`), or a new one, "Selection <date> (n tasks)", is created holding them
   by one `POST /custom-benchmarks` that carries `tasks` (ui-lab-consoles.md). A create
   refetches the benchmark list, and a list that fails to load says so with a Retry. Leaving

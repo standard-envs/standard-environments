@@ -23,17 +23,17 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_import_is_idempotent_and_private(client, users):
-    """Reimport retains all eight draft identities and does not publish them."""
+    """Reimport retains all seven draft identities and does not publish them."""
     assert (await client.post("/docs/seed", headers=READER)).status_code == 403
     first = await client.post("/docs/seed", headers=ADMIN)
     assert first.status_code == 200, first.text
     created = first.json()["created"]
-    assert len(created) == 8
+    assert len(created) == 7
     edited = await edit(client, created[0], title="Private operator edit")
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.json() == {
         "created": [],
-        "skipped": 8,
+        "skipped": 7,
         "existing": [p["id"] for p in created],
     }
     current = await client.get(
@@ -45,10 +45,10 @@ async def test_import_is_idempotent_and_private(client, users):
 
 
 async def test_import_context_targets_point_to_their_named_sections(client, users):
-    """Campaign and review help opens the corresponding imported guide headings."""
+    """Campaign and run help opens the corresponding imported guide headings."""
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    expected = {"campaigns": "Campaigns", "review": "Human review"}
+    expected = {"campaigns": "Campaigns", "runs": "Runs and results"}
     found = {}
     for page in result.json()["created"]:
         blocks = {block["id"]: block for block in page["blocks"]}
@@ -129,15 +129,15 @@ async def test_concurrent_first_imports_create_each_guide_once(
             return_exceptions=True,
         )
     assert len(backends) == 2
-    assert len(created["created"]) == 8
+    assert len(created["created"]) == 7
     assert skipped == {
         "created": [],
-        "skipped": 8,
+        "skipped": 7,
         "existing": [page["id"] for page in created["created"]],
     }
     async with factory() as session:
         assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 8
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
         )
 
 
@@ -206,7 +206,7 @@ async def test_import_keeps_existing_context_bindings(client, users):
     )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert len(result.json()["created"]) == 8
+    assert len(result.json()["created"]) == 7
     credentials = next(
         page for page in result.json()["created"] if page["slug"] == "credentials"
     )

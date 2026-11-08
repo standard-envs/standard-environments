@@ -21,7 +21,7 @@ export default function BuildBenchmarkPage() {
   }
   return (
     <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 flex-col">
-      <WorkspaceHeader eyebrow="my tasks" title="Build with agent" description="Turn a goal into a private custom benchmark." />
+      <WorkspaceHeader eyebrow="evaluations" title="Build with agent" description="Turn a goal into a private custom benchmark." />
       <div className="min-h-0 flex-1">
         <TaskQa inline plugin={BUILDER} />
       </div>

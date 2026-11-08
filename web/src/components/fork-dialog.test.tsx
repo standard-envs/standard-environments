@@ -455,7 +455,7 @@ it("offers no retry when a chunk's outcome is unknown", async () => {
     "The server may have forked these tasks",
   );
   expect(screen.queryByRole("button", { name: "Retry remaining" })).not.toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Open My tasks" })).toHaveAttribute("href", "/tasks");
+  expect(screen.getByRole("link", { name: "Open Evaluations" })).toHaveAttribute("href", "/tasks");
 });
 
 it("returns to the form, fields kept, when the server refuses the new benchmark", async () => {

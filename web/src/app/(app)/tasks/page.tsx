@@ -324,9 +324,9 @@ function IdentityTasksPage({
   return (
     <div className="h-full overflow-y-auto">
       <WorkspaceHeader
-        eyebrow="authoring workspace"
-        title="My tasks"
-        description="Draft, validate, run, and publish environments from one focused workspace."
+        eyebrow="authoring center"
+        title="Evaluations"
+        description="This is where all your forked and custom evaluations go."
         actions={
           <>
             <span className="font-mono text-[11px] text-faint">
@@ -349,6 +349,7 @@ function IdentityTasksPage({
             {capabilities.canWrite ? (
               <button
                 type="button"
+                data-docs-target="tasks-create-benchmark"
                 className="button-secondary"
                 disabled={creatingAny}
                 onClick={() => {
@@ -364,7 +365,7 @@ function IdentityTasksPage({
               </button>
             ) : null}
             {capabilities.canWrite && capabilities.isAdmin ? (
-              <Link className="button-secondary" href="/tasks/build">Build with agent</Link>
+              <Link data-docs-target="tasks-build-agent" className="button-secondary" href="/tasks/build">Build with agent</Link>
             ) : null}
           </>
         }
@@ -662,7 +663,7 @@ function IdentityTasksPage({
       ) : (
         <div data-docs-target="tasks-table" tabIndex={-1} className="surface-card overflow-hidden">
           <FourRowScroll
-            label="My tasks"
+            label="Evaluations"
             viewportRef={taskViewport}
             onScroll={(event) => {
               if (typeof IntersectionObserver !== "undefined") return;
@@ -696,7 +697,7 @@ function IdentityTasksPage({
                   {capabilities.canWrite ? <TaskDeleteMenu task={task} onDeleted={unpick} held={selectionHeld} /> : null}
                 </span>
               )}
-              ariaLabel="My tasks"
+              ariaLabel="Evaluations"
               scrollContained
             />
             <div ref={taskSentinel} aria-hidden="true" className="h-px" />

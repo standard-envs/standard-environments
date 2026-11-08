@@ -117,3 +117,59 @@
   status: pass
   method: "Read okf/architectures/docs-rendering.md against web/src/components/docs/docs-reader.tsx and web/src/lib/docs-context.tsx"
   details: "Added docs-reader.test.tsx and docs-context.test.tsx coverage and verified 3-level outline nesting and data-docs-scroll-root"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides, Following app context, Evaluations (/tasks), Benchmark builder, and Task QA evidence-picker sections against docs_seed.json, docs_seed/*.json, docs-targets.ts, tasks/page.tsx, tasks/build/page.tsx, fork-dialog.tsx, and evidence-picker.tsx."
+  details: "Reordered and rewrote the seven checked-in starter guides (getting-started, tasks titled Evaluations, harnesses, benchmarks, runs, campaigns, credentials), added tasks-create-benchmark and tasks-build-agent contextual targets, and relabeled Tasks/My tasks UI surfaces to Evaluations while preserving /tasks routes."
+- note: "okf/architectures/docs-rendering.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides, Following app context, Evaluations (/tasks), Benchmark builder, and Task QA evidence-picker sections against docs_seed.json, docs_seed/*.json, docs-targets.ts, tasks/page.tsx, tasks/build/page.tsx, fork-dialog.tsx, and evidence-picker.tsx."
+  details: "Reordered and rewrote the seven checked-in starter guides (getting-started, tasks titled Evaluations, harnesses, benchmarks, runs, campaigns, credentials), added tasks-create-benchmark and tasks-build-agent contextual targets, and relabeled Tasks/My tasks UI surfaces to Evaluations while preserving /tasks routes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides, Following app context, Evaluations (/tasks), Benchmark builder, and Task QA evidence-picker sections against docs_seed.json, docs_seed/*.json, docs-targets.ts, tasks/page.tsx, tasks/build/page.tsx, fork-dialog.tsx, and evidence-picker.tsx."
+  details: "Reordered and rewrote the seven checked-in starter guides (getting-started, tasks titled Evaluations, harnesses, benchmarks, runs, campaigns, credentials), added tasks-create-benchmark and tasks-build-agent contextual targets, and relabeled Tasks/My tasks UI surfaces to Evaluations while preserving /tasks routes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides, Following app context, Evaluations (/tasks), Benchmark builder, and Task QA evidence-picker sections against docs_seed.json, docs_seed/*.json, docs-targets.ts, tasks/page.tsx, tasks/build/page.tsx, fork-dialog.tsx, and evidence-picker.tsx."
+  details: "Reordered and rewrote the seven checked-in starter guides (getting-started, tasks titled Evaluations, harnesses, benchmarks, runs, campaigns, credentials), added tasks-create-benchmark and tasks-build-agent contextual targets, and relabeled Tasks/My tasks UI surfaces to Evaluations while preserving /tasks routes."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:33Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides, Following app context, Evaluations (/tasks), Benchmark builder, and Task QA evidence-picker sections against docs_seed.json, docs_seed/*.json, docs-targets.ts, tasks/page.tsx, tasks/build/page.tsx, fork-dialog.tsx, and evidence-picker.tsx."
+  details: "Reordered and rewrote the seven checked-in starter guides (getting-started, tasks titled Evaluations, harnesses, benchmarks, runs, campaigns, credentials), added tasks-create-benchmark and tasks-build-agent contextual targets, and relabeled Tasks/My tasks UI surfaces to Evaluations while preserving /tasks routes."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder-evals.md, ge-analyze-implementation.md, and workos-auth-foundation.md for my tasks, evaluations, eyebrow, and app-shell; none describes the eyebrow or command-palette navigation label. The rest of those notes were not re-read."
+  details: "Relabeled the Tasks/My tasks eyebrow and command-palette/navigation label in analysis-view.tsx and app-shell.tsx to Evaluations; no benchmark-builder eval cases, analysis scoring/pipeline, or WorkOS auth behavior changed."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder-evals.md, ge-analyze-implementation.md, and workos-auth-foundation.md for my tasks, evaluations, eyebrow, and app-shell; none describes the eyebrow or command-palette navigation label. The rest of those notes were not re-read."
+  details: "Relabeled the Tasks/My tasks eyebrow and command-palette/navigation label in analysis-view.tsx and app-shell.tsx to Evaluations; no benchmark-builder eval cases, analysis scoring/pipeline, or WorkOS auth behavior changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:24:34Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder-evals.md, ge-analyze-implementation.md, and workos-auth-foundation.md for my tasks, evaluations, eyebrow, and app-shell; none describes the eyebrow or command-palette navigation label. The rest of those notes were not re-read."
+  details: "Relabeled the Tasks/My tasks eyebrow and command-palette/navigation label in analysis-view.tsx and app-shell.tsx to Evaluations; no benchmark-builder eval cases, analysis scoring/pipeline, or WorkOS auth behavior changed."

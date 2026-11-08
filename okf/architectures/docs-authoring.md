@@ -45,10 +45,11 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
-Eight checked-in guides (`getting-started`, `benchmarks`, `starting-runs`, `results`,
-`tasks`, `harnesses`, `task-qa`, and `credentials`) distill the cited OKF notes and are
-maintained manually. `Tasks` and `Harnesses` are separate top-level guides with
-section-level context targets across `Tasks`, `Harnesses`, and `Settings`.
+Seven checked-in guides (`getting-started`, `tasks` titled `Evaluations`, `harnesses`,
+`benchmarks`, `runs`, `campaigns`, and `credentials`) distill the cited OKF notes in
+application navigation order and are maintained manually. `Evaluations` (`tasks`) and
+`Harnesses` (`harnesses`) are separate top-level guides with section-level context targets
+across `Evaluations`, `Harnesses`, and `Settings`.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page. When importing onto an installation that still holds the
 legacy combined `tasks-and-harnesses` guide, import retires the split `tasks` and

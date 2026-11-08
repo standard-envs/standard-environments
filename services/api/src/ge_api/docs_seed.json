@@ -1,10 +1,9 @@
 [
   "docs_seed/getting-started.json",
-  "docs_seed/benchmarks.json",
-  "docs_seed/starting-runs.json",
-  "docs_seed/results.json",
   "docs_seed/tasks.json",
   "docs_seed/harnesses.json",
-  "docs_seed/task-qa.json",
+  "docs_seed/benchmarks.json",
+  "docs_seed/runs.json",
+  "docs_seed/campaigns.json",
   "docs_seed/credentials.json"
 ]

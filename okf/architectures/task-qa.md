@@ -589,7 +589,7 @@ Session ownership is checked before context-update admission. Clear run evidence
 while inventory is loading or has failed, and can be applied even after prior report
 discovery fails or is cancelled. Report discovery
 runs four requests at a time and stops on cancellation. The inventory publishes both
-limits; retained clients use the same compatibility defaults. The My Tasks picker remains
+limits; retained clients use the same compatibility defaults. The Evaluations (`/tasks`) picker remains
 task-based and also offers Clear run evidence. Switching derived task scope clears old
 task-based prompt permissions; repository Prompts permissions remain independent.
 Clearing only runs preserves task and prompt choices.

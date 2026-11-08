@@ -300,10 +300,10 @@ export function ForkDialog({
               <>
                 <p role="alert" className="font-mono text-[11.5px] text-danger">
                   The server may have forked these tasks before the connection dropped;
-                  check My tasks before forking them again. ({status.error.message})
+                  check Evaluations before forking them again. ({status.error.message})
                 </p>
                 <Link href="/tasks" className="font-mono text-[11.5px] underline">
-                  Open My tasks
+                  Open Evaluations
                 </Link>
               </>
             ) : status.kind === "failed" ? (
@@ -355,7 +355,7 @@ function ResultLink({ progress }: { progress: ForkProgress }) {
   }
   return progress.forks.length > 0 ? (
     <Link href="/tasks" className={className}>
-      Open My tasks
+      Open Evaluations
     </Link>
   ) : null;
 }
