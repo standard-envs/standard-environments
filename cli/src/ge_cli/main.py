@@ -60,7 +60,7 @@ app = typer.Typer(
     name=COMMAND,
     help=(
         "The Standard Environments CLI -- a thin wrapper over `harbor`.\n\n"
-        "Adds the `[ge]` task profile, the submission validity gate, and grading "
+        "Adds the `\\[ge]` task profile, the submission validity gate, and grading "
         "via resilient ge-rewardkit. Execution shells out to harbor, so "
         "a task stays runnable by stock `harbor run`."
     ),

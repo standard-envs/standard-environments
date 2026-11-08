@@ -227,6 +227,58 @@ def _multi_step(task_dir, *, declare=True, canary_in="turn2"):
         )
 
 
+def _step_scoped(task_dir):
+    """A multi-step task whose every step carries its own tests/ and solution/."""
+    _multi_step(task_dir)
+    (task_dir / "solution" / "solve.sh").unlink()
+    (task_dir / "solution").rmdir()
+    (task_dir / "tests").rmdir()
+    for name in ("turn1", "turn2"):
+        (task_dir / "steps" / name / "tests").mkdir()
+        (task_dir / "steps" / name / "solution").mkdir()
+        (task_dir / "steps" / name / "solution" / "solve.sh").write_text(
+            "#!/bin/bash\necho hi\n"
+        )
+
+
+def test_a_step_scoped_task_needs_no_root_tests_or_solution(task_dir):
+    _step_scoped(task_dir)
+
+    findings = _profile.check_structure(task_dir)
+
+    assert [f.name for f in findings if not f.ok] == []
+
+
+def test_a_step_with_no_tests_anywhere_is_caught(task_dir):
+    _step_scoped(task_dir)
+    (task_dir / "steps" / "turn2" / "tests").rmdir()
+
+    assert not _by_name(_profile.check_structure(task_dir), "step turn2 tests/").ok
+
+
+def test_a_step_with_no_solution_anywhere_is_caught(task_dir):
+    _step_scoped(task_dir)
+    (task_dir / "steps" / "turn1" / "solution" / "solve.sh").unlink()
+    (task_dir / "steps" / "turn1" / "solution").rmdir()
+
+    assert not _by_name(_profile.check_structure(task_dir), "step turn1 solve.sh").ok
+
+
+def test_a_step_whose_solve_is_only_comments_is_caught(task_dir):
+    _step_scoped(task_dir)
+    (task_dir / "steps" / "turn1" / "solution" / "solve.sh").write_text("#!/bin/bash\n")
+
+    assert not _by_name(_profile.check_structure(task_dir), "step turn1 solve.sh").ok
+
+
+def test_root_tests_and_solution_still_cover_steps_without_their_own(task_dir):
+    _multi_step(task_dir)
+
+    findings = _profile.check_structure(task_dir)
+
+    assert [f.name for f in findings if not f.ok] == []
+
+
 def test_structure_accepts_a_multi_step_task_without_a_root_instruction(task_dir):
     _multi_step(task_dir)
 

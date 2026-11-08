@@ -449,3 +449,10 @@ def test_doctor_reports_module_drift_even_when_the_binary_is_absent(monkeypatch)
     assert finding.ok is False
     assert "importable harbor module" in finding.detail
     assert "not on PATH" in finding.detail
+
+
+def test_root_help_still_names_the_profile_table() -> None:
+    """Rich reads `[ge]` as markup unless it is escaped, and prints nothing for it."""
+    result = runner.invoke(app, ["--help"])
+    assert result.exit_code == 0
+    assert "`[ge]`" in result.output

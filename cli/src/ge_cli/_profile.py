@@ -19,8 +19,9 @@ from pathlib import Path
 
 from ge_cli import COMMAND
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
-from ge_core.harbor.task_instruction import has_required_instruction
+from ge_core.harbor.task_instruction import has_required_instruction, read_task_toml
 from ge_core.human_review import validate_human_review_metadata
+from ge_core.task_layout import declared_step_names, is_step_name
 
 PROFILE_VERSION = "1"
 
@@ -223,8 +224,38 @@ def write_example_criteria(task_dir: Path) -> None:
     )
 
 
-# Step-scoped tests/ and solution/ of a multi-step task are not validated here yet;
-# only the instruction rule follows Harbor's declared steps.
+def _solve_has_body(solve: Path) -> bool:
+    """Whether a solve.sh exists and holds anything besides comments."""
+    return solve.is_file() and any(
+        line.strip() and not line.lstrip().startswith("#")
+        for line in solve.read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+
+
+def _check_steps(task_dir: Path, names: list[str]) -> list[Finding]:
+    """Each declared step's tests and solve script, in the step or shared at the
+    root, resolved the way Harbor's verifier and oracle resolve them."""
+    findings = []
+    for name in names:
+        step = task_dir / "steps" / name
+        tests = (step / "tests").is_dir() or (task_dir / "tests").is_dir()
+        findings.append(
+            Finding(f"step {name} tests/", tests, "present" if tests else "missing")
+        )
+        owner = step if (step / "solution").is_dir() else task_dir
+        solved = _solve_has_body(owner / "solution" / "solve.sh")
+        findings.append(
+            Finding(
+                f"step {name} solve.sh",
+                solved,
+                "has content"
+                if solved
+                else "missing or contains only comments -- the oracle cannot pass",
+            )
+        )
+    return findings
+
+
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []
@@ -237,27 +268,23 @@ def check_structure(task_dir: Path) -> list[Finding]:
         findings.append(
             Finding(f"file {name}", present, "present" if present else "missing")
         )
-    for name in REQUIRED_DIRS:
+    steps = [
+        n for n in declared_step_names(read_task_toml(task_dir)) if is_step_name(n)
+    ]
+    for name in ("environment",) if steps else REQUIRED_DIRS:
         present = (task_dir / name).is_dir()
         findings.append(
             Finding(f"dir {name}/", present, "present" if present else "missing")
         )
+    if steps:
+        return findings + _check_steps(task_dir, steps)
 
     # solve.sh is checked for existence and content only, not for the execute
     # bit: harbor's own scaffold ships it 0644 and invokes it through a shell,
     # so requiring +x would fail every stock task. Whether it actually solves
     # the task is settled by the oracle run, which is the honest test.
-    solve = task_dir / "solution" / "solve.sh"
     if (task_dir / "solution").is_dir():
-        has_body = solve.is_file() and bool(
-            [
-                line
-                for line in solve.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
-                if line.strip() and not line.lstrip().startswith("#")
-            ]
-        )
+        has_body = _solve_has_body(task_dir / "solution" / "solve.sh")
         findings.append(
             Finding(
                 "solution/solve.sh",
