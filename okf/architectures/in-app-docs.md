@@ -271,12 +271,15 @@ its starting revision and requires explicit review before using a newer revision
 
 ## Starter guides
 
-Operators can import eight checked-in guides as private drafts. The transaction
-serializes imports, preserves existing pages and published slug aliases, and never
-publishes automatically. When a legacy `tasks-and-harnesses` guide exists, import
-retires the split `tasks` and `harnesses` target bindings from its draft revision,
-and publishing the replacement `tasks` or `harnesses` guide transfers the matching
-published binding from the legacy guide's published revision. Other existing
-contextual bindings remain with their owners; conflicting preset bindings are
-omitted. One page matching multiple starter slugs causes a conflict response
-before any guide is created. Its response identifies created and existing pages.
+Operators can import seven checked-in guides (`getting-started`, `tasks` titled
+`Evaluations`, `harnesses`, `benchmarks`, `runs`, `campaigns`, and `credentials`) as
+private drafts. The transaction serializes imports, preserves existing pages and
+published slug aliases, and never publishes automatically. When a legacy starter
+guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`, or `task-qa`)
+holds target bindings that now belong to a separate starter guide (`tasks`,
+`harnesses`, `runs`, `campaigns`, or `benchmarks`), import retires those split target
+bindings from the legacy guide's draft revision, and publishing the replacement guide
+transfers the matching published bindings from the legacy guide's published revision.
+Other existing contextual bindings remain with their owners; conflicting preset
+bindings are omitted. One page matching multiple starter slugs causes a conflict
+response before any guide is created. Its response identifies created and existing pages.

@@ -173,3 +173,17 @@
   status: unknown
   method: "Dependency-only: searched benchmark-builder-evals.md, ge-analyze-implementation.md, and workos-auth-foundation.md for my tasks, evaluations, eyebrow, and app-shell; none describes the eyebrow or command-palette navigation label. The rest of those notes were not re-read."
   details: "Relabeled the Tasks/My tasks eyebrow and command-palette/navigation label in analysis-view.tsx and app-shell.tsx to Evaluations; no benchmark-builder eval cases, analysis scoring/pipeline, or WorkOS auth behavior changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:41:00Z"
+  kind: reread
+  status: pass
+  method: "Read Starter guides in in-app-docs.md and Initial guides in docs-authoring.md against docs_pages.py, docs_seed.py, test_docs_seed.py, tasks.json, and credentials.json."
+  details: "Extended legacy split-target migration to transfer runs, run-setup, campaigns, and task-qa keys from starting-runs, results, benchmarks, and task-qa to runs, campaigns, and benchmarks, and fixed tasks.json/credentials.json review findings."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agy/docs-in-app-guides"
+  at: "2026-11-08T01:41:00Z"
+  kind: reread
+  status: pass
+  method: "Read Starter guides in in-app-docs.md and Initial guides in docs-authoring.md against docs_pages.py, docs_seed.py, test_docs_seed.py, tasks.json, and credentials.json."
+  details: "Extended legacy split-target migration to transfer runs, run-setup, campaigns, and task-qa keys from starting-runs, results, benchmarks, and task-qa to runs, campaigns, and benchmarks, and fixed tasks.json/credentials.json review findings."

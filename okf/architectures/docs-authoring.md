@@ -51,11 +51,13 @@ application navigation order and are maintained manually. `Evaluations` (`tasks`
 `Harnesses` (`harnesses`) are separate top-level guides with section-level context targets
 across `Evaluations`, `Harnesses`, and `Settings`.
 An operator can import missing guides as private drafts; import never publishes or
-replaces an existing page. When importing onto an installation that still holds the
-legacy combined `tasks-and-harnesses` guide, import retires the split `tasks` and
-`harnesses` target bindings from the legacy guide's draft revision so the new `tasks`
-and `harnesses` drafts receive their route bindings, and publishing either replacement
-guide transfers its published binding from the legacy guide's published revision.
+replaces an existing page. When importing onto an installation that still holds a
+legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
+or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,
+`runs`, `campaigns`, or `benchmarks`), import retires the split target bindings from the
+legacy guide's draft revision so the new drafts receive their route bindings, and
+publishing a replacement guide transfers its published bindings from the legacy guide's
+published revision.
 Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a
 matching private editor by stable ID.
