@@ -107,6 +107,10 @@ identity. The owner provisions a contributor with one row in `developers` in
 (`developers.tf`), then gives its database user application DML by running
 `infra/control-plane/scripts/grant_runtime.sql` as the migrator. Never add a contributor to
 `operator_impersonator_member`, which impersonates the runtime and migrator accounts.
+To remove a contributor, delete the row and apply, which deletes the account so no new login
+succeeds. Open database sessions survive that, so as the migrator also run
+`REVOKE CONNECT ON DATABASE ge FROM "<database-user>"` and
+`SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE usename = '<database-user>'`.
 
 For either impersonation path below, the owner must grant your Google identity
 Service Account Token Creator (`roles/iam.serviceAccountTokenCreator`) on the

@@ -197,7 +197,8 @@ noncurrent copy; it takes no `generation` argument) (`read_range` reads one unve
 older than a day) removes what a crashed upload left (SN-U5). A refused staging delete
 (403) is a logged warning, never a failed upload, since the digest key is already
 published; the sweep logs how many it left for a refusal (an object already gone is not one) and goes on. Since 2026-10-10
-`ge-dev-runtime` and `ge-poc-storage` may delete in the CAS bucket only under `staging/`
+`ge-dev-runtime`, `ge-poc-storage` and each contributor account from
+`infra/control-plane/dev/developers.tf` may delete in the CAS bucket only under `staging/`
 (`roles/storage.objectUser` with an IAM condition on that prefix, `cas_staging_delete` in
 `infra/control-plane/dev/main_vm.tf`); their `gePocCasRuntime` role has no delete. GCS
 resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB

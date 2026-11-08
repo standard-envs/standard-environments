@@ -49,6 +49,7 @@ run "one_row_gives_a_developer_the_shared_backend_and_nothing_more" {
     condition = (
       google_storage_bucket_iam_member.developer_cas["ada"].role == "projects/${var.project_id}/roles/gePocCasRuntime"
       && google_storage_bucket_iam_member.cas_staging_delete["developer-ada"].condition[0].title == "cas-staging-delete"
+      && google_storage_bucket_iam_member.main_vm_plugin_run_cleanup["developer-ada"].condition[0].title == "api-plugin-run-cleanup"
       && google_storage_bucket_iam_member.developer_vault["ada"].role == "roles/storage.objectAdmin"
       && google_kms_crypto_key_iam_member.developer_vault["ada"].role == "roles/cloudkms.cryptoKeyEncrypterDecrypter"
     )
