@@ -19,7 +19,7 @@ import tempfile
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Protocol, cast
@@ -1471,10 +1471,12 @@ def _step_error(which: str, exc: BaseException, material: Sequence[str]) -> str:
 
 
 def _sum_usage(parts: Iterable[dict[str, int] | None]) -> dict[str, int] | None:
-    """The roles' token counts added up; None when none had any or a total overflows."""
+    """The roles' token counts summed; None when any is unknown or a total overflows."""
     totals: dict[str, int] = {}
     for part in parts:
-        for key, value in (part or {}).items():
+        if part is None:
+            return None
+        for key, value in part.items():
             totals[key] = totals.get(key, 0) + value
     if any(total > MAX_TOKEN_COUNT for total in totals.values()):
         return None  # usage the columns cannot hold is lost, never the report
@@ -1798,6 +1800,11 @@ async def run_plugin(
                                 cast(_Exited, roles[-1].exited).material,
                             )
                         except (ReportTooLarge, ReportWithheld) as exc:
+                            # The prompt sits in the role's folder: withhold that too.
+                            before_role = roles[-1].route.role
+                            outcomes[before_role] = replace(
+                                outcomes[before_role], report=None
+                            )
                             message = f"{route.role}: {exc}" if many else str(exc)
                             outcomes[route.role] = RoleOutcome(
                                 route.role, error=str(exc)
@@ -1848,7 +1855,8 @@ async def run_plugin(
                     exit_code=finished.exit_code,
                     error=finished.error
                     or (None if ok else "the role wrote no report"),
-                    report=exited.out,
+                    # Only a report that passed its checks reaches the trusted step.
+                    report=exited.out if ok else None,
                 )
                 merged.update({entry.path: entry for entry in finished.files})
                 if not ok:
@@ -1862,7 +1870,14 @@ async def run_plugin(
             if not many and before is None and after is None:
                 raise
             text = f"the plugin failed to run: {type(exc).__name__}"
-            outcomes[attempting] = RoleOutcome(attempting, error=text)
+            last = roles[-1] if roles and roles[-1].route.role == attempting else None
+            exited_role = last.exited if last is not None else None
+            outcomes[attempting] = RoleOutcome(
+                attempting,
+                ran=exited_role is not None,
+                exit_code=exited_role.exit_code if exited_role is not None else None,
+                error=text,
+            )
             failure = (1, f"{attempting}: {text}" if many else text)
         usage = _sum_usage(role.exited.usage for role in roles if role.exited)
         stored: str | None = None

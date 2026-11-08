@@ -1117,3 +1117,63 @@ def test_report_file_refuses_a_report_folder_reached_through_a_link(
     assert RoleOutcome("a", report=home / "report").report_file("hosts") is None
     linked = RoleOutcome("a", report=home / "parent" / "files")
     assert linked.report_file("hosts") is None
+
+
+async def test_after_gets_no_folder_from_a_report_that_held_the_credential(
+    tmp_path: Path,
+) -> None:
+    """A withheld report stays away from the trusted step, which holds write tokens."""
+    behaviors = _behaviors(first={"writes": {"SUMMARY.md": "gw-key-first"}})
+    ran = await _run(tmp_path, behaviors=behaviors)
+
+    assert ran.step("after")["roles"]["first"]["report"] is None
+
+
+async def test_after_gets_no_folder_when_a_prompt_file_held_the_credential(
+    tmp_path: Path,
+) -> None:
+    """The prompt sits in the role's folder, so that folder is withheld with it."""
+    writes = {"SUMMARY.md": "# first\n", "second-prompt.md": "gw-key-first"}
+    behaviors = _behaviors(first={"writes": writes})
+    ran = await _run(tmp_path, behaviors=behaviors, recorded='["SUMMARY.md"]')
+
+    assert ran.step("after")["roles"]["first"]["report"] is None
+
+
+async def test_after_gets_no_folder_from_a_role_that_failed(tmp_path: Path) -> None:
+    """A failed role's report was never scanned, so the step does not read it."""
+    ran = await _run(tmp_path, behaviors=_behaviors(second={"exit_code": 3}))
+
+    assert ran.step("after")["roles"]["second"]["report"] is None
+
+
+async def test_a_role_that_ran_stays_marked_as_run_when_its_finish_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failure after the agent exited does not read as a role never started."""
+    import ge_core.plugin_exec as plugin_exec
+
+    real = plugin_exec._finish_role
+
+    async def failing(job: Any, role: Any, **kwargs: Any) -> Any:
+        """Fail the second role's finish, and only that."""
+        if role.route.role == "second":
+            raise RuntimeError("upload failed")
+        return await real(job, role, **kwargs)
+
+    monkeypatch.setattr(plugin_exec, "_finish_role", failing)
+    ran = await _run(tmp_path)
+
+    second = ran.step("after")["roles"]["second"]
+    assert second["ran"] is True
+    assert second["exit_code"] == 0
+    assert second["report"] is None
+    assert "RuntimeError" in second["error"]
+
+
+def test_a_role_with_unknown_usage_makes_the_total_unknown() -> None:
+    """A partial sum would understate the run, as `session_usage` already refuses to."""
+    from ge_core.plugin_exec import _sum_usage
+
+    assert _sum_usage([{"input_tokens": 5}, None]) is None
+    assert _sum_usage([{"input_tokens": 5}, {"input_tokens": 2}]) == {"input_tokens": 7}
