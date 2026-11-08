@@ -23,6 +23,30 @@ def load_seed_guides() -> list[dict[str, Any]]:
     return [json.loads((seed_root / path).read_text()) for path in paths]
 
 
+async def _known_slugs(session: AsyncSession) -> dict[str, UUID]:
+    """Map every current and historically published slug to its page."""
+    current = sa.select(DocRevision.slug, DocRevision.page_id).join(
+        DocPage, DocRevision.id == DocPage.revision_id
+    )
+    published = sa.select(DocRevision.slug, DocRevision.page_id).join(
+        DocPublication, DocPublication.revision_id == DocRevision.id
+    )
+    return {
+        slug: page_id
+        for slug, page_id in await session.execute(current.union(published))
+    }
+
+
+def _guide_values(entry: dict[str, Any], known: dict[str, UUID]) -> dict[str, Any]:
+    """Resolve a guide file's parent slug into the page snapshot's parent ID."""
+    values = {key: value for key, value in entry.items() if key != "parent_slug"}
+    if entry.get("parent_slug"):
+        if entry["parent_slug"] not in known:
+            raise HTTPException(422, "seed parents must precede child guides")
+        values["parent_id"] = known[entry["parent_slug"]]
+    return values
+
+
 async def _retire_legacy_split_targets(
     session: AsyncSession,
     principal: Principal,
@@ -110,16 +134,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
     source = load_seed_guides()
-    current = sa.select(DocRevision.slug, DocRevision.page_id).join(
-        DocPage, DocRevision.id == DocPage.revision_id
-    )
-    published = sa.select(DocRevision.slug, DocRevision.page_id).join(
-        DocPublication, DocPublication.revision_id == DocRevision.id
-    )
-    known: dict[str, UUID] = {
-        slug: page_id
-        for slug, page_id in await session.execute(current.union(published))
-    }
+    known = await _known_slugs(session)
     owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
     if len(owners) != len(set(owners)):
         raise HTTPException(409, "one page matches multiple starter guide slugs")
@@ -139,11 +154,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
             )
             existing.append(known[entry["slug"]])
             continue
-        values = {key: value for key, value in entry.items() if key != "parent_slug"}
-        if entry.get("parent_slug"):
-            if entry["parent_slug"] not in known:
-                raise HTTPException(422, "seed parents must precede child guides")
-            values["parent_id"] = known[entry["parent_slug"]]
+        values = _guide_values(entry, known)
         values["targets"] = [
             target
             for target in values.get("targets", [])
@@ -159,3 +170,110 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
         created.append(docs_pages.page_out(page, revision, "draft"))
     await session.commit()
     return {"created": created, "skipped": len(existing), "existing": existing}
+
+
+def _matches(revision: DocRevision, body: docs_content.PageIn) -> bool:
+    """Tell whether a stored revision already holds exactly this guide."""
+    return (
+        (revision.slug, revision.title, revision.parent_id, revision.position)
+        == (body.slug, body.title, body.parent_id, body.position)
+        and json.loads(revision.blocks) == body.blocks
+        and json.loads(revision.targets) == [t.model_dump() for t in body.targets]
+        and json.loads(revision.source_refs) == body.source_refs
+    )
+
+
+async def _release_targets_outside_files(
+    session: AsyncSession,
+    principal: Principal,
+    owners: dict[str, str],
+    guide_pages: set[UUID],
+    publish: bool,
+) -> None:
+    """Take keys the guide files now own away from pages the files do not manage."""
+    pages = await session.scalars(
+        sa.select(DocPage).where(
+            DocPage.revision_id.is_not(None), DocPage.id.not_in(guide_pages)
+        )
+    )
+    for page in list(pages):
+        _, draft = await docs_pages.page_revision(session, page.id, "draft")
+        snapshot = docs_pages.stripped_snapshot(draft, set(owners))
+        if snapshot is not None:
+            await docs_pages.append_revision(session, page, snapshot, principal)
+        if publish and page.published_revision_id is not None:
+            await docs_pages.retire_published_targets(
+                session, principal, page, set(owners)
+            )
+
+
+async def update_guides(
+    session: AsyncSession, principal: Principal, *, publish: bool
+) -> dict[str, list[str]]:
+    """Bring every checked-in guide's draft to its file, all or nothing."""
+    docs_pages.operator(principal)
+    await docs_pages.write_lock(session)
+    source = load_seed_guides()
+    known = await _known_slugs(session)
+    owners = {
+        target["key"]: entry["slug"]
+        for entry in source
+        for target in entry.get("targets", [])
+    }
+    guide_pages = {known[e["slug"]] for e in source if e["slug"] in known}
+    await _release_targets_outside_files(
+        session, principal, owners, guide_pages, publish
+    )
+    result: dict[str, list[str]] = {
+        "created": [],
+        "updated": [],
+        "unchanged": [],
+        "published": [],
+    }
+    pages: list[tuple[str, DocPage]] = []
+    written: list[tuple[DocPage, docs_content.PageIn]] = []
+    # Pointers all move before validation, so a key can change guides in either order.
+    for entry in source:
+        slug = entry["slug"]
+        body = docs_content.PageIn.model_validate(_guide_values(entry, known))
+        if slug in known:
+            page, draft = await docs_pages.page_revision(session, known[slug], "draft")
+            status = "unchanged" if _matches(draft, body) else "updated"
+        else:
+            page, status = DocPage(), "created"
+            session.add(page)
+            await session.flush()
+            known[slug] = page.id
+        result[status].append(slug)
+        pages.append((slug, page))
+        if status != "unchanged":
+            await docs_pages.write_revision(session, page, body, principal)
+            written.append((page, body))
+    for page, body in written:
+        await docs_pages.validate_snapshot(session, page.id, body)
+    if publish:
+        await _publish_guides(session, principal, pages, result)
+    await session.commit()
+    return result
+
+
+async def _publish_guides(
+    session: AsyncSession,
+    principal: Principal,
+    pages: list[tuple[str, DocPage]],
+    result: dict[str, list[str]],
+) -> None:
+    """Publish each guide whose draft is ahead, then validate the finished set."""
+    moved: list[tuple[DocPage, DocRevision]] = []
+    for slug, page in pages:
+        if page.published_revision_id == page.revision_id:
+            continue
+        revision = await session.get_one(DocRevision, page.revision_id)
+        await docs_pages.mark_published(session, principal, page, revision)
+        moved.append((page, revision))
+        result["published"].append(slug)
+    await session.flush()
+    for page, revision in moved:
+        await docs_pages.validate_snapshot(
+            session, page.id, docs_pages.revision_snapshot(revision), "published"
+        )

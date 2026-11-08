@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DocsBlocks } from "./docs-blocks";
-import { docsBlockSchema } from "@/data/docs-client";
+import { selectedDocsAnchor } from "./docs-reader";
+import { docsBlockSchema, type DocsBlock } from "@/data/docs-client";
 import editorBlocks from "./docs-editor-blocknote.fixture.json";
 
 vi.mock("./docs-diagram", /** Replace diagram rendering for block tests. */ () => ({ DocsDiagram: /** Show the diagram source. */ ({ code }: { code: string }) => <figure aria-label="Rendered diagram">{code}</figure> }));
@@ -201,6 +202,97 @@ it("keeps a parent's block styles off independently styled children", /** Avoid 
   expect(content.style.textAlign).toBe("right");
 });
 
+
+/** Build one stored code block in the shape BlockNote saves. */
+function code(id: string, language: string, text: string): DocsBlock {
+  return { id, type: "codeBlock", props: { language }, content: [{ type: "text", text }] };
+}
+
+describe("code blocks", /** Cover terminal, file and tabbed code rendering. */ () => {
+  it("draws a shell block as a terminal and tells commands from output", /** Check each stored line keeps its role. */ () => {
+    const view = render(<DocsBlocks blocks={[code("t", "bash", "# Sign in\n$ se doctor\nall checks passed")]} />);
+    expect(screen.getByRole("figure", { name: "Terminal" })).toBeInTheDocument();
+    expect(view.container.querySelector('[data-line="comment"]')).toHaveTextContent("# Sign in");
+    expect(view.container.querySelector('[data-line="command"]')).toHaveTextContent("$ se doctor");
+    expect(view.container.querySelector('[data-line="output"]')).toHaveTextContent("all checks passed");
+  });
+  it("copies only the commands, without prompts, and joins continued lines", /** Check what a reader pastes. */ async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<DocsBlocks blocks={[code("t", "console", "# Comment\n$ se task validate \\\n  --skip-quality\nvalidated\n$ se push")]} />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(/** Wait for the clipboard write. */ () => expect(writeText).toHaveBeenCalledWith("se task validate \\\n  --skip-quality\nse push"));
+  });
+  it("treats a shell block with no prompts as all commands", /** Keep promptless snippets copyable whole. */ async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    const view = render(<DocsBlocks blocks={[code("t", "sh", "# Note\nse doctor")]} />);
+    expect(view.container.querySelector('[data-line="command"]')).toHaveTextContent("se doctor");
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(/** Wait for the clipboard write. */ () => expect(writeText).toHaveBeenCalledWith("se doctor"));
+  });
+  it("draws other languages as a colored file", /** Check the stored language reaches the highlighter. */ () => {
+    const view = render(<DocsBlocks blocks={[code("f", "toml", "[task]\nname = \"demo\"")]} />);
+    expect(screen.getByRole("figure", { name: "TOML" })).toBeInTheDocument();
+    expect(view.container.querySelector("pre code [class^=hljs-]")).not.toBeNull();
+  });
+  it("titles a file from its first line and leaves that line in the stored text", /** Comment offsets count the title line. */ () => {
+    const view = render(<DocsBlocks blocks={[code("f", "toml", "# file: task.toml\n[task]")]} />);
+    expect(screen.getByRole("figure", { name: "task.toml" })).toBeInTheDocument();
+    expect(view.container.querySelector('[data-doc-block-content="f"]')!.textContent).toBe("# file: task.toml\n[task]");
+  });
+  it("anchors a comment to the stored code text, not the window chrome", /** Selection offsets ignore the title bar and copy button. */ () => {
+    const view = render(<DocsBlocks blocks={[code("t", "bash", "$ se doctor\nall good")]} />);
+    const content = view.container.querySelector('[data-doc-block-content="t"]')!;
+    expect(content.closest("figure")!.textContent).toContain("Terminal");
+    expect(content.textContent).toBe("$ se doctor\nall good");
+    const line = view.container.querySelector('[data-line="output"]')!.firstChild!;
+    const range = document.createRange();
+    range.setStart(line, 4);
+    range.setEnd(line, 8);
+    const anchor = selectedDocsAnchor(view.container, { isCollapsed: false, rangeCount: 1, getRangeAt: /** Return the range under test. */ () => range, toString: /** Return the selected words. */ () => "good" } as unknown as Selection);
+    expect(anchor).toEqual({ block_id: "t", quote: "good", start: 16, end: 20 });
+  });
+  it("groups adjacent code blocks into tabs named by title or language", /** Check switching between neighbouring samples. */ () => {
+    const view = render(<DocsBlocks blocks={[code("a", "bash", "# file: macOS\n$ brew install se"), code("b", "toml", "[task]"), { id: "p", type: "paragraph", content: [{ type: "text", text: "Next" }] }, code("c", "python", "print(1)")]} />);
+    expect(screen.getByRole("tab", { name: "macOS" })).toHaveAttribute("aria-selected", "true");
+    expect(view.container.querySelector('[data-doc-block-id="b"]')).not.toBeVisible();
+    fireEvent.click(screen.getByRole("tab", { name: "TOML" }));
+    expect(view.container.querySelector('[data-doc-block-id="b"]')).toBeVisible();
+    expect(view.container.querySelector('[data-doc-block-id="a"]')).not.toBeVisible();
+    expect(screen.getAllByRole("tab")).toHaveLength(2);
+    expect(view.container.querySelector('[data-doc-block-id="c"]')).toBeVisible();
+  });
+  it("opens the tab that holds a revealed block", /** A deep link must not land on a hidden panel. */ () => {
+    const blocks = [code("a", "bash", "$ one"), code("b", "toml", "[two]")];
+    const view = render(<DocsBlocks blocks={blocks} />);
+    view.rerender(<DocsBlocks blocks={blocks} revealBlockId="b" />);
+    expect(view.container.querySelector('[data-doc-block-id="b"]')).toBeVisible();
+    expect(screen.getByRole("tab", { name: "TOML" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("callouts and steps", /** Cover components stored as ordinary blocks. */ () => {
+  it("draws a colored quote as a callout and leaves a plain quote alone", /** Check the color to kind mapping. */ () => {
+    const view = render(<DocsBlocks blocks={[{ id: "w", type: "quote", props: { backgroundColor: "yellow" }, content: [{ type: "text", text: "Mind this" }] }, { id: "q", type: "quote", content: [{ type: "text", text: "Cited" }] }]} />);
+    const callout = screen.getByRole("note", { name: "Warning" });
+    expect(callout).toHaveTextContent("Mind this");
+    expect(view.container.querySelector('[data-doc-block-content="w"]')).toHaveTextContent("Mind this");
+    expect((view.container.querySelector('[data-doc-block-id="w"] > div') as HTMLElement).style.backgroundColor).toBe("");
+    expect(view.container.querySelector('[data-doc-block-id="q"] blockquote')).toHaveTextContent("Cited");
+  });
+  it("draws a numbered run with nested detail as steps", /** Numbered items with children become a rail. */ () => {
+    const view = render(<DocsBlocks blocks={[{ id: "s1", type: "numberedListItem", content: [{ type: "text", text: "Add a key" }], children: [{ id: "d1", type: "paragraph", content: [{ type: "text", text: "Open Settings" }] }] }, { id: "s2", type: "numberedListItem", content: [{ type: "text", text: "Run it" }] }]} />);
+    const list = view.container.querySelector("ol")!;
+    expect(list).toHaveAttribute("data-steps", "true");
+    expect(within(list).getByText("Open Settings")).toBeInTheDocument();
+    expect(list.querySelectorAll('[data-step-number]')).toHaveLength(2);
+  });
+  it("leaves a flat numbered list as a list", /** Plain lists must not gain the rail. */ () => {
+    const view = render(<DocsBlocks blocks={[{ id: "n1", type: "numberedListItem", content: [{ type: "text", text: "One" }] }, { id: "n2", type: "numberedListItem", content: [{ type: "text", text: "Two" }] }]} />);
+    expect(view.container.querySelector("ol")).not.toHaveAttribute("data-steps");
+  });
+});
 
 afterEach(/** Restore timer and random test doubles. */ () => { vi.useRealTimers(); vi.restoreAllMocks(); });
 

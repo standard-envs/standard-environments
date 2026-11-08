@@ -18,6 +18,7 @@ import { DocsBlocks, docsInlineText } from "./docs-blocks";
 import { DocsDiscussion } from "./docs-discussion";
 import type { DocsAnchor } from "./docs-discussions-client";
 import { DocsFeedbackQueue, DocsProposalForm, DocsProposals } from "./docs-feedback";
+import { DocsRepoUpdate } from "./docs-repo-update";
 import styles from "./docs-reader.module.css";
 
 /** Observe app fragment changes so shared section links stay current. */
@@ -384,6 +385,7 @@ export function DocsReader({ slug }: { slug?: string }) {
             {drafts.data?.length === 0 && <p>No drafts yet.</p>}
             {drafts.data?.map(/** Link each private page by its stable ID. */ (draft) => <Link key={draft.id} className="block break-words text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(draft.id)}/edit`, editorReturn)}>{draft.title}</Link>)}
           </div>}
+          <DocsRepoUpdate />
         </div>}
         </div>
       </div>}
@@ -399,7 +401,7 @@ export function DocsReader({ slug }: { slug?: string }) {
             {capabilities.isAdmin && <Link className="hover:text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(pageData.id)}/edit`, editorReturn)}>Edit draft</Link>}
           </div></header>
           <div ref={article} onClick={followArticleLink} onMouseUp={captureSelection} onKeyUp={captureSelection}>
-            <DocsBlocks blocks={pageData.blocks} selectedBlockId={anchor?.block_id} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: pageData!.slug, revisionId: pageData!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(pageData!.id); }} />
+            <DocsBlocks blocks={pageData.blocks} selectedBlockId={anchor?.block_id} revealBlockId={docs.slug === selectedSlug ? docs.blockId : undefined} onBlockClick={/** Select this block and open its discussion. */ (blockId) => { setAnchorSelection({ slug: pageData!.slug, revisionId: pageData!.revision_id, anchor: { block_id: blockId } }); setDiscussionPage(pageData!.id); }} />
           </div>
           {(anchor?.block_id || anchorStale) && <div className="flex flex-wrap items-center gap-2 text-xs text-muted"><span>{anchorStale ? "Previous section selection needs updating" : anchor?.quote ? "Highlighted text selected" : "Section selected"}</span><Button size="sm" variant="ghost" onClick={/** Clear the selected passage. */ () => setAnchorSelection(undefined)}>Clear selection</Button></div>}
           <DocsDiscussion key={`discussion-${pageData.id}`} page={pageData} anchor={anchor} anchorStale={anchorStale} open={discussionPage === pageData.id} onOpenChange={/** Open or close this page’s discussion. */ (open) => setDiscussionPage(open ? pageData!.id : undefined)} onLocate={/** Select this documentation passage. */ (blockId) => select(pageData!.slug, blockId)}>

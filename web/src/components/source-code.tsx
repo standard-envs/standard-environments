@@ -1,42 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import hljs from "highlight.js/lib/core";
-import python from "highlight.js/lib/languages/python";
-import javascript from "highlight.js/lib/languages/javascript";
-import typescript from "highlight.js/lib/languages/typescript";
-import json from "highlight.js/lib/languages/json";
-import bash from "highlight.js/lib/languages/bash";
-import yaml from "highlight.js/lib/languages/yaml";
-import rust from "highlight.js/lib/languages/rust";
-import ini from "highlight.js/lib/languages/ini";
-
-for (const [name, grammar] of Object.entries({
-  python,
-  javascript,
-  typescript,
-  json,
-  bash,
-  yaml,
-  rust,
-  ini,
-}))
-  hljs.registerLanguage(name, grammar);
-const languages: Record<string, string> = {
-  py: "python",
-  js: "javascript",
-  jsx: "javascript",
-  ts: "typescript",
-  tsx: "typescript",
-  json: "json",
-  sh: "bash",
-  bash: "bash",
-  yaml: "yaml",
-  yml: "yaml",
-  rs: "rust",
-  toml: "ini",
-  ini: "ini",
-};
+import { codeLanguageForPath, highlightCode } from "@/lib/code-languages";
 
 const MAX_PREVIEW_LINES = 2000;
 const MAX_PREVIEW_CHARACTERS = 10_000;
@@ -57,12 +22,10 @@ export function SourceCode({
   );
   const truncated = characterLimited || lines.length > MAX_PREVIEW_LINES;
   const preview = lines.slice(0, MAX_PREVIEW_LINES).join("\n");
-  const language = languages[path.split(".").pop() ?? ""];
+  const language = codeLanguageForPath(path)?.id;
   const highlighted = useMemo(
     /** Highlight the bounded preview when its language is known. */ () =>
-      language
-        ? hljs.highlight(preview, { language, ignoreIllegals: true }).value
-        : null,
+      language ? highlightCode(preview, language) : null,
     [preview, language],
   );
   return (
