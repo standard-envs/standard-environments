@@ -360,9 +360,9 @@ def _gate_tree(
         "production_gate",
         lambda paths: ("contracts-temp", "affected static checks"),
     )
-    monkeypatch.setattr(gate, "touched_surfaces", lambda paths: ([GUARD], False, []))
-    monkeypatch.setattr(gate, "coverage_map_note", lambda paths: None)
-    monkeypatch.setattr(gate, "red_tests_note", lambda: None)
+    monkeypatch.setattr(
+        gate, "touched_surfaces", lambda paths, **_: ([GUARD], False, [])
+    )
     commands: list[list[str]] = []
 
     def run(command: list[str]) -> None:

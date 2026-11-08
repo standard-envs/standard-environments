@@ -54,6 +54,7 @@ class RelationType(StrEnum):
     CONTAINS = "contains"
     RELATED_TO = "related_to"
     IMPLEMENTS_RESOURCE = "implements_resource"
+    AIMED_AT = "aimed_at"
 
 
 # Backward compatibility alias

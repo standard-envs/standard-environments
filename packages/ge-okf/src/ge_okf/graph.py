@@ -25,6 +25,7 @@ from ge_okf.models import (
     TrustTier,
 )
 from ge_okf.parser import OKFParser
+from ge_okf.surface import add_code_layer
 from ge_okf.validator import find_repo_root
 
 # Node types parsed from the bundle's own notes; the rest are referenced targets.
@@ -81,8 +82,10 @@ class KnowledgeGraphBuilder:
         okf_root: str | Path = "okf",
         name: str = "general-environments-okf-graph",
         version: str = "0.2.0",
+        code_layer: bool = False,
     ) -> None:
         self.workspace_root = Path(workspace_root).resolve() if workspace_root else None
+        self.code_layer = code_layer
         self.okf_root_param = okf_root
         self.name = name
         self.version = version
@@ -160,6 +163,9 @@ class KnowledgeGraphBuilder:
         # 3. Third Pass: Extract frontmatter and markdown body edges
         for doc in doc_list:
             self._extract_edges_from_doc(doc)
+
+        if self.code_layer and self.workspace_root is not None:
+            add_code_layer(self, self.workspace_root)
 
         # 4. Fourth Pass: Calculate graph metadata and metrics
         metadata = self._compute_metadata(extracted_at=extracted_at)
@@ -847,7 +853,9 @@ class KnowledgeGraphBuilder:
         }
         return sorted({node.domain for node in self._nodes.values()} - with_notes)
 
-    def export_html(self, output_path: str | Path) -> None:
+    def export_html(
+        self, output_path: str | Path, hidden_domains: list[str] | None = None
+    ) -> None:
         """Export a self-contained interactive viewer page that opens from disk."""
         p = Path(output_path)
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -856,7 +864,13 @@ class KnowledgeGraphBuilder:
         head, tail = viewer.read_text(encoding="utf-8").split(_HTML_DATA_MARKER)
         view = {
             "type": "view",
-            "data": {"hidden_domains": self._default_hidden_domains()},
+            "data": {
+                "hidden_domains": (
+                    self._default_hidden_domains()
+                    if hidden_domains is None
+                    else hidden_domains
+                )
+            },
         }
 
         def chunks() -> Iterator[str]:
@@ -1148,11 +1162,14 @@ def build_knowledge_graph(
     target_path: str | Path = "okf",
     workspace_root: str | Path | None = None,
     graph_name: str = "general-environments-okf-graph",
+    code_layer: bool = False,
 ) -> KnowledgeGraph:
     """Convenience helper to extract structural knowledge graph."""
     t_obj = Path(target_path).resolve()
     ws = Path(workspace_root).resolve() if workspace_root else find_repo_root(t_obj)
-    builder = KnowledgeGraphBuilder(workspace_root=ws, okf_root=t_obj, name=graph_name)
+    builder = KnowledgeGraphBuilder(
+        workspace_root=ws, okf_root=t_obj, name=graph_name, code_layer=code_layer
+    )
     return builder.build_from_directory(t_obj)
 
 

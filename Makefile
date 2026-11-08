@@ -2,7 +2,7 @@
 #
 # `check` runs Python, Vitest and the production web build. Pre-push selects focused
 # PR surfaces; GE_PRE_PUSH_FULL=1 opts into the complete gate before a push.
-.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live coverage-map test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
+.PHONY: contracts-policy contracts-okf contracts-terraform contracts-locks contracts-openapi contracts-temp contracts-schema check check-py check-full contracts install-hooks test test-py test-api test-worker test-orchestrator test-cli test-criteria test-adapter-apex test-okf test-okf-live test-web build-web test-docker test-apex test-gcs lint lint-py type-py lint-web fmt services/zero/node_modules
 
 check: lint test build-web
 
@@ -110,11 +110,6 @@ test-okf:
 
 test-okf-live:
 	uv run pytest packages/ge-okf/tests/test_e2e_suite.py -q -m live
-
-# Records the pre-push gate's coverage map from origin/main on the recording budget
-# (2 GB, two cores); nothing else starts a recording.
-coverage-map:
-	uv run python scripts/coverage_map.py record
 
 # Web unit tests (vitest + Testing Library): the API seam, the module host's
 # projection and capability gating, layout validation, and the transcript

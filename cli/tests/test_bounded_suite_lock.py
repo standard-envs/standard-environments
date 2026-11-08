@@ -34,9 +34,10 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
     class Slots:
         """A slot double that records ownership and never locks the machine."""
 
-        def __init__(self, count: int) -> None:
+        def __init__(self, count: int, *, up_to: int = 0) -> None:
             """One gate asks for one slot, after the temp directory exists."""
-            assert count == 1 and os.environ["TMPDIR"] == str(tmp_path)
+            assert (count, up_to) == (1, 1)
+            assert os.environ["TMPDIR"] == str(tmp_path)
             self.indexes = [3]
             self.inherited: tuple[int, ...] = ()
             events.append("acquire")
@@ -89,7 +90,23 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
             bounded_suite.main()
     else:
         assert bounded_suite.main() == outcome
-    assert events == ["enter", "chunks", "temp", "acquire", "run", "close"]
+    assert events == ["chunks", "enter", "temp", "acquire", "run", "close"]
+
+
+def test_extra_lanes_come_only_from_free_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run asking for one slot and up to three more takes what is free now."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT - 2)]
+    slots = suite_lock.acquire_slots(1, up_to=4)
+    assert len(slots.indexes) == 2
+    slots.close()
+    roomy = suite_lock.acquire_slots(1, up_to=2)
+    assert len(roomy.indexes) == 2
+    roomy.close()
+    for taken in held:
+        taken.close()
 
 
 def test_two_runs_take_different_slots_and_a_full_pool_waits(
@@ -450,7 +467,7 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
         "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
         "slots = suite_lock.acquire_slots(1)\n"
         "print(slots.indexes[0], flush=True)\n"
-        "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+        "budget = bounded_suite.Budget('t', 1, 512, 1)\n"
         "bounded_suite.run([sys.argv[2:]], budget, [], cwd=sys.argv[1],\n"
         "    workers=slots.indexes, slot_fds=slots.inherited,\n"
         "    holders=dict(zip(slots.indexes, slots.inherited, strict=False)))\n"

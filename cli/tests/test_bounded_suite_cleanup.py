@@ -208,7 +208,7 @@ def test_run_cleans_its_child_before_it_returns(
         use_lane(monkeypatch, lane, release)
         environment = dict(os.environ)
         environment.pop(bounded_suite.SHARE, None)
-        budget = bounded_suite.Budget("test", 1, 1024, 1, False)
+        budget = bounded_suite.Budget("test", 1, 1024, 1)
         assert (
             bounded_suite.run(
                 [["first"]], budget, [], cwd=tmp_path, environment=environment
@@ -239,7 +239,7 @@ def test_run_names_itself_the_holder_before_it_cleans_an_exited_lane(
             monkeypatch.setattr(bounded_suite, "end_lanes", watch)
             environment = dict(os.environ)
             environment.pop(bounded_suite.SHARE, None)
-            budget = bounded_suite.Budget("test", 1, 1024, 1, False)
+            budget = bounded_suite.Budget("test", 1, 1024, 1)
             assert (
                 bounded_suite.run(
                     [["first"]],
@@ -276,7 +276,7 @@ def test_sigterm_during_lane_start_awaits_child_without_reaping(
         monkeypatch.setattr(bounded_suite.subprocess, "Popen", start)
         environment = dict(os.environ)
         environment.pop(bounded_suite.SHARE, None)
-        budget = bounded_suite.Budget("test", 1, 1024, 1, False)
+        budget = bounded_suite.Budget("test", 1, 1024, 1)
         signal.signal(signal.SIGTERM, signal.SIG_DFL)
         try:
             with pytest.raises(SystemExit) as stopped:

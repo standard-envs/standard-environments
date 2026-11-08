@@ -1,0 +1,34 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T20:57:04Z"
+  kind: reread
+  status: pass
+  method: "Read the selection, admission, lane and cache paragraphs against scripts/surface_map.py, scripts/run_touched_tests.py, scripts/lanes/bounded_suite.py and scripts/suite_lock.py."
+  details: "The gate selects from a map remapped from the code before each push; the recording section is gone; lanes follow test-file count from free slots."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T20:57:05Z"
+  kind: reread
+  status: pass
+  method: "Read the hook paragraph against scripts/surface_map.py and scripts/run_touched_tests.py."
+  details: "Selection now reads from the code map; the coverage map sentences are gone."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T20:57:06Z"
+  kind: reread
+  status: pass
+  method: "Read the relation list and the export section against models.py, graph.py, surface.py and cli.py."
+  details: "The aimed_at relation, the code layer and ge-okf surface are described."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T20:57:06Z"
+  kind: reread
+  status: pass
+  method: "Read the relation list and the export section against models.py, graph.py, surface.py and cli.py."
+  details: "The aimed_at relation, the code layer and ge-okf surface are described."
+- note: "okf/schemas/okf-frontmatter-v02.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T20:57:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for RelationType and aimed_at: it lists frontmatter fields and does not enumerate graph relations. Named only because models.py gained an enum value; the rest of the note was not read."

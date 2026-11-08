@@ -149,7 +149,9 @@ operational reminder scheduler. Triage and review dates still need attention.
    rebuilds them by hand. The HTML viewer page (`--format html`, `graph.html`) is not
    part of `all`, and the hooks never write it. `okf/graph.html` is ignored too. The
    dated copy committed at `okf/diagrams/graph.html` is refreshed by hand with
-   `uv run ge-okf graph okf/ -o okf/diagrams --format html`. An edge's `line_number` is the first line of
+   `uv run ge-okf graph okf/ -o okf/diagrams --format html`. `ge-okf graph` also adds a code
+   layer linking each test to the files it is aimed at, and `ge-okf surface <base>` draws one
+   change from the same map (`scripts/surface_map.py`). An edge's `line_number` is the first line of
    the paragraph holding the link (`parser.parse_markdown_ast`), so exports are
    regenerated, never hand-edited.
 5. Keep unresolved findings in [freshness triage](../research/okf-freshness-triage.md).

@@ -24,10 +24,6 @@ GATE = bounded_suite.BUDGETS["gate"]
         ("gate", "1", 1),
         ("gate", "2", 1),
         ("gate", "99", 1),
-        ("recording", None, 2),
-        ("recording", "1", 1),
-        ("recording", "2", 2),
-        ("recording", "99", 2),
     ],
 )
 def test_main_caps_lanes_without_increasing_each_lanes_resources(
@@ -66,9 +62,9 @@ def test_main_caps_lanes_without_increasing_each_lanes_resources(
     class _Slots:
         """A lane slot that does not touch the machine pool."""
 
-        def __init__(self, count: int) -> None:
+        def __init__(self, count: int, *, up_to: int = 0) -> None:
             """Remember how many slots the run asked for."""
-            self.indexes = list(range(count))
+            self.indexes = list(range(max(count, up_to)))
             self.inherited: tuple[int, ...] = ()
 
         def close(self) -> None:
@@ -137,7 +133,7 @@ def test_files_sharing_a_module_name_never_share_a_chunk(
 def test_a_capped_machine_runs_inside_a_scope_without_swap(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Linux holds the whole run to the budget; only a recording yields its cores."""
+    """Linux holds the whole run to the budget, a share for each of its lanes."""
     monkeypatch.setattr(bounded_suite, "capped", lambda: True)
     monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Linux")
     scope = [
@@ -145,9 +141,7 @@ def test_a_capped_machine_runs_inside_a_scope_without_swap(
         *("-p", "MemoryMax=2048M", "-p", "MemorySwapMax=0", "-p", "CPUQuota=200%"),
         "--",
     ]
-    recording = bounded_suite.wrapper(bounded_suite.BUDGETS["recording"])
-    assert recording[: len(scope)] == scope
-    assert recording[len(scope) : len(scope) + 3] == ["nice", "-n", "19"]
+    assert bounded_suite.wrapper(bounded_suite.sized_budget(GATE, 26)) == scope
     gate = bounded_suite.wrapper(GATE)
     assert "MemoryMax=1024M" in gate and "CPUQuota=100%" in gate
     assert "nice" not in gate
@@ -191,24 +185,53 @@ def test_a_scope_counts_as_a_cap_only_when_its_cgroup_shows_the_limits(
         bounded_suite.capped.cache_clear()
 
 
-def test_macos_bounds_a_recording_by_lanes_priority_and_shares(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("files", "lanes"),
+    [(1, 1), (25, 1), (26, 2), (50, 2), (51, 3), (75, 3), (76, 4), (700, 4)],
+)
+def test_a_gate_takes_a_lane_per_25_test_files_up_to_four(
+    files: int, lanes: int
 ) -> None:
-    """With no cgroup, two lanes at background priority each get half the budget."""
-    monkeypatch.setattr(bounded_suite, "capped", lambda: False)
-    monkeypatch.setattr(bounded_suite.platform, "system", lambda: "Darwin")
-    budget = bounded_suite.BUDGETS["recording"]
-    assert bounded_suite.wrapper(budget) == ["nice", "-n", "19", "taskpolicy", "-b"]
-    started: list[list[str]] = []
-    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
-    for name in (bounded_suite.INSIDE, bounded_suite.SHARE, *bounded_suite.POOLS):
-        monkeypatch.setenv(name, "")
-        monkeypatch.delenv(name)
-    bounded_suite.enter(budget)
-    assert os.environ[bounded_suite.SHARE] == "1024"
-    assert started[0][:6] == ["nice", "-n", "19", "taskpolicy", "-b", sys.executable]
-    bounded_suite.enter(budget)
-    assert len(started) == 1
+    """698 files on one lane ran six hours; each lane keeps its own 1 GB and core."""
+    sized = bounded_suite.sized_budget(GATE, files)
+    assert (sized.lanes, sized.memory_mb, sized.cpus) == (lanes, 1024 * lanes, lanes)
+
+
+def test_only_the_lanes_free_now_are_used_and_the_run_says_so(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A gate asking for three lanes with one free runs on that one, without waiting."""
+    monkeypatch.delenv("GE_TEST_MAX_LANES", raising=False)
+    monkeypatch.setattr(sys, "argv", ["bounded_suite.py", "gate", "x.py"])
+    planned = [[f"test_{index}.py"] for index in range(60)]
+
+    class Slots:
+        """One free slot of the three the run asks for."""
+
+        indexes = [7]
+        inherited: tuple[int, ...] = ()
+
+        def __init__(self, count: int, *, up_to: int = 0) -> None:
+            """Check the run waits for one lane at most."""
+            assert (count, up_to) == (1, 3)
+
+        def close(self) -> None:
+            """Release nothing; the test never locked a slot."""
+
+    workers: list[list[int]] = []
+    monkeypatch.setattr(bounded_suite, "acquire_slots", Slots)
+    monkeypatch.setattr(bounded_suite, "enter", lambda budget: None)
+    monkeypatch.setattr(bounded_suite, "chunks", lambda targets: planned)
+
+    def run(chunked, budget, args, **kwargs):
+        """Record which lanes the run was given."""
+        workers.append(kwargs["workers"])
+        return 0
+
+    monkeypatch.setattr(bounded_suite, "run", run)
+    assert bounded_suite.main() == 0
+    assert workers == [[7]]
+    assert "1 of 3 lanes free" in capsys.readouterr().out
 
 
 def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
@@ -430,7 +453,7 @@ STOPPABLE = (
     "signal.signal(signal.SIGINT, signal.default_int_handler)\n"
     "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
     "signal.signal(signal.SIGHUP, getattr(signal, sys.argv[1]))\n"
-    "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+    "budget = bounded_suite.Budget('t', 1, 512, 1)\n"
     "sys.exit(bounded_suite.run([sys.argv[3:]], budget, [], cwd=sys.argv[2]))\n"
 )
 
@@ -519,7 +542,7 @@ STOPPED_AT_START = (
     "    return lane\n"
     "subprocess.Popen = started\n"
     "signal.signal(signal.SIGTERM, signal.SIG_DFL)\n"
-    "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+    "budget = bounded_suite.Budget('t', 1, 512, 1)\n"
     "sys.exit(bounded_suite.run([sys.argv[3:]], budget, [], cwd=sys.argv[2]))\n"
 )
 
@@ -585,7 +608,7 @@ def _run(
     """Run *files* as tests through the bounded runner, a file to each chunk."""
     _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n", **files})
     planned = bounded_suite.chunks(sorted(str(tmp_path / name) for name in files), 1)
-    budget = bounded_suite.Budget("t", lanes, 512, 1, background=False)
+    budget = bounded_suite.Budget("t", lanes, 512, 1)
     return bounded_suite.run(planned, budget, [], cwd=tmp_path, workers=workers)
 
 
@@ -653,13 +676,13 @@ def test_a_chunk_over_its_share_runs_again_a_file_at_a_time(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Two files that each fit a lane's share but not together still run, rather than
-    ending a recording that one larger chunk outgrew."""
+    ending a run that one larger chunk outgrew."""
     monkeypatch.setenv(bounded_suite.SHARE, "400")
     hold = "HELD = b'x' * (250 * 1024 * 1024)\n\n\ndef test_held():\n    assert HELD\n"
     _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
     _write(tmp_path, {"test_a.py": hold, "test_b.py": hold})
     planned = [[str(tmp_path / "test_a.py"), str(tmp_path / "test_b.py")]]
-    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    budget = bounded_suite.Budget("t", 1, 512, 1)
     assert bounded_suite.run(planned, budget, [], cwd=tmp_path) == 0
 
 
@@ -687,7 +710,7 @@ def test_a_child_process_counts_against_its_lanes_share(
 def test_a_caller_s_environment_is_the_whole_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A recording drops `VIRTUAL_ENV` so its tree's venv is the one in use, so a key
+    """A run drops `VIRTUAL_ENV` so its tree's venv is the one in use, so a key
     the caller left out must not come back from this process's own environment."""
     monkeypatch.setenv("GE_LEFT_OUT", "1")
     check = "import os\n\n\ndef test_left_out():\n"
@@ -697,7 +720,7 @@ def test_a_caller_s_environment_is_the_whole_environment(
     )
     environment = {k: v for k, v in os.environ.items() if k != "GE_LEFT_OUT"}
     planned = [[str(tmp_path / "test_a.py")]]
-    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    budget = bounded_suite.Budget("t", 1, 512, 1)
     assert (
         bounded_suite.run(planned, budget, [], cwd=tmp_path, environment=environment)
         == 0
@@ -723,7 +746,7 @@ def test_each_ended_chunk_reports_its_files_and_code_to_the_callback(
         """Note the code a chunk of files ended with."""
         ended[tuple(chunk)] = code
 
-    budget = bounded_suite.Budget("t", 1, 512, 1, background=False)
+    budget = bounded_suite.Budget("t", 1, 512, 1)
     planned = bounded_suite.chunks([ok, bad], 1)
     result = bounded_suite.run(planned, budget, [], cwd=tmp_path, on_chunk_exit=record)
     assert (result, ended) == (1, {(ok,): 0, (bad,): 1})

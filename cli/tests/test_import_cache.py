@@ -255,7 +255,7 @@ def test_documentation_selection_does_no_import_cache_io(
         """Fail if documentation selection reads or discovers the import cache."""
         raise AssertionError("documentation selection touched the import cache")
 
-    monkeypatch.setattr(gate, "map_path", unused)
+    monkeypatch.setattr(gate.surface_map, "cache_path", unused)
     monkeypatch.setattr(Path, "read_bytes", unused)
     assert gate.touched_surfaces(["README.md"]) == (
         ["cli/tests/test_temp_folder_guard.py"],
@@ -264,11 +264,8 @@ def test_documentation_selection_does_no_import_cache_io(
     )
 
 
-@pytest.mark.parametrize("mapped", [False, True])
-def test_real_selector_reuses_imports_across_fresh_processes(
-    tmp_path: Path, mapped: bool
-) -> None:
-    """Real mapped and fallback routes reuse fixture imports with identical targets."""
+def test_real_selector_reuses_imports_across_fresh_processes(tmp_path: Path) -> None:
+    """A second fresh process reuses the stored imports and selects the same targets."""
     files = {
         "cli/src/ge_fixture/target.py": "from . import dependency\n",
         "cli/src/ge_fixture/dependency.py": "VALUE = 1\n",
@@ -304,18 +301,6 @@ def test_real_selector_reuses_imports_across_fresh_processes(
         ],
         check=True,
     )
-    if mapped:
-        commit = subprocess.check_output([*git, "rev-parse", "HEAD"], text=True).strip()
-        (tmp_path / ".git/ge-coverage-map.json").write_text(
-            json.dumps(
-                {
-                    "version": 1,
-                    "commit": commit,
-                    "recorded": "2026-11-05T00:00:00+00:00",
-                    "files": {},
-                }
-            )
-        )
     results = []
     for _ in range(2):
         result = subprocess.run(
@@ -327,10 +312,9 @@ def test_real_selector_reuses_imports_across_fresh_processes(
         )
         results.append(json.loads(result.stdout))
     expected = ["cli/tests/test_child.py", "cli/tests/test_target.py"]
-    if not mapped:
-        expected.append("cli/tests")
     assert results[0]["selection"] == results[1]["selection"] == [expected, False, []]
-    assert results[0]["parses"] == 3
+    # Four tracked files for the surface map, two for the import scan.
+    assert results[0]["parses"] == 6
     assert results[1]["parses"] == 0
     assert (tmp_path / ".git/ge-import-cache.json").is_file()
 
@@ -349,11 +333,13 @@ def test_selector_scopes_persistence_and_fingerprints_its_extractor(
         calls.append(1)
         return parse(source, filename, mode)
 
-    def selected(_paths: list[str]) -> tuple[list[str], bool, list[str]]:
+    def selected(_paths: list[str], **_: object) -> tuple[list[str], bool, list[str]]:
         """Exercise extraction within the public selector's real cache scope."""
         return sorted(gate._imports_for("from . import wired\n", "pkg")), False, []
 
-    monkeypatch.setattr(gate, "map_path", lambda: tmp_path / "ge-coverage-map.json")
+    monkeypatch.setattr(
+        gate.surface_map, "cache_path", lambda _: tmp_path / "ge-surface-map.json"
+    )
     monkeypatch.setattr(gate, "_touched_surfaces", selected)
     monkeypatch.setattr(gate.ast, "parse", counted)
     gate._imported.cache_clear()

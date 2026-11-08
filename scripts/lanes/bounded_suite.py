@@ -42,17 +42,17 @@ class Budget:
     lanes: int
     memory_mb: int
     cpus: int
-    background: bool
 
 
-#: A five-file chunk peaked at 0.9 GB, so a gate takes one lane and 1 GB. A
-#: recording takes two. Ten slots in the pool let that many runs share the machine.
-BUDGETS = {
-    "gate": Budget("gate", lanes=1, memory_mb=1024, cpus=1, background=False),
-    "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
-}
+#: A five-file chunk peaked at 0.9 GB, so a lane gets 1 GB and one core. Ten slots
+#: in the pool let that many lanes share the machine.
+BUDGETS = {"gate": Budget("gate", lanes=1, memory_mb=1024, cpus=1)}
 #: A process's memory grows with every test it runs, so none runs more than this.
 CHUNK_FILES = 5
+#: One lane per this many test files: 698 files on one lane were 6 hours (PR 1641).
+FILES_PER_LANE = 25
+#: The principal's limit for one run; extra lanes come only from free slots.
+MOST_LANES = 4
 #: Thread pools that size themselves by core count, held to a lane's cores where
 #: no cgroup holds the tree to its cores.
 POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -88,6 +88,17 @@ CONTINUE = frozenset({0, 1, 5})
 STOPS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 #: Those defaults: Python's own for SIGINT, the system's for the rest.
 DEFAULTS = (signal.SIG_DFL, signal.default_int_handler)
+
+
+def sized_budget(budget: Budget, files: int) -> Budget:
+    """*budget* with a lane per `FILES_PER_LANE` test files, each with its own share."""
+    lanes = max(1, min(MOST_LANES, 1 + (files - 1) // FILES_PER_LANE))
+    return replace(
+        budget,
+        lanes=lanes,
+        memory_mb=budget.memory_mb // budget.lanes * lanes,
+        cpus=budget.cpus // budget.lanes * lanes,
+    )
 
 
 def limited_budget(budget: Budget) -> Budget:
@@ -131,7 +142,7 @@ def capped() -> bool:
 
 def wrapper(budget: Budget) -> list[str]:
     """The command prefix that runs a command inside *budget*: a capped scope on
-    Linux, and the lowest priority the OS offers for a background run."""
+    Linux, and a lower priority where nothing caps the tree."""
     prefix: list[str] = []
     if capped():
         prefix = [
@@ -139,13 +150,7 @@ def wrapper(budget: Budget) -> list[str]:
             *("-p", f"MemoryMax={budget.memory_mb}M", "-p", "MemorySwapMax=0"),
             *("-p", f"CPUQuota={budget.cpus * 100}%", "--"),
         ]
-    if budget.background:
-        prefix += ["nice", "-n", "19"]
-        if platform.system() == "Darwin":
-            prefix += ["taskpolicy", "-b"]
-        elif shutil.which("ionice"):
-            prefix += ["ionice", "-c3"]
-    elif not capped():
+    if not capped():
         prefix += ["nice", "-n", "10"]
     return prefix
 
@@ -689,11 +694,6 @@ def main() -> int:
             "[--suite-lock [--clone-lock PATH]] TARGET... [-- ARGS]"
         )
         return 2
-    try:
-        budget = limited_budget(BUDGETS[argv[0]])
-    except ValueError as exc:
-        print(f"bounded-suite: {exc}", file=sys.stderr)
-        return 2
     locked = len(argv) > 1 and argv[1] == "--suite-lock"
     rest = argv[2:] if locked else argv[1:]
     clone_path = None
@@ -701,8 +701,13 @@ def main() -> int:
         clone_path, rest = rest[1], rest[2:]
     split = rest.index("--") if "--" in rest else len(rest)
     targets, pytest_args = rest[:split], rest[split + 1 :]
-    enter(budget)
     planned = chunks(targets)
+    try:
+        budget = limited_budget(sized_budget(BUDGETS[argv[0]], sum(map(len, planned))))
+    except ValueError as exc:
+        print(f"bounded-suite: {exc}", file=sys.stderr)
+        return 2
+    enter(budget)
     if not planned:
         print("bounded-suite: no test files under the targets", file=sys.stderr)
         return 5
@@ -719,8 +724,14 @@ def main() -> int:
         clone.release()
         released = True
     try:
-        slots = acquire_slots(budget.lanes)
+        slots = acquire_slots(1, up_to=budget.lanes)
         try:
+            if len(slots.indexes) < budget.lanes:
+                print(
+                    f"bounded-suite: {len(slots.indexes)} of {budget.lanes} lanes "
+                    "free; running on those",
+                    flush=True,
+                )
             return run(
                 planned,
                 budget,

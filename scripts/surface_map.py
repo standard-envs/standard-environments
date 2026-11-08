@@ -1,0 +1,904 @@
+#!/usr/bin/env python3
+"""Map each test to the code it is aimed at, read from the code itself, and pick a
+change's tests from that map; the hook refreshes it before every gate."""
+
+from __future__ import annotations
+
+import argparse
+import ast
+import hashlib
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import time
+from collections import Counter
+from collections.abc import Iterable
+from contextlib import suppress
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+MAP_NAME = "ge-surface-map.json"
+#: A test is aimed at the few files it links to that the fewest other tests link to.
+#: 3 selects a median of 11 test files over the last 45 merges (2026-11-08 replay).
+AIM = 3
+#: A source this many tests link to is scaffolding, unless a test is named after it:
+#: the 12 such files are test wiring, ports, tables, config, adapters (2026-11-08).
+SCAFFOLD = 100
+#: A file named with at least this many characters can name a test by substring.
+NAME_MINIMUM = 8
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
+ROUTE_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
+#: Calls that load or find a module by its dotted name, as tests of plugins do.
+NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
+#: Names too common to say which code a test is about.
+GENERIC = frozenset(
+    {
+        "__init__",
+        "__post_init__",
+        "__call__",
+        "__enter__",
+        "__exit__",
+        "__aenter__",
+        "__aexit__",
+        "__repr__",
+        "__str__",
+        "__eq__",
+        "__hash__",
+        "main",
+        "run",
+        "get",
+        "set",
+        "name",
+        "id",
+        "status",
+        "value",
+        "data",
+        "result",
+    }
+)
+EMPTY: dict[str, Any] = {"imports": [], "words": [], "paths": [], "handlers": {}}
+TEST_TREES = frozenset({"cli", "packages", "services"})
+IMPORT = "import:"
+
+
+def dotted_names(path: str) -> list[str]:
+    """The names *path* imports under: its dotted module, and a direct script's stem."""
+    parts = Path(path).with_suffix("").parts
+    script = len(parts) >= 2 and parts[0] == "scripts"
+    script_package = (
+        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
+    )
+    direct_script = script_package and parts[-1] != "__init__"
+    if script:
+        dotted = parts
+    elif "src" in parts[:-1]:
+        dotted = parts[parts.index("src") + 1 :]
+    elif script_package:
+        dotted = parts[-2:]
+    else:
+        return []
+    dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
+    return [
+        *([parts[-1]] if direct_script else []),
+        *([".".join(dotted)] if dotted else []),
+    ]
+
+
+def package_of(path: str) -> str:
+    """The package *path*'s relative imports resolve against."""
+    names = dotted_names(path)
+    dotted = names[-1] if names else ""
+    return dotted if path.endswith("__init__.py") else dotted.rpartition(".")[0]
+
+
+def _absolute(name: str, call: ast.Call) -> str:
+    """*name* as a loader finds it: a relative one resolved against the literal
+    package argument, left as written when there is none."""
+    anchor = call.args[1] if len(call.args) > 1 else None
+    anchor = anchor or next(
+        (k.value for k in call.keywords if k.arg == "package"), None
+    )
+    if name.startswith(".") and isinstance(anchor, ast.Constant):
+        if not isinstance(anchor.value, str):
+            return name
+        try:
+            return importlib.util.resolve_name(name, anchor.value)
+        except (ImportError, TypeError, ValueError):
+            return name
+    return name
+
+
+def _loads_by_name(func: ast.expr) -> bool:
+    """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+    return name in NAME_LOADERS
+
+
+def imported(module: ast.Module, package: str) -> set[str]:
+    """Dotted names *module* imports anywhere, a `from` naming its submodules and a
+    literal `import_module` its module, relative ones resolved against *package*."""
+    names: set[str] = set()
+    for node in ast.walk(module):
+        if isinstance(node, ast.Import):
+            names.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = package.split(".")[: len(package.split(".")) - node.level + 1]
+            parts = [*(base if node.level else []), *(node.module or "").split(".")]
+            stem = ".".join(part for part in parts if part)
+            names.add(stem)
+            names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
+        elif isinstance(node, ast.Call) and _loads_by_name(node.func):
+            first = node.args[0] if node.args else None
+            if isinstance(first, ast.Constant) and isinstance(first.value, str):
+                names.add(_absolute(first.value, node))
+    return names
+
+
+def _path_tokens(text: str) -> set[str]:
+    """Every `/a` and `/a/b` of a URL, ids dropped as a route's key drops `{id}`."""
+    segments = [
+        part
+        for part in text.partition("?")[0].split("/")
+        if part and not part.isdigit() and "{" not in part
+    ]
+    return {
+        *(f"/{part}" for part in segments),
+        *(f"/{a}/{b}" for a, b in zip(segments, segments[1:], strict=False)),
+    }
+
+
+def _references(node: ast.AST) -> set[str]:
+    """The identifiers *node* mentions."""
+    found: set[str] = set()
+    for child in ast.walk(node):
+        if isinstance(child, ast.Name):
+            found.add(child.id)
+        elif isinstance(child, ast.Attribute):
+            found.add(child.attr)
+    return found
+
+
+def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
+    """Each route handler of a router module: its `/a/b` keys and the names it uses."""
+    prefix: str | None = None
+    for node in ast.walk(module):
+        if (
+            isinstance(node, ast.Call)
+            and getattr(node.func, "id", getattr(node.func, "attr", "")) == "APIRouter"
+        ):
+            prefix = prefix or ""
+            for keyword in node.keywords:
+                if keyword.arg == "prefix" and isinstance(keyword.value, ast.Constant):
+                    prefix = str(keyword.value.value)
+    if prefix is None:
+        return {}
+    handlers: dict[str, dict[str, list[str]]] = {}
+    for node in ast.walk(module):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        keys: set[str] = set()
+        for decorator in node.decorator_list:
+            first = (
+                decorator.args[0]
+                if isinstance(decorator, ast.Call) and decorator.args
+                else None
+            )
+            if (
+                isinstance(decorator, ast.Call)
+                and getattr(decorator.func, "attr", "") in ROUTE_METHODS
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+            ):
+                literal = [
+                    p for p in (prefix + first.value).split("/") if p and p[0] != "{"
+                ]
+                if literal:
+                    keys.add("/" + "/".join(literal[:2]))
+        if keys:
+            handlers[node.name] = {
+                "keys": sorted(keys),
+                "uses": sorted(_references(node)),
+            }
+    return handlers
+
+
+def extract(source: str, package: str) -> dict[str, Any]:
+    """What one file says: the modules it imports, the names it mentions, the URL
+    pieces in its strings, and the route handlers it declares."""
+    try:
+        module = ast.parse(source)
+    except (SyntaxError, ValueError, RecursionError):
+        return EMPTY
+    tokens: set[str] = set()
+    for node in ast.walk(module):
+        if (
+            isinstance(node, ast.Constant)
+            and isinstance(node.value, str)
+            and node.value.startswith("/")
+        ):
+            tokens |= _path_tokens(node.value)
+        elif isinstance(node, ast.JoinedStr):
+            text = "".join(
+                str(part.value) if isinstance(part, ast.Constant) else "{}"
+                for part in node.values
+            )
+            if text.removeprefix("{}").startswith("/"):
+                tokens |= _path_tokens(text)
+    return {
+        "imports": sorted(imported(module, package)),
+        "words": sorted(set(WORD.findall(source))),
+        "paths": sorted(tokens),
+        "handlers": _handlers(module),
+    }
+
+
+def is_test(path: str) -> bool:
+    """Whether *path* is a runnable test module under a tests folder."""
+    name = Path(path).name
+    return "/tests/" in f"/{path}" and (
+        name.startswith("test_") or name.endswith("_test.py")
+    )
+
+
+def test_root(path: str) -> str:
+    """The tests folder holding *path*."""
+    return f"{path.partition('/tests/')[0]}/tests"
+
+
+def test_roots(tree: Path) -> list[Path]:
+    """The Python test roots the gate selects from, each run as its own session."""
+    roots = [
+        tree / "cli/tests",
+        *sorted(tree.glob("*/*/tests")),
+        *sorted(tree.glob("packages/plugins/*/tests")),
+    ]
+    return [
+        root
+        for root in dict.fromkeys(roots)
+        if root.is_dir() and root.relative_to(tree).parts[0] in TEST_TREES
+    ]
+
+
+def is_source(path: str) -> bool:
+    """Whether *path* is first-party code a test can be aimed at."""
+    return (
+        path.endswith(".py")
+        and "/tests/" not in f"/{path}"
+        and bool(dotted_names(path))
+    )
+
+
+@dataclass(frozen=True)
+class SurfaceMap:
+    """Every source and test file of one tree, and how each test links to them."""
+
+    sources: frozenset[str]
+    tests: tuple[str, ...]
+    links: dict[str, dict[str, str]]
+    importers: dict[str, frozenset[str]]
+    words: dict[str, frozenset[str]]
+    handlers: dict[str, dict[str, dict[str, list[str]]]]
+    urls: dict[str, frozenset[str]]
+    fixtures: dict[str, frozenset[str]]
+    imports: dict[str, frozenset[str]]
+
+    def uses(self) -> Counter[str]:
+        """How many tests link to each source file."""
+        return Counter(source for links in self.links.values() for source in links)
+
+    def aimed(self, uses: Counter[str] | None = None) -> dict[str, frozenset[str]]:
+        """Each test's rarest links, scaffolding left out unless named for the test."""
+        counts = uses if uses is not None else self.uses()
+        return {
+            test: frozenset(
+                sorted(
+                    (
+                        source
+                        for source, kind in links.items()
+                        if kind == "named" or counts[source] < SCAFFOLD
+                    ),
+                    key=lambda s: (counts[s], s),
+                )[:AIM]
+            )
+            for test, links in self.links.items()
+        }
+
+
+def _helper_links(
+    files: dict[str, dict[str, Any]],
+    names: dict[str, str],
+    helpers: dict[tuple[str, str], str],
+) -> dict[str, set[str]]:
+    """Each test-support file with the sources it imports, through other helpers too."""
+    direct: dict[str, set[str]] = {}
+    uses: dict[str, set[str]] = {}
+    for path in helpers.values():
+        direct[path] = {names[i] for i in files[path]["imports"] if i in names}
+        uses[path] = _helpers_used(path, files[path]["imports"], helpers)
+    closed: dict[str, set[str]] = {}
+    for path in helpers.values():
+        seen, pending, sources = {path}, [path], set()
+        while pending:
+            current = pending.pop()
+            sources |= direct[current]
+            for other in uses[current] - seen:
+                seen.add(other)
+                pending.append(other)
+        closed[path] = sources
+    return closed
+
+
+def _helpers_used(
+    path: str, imports: Iterable[str], helpers: dict[tuple[str, str], str]
+) -> set[str]:
+    """The support files of *path*'s test root that its *imports* name."""
+    root = test_root(path)
+    found: set[str] = set()
+    for name in imports:
+        for piece in {name.split(".")[0], name.split(".")[-1]}:
+            if helper := helpers.get((root, piece)):
+                found.add(helper)
+    return found
+
+
+def _named_sources(test: str, stems: dict[str, list[str]]) -> set[str]:
+    """The sources *test*'s name says it is about, the closest when stems repeat."""
+    subject = Path(test).stem.removeprefix("test_").removesuffix("_test")
+    found: set[str] = set()
+    near = set(Path(test).parts)
+    for stem, paths in stems.items():
+        if stem == "__init__":
+            continue
+        if subject == stem or (len(stem) >= NAME_MINIMUM and stem in subject):
+            best = max(len(near & set(Path(p).parts)) for p in paths)
+            found |= {p for p in paths if len(near & set(Path(p).parts)) == best}
+    return found
+
+
+def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> SurfaceMap:
+    """Link every test in *files*; *ghosts* are paths this change deleted, which
+    tests that still import them must link to."""
+    names: dict[str, str] = {}
+    for path in [*files, *ghosts]:
+        if is_source(path):
+            for name in dotted_names(path):
+                names[name] = path
+    sources = frozenset(names.values())
+    importers: dict[str, set[str]] = {}
+    for path in sources & files.keys():
+        for name in files[path]["imports"]:
+            if (target := names.get(name)) and target != path:
+                importers.setdefault(target, set()).add(path)
+    stems: dict[str, list[str]] = {}
+    for path in sources:
+        stems.setdefault(Path(path).stem, []).append(path)
+    route_paths: dict[str, set[str]] = {}
+    for path in sources & files.keys():
+        for handler in files[path]["handlers"].values():
+            for key in handler["keys"]:
+                route_paths.setdefault(key, set()).add(path)
+    helpers = {
+        (test_root(path), Path(path).stem): path
+        for path in files
+        if "/tests/" in f"/{path}" and not is_test(path)
+    }
+    helper_sources = _helper_links(files, names, helpers)
+    fixtures: dict[str, set[str]] = {}
+    for helper, reached in helper_sources.items():
+        folder = str(Path(helper).parent)
+        if Path(helper).name == "conftest.py" and folder != test_root(helper):
+            for source in reached:
+                fixtures.setdefault(source, set()).add(folder)
+    tests = tuple(sorted(path for path in files if is_test(path)))
+    links: dict[str, dict[str, str]] = {}
+    for test in tests:
+        facts = files[test]
+        link: dict[str, str] = {}
+        for key in facts["paths"]:
+            for source in route_paths.get(key, ()):
+                link[source] = "url"
+        for helper in _helpers_used(test, facts["imports"], helpers):
+            for source in helper_sources[helper]:
+                link[source] = "import"
+        for name in facts["imports"]:
+            if target := names.get(name):
+                link[target] = "import"
+        for source in _named_sources(test, stems):
+            link[source] = "named"
+        links[test] = link
+    return SurfaceMap(
+        sources=sources,
+        tests=tests,
+        links=links,
+        importers={key: frozenset(value) for key, value in importers.items()},
+        words={path: frozenset(facts["words"]) for path, facts in files.items()},
+        handlers={path: files[path]["handlers"] for path in sources & files.keys()},
+        urls={test: frozenset(files[test]["paths"]) for test in tests},
+        fixtures={key: frozenset(value) for key, value in fixtures.items()},
+        imports={test: frozenset(files[test]["imports"]) for test in tests},
+    )
+
+
+def _tracked(tree: Path) -> list[str]:
+    """Every tracked Python file in *tree*."""
+    listed = subprocess.run(
+        ["git", "-C", str(tree), "ls-files", "-z", "--", "*.py"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    return [os.fsdecode(name) for name in listed.split(b"\0") if name]
+
+
+def _fingerprint() -> str:
+    """Changes whenever this file does, so a new extractor rereads everything."""
+    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+
+
+def _load_cache(path: Path) -> dict[str, Any]:
+    """The stored facts, or nothing when absent, damaged or from another extractor."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if type(payload) is not dict or payload.get("fingerprint") != _fingerprint():
+        return {}
+    entries = payload.get("entries")
+    return entries if type(entries) is dict else {}
+
+
+def _save_cache(path: Path, entries: dict[str, Any]) -> None:
+    """Replace the stored facts in one rename; a lost write only costs a reparse."""
+    temporary: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=path.parent,
+            prefix=f".{path.name}.",
+            delete=False,
+        ) as output:
+            temporary = Path(output.name)
+            json.dump(
+                {"fingerprint": _fingerprint(), "entries": entries},
+                output,
+                separators=(",", ":"),
+            )
+        temporary.replace(path)
+    except OSError:
+        pass
+    finally:
+        if temporary is not None:
+            with suppress(OSError):
+                temporary.unlink(missing_ok=True)
+
+
+def cache_path(tree: Path) -> Path:
+    """Where this clone keeps the map's parsed facts, shared by all its worktrees."""
+    common = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(tree),
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-common-dir",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    return Path(common) / MAP_NAME
+
+
+def read_facts(tree: Path, cache: Path) -> tuple[dict[str, dict[str, Any]], int]:
+    """Each tracked file's facts and how many were parsed; unchanged text is reused."""
+    stored = _load_cache(cache)
+    files: dict[str, dict[str, Any]] = {}
+    entries: dict[str, Any] = {}
+    parsed = 0
+    for path in _tracked(tree):
+        try:
+            data = (tree / path).read_bytes()
+        except OSError:
+            continue
+        package = package_of(path)
+        key = hashlib.blake2b(
+            data + b"\0" + package.encode(), digest_size=16
+        ).hexdigest()
+        facts = stored.get(key)
+        if facts is None:
+            facts = extract(data.decode(errors="ignore"), package)
+            parsed += 1
+        entries[key] = facts
+        files[path] = facts
+    if parsed or len(entries) != len(stored):
+        _save_cache(cache, entries)
+    return files, parsed
+
+
+@dataclass(frozen=True)
+class Change:
+    """What moved in one source file: *names* it touched, or none when opaque; a model
+    field also names its *class*, the only part specific enough to match a route."""
+
+    path: str
+    names: frozenset[str]
+    behaves_differently: bool
+    classes: frozenset[str] = frozenset()
+    fields: frozenset[str] = frozenset()
+
+
+def _without_docstrings(module: ast.Module) -> ast.Module:
+    """*module* with every docstring dropped, so editing one changes nothing."""
+    for node in ast.walk(module):
+        if (
+            isinstance(
+                node,
+                ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef | ast.Module,
+            )
+            and node.body
+            and isinstance(node.body[0], ast.Expr)
+            and isinstance(node.body[0].value, ast.Constant)
+            and isinstance(node.body[0].value.value, str)
+        ):
+            node.body = node.body[1:] or [ast.Pass()]
+    return module
+
+
+def _typing_only(node: ast.stmt) -> bool:
+    """Whether *node* is an `if TYPE_CHECKING:` block, which never runs."""
+    return (
+        isinstance(node, ast.If)
+        and getattr(node.test, "id", getattr(node.test, "attr", "")) == "TYPE_CHECKING"
+    )
+
+
+@dataclass(frozen=True)
+class _Unit:
+    """One function, class header or top-level statement of a file."""
+
+    shape: str
+    names: frozenset[str]
+    function: str
+    references: frozenset[str]
+    owner: str = ""
+
+
+def _units(source: str) -> dict[str, _Unit] | None:
+    """Every comparable piece of *source*, or `None` when it does not parse."""
+    try:
+        module = _without_docstrings(ast.parse(source))
+    except (SyntaxError, ValueError, RecursionError):
+        return None
+    units: dict[str, _Unit] = {}
+
+    def add(prefix: str, body: list[ast.stmt], owner: str | None) -> None:
+        """Record the pieces of *body*, a class's methods under the class's name."""
+        for node in body:
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+                own = {node.name} if node.name not in GENERIC else set()
+                if not own and owner:
+                    own = {owner}
+                units[prefix + node.name] = _Unit(
+                    ast.dump(node),
+                    frozenset(own),
+                    node.name,
+                    frozenset(_references(node)),
+                )
+            elif isinstance(node, ast.ClassDef):
+                header = ast.ClassDef(
+                    name=node.name,
+                    bases=node.bases,
+                    keywords=node.keywords,
+                    body=[ast.Pass()],
+                    decorator_list=node.decorator_list,
+                )
+                units[f"{prefix}{node.name}#header"] = _Unit(
+                    ast.dump(header), frozenset({node.name}), "", frozenset()
+                )
+                add(f"{prefix}{node.name}.", node.body, node.name)
+            elif isinstance(node, ast.Import | ast.ImportFrom):
+                origin = f"{getattr(node, 'level', 0)}:{getattr(node, 'module', '')}"
+                for alias in node.names:
+                    units[f"{IMPORT}{alias.asname or alias.name}"] = _Unit(
+                        f"{origin}:{alias.name}",
+                        frozenset({alias.asname or alias.name.split(".")[0]}),
+                        "",
+                        frozenset(),
+                    )
+            elif not _typing_only(node):
+                bound = {
+                    child.id
+                    for child in ast.walk(node)
+                    if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)
+                }
+                if bound == {"__all__"}:
+                    continue
+                if not bound and owner:
+                    bound = {owner}
+                digest = hashlib.blake2b(ast.dump(node).encode(), digest_size=8)
+                label = ",".join(sorted(bound)) or f"statement:{digest.hexdigest()}"
+                units[prefix + label] = _Unit(
+                    ast.dump(node), frozenset(bound), "", frozenset(), owner or ""
+                )
+
+    add("", module.body, None)
+    return units
+
+
+def _with_public_callers(names: set[str], units: dict[str, _Unit]) -> set[str]:
+    """*names* plus the functions in the file calling a private one among them: a
+    private helper is reached only through those callers."""
+    grown = set(names)
+    pending = [name for name in names if name.startswith("_")]
+    while pending:
+        private = pending.pop()
+        for unit in units.values():
+            caller = unit.function
+            if (
+                caller
+                and private in unit.references
+                and caller not in grown
+                and caller not in GENERIC
+            ):
+                grown.add(caller)
+                if caller.startswith("_"):
+                    pending.append(caller)
+    return grown
+
+
+def change_in(path: str, before: str | None, after: str | None) -> Change:
+    """Compare a file's two versions; new code and comment edits change no behaviour."""
+    if before is None:
+        return Change(path, frozenset(), behaves_differently=False)
+    old = _units(before)
+    new = _units(after) if after is not None else {}
+    if old is None or new is None:
+        return Change(path, frozenset(), behaves_differently=True)
+    # A dropped import only matters where its use changed, which shows on its own.
+    moved = [
+        key
+        for key, unit in old.items()
+        if (key not in new and not key.startswith(IMPORT))
+        or (key in new and new[key].shape != unit.shape)
+    ]
+    # A field added to a class that existed changes how that class is built.
+    grown = [
+        key
+        for key, unit in new.items()
+        if key not in old and unit.owner and f"{key.rpartition('.')[0]}#header" in old
+    ]
+    if not moved and not grown:
+        # New definitions touch nothing existing; a new bare statement runs at import.
+        runs = any(key not in old and not unit.names for key, unit in new.items())
+        return Change(path, frozenset(), behaves_differently=runs)
+    names: set[str] = {new[key].owner for key in grown}
+    for key in moved:
+        names |= old[key].names
+    fields = {name for key in moved if old[key].owner for name in old[key].names}
+    classes = {old[key].owner for key in moved if old[key].owner}
+    classes |= {new[key].owner for key in grown}
+    return Change(
+        path,
+        frozenset(_with_public_callers(names - GENERIC, new or old)),
+        behaves_differently=True,
+        classes=frozenset(classes),
+        fields=frozenset(fields),
+    )
+
+
+def _show(tree: Path, revision: str, path: str) -> str | None:
+    """A file's text at *revision*, or `None` when it did not exist there."""
+    shown = subprocess.run(
+        ["git", "-C", str(tree), "show", f"{revision}:{path}"],
+        capture_output=True,
+        text=True,
+        errors="ignore",
+    )
+    return shown.stdout if shown.returncode == 0 else None
+
+
+def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str, str]]:
+    """For each changed source, the tests aimed at it and how each one links."""
+    uses = current.uses()
+    aimed = current.aimed(uses)
+    chosen: dict[str, dict[str, str]] = {}
+    for change in changes:
+        found: dict[str, str] = {}
+        if change.behaves_differently:
+            direct = {
+                **_through_routes(current, change),
+                **_aimed_at(current, aimed, change.path, change.names),
+                **_through_package(current, change.path),
+            }
+            found = (
+                direct
+                or _through_users(current, aimed, change)
+                or linked(current, change.path)
+                or _nearest(current, aimed, change.path)
+            )
+        chosen[change.path] = found
+    return chosen
+
+
+def _aimed_at(
+    current: SurfaceMap,
+    aimed: dict[str, frozenset[str]],
+    path: str,
+    names: frozenset[str],
+) -> dict[str, str]:
+    """Tests aimed at *path*; one that only imports it must mention a changed name."""
+    found: dict[str, str] = {}
+    for test in current.tests:
+        if path not in aimed[test]:
+            continue
+        kind = current.links[test][path]
+        if kind == "import" and names and not names & current.words[test]:
+            continue
+        found[test] = kind
+    return found
+
+
+def _through_package(current: SurfaceMap, path: str) -> dict[str, str]:
+    """Tests importing anything from a package whose initializer is *path*."""
+    if Path(path).name != "__init__.py":
+        return {}
+    packages = tuple(f"{name}." for name in dotted_names(path))
+    return {
+        test: "package"
+        for test in current.tests
+        if any(name.startswith(packages) for name in current.imports[test])
+    }
+
+
+def _through_routes(current: SurfaceMap, change: Change) -> dict[str, str]:
+    """Tests calling a route whose handler uses a changed name of a file it imports."""
+    keys: set[str] = set()
+    for user in current.importers.get(change.path, ()):
+        for handler in current.handlers.get(user, {}).values():
+            if ((change.names - change.fields) | change.classes) & set(handler["uses"]):
+                keys.update(handler["keys"])
+    return {test: "route" for test in current.tests if keys & current.urls[test]}
+
+
+def _through_users(
+    current: SurfaceMap, aimed: dict[str, frozenset[str]], change: Change
+) -> dict[str, str]:
+    """Tests aimed at the files that import the changed file and use a changed name."""
+    users = {
+        user
+        for user in current.importers.get(change.path, ())
+        if change.names & current.words[user]
+    }
+    return {test: "through-user" for test in current.tests if users & aimed[test]}
+
+
+def _nearest(
+    current: SurfaceMap, aimed: dict[str, frozenset[str]], path: str
+) -> dict[str, str]:
+    """The tests of the closest files importing *path*, one hop up at a time, stopping
+    at the first hop that has any: 92 of 237 changed files have no test of their own."""
+    seen: set[str] = set()
+    frontier = {path}
+    while frontier:
+        found = {
+            folder: "conftest"
+            for node in frontier
+            for folder in current.fixtures.get(node, ())
+        }
+        found.update(
+            {test: "nearest" for test in current.tests if frontier & aimed[test]}
+        )
+        if found:
+            return found
+        seen |= frontier
+        frontier = {up for node in frontier for up in current.importers.get(node, ())}
+        frontier -= seen
+    return {}
+
+
+def linked(current: SurfaceMap, path: str) -> dict[str, str]:
+    """Every test linking to *path*, whatever a change selected from it."""
+    return {test: "linked" for test in current.tests if path in current.links[test]}
+
+
+#: The map of a tree with nothing a test can be aimed at.
+NO_MAP = SurfaceMap(frozenset(), (), {}, {}, {}, {}, {}, {}, {})
+
+
+@dataclass(frozen=True)
+class Picked:
+    """One tree's map and the tests chosen from it for one change."""
+
+    current: SurfaceMap
+    changes: list[Change]
+    chosen: dict[str, dict[str, str]]
+    parsed: int
+    seconds: float
+
+
+def pick(
+    tree: Path,
+    base: str | None,
+    paths: Iterable[str],
+    moved: Iterable[str] = (),
+) -> Picked:
+    """Remap *tree* and choose the tests for *paths*. With no *base* to compare, and
+    for a file *moved* here (its importers changed with it), the whole file counts."""
+    started = time.perf_counter()
+    named = [path for path in paths if is_source(path)]
+    if not named:
+        return Picked(NO_MAP, [], {}, 0, 0.0)
+    try:
+        files, parsed = read_facts(tree, cache_path(tree))
+    except subprocess.CalledProcessError:
+        files, parsed = {}, 0
+    current = build(files, [path for path in named if path not in files])
+    whole = {path for path in named if not base or path in set(moved)}
+    changes = [
+        Change(path, frozenset(), behaves_differently=True)
+        if path in whole
+        else change_in(path, _show(tree, str(base), path), _show(tree, "HEAD", path))
+        for path in named
+    ]
+    chosen = select(current, changes)
+    return Picked(current, changes, chosen, parsed, time.perf_counter() - started)
+
+
+def explain(picked: Picked) -> str:
+    """What the change touched, the tests it chose and how many it left out."""
+    lines = [
+        f"map updated in {picked.seconds:.2f}s ({picked.parsed} files re-read)",
+    ]
+    every: set[str] = set()
+    passing: set[str] = set()
+    for change in picked.changes:
+        tests = picked.chosen.get(change.path, {})
+        every |= set(tests)
+        passing |= set(linked(picked.current, change.path))
+        moved = ", ".join(sorted(change.names)[:6]) or (
+            "behaviour changed" if change.behaves_differently else "no behaviour change"
+        )
+        lines.append(f"{change.path}  [{moved}]  -> {len(tests)} tests")
+        lines.extend(f"    {kind:17s}{test}" for test, kind in sorted(tests.items()))
+    roots = Counter(test_root(test) for test in every)
+    areas = ", ".join(f"{root} ({count})" for root, count in sorted(roots.items()))
+    lines.append(f"{len(every)} test files chosen{f' in {areas}' if areas else ''}")
+    lines.append(f"{len(passing - every)} tests only pass through this code: left out")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    """`--explain BASE HEAD` prints the selection; no arguments refreshes the map."""
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--explain", nargs=2, metavar=("BASE", "HEAD"))
+    args = parser.parse_args()
+    tree = Path.cwd()
+    if args.explain:
+        base, head = args.explain
+        names = subprocess.run(
+            ["git", "-C", str(tree), "diff", "--name-only", base, head],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.split()
+        print(explain(pick(tree, base, names)))
+        return 0
+    started = time.perf_counter()
+    files, parsed = read_facts(tree, cache_path(tree))
+    current = build(files)
+    print(
+        f"surface map: {len(current.tests)} tests, {len(current.sources)} sources, "
+        f"{parsed} files re-read, {time.perf_counter() - started:.2f}s",
+        file=sys.stderr,
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
