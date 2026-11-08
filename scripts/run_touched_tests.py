@@ -635,12 +635,14 @@ def _package(package: dict[str, str], path: str) -> str:
 
 
 @functools.cache
-def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Each test file that starts a child Python, with the first-party files its child
-    imports; an import scan of the test's own file cannot see that code run."""
+def _launcher_reads(
+    tree: str,
+) -> tuple[tuple[str, frozenset[str], frozenset[str]], ...]:
+    """Each test file that starts a child Python, with every first-party file its child
+    imports and the ones it starts by name; a scan of the test's file sees neither."""
     modules = _module_files(tree)
     package = _package_map(tree)
-    reached: dict[str, frozenset[str]] = {}
+    reached: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
     imports: dict[str, frozenset[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
@@ -668,27 +670,58 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
                     pending.extend(imports[path])
         return frozenset(files)
 
+    def started(entries: set[str]) -> frozenset[str]:
+        """The file each of the *entries* names, without the packages above it."""
+        files: set[str] = set()
+        for name in entries:
+            if name.endswith(".*"):
+                files.update(
+                    path
+                    for module, paths in modules.items()
+                    if module.startswith(name[:-1])
+                    for path in paths
+                )
+                continue
+            parts = name.split(".")
+            for end in range(len(parts), 0, -1):
+                if found := modules.get(".".join(parts[:end])):
+                    files.update(found)
+                    break
+        return frozenset(files)
+
     for test, text in _suite_texts(tree):
         if "sys.executable" in text:
             entries = _child_entries(text)
-            reached[test] = closure(entries) | frozenset(
-                entry for entry in entries if entry.startswith("@script:")
-            )
-    return tuple((test, files) for test, files in reached.items() if files)
+            scripts = frozenset(e for e in entries if e.startswith("@script:"))
+            reached[test] = (closure(entries) | scripts, started(entries) | scripts)
+    return tuple(
+        (test, files, named) for test, (files, named) in reached.items() if files
+    )
 
 
-def launchers_reading(path: str) -> list[str]:
-    """Test files whose child Python processes import *path*."""
+def _launchers(path: str, *, started_only: bool) -> list[str]:
+    """Tests whose child Python imports *path*, or with *started_only* starts it."""
     marker = f"@script:{Path(path).name}" if path.startswith("scripts/") else None
     found = [
         reader
-        for test, files in _launcher_reads(str(Path.cwd()))
-        if path in files or (marker is not None and marker in files)
+        for test, files, named in _launcher_reads(str(Path.cwd()))
+        if path in (named if started_only else files)
+        or (marker is not None and marker in files)
         for reader in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
     ]
     return list(dict.fromkeys(found))
+
+
+def launchers_reading(path: str) -> list[str]:
+    """Test files whose child Python processes import *path*, however far down."""
+    return _launchers(path, started_only=False)
+
+
+def launchers_starting(path: str) -> list[str]:
+    """Test files whose child Python starts *path*; the rest only pass through it."""
+    return _launchers(path, started_only=True)
 
 
 def tests_reaching(path: str) -> list[str]:
@@ -1191,7 +1224,7 @@ def _touched_surfaces(
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
             if path.endswith(".py"):
-                readers += launchers_reading(path) + map_readers(path)
+                readers += launchers_starting(path) + map_readers(path)
                 plugin = path in _pytest_plugin_importers(str(Path.cwd()))
                 if plugin:
                     readers += import_readers(path)
@@ -1221,7 +1254,9 @@ def _touched_surfaces(
         elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)
-            launchers = launchers_reading(path)
+            # A deleted module crashes every child importing it, however far down.
+            present = _module_present(str(Path.cwd()), path)
+            launchers = (launchers_starting if present else launchers_reading)(path)
             python_roots.extend(named)
             python_roots.extend(launchers)
             python_roots.extend(plugin_readers(path))
@@ -1418,8 +1453,12 @@ def execute_gate(
 ) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
 
+    chosen: set[str] = set()
+
     def show(picked: surface_map.Picked) -> None:
         """Print what the push touched, what was chosen and what was left out."""
+        for tests in picked.chosen.values():
+            chosen.update(tests)
         if picked.changes:
             for line in surface_map.explain(picked).splitlines():
                 print(f"pre-push: {line}", flush=True)
@@ -1427,6 +1466,12 @@ def execute_gate(
     roots, web, unknown = touched_surfaces(
         paths, changes=changes, base=base, report=show
     )
+    if others := [root for root in roots if root not in chosen]:
+        print(
+            f"pre-push: {len(others)} more by other rules (shared guards, tests "
+            f"naming a changed file): {', '.join(others)}",
+            flush=True,
+        )
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
     # Scoped-only verification was explicitly requested with the display-read work.
     # Keep unknown code fail-closed until its owning surface is registered.

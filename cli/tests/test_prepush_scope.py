@@ -192,10 +192,10 @@ def test_a_change_to_existing_code_selects_the_tests_aimed_at_the_file(
     assert roots == ["services/api/tests/test_rounds.py"]
 
 
-def test_a_test_that_starts_python_selects_on_what_its_child_imports(
+def test_a_test_that_starts_python_selects_on_what_its_child_starts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The recorder cannot see a child process; its `-m`, script or `-c` imports do."""
+    """A child runs its `-m`, script and `-c` imports; deeper ones pass through."""
     _mapped_repo(tmp_path, monkeypatch)
     launch = "import subprocess, sys\n\n\ndef test_it():\n    subprocess.run({})\n"
     _commit(
@@ -230,12 +230,13 @@ def test_a_test_that_starts_python_selects_on_what_its_child_imports(
     source.write_text(VISIBILITY.replace("return LIMIT", "return LIMIT + 1"))
     roots, _, _ = gate.touched_surfaces(["services/api/src/ge_api/visibility.py"])
     assert roots == [
-        "cli/tests/test_warm.py",
-        "services/api/tests/test_rebuild.py",
         "services/api/tests/test_router_load.py",
-        "services/worker/tests/test_restart.py",
         "services/worker/tests/test_snippet.py",
         "services/api/tests/test_rounds.py",
+    ]
+    assert gate.launchers_starting("scripts/warm.py") == ["cli/tests/test_warm.py"]
+    assert gate.launchers_starting("services/worker/src/ge_worker/main.py") == [
+        "services/worker/tests/test_restart.py"
     ]
 
 
@@ -1000,6 +1001,32 @@ def test_new_source_linked_by_a_new_conftest_in_another_suite(
         assert "services/worker/tests/test_unrelated.py" not in roots
     else:
         assert not any(root.startswith("services/worker/") for root in roots)
+
+
+def test_a_child_importing_the_file_further_down_only_passes_through(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child runs the file it starts; what that file imports only passes through."""
+    _mapped_repo(tmp_path, monkeypatch)
+    hub = "services/api/src/ge_api/hub.py"
+    entry = "services/api/src/ge_api/entry.py"
+    reader = "services/worker/tests/test_start_entry.py"
+    _commit(
+        tmp_path,
+        {
+            hub: "def value():\n    return 1\n",
+            entry: "from ge_api.hub import value\n",
+            reader: (
+                "import subprocess, sys\n\ndef test_run():\n"
+                "    subprocess.run([sys.executable, '-m', 'ge_api.entry'])\n"
+            ),
+        },
+    )
+    assert gate.launchers_reading(hub) == [reader]
+    assert gate.launchers_starting(hub) == []
+    assert gate.launchers_starting(entry) == [reader]
+    assert reader not in gate.touched_surfaces([hub])[0]
+    assert reader in gate.touched_surfaces([entry])[0]
 
 
 @pytest.mark.parametrize("linked", [True, False])

@@ -142,8 +142,11 @@ class is built and names the class. A private helper counts as its public caller
 since no other file names it, and a moved file counts as changed throughout.
 
 The hook selects the changed tests, the tests that name each changed path, and the
-tests whose child Python processes import it. From the map, a file whose behaviour
-changed adds:
+tests whose child Python starts the file: its `-m` target, a script it runs, or what a
+`-c` snippet imports. A child importing the file further down only passes through it,
+unless the file was deleted, which crashes every child importing it. The hook prints
+the tests these rules add after the map's own selection. From the map, a file whose
+behaviour changed adds:
 
 1. Tests calling a route whose handler uses a changed name.
 2. Tests aimed at the file. A test is aimed at the three files it links to that the

@@ -1101,6 +1101,25 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
     assert "services/worker/tests" not in output
 
 
+def test_pre_push_prints_the_tests_the_map_did_not_choose(tmp_path: Path):
+    _calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/routers/tasks.py",
+        extra_base_paths=("services/worker/tests/test_names_it.py",),
+        base_file_text={
+            "services/worker/tests/test_names_it.py": (
+                "PATH = 'services/api/src/ge_api/routers/tasks.py'\n"
+            )
+        },
+        capture_all=True,
+    )
+    assert "pre-push: 1 test files chosen" in output
+    assert (
+        "pre-push: 1 more by other rules (shared guards, tests naming a changed "
+        "file): services/worker/tests/test_names_it.py" in output
+    )
+
+
 @pytest.mark.parametrize(
     ("path", "owner"),
     (
