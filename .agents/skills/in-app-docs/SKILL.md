@@ -14,7 +14,7 @@ Use this workflow whenever updating starter guides in `services/api/src/ge_api/d
 
 Never write limits, CLI commands, file paths, or UI labels from memory. Verify each claim against its source of truth:
 
-- **OKF architecture & dataset notes**: `okf/architectures/*.md`, `okf/datasets/*.md` (list the backing notes in each seed file's `"source_refs"`)
+- **OKF backing notes**: the guide's current `"source_refs"` entries and any relevant notes under `okf/` (`okf/architectures/*.md`, `okf/datasets/*.md`, `okf/runbooks/*.md`, `okf/adrs/*.md`, `okf/research/*.md`, `okf/schemas/*.md`; keep `"source_refs"` updated with the backing `okf/` paths)
 - **Task & Harness contracts / limits**: `packages/ge-core/src/ge_core/plugins/skill2env/contracts.py`, `packages/ge-core/src/ge_core/harness_package.py`, `packages/ge-core/src/ge_core/repo_tasks.py`
 - **API & Settings limits**: `services/api/src/ge_api/services/api_keys.py`, `services/api/src/ge_api/routers/settings.py`, `services/api/src/ge_api/routers/orgs.py`, `packages/ge-core/src/ge_core/credentials/usage.py`
 - **CLI subcommands & scaffold outputs**: `cli/src/ge_cli/`
@@ -57,4 +57,4 @@ Run only the checks that exercise the surfaces changed in your diff (from the re
   python3 scripts/suite_lock.py -- bash -c 'cd web && npm exec -- vitest run src/lib/docs-context.test.tsx -t "connects seeded guide targets to registered DOCS_TARGETS"'
   ```
 
-Keep opened PRs out of draft (`isDraft: false`) so the GitHub Actions `Code review` workflow (`.github/workflows/code-review.yml`, gated on `github.event.pull_request.draft == false`) and PR review bots run on every push (whereas local test verification runs through `.githooks/pre-push`). When addressing automated PR reviews, wait for all active review checks on the current HEAD (`Code review/review`, `chatgpt-codex-connector`, and `Greptile Review`) to complete before pushing a combined fix commit so `cancel-in-progress` workflows do not restart mid-run, validate every finding against the codebase, reply inline on each thread with the fix commit SHA or evidence, and resolve the thread.
+For PRs that touch code or seed/target files, keep the PR out of draft (`isDraft: false`) so the GitHub Actions `Code review` workflow (`.github/workflows/code-review.yml`, gated on `github.event.pull_request.draft == false`) and PR review bots run on every push (whereas local test verification runs through `.githooks/pre-push`, and prompt, skill, brief-text, docs, and rules-only changes retain the `CLAUDE.md` Git rule 10 review exemption). When addressing automated PR reviews, wait for all active review checks on the current HEAD (`Code review/review`, `chatgpt-codex-connector`, and `Greptile Review`) to complete before pushing a combined fix commit so `cancel-in-progress` workflows do not restart mid-run, validate every finding against the codebase, reply inline on each thread with the fix commit SHA or evidence, and resolve the thread.
