@@ -27595,6 +27595,19 @@
         "title": "SecurityReviewState",
         "type": "string"
       },
+      "SeedUpdate": {
+        "additionalProperties": false,
+        "description": "Whether updating guides from the repository also publishes them.",
+        "properties": {
+          "publish": {
+            "default": false,
+            "title": "Publish",
+            "type": "boolean"
+          }
+        },
+        "title": "SeedUpdate",
+        "type": "object"
+      },
       "SelfHostedReasoningRead": {
         "description": "A self-hosted model's reasoning as its server stated it at submission.",
         "properties": {
@@ -44578,6 +44591,50 @@
           }
         },
         "summary": "Seed Pages",
+        "tags": [
+          "docs"
+        ]
+      }
+    },
+    "/docs/seed/update": {
+      "post": {
+        "description": "Bring every checked-in guide's draft to its file, publishing on request.",
+        "operationId": "updateSeedPages",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SeedUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "title": "Response Updateseedpages",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Seed Pages",
         "tags": [
           "docs"
         ]
