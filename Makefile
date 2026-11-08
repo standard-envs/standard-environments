@@ -80,11 +80,10 @@ test: test-py test-web
 
 lint: lint-py type-py lint-web
 
-# Suites run through scripts/lanes/bounded_suite.py: four lanes of five-file pytest
-# processes within 4 GB and four cores, each on its own database, never `-n auto`.
+# Suites run through scripts/lanes/bounded_suite.py: one lane of five-file pytest
+# within 1 GB and one core, on a pool of ten slots, never `-n auto`.
 #
-# The suite lock serializes active chunks across worktrees, yielding to queued runs
-# after every active lane drains; lanes inside one suite have isolated databases.
+# A run holds its slot until it finishes. Other worktrees use the other slots.
 test-py:
 	uv run python scripts/lanes/bounded_suite.py gate --suite-lock packages services cli -- -m "not docker and not apex and not gcs and not live"
 

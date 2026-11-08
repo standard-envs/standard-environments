@@ -56,7 +56,7 @@ def quiet_lifespan(monkeypatch, tmp_path: Path):
         connected = False
 
         def __init__(self, *_args, **_kwargs) -> None:
-            """Accept and ignore the DSN, cache and Cloud SQL instance."""
+            """Accept and ignore the DSN and Cloud SQL instance."""
 
         async def start(self) -> None:
             """Nothing to start."""

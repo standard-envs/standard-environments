@@ -20,6 +20,9 @@ from ge_api.db.tables.identity import (
     User,
 )
 
+#: Events one Events API page holds; a shorter page means the feed has run out.
+PAGE_SIZE = 100
+
 
 class DeletedUser(BaseModel):
     id: str = Field(pattern=r"^user_[A-Za-z0-9]+$", max_length=256)
@@ -65,7 +68,8 @@ class WorkOSDeletionFeed:
         self._transport = transport
 
     async def fetch(self, after: str | None) -> list[DeletionEvent]:
-        params = {"events": "user.deleted", "limit": "100", "order": "asc"}
+        """One Events API page of `user.deleted` events after *after*, oldest first."""
+        params = {"events": "user.deleted", "limit": str(PAGE_SIZE), "order": "asc"}
         if after:
             params["after"] = after
         async with (
@@ -87,7 +91,7 @@ class WorkOSDeletionFeed:
                     raise ValueError("WorkOS event response exceeds size limit")
         document = json.loads(body)
         rows = document.get("data") if isinstance(document, dict) else None
-        if not isinstance(rows, list) or len(rows) > 100:
+        if not isinstance(rows, list) or len(rows) > PAGE_SIZE:
             raise ValueError("Invalid WorkOS event response")
         return [DeletionEvent.model_validate(row) for row in rows]
 
@@ -100,10 +104,29 @@ class IdentityLifecycle:
     async def reconcile(
         self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
     ) -> int:
+        """Apply one page of deletions and return how many events it held."""
+        return (await self._page(fetch))[0]
+
+    async def drain(
+        self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
+    ) -> int:
+        """Apply pages until one is short or leaves the cursor put; return events."""
+        read = 0
+        while True:
+            count, moved = await self._page(fetch)
+            read += count
+            if count < PAGE_SIZE or not moved:
+                return read
+
+    async def _page(
+        self, fetch: Callable[[str | None], Awaitable[list[DeletionEvent]]]
+    ) -> tuple[int, bool]:
+        """One page in one transaction: its event count and whether the cursor moved."""
         async with self._sessions() as session, session.begin():
             await identity_lock(session, f"workos-deletion-feed\n{self._provider}")
             cursor = await session.get(IdentityEventCursor, self._provider)
-            rows = await fetch(cursor.event_id if cursor else None)
+            before = cursor.event_id if cursor else None
+            rows = await fetch(before)
             for row in sorted(rows, key=lambda row: row.data.id):
                 await identity_lock(session, f"{self._provider}\n{row.data.id}")
                 await session.execute(
@@ -122,7 +145,7 @@ class IdentityLifecycle:
             if rows:
                 cursor.event_id = rows[-1].id
             cursor.checked_at = datetime.now(UTC)
-            return len(rows)
+            return len(rows), bool(rows) and rows[-1].id != before
 
     async def map_owners(
         self, rows: list[OwnerMapping], *, apply: bool = False

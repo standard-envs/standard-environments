@@ -5,6 +5,8 @@ import litellm
 import pytest
 from harbor.models.agent.context import AgentContext
 
+from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
+
 
 def _agent(tmp_path, **kwargs):
     from ge_core.benchmark_agents.archipelago_responses import (
@@ -40,6 +42,34 @@ def _response(*, output=None, status="completed", usage=None, **extra):
 
 def _transcript(tmp_path):
     return json.loads((tmp_path / "transcript.json").read_text())
+
+
+async def test_a_flagged_model_passes_cache_points_to_aresponses(tmp_path, monkeypatch):
+    """The Responses port forwards the route flag into aresponses."""
+    requests = []
+    points = [{"location": "message", "role": "system"}]
+
+    async def responses(**kwargs):
+        requests.append(kwargs)
+        return _response(
+            output=[
+                {
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "ok"}],
+                }
+            ]
+        )
+
+    monkeypatch.setattr(litellm, "aresponses", responses)
+    await _agent(
+        tmp_path,
+        extra_env={
+            "OPENAI_API_KEY": "sk-scoped-test-key",
+            PROMPT_CACHE_MODELS_ENV: json.dumps({"openai/test-model": points}),
+        },
+    ).run("work", SimpleNamespace(exec=lambda **_kwargs: None), AgentContext())
+
+    assert requests[0]["cache_control_injection_points"] == points
 
 
 async def test_one_native_request_preserves_input_options_and_scoped_route(

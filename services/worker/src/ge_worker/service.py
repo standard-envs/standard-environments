@@ -111,6 +111,7 @@ from ge_api.services.gateway_login_models import (
     sweep_stale_login_models,
 )
 from ge_api.services.harness_releases import sync_harness_releases
+from ge_api.services.identity_sync import sync_identities
 from ge_api.services.job_log_redaction import (
     JobLogRedactionUnavailable,
     JobLogRedactionUncertified,
@@ -6333,6 +6334,20 @@ class JobService:
         if errors:
             raise RuntimeError("harness release sync failed -- " + "; ".join(errors))
         return sum(outcome.synced or 0 for outcome in report.outcomes)
+
+    async def sync_workos_identities(self) -> int:
+        """Drain WorkOS deletions, then fill profiles; a failure logs ERROR."""
+        key = get_api_settings().workos_api_key
+        try:
+            synced = await sync_identities(
+                self._sessionmaker,
+                self._services.settings.identity,
+                key.get_secret_value() if key is not None else "",
+            )
+        except Exception:
+            logger.exception("identity sync pass failed")
+            raise
+        return synced.deleted + synced.filled
 
     async def list_cli_models(self) -> int:
         """One `cli-model-listing` pass: run requested listings with users' own

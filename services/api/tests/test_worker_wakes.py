@@ -19,7 +19,6 @@ import ge_api.services.task_share_invalidation as invalidation_module
 from ge_api.db.tables import User
 from ge_api.services.image_compose import ComposeCancelled, _run
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import (
     LIVE_CHANNEL,
     WorkerWakes,
@@ -217,7 +216,6 @@ async def test_committed_suspension_wakes_after_releasing_read_session(
     wakes = WorkerWakes()
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),
@@ -281,7 +279,6 @@ async def test_orderly_listener_close_interrupts_subscribed_worker_wait(
     wakes = WorkerWakes()
     listener = TaskShareAuthorizationListener(
         "unused",
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),
@@ -323,7 +320,6 @@ async def test_listener_disconnect_interrupts_active_child(monkeypatch) -> None:
     wakes = WorkerWakes()
     listener = TaskShareAuthorizationListener(
         "unused",
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),
@@ -393,7 +389,6 @@ async def test_listener_reconnect_restores_waits_and_reads_gap_changes(
     monkeypatch.setattr(invalidation_module, "TASK_SHARE_RECONNECT_DELAYS", (0,))
     listener = TaskShareAuthorizationListener(
         "unused",
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(resync,),
         on_disconnect=(wakes.disconnect,),

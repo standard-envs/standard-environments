@@ -471,6 +471,15 @@ def _credential_key(credential: ModelCredentialRef | None) -> object:
     return (credential.credential_id, credential.secret_ref)
 
 
+def _budget_input_rate(price: ModelPrice) -> Decimal:
+    """The highest per-token rate a marked prompt can be billed at."""
+    return max(
+        price.input_usd_per_token,
+        price.input_cache_read_usd_per_token or Decimal(0),
+        price.input_cache_write_usd_per_token or Decimal(0),
+    )
+
+
 class DirectOpenRouterGateway(ModelGateway):
     def __init__(
         self,
@@ -565,6 +574,8 @@ class DirectOpenRouterGateway(ModelGateway):
         *,
         spent_usd: float = 0.0,
     ) -> ModelRoute:
+        """Admit one OpenRouter route under the caller's spend ceiling.
+        The estimate uses the highest of input, cache-read, and cache-write."""
         if (
             credential.provider is not CredentialProvider.OPENROUTER
             or credential.kind is not CredentialKind.API_KEY
@@ -622,7 +633,7 @@ class DirectOpenRouterGateway(ModelGateway):
         estimate = Decimal(selection.attempts) * sum(
             (
                 Decimal(selection.token_bound)
-                * (target.price.input_usd_per_token + target.price.output_usd_per_token)
+                * (_budget_input_rate(target.price) + target.price.output_usd_per_token)
                 + (target.price.request_usd or Decimal(0))
                 for target in route_targets
             ),

@@ -150,17 +150,23 @@ def recording(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Recording:
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(coverage_map, "make_gate_temp_dir", lambda *args: str(scratch))
-    monkeypatch.setattr(coverage_map, "SuiteLock", _Lock)
+    monkeypatch.setattr(
+        coverage_map,
+        "acquire_slots",
+        lambda count: _Lock(list(range(count))),
+    )
     monkeypatch.setattr(coverage_map.bounded_suite, "chunks", _chunks)
     monkeypatch.setattr(coverage_map.bounded_suite, "run", fixture.run)
     return fixture
 
 
 class _Lock:
-    """A recorder lock double that never enters the shared test lane."""
+    """A recorder slot double that never enters the shared test lane."""
 
-    def acquire(self) -> None:
-        """Admit the deterministic runner double."""
+    def __init__(self, indexes: list[int]) -> None:
+        """Keep the worker ids the recording would have locked."""
+        self.indexes = indexes
+        self.inherited: tuple[int, ...] = ()
 
     def close(self) -> None:
         """Release the deterministic runner double."""

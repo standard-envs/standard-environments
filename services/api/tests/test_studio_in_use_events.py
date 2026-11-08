@@ -519,7 +519,6 @@ async def test_real_committed_release_wakes_only_the_affected_wait(engine, monke
     """An unrelated commit does not reread; the real release wakes the SQL wait."""
     from ge_api.services import studio_control as control
     from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-    from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
     from ge_api.services.worker_wakes import WorkerWakes
 
     factory = async_sessionmaker(engine, expire_on_commit=False)
@@ -568,7 +567,6 @@ async def test_real_committed_release_wakes_only_the_affected_wait(engine, monke
     wakes = WorkerWakes()
     listener = TaskShareAuthorizationListener(
         engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),
@@ -733,7 +731,6 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
     from ge_api.services import endpoints
     from ge_api.services import studio_control as control
     from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-    from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
     from ge_api.services.worker_wakes import WorkerWakes
     from ge_core.models.self_hosted import gateway_alias
 
@@ -796,7 +793,6 @@ async def test_terminal_commit_racing_alias_refresh_cannot_lose_wake(
 
     listener = TaskShareAuthorizationListener(
         engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),

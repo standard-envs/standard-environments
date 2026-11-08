@@ -40,7 +40,6 @@ from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.watched_groups import launch_watched_groups
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
 from ge_api.settings import ApiSettings, get_api_settings
@@ -70,7 +69,7 @@ from ge_worker.control_lease import (
 from ge_worker.instance_lock import acquire_instance_locks
 from ge_worker.plugin_runs import PluginRunActivities, build_plugin_run_deps
 from ge_worker.repo_imports import RepoImportActivities
-from ge_worker.schedules import ensure_reconcile
+from ge_worker.schedules import ensure_reconcile, identity_sync_every
 from ge_worker.schema_gate import (
     DatabaseSchemaMismatch,
     DatabaseSchemaUnreadable,
@@ -141,7 +140,6 @@ async def serve(settings: WorkerSettings) -> None:
         await assert_database_schema_current(sessionmaker)
         listener = TaskShareAuthorizationListener(
             database.required_database_url(),
-            TrialStreamAuthorizationCache(),
             cloud_sql_instance=database.cloud_sql_instance,
             cloud_sql_impersonate=database.cloud_sql_impersonate,
             channels={
@@ -258,6 +256,9 @@ async def serve(settings: WorkerSettings) -> None:
                 settings,
                 deployment=get_settings().deployment,
                 dispatcher_id=temporal.dispatcher_workflow_id,
+                identity_sync=identity_sync_every(
+                    get_api_settings(), get_settings().identity
+                ),
             )
             await start_dispatcher(
                 client, temporal, settings.activity_heartbeat_seconds

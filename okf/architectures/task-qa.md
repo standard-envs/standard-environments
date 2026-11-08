@@ -402,7 +402,10 @@ reconnect wakes subscriptions to reread durable state; a new HTTP connection alw
 receives a fresh ready snapshot. A listener disconnect wakes existing streams for one
 fresh authorization read before closing with a reconnect frame. New connections return
 503 before any database read until LISTEN is available again. Wire keepalives every
-15 seconds read no database state.
+15 seconds read no database state. Trial streams (2026-11-07) subscribe to the same hints
+under keys of their own, scoped by `identify` to what their read right rests on and following the
+same LISTEN-loss rule (`live-events.md`); the shared listener carries no `ge_task_share_invalidation`
+channel and no authorization cache any more.
 Credential expiry is a one-shot authorization deadline. Idle and 6,600-second lifetime
 deadlines bound command waiting across keepalives and reconnects. Once actionable work
 arrives, `/next` completes under its existing bounded HTTP retry rules rather than the

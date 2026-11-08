@@ -10,7 +10,6 @@ from pathlib import Path
 
 import pytest
 
-from scripts import suite_lock
 from scripts.lanes import bounded_suite
 
 REPO = Path(__file__).resolve().parents[2]
@@ -21,10 +20,10 @@ GATE = bounded_suite.BUDGETS["gate"]
 @pytest.mark.parametrize(
     ("name", "limit", "lanes"),
     [
-        ("gate", None, 4),
+        ("gate", None, 1),
         ("gate", "1", 1),
-        ("gate", "2", 2),
-        ("gate", "99", 4),
+        ("gate", "2", 1),
+        ("gate", "99", 1),
         ("recording", None, 2),
         ("recording", "1", 1),
         ("recording", "2", 2),
@@ -52,7 +51,10 @@ def test_main_caps_lanes_without_increasing_each_lanes_resources(
         return [targets]
 
     def run(
-        planned: list[list[str]], budget: bounded_suite.Budget, args: list[str]
+        planned: list[list[str]],
+        budget: bounded_suite.Budget,
+        args: list[str],
+        **_k: object,
     ) -> int:
         """Check the lane cap reaches execution without losing targets or limits."""
         assert planned == [["test_one.py"]] and args == []
@@ -61,6 +63,18 @@ def test_main_caps_lanes_without_increasing_each_lanes_resources(
         assert budget.memory_mb == 1024 * lanes and budget.cpus == lanes
         return 0
 
+    class _Slots:
+        """A lane slot that does not touch the machine pool."""
+
+        def __init__(self, count: int) -> None:
+            """Remember how many slots the run asked for."""
+            self.indexes = list(range(count))
+            self.inherited: tuple[int, ...] = ()
+
+        def close(self) -> None:
+            """Release nothing; the test never locked a slot."""
+
+    monkeypatch.setattr(bounded_suite, "acquire_slots", _Slots)
     monkeypatch.setattr(bounded_suite, "enter", enter)
     monkeypatch.setattr(bounded_suite, "chunks", chunks)
     monkeypatch.setattr(bounded_suite, "run", run)
@@ -135,7 +149,7 @@ def test_a_capped_machine_runs_inside_a_scope_without_swap(
     assert recording[: len(scope)] == scope
     assert recording[len(scope) : len(scope) + 3] == ["nice", "-n", "19"]
     gate = bounded_suite.wrapper(GATE)
-    assert "MemoryMax=4096M" in gate and "CPUQuota=400%" in gate
+    assert "MemoryMax=1024M" in gate and "CPUQuota=100%" in gate
     assert "nice" not in gate
 
 
@@ -566,13 +580,13 @@ def _run(
     tmp_path: Path,
     files: dict[str, str],
     lanes: int = 1,
-    lock: bounded_suite.Lock | None = None,
+    workers: list[int] | None = None,
 ) -> int:
     """Run *files* as tests through the bounded runner, a file to each chunk."""
     _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n", **files})
     planned = bounded_suite.chunks(sorted(str(tmp_path / name) for name in files), 1)
     budget = bounded_suite.Budget("t", lanes, 512, 1, background=False)
-    return bounded_suite.run(planned, budget, [], cwd=tmp_path, lock=lock)
+    return bounded_suite.run(planned, budget, [], cwd=tmp_path, workers=workers)
 
 
 def test_lanes_run_on_their_own_worker_databases(tmp_path: Path) -> None:
@@ -623,98 +637,16 @@ def test_a_process_over_its_share_ends_the_run(
     assert _run(tmp_path, files) == bounded_suite.OVER_BUDGET
 
 
-class _Queue:
-    """A lock one run starts waiting for once the first chunk has run, recording
-    when it was handed over."""
-
-    def __init__(self, tmp_path: Path) -> None:
-        """Nothing handed over yet."""
-        self.handed: list[set[str]] = []
-        self.tmp_path = tmp_path
-
-    def queued(self) -> bool:
-        """Wanted from the first chunk's end until it has been handed over once."""
-        return not self.handed and (self.tmp_path / "ran_0").exists()
-
-    def step_aside(self) -> None:
-        """Note which chunks had finished when the lock changed hands."""
-        self.handed.append({path.name for path in self.tmp_path.glob("ran_*")})
-
-
-def test_a_waiting_run_gets_the_lock_between_chunks(tmp_path: Path) -> None:
-    """A recording hands the suite lock to a queued gate before its next chunk."""
-    ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
-    ran += "\n\ndef test_ran():\n    pass\n"
-    files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(2)}
-    lock = _Queue(tmp_path)
-    assert _run(tmp_path, files, lock=lock) == 0
-    assert lock.handed == [{"ran_0"}]
-    assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1"}
-
-
-def test_each_admitted_turn_runs_a_chunk_before_honoring_another_waiter(
-    tmp_path: Path,
-) -> None:
-    """A previous holder immediately requeues, so every new turn must make progress."""
-    handed: list[set[str]] = []
-
-    class Requeued:
-        """Keep the previous holder queued during every admitted turn."""
-
-        def queued(self) -> bool:
-            """The previous holder wants the lock back immediately."""
-            return True
-
-        def step_aside(self) -> None:
-            """Reject a handoff that did not complete new chunk work this turn."""
-            finished = {path.name for path in tmp_path.glob("ran_*")}
-            assert len(finished) == len(handed) + 1
-            handed.append(finished)
-
-    ran = "import pathlib\npathlib.Path({!r}, 'ran_{}').write_text('')\n"
-    ran += '\n\ndef test_ran():\n    """Complete a generated no-op test."""\n    pass\n'
-    files = {f"test_{n}.py": ran.format(str(tmp_path), n) for n in range(3)}
-    assert _run(tmp_path, files, lock=Requeued()) == 0
-    assert handed == [{"ran_0"}, {"ran_0", "ran_1"}]
-    assert {path.name for path in tmp_path.glob("ran_*")} == {"ran_0", "ran_1", "ran_2"}
-
-
-def test_the_suite_lock_holder_sees_a_queued_run_and_lets_it_go_first(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A run waiting on the lock holds the turn lock; stepping aside lets it run,
-    then takes the lock back once it ends."""
-    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
-    marker = tmp_path / "gate-ran"
-    holder = suite_lock.SuiteLock()
-    holder.acquire()
-    script = REPO / "scripts/suite_lock.py"
-    code = f"import pathlib; pathlib.Path({str(marker)!r}).write_text('')"
-    waiter = subprocess.Popen(
-        [
-            sys.executable,
-            "-c",
-            "import runpy, sys, suite_lock as s; "
-            f"s.LOCK_DIRECTORY = {str(tmp_path / 'locks')!r}; "
-            f"sys.argv = ['suite_lock.py', '--', {sys.executable!r}, '-c', {code!r}]; "
-            "raise SystemExit(s.main())",
-        ],
-        cwd=script.parent,
-        env=os.environ | {"PYTHONPATH": str(script.parent)},
+def test_a_slot_index_is_the_worker_identity(tmp_path: Path) -> None:
+    """The lane's database follows the slot it holds, not its place in the run."""
+    record = (
+        "import os, pathlib\n\n\ndef test_lane():\n"
+        f"    pathlib.Path({str(tmp_path)!r}, os.environ['PYTEST_XDIST_WORKER'])"
+        ".write_text('')\n"
     )
-    try:
-        deadline = time.monotonic() + 30
-        while not holder.queued():
-            assert time.monotonic() < deadline, "the waiting run never queued"
-            time.sleep(0.05)
-        assert not marker.exists()
-        holder.step_aside()
-        assert marker.exists()
-        assert waiter.wait(timeout=30) == 0
-        assert not holder.queued()
-    finally:
-        waiter.kill()
-        holder.close()
+    files = {f"test_{n}.py": record for n in range(2)}
+    assert _run(tmp_path, files, lanes=2, workers=[4, 7]) == 0
+    assert {"gw4", "gw7"} <= {path.name for path in tmp_path.iterdir()}
 
 
 def test_a_chunk_over_its_share_runs_again_a_file_at_a_time(

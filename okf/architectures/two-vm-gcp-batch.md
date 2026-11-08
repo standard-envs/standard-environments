@@ -856,6 +856,12 @@ New handles use schema 5 so older workers refuse both preparation holds and the 
 
 ## State changes arrive as events (2026-10-30)
 
+The agent VM's live-relay writes arrive the same way (2026-11-07): the Batch bucket's
+`OBJECT_FINALIZE` notification on `jobs/` (`infra/gcpbatch/relay_events.tf`, topic
+`ge-batch-relay-events`) lets the worker wake the open trial streams of a trial the moment a
+batch, `meta.json` or `restart.json` lands (`live_relay.relay_notice`), so the API no longer rereads
+the bucket on a timer. It observes the bucket and changes nothing in it.
+
 With `GE_GCPBATCH__EVENTS_TOPIC` set, `client._build` gives every Batch job a
 `JOB_STATE_CHANGED` notification on that topic (`ge-batch-events`,
 `infra/gcpbatch/batch_events.tf`); unset, jobs end only through the reconcile. A recorded

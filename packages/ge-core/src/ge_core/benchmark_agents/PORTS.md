@@ -959,6 +959,11 @@ corrects the source wait path, which sends instead of waiting. Uncertain
 completion fails and tears down the server without replay, recovery or an
 inferred shell status.
 
+A command given a `duration` also sends a second signal, on a token only the
+final-step wait ever waits on, because the foreground `wait-for` client can outlive
+an expired duration and consume the first signal. That final wait blocks on each
+pending action's token under the tool deadline and reads the statuses once.
+
 A completed `execute` result reports the model command's actual shell
 `exit_code` and sets `success` from that value. The separate completion signal
 only establishes that the status was captured. Visible output keeps the source's

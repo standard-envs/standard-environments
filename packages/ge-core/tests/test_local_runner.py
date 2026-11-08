@@ -53,6 +53,7 @@ from ge_core.models.credential import (
 )
 from ge_core.models.job_env import JOB_ENV_SELECTOR_VALUES
 from ge_core.models.market import CredentialSource
+from ge_core.models.provider_upstreams import PROMPT_CACHE_MODELS_ENV
 from ge_core.pinned_clis import UPDATE_OFF, judge_minimum_env
 from ge_core.ports.model_gateway import (
     GatewayKind,
@@ -200,6 +201,116 @@ def test_openrouter_route_uses_private_role_channel_and_exact_harbor_config(
                 update={"harbor_job_config": {"agents": [{"name": "aider"}]}}
             )
         )
+
+
+def _cache_route(
+    observed: datetime,
+    targets: tuple[tuple[str, Decimal | None], ...],
+) -> ModelRoute:
+    """A direct OpenRouter route; each target is (model id, cache-write price)."""
+    return ModelRoute(
+        route_id=uuid4(),
+        gateway_kind=GatewayKind.DIRECT_OPENROUTER,
+        provider=CredentialProvider.OPENROUTER,
+        credential_id=uuid4(),
+        credential_source=CredentialSource.BYO_API_KEY,
+        endpoint="https://snapshot.openrouter.example/api/v1",
+        catalog_observed_at=observed,
+        fresh_until=observed + timedelta(minutes=5),
+        targets=tuple(
+            ModelRouteTarget(
+                ordinal=ordinal,
+                harness="atlas",
+                provider_model_id=model_id,
+                harbor_model_name=f"openrouter/{model_id}",
+                price=ModelPrice(
+                    input_usd_per_token=Decimal("0.000001"),
+                    output_usd_per_token=Decimal("0.000002"),
+                    observed_at=observed,
+                    input_cache_write_usd_per_token=write_price,
+                ),
+            )
+            for ordinal, (model_id, write_price) in enumerate(targets)
+        ),
+        total_estimated_usd=Decimal("0.3"),
+        runtime=ProviderRuntimeRoute(
+            api_key_env="OPENROUTER_API_KEY",
+            base_url_env="OPENROUTER_BASE_URL",
+            base_url="https://snapshot.openrouter.example/api/v1",
+        ),
+    )
+
+
+def _cache_spec(route: ModelRoute) -> JobSpec:
+    """A job whose agent credential can carry the route's OpenRouter key."""
+    return _spec(
+        harbor_job_config={
+            "agents": [
+                {
+                    "name": "atlas",
+                    "model_name": route.targets[0].harbor_model_name,
+                }
+            ]
+        },
+        credential=env_for(
+            CredentialProvider.OPENROUTER,
+            CredentialKind.API_KEY,
+            "sk-or-v1-runner-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
+        ),
+        model_route=route,
+    )
+
+
+def test_agent_env_carries_the_cache_models_flag_for_a_write_priced_target(
+    tmp_path: Path,
+) -> None:
+    """The agent channel maps each model that needs markers to its own points."""
+    observed = datetime.now(UTC)
+    write = Decimal("0.000000125")
+    route = _cache_route(
+        observed,
+        (
+            ("qwen/qwen3.7-flash", write),
+            ("google/gemini-3.7-flash", write),
+            ("openai/gpt-4.1", None),
+            ("anthropic/claude-haiku-4.5", None),
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _cache_spec(route)
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert json.loads(agent.env[PROMPT_CACHE_MODELS_ENV]) == {
+        "openrouter/qwen/qwen3.7-flash": [
+            {"location": "message", "role": "system"},
+            {"location": "message", "index": -1},
+        ],
+        "openrouter/google/gemini-3.7-flash": [
+            {"location": "message", "role": "system"},
+        ],
+        "openrouter/anthropic/claude-haiku-4.5": [
+            {"location": "message", "role": "system"},
+            {"location": "message", "index": -1},
+        ],
+    }
+    assert PROMPT_CACHE_MODELS_ENV not in verifier.env
+    assert PROMPT_CACHE_MODELS_ENV not in runner._child_env(spec)
+
+
+def test_agent_env_has_no_cache_flag_when_no_target_needs_markers(
+    tmp_path: Path,
+) -> None:
+    """A route whose prices need no markers leaves the agent env unchanged."""
+    observed = datetime.now(UTC)
+    route = _cache_route(observed, (("openai/gpt-4.1", None),))
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+    spec = _cache_spec(route)
+
+    agent, _verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert PROMPT_CACHE_MODELS_ENV not in agent.env
+    assert agent.env["OPENROUTER_BASE_URL"] == route.endpoint
 
 
 def test_a_reasoning_effort_kwarg_rides_beside_the_admitted_route(

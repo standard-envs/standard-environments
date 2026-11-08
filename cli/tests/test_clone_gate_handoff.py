@@ -88,8 +88,8 @@ if target.name == 'bounded_suite.py':
     original_run = bounded_suite.run
 
     def enter(budget):
-        """Assert the production per-lane cap while controlling this small probe."""
-        assert (budget.lanes, budget.memory_mb, budget.cpus) == (2, 2048, 2)
+        """Assert the one-lane gate cap while controlling this small probe."""
+        assert (budget.lanes, budget.memory_mb, budget.cpus) == (1, 1024, 1)
         emit(
             'resource-entry',
             budget=[budget.lanes, budget.memory_mb, budget.cpus],
@@ -128,13 +128,13 @@ label = (
     else 'waiting'
 )
 active = (root / 'active').open('a')
-mode = fcntl.LOCK_SH if role == 'holder' else fcntl.LOCK_EX
-fcntl.flock(active, mode | fcntl.LOCK_NB)
+fcntl.flock(active, fcntl.LOCK_SH | fcntl.LOCK_NB)
 values = dict(
     role=role,
     label=label,
     pid=os.getpid(),
     cwd=os.getcwd(),
+    worker=os.environ.get('PYTEST_XDIST_WORKER'),
     content=Path('cli/tests/test_clone_first.py').read_text(),
 )
 address = ('127.0.0.1', int(os.environ['GE_CLONE_PROBE_PORT']))
@@ -230,11 +230,8 @@ def clone_gate_trial(
 
         try:
             holder = start("holder")
-            initial = [next_work(), next_work()]
-            assert {(value["event"], value.get("label")) for value in initial} == {
-                ("start", "first"),
-                ("start", "second"),
-            }
+            first = next_work()
+            assert (first["event"], first.get("label")) == ("start", "first"), first
             if mutate_checkout:
                 (repo / PROBES[0]).write_text("VALUE = 99\n")
                 subprocess.run(
@@ -243,9 +240,17 @@ def clone_gate_trial(
                     check=True,
                 )
             waiter = start("waiter")
-            queued = next_work()
-            assert queued["event"] == "queued", queued
-            for label in ("first", "second"):
+            waiting = None
+            while waiting is None:
+                value = next_work()
+                if value["event"] == "queued":
+                    continue
+                assert (value["event"], value.get("label")) == ("start", "waiting"), (
+                    value
+                )
+                waiting = value
+            assert waiting["worker"] != first["worker"]
+            for label in ("first", "waiting"):
                 channels[label].sendall(b"x")
             ended: set[str] = set()
             while len(ended) < 5:
@@ -258,23 +263,18 @@ def clone_gate_trial(
             assert holder_result.returncode == 0, holder_result.stdout
             assert waiter_result.returncode == 0, waiter_result.stdout
             completed = True
-            waiting = next(
-                value["time"]
-                for value in events
-                if value["event"] == "start" and value["label"] == "waiting"
-            )
+            waiting_at = waiting["time"]
             measurement.update(
                 {
                     "pending_holder_chunks_before_waiter": sum(
                         value["event"] == "start"
-                        and value.get("label") in {"third", "fourth"}
-                        and value["time"] < waiting
+                        and value.get("label") in {"second", "third", "fourth"}
+                        and value["time"] < waiting_at
                         for value in events
                     ),
-                    "queue_to_waiter_ms": (waiting - queued["time"]) * 1000,
                     "events": events,
                     "repo": str(repo),
-                    "budget": {"lanes": 2, "memory_mb": 2048, "cpus": 2},
+                    "budget": {"lanes": 1, "memory_mb": 1024, "cpus": 1},
                     "holder_output": holder_result.stdout,
                     "waiter_output": waiter_result.stdout,
                 }

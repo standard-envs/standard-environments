@@ -190,6 +190,10 @@ class ApiSettings(BaseSettings):
     workos_api_key: SecretStr | None = Field(
         default=None, validation_alias="WORKOS_API_KEY", exclude=True
     )
+    #: The WorkOS webhook's signing secret; unset, `/workos/webhook` answers 404.
+    workos_webhook_secret: SecretStr | None = Field(
+        default=None, validation_alias="WORKOS_WEBHOOK_SECRET", exclude=True
+    )
     #: The GitHub App (`GE_API_GITHUB_APP_*`); repo sources are off when unset.
     github_app_id: int | None = None
     github_app_slug: str | None = None

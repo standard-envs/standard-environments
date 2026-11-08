@@ -49,6 +49,7 @@ def test_zero_wrapper_uses_owned_database_and_restores_environment(
             )
         )
 
+    monkeypatch.delenv("PYTEST_XDIST_WORKER", raising=False)
     monkeypatch.setenv(
         "GE_API_TEST_DATABASE_URL", "postgresql+asyncpg://ge:ge@localhost/ge_test_owned"
     )
@@ -68,6 +69,56 @@ def test_zero_wrapper_uses_owned_database_and_restores_environment(
         "dropped",
     ]
     assert os.environ["GE_API_CLOUD_SQL_INSTANCE"] == "original"
+
+
+@pytest.mark.parametrize("worker", ["gw0", "gw9"])
+def test_zero_wrapper_gives_each_lane_its_own_template_base(
+    monkeypatch: pytest.MonkeyPatch, worker: str
+) -> None:
+    """A slot suffix keeps two Zero gates from renaming one migration template."""
+    from ge_api import testing
+
+    seen: list[tuple[str, str]] = []
+
+    @contextmanager
+    def database(dsn: str, *, purpose: str):
+        """Record the base URL the gate asks to migrate."""
+        seen.append((dsn, purpose))
+        yield "postgresql://ge:ge@localhost/ge_test_owned"
+
+    def run(*_args, **_kwargs):
+        """Stand in for the npm test subprocess."""
+
+    monkeypatch.delenv("GE_API_TEST_DATABASE_URL", raising=False)
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", worker)
+    monkeypatch.setattr(testing, "temporary_migrated_database", database)
+    monkeypatch.setattr(wrapper.subprocess, "run", run)
+    wrapper.run_tests()
+    assert seen == [
+        (
+            f"postgresql+asyncpg://ge:ge@localhost:5432/ge_test_zero_gate_{worker}",
+            "zero-node-gate",
+        )
+    ]
+
+
+def test_zero_wrapper_rejects_an_unsafe_lane_identity(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker id other than gwN is refused before a database name is built."""
+    from ge_api import testing
+
+    def database(dsn: str, *, purpose: str):
+        """A reached database means the bad identity was accepted."""
+        raise AssertionError(dsn)
+
+    monkeypatch.setenv(
+        "GE_API_TEST_DATABASE_URL", "postgresql://ge:ge@localhost/ge_test_owned"
+    )
+    monkeypatch.setenv("PYTEST_XDIST_WORKER", "../shared")
+    monkeypatch.setattr(testing, "temporary_migrated_database", database)
+    with pytest.raises(ValueError, match="gwN"):
+        wrapper.run_tests()
 
 
 @pytest.mark.parametrize(

@@ -194,37 +194,18 @@ exempts the change (docs, rules files, prompt text), and name which in the PR bo
 Necessary language checks such as `tsc` may still require project context; state
 that scope separately from test selection. The hook runs its selection through its
 own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
-of plain pytest processes on four lanes within 4 GB and four cores, each lane under
-an xdist worker identity and so on its own fresh worker database.
+of one pytest process on one lane within 1 GB and one core. The process holds one
+slot of ten (`~/.cache/ge-gate/ge-lane-<n>.lock`) and its worker id is `gw<n>`, so
+its database is that slot's and another run cannot drop it.
 
-Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Host suite serialization and lane budgets are unchanged.
+Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage, holds only its lane slot, and takes the clone lock back when pytest ends. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` for the command, so a plain pytest does not use the unsuffixed shared database. The Zero gate appends that `gw<n>` to `ge_test_zero_gate` before it builds the migration template, so two Zero gates do not rename one template.
 
-Direct test commands acquire `scripts.suite_lock.clone_gate` on the clone git directory's
-`ge-prepush.lock` before taking `SuiteLock`, and hold both through command completion.
-The clone gate covers the hook's initial contract tests, which precede its suite lock.
-
-An optional positive `GE_TEST_MAX_LANES` caps both gate and recording concurrency;
-`GE_TEST_MAX_LANES=1 git push` runs the selected gate serially, retaining each lane's
-1 GB memory and one-core allowance.
-Invalid caps fail before execution, and a cap above the budget cannot add lanes.
-The bounded runner's `--suite-lock` mode acquires the host lock after resource
-setup and target expansion. Gates and `make test-py`, `test-api`, `test-worker`,
-`test-orchestrator`, and the current Makefile's `contracts-temp` guard use this
-mode and hand the lock to a queued run after every active chunk has ended. No
-test processes from the two runs overlap.
-Each admitted turn starts a batch before yielding again, so requeued holders
-cannot exchange the lock without running tests. The recording uses the same handoff.
-The hook's chunked pytest stage also hands over the clone. `clone_gate` leaves its queue
-and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier
-passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which
-checks that they still name the files at PATH. A push queued behind the gate holds
-`ge-prepush.lock.turn` while it waits. When the active chunks end, the runner releases the
-suite lock and the clone, lets that push take its turn, then retakes the clone and the suite
-lock in that order, holding each turn while it waits so the push that took the clone
-yields back after a chunk. It stops with "push again" if the lock file was replaced or a legacy gate
-now owns it. Contract, static and web stages, a runner started without those descriptors, and
-legacy hooks keep the clone for their whole command.
-The default budget is unchanged. A chunk never
+An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise the gate above one lane or the pool above ten.
+`GE_TEST_MAX_LANES=1` leaves the gate at its one lane, 1 GB and one core; the recording drops from two lanes to one.
+Invalid caps fail before execution.
+The bounded runner takes its slots after resource setup and target expansion, including `make test-py`, `test-api`, `test-worker`, `test-orchestrator`, `test-cli` and the current Makefile's `contracts-temp` guard. A run holds its slot until the run ends, rather than handing it over between chunks.
+`clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.
+A chunk never
 holds two files that would import under one module name (`pytest_sessions`), as
 the package-less `test_compare.py` in `ge-criteria` and in the run-analysis plugin
 would. A failed test fails the gate after every chunk has run; a chunk over its
@@ -242,17 +223,16 @@ waits for their exit events. The completed-chunk path calls `waitpid` for the
 leader only after group cleanup finishes. This boundary covers descendants that
 remain in the lane's normal process group; a child that calls `setsid` or otherwise
 leaves that group is outside the cleanup set. A watched member found outside its group
-after the final `SIGKILL` is dropped from the wait, so cleanup never holds the suite
-lock for a process the group signals cannot reach. A stop (a killed chunk, or Ctrl-C,
+after the final `SIGKILL` is dropped from the wait, so cleanup never holds the lane
+slot for a process the group signals cannot reach. A stop (a killed chunk, or Ctrl-C,
 `SIGTERM` or `SIGHUP` to the runner) applies the same process-group cleanup; a
 signal the caller ignores, as `nohup` does `SIGHUP`, stays ignored. Where no cgroup
 scope holds (the probe checks the scope's own `memory.max`, `memory.swap.max` and
 `cpu.max`), the lane count is the CPU
 bound: the gate runs at `nice 10`, thread pools are held to a lane's share of the
 cores, and an xdist worker count in `PYTEST_ADDOPTS` is dropped from every lane.
-`lint-py`/Ruff and `type-py`/mypy remain ordinary Make recipes and do not acquire
-the suite lock globally. Other Make test targets that omit `--suite-lock`, such
-as `test-cli`, are not serialized by this mode. A test not marked
+`lint-py`/Ruff and `type-py`/mypy remain ordinary Make recipes and do not take a
+lane slot. Every `bounded_suite.py` run does, including `test-cli`. A test not marked
 `docker` (or another live marker) runs with a `DOCKER_HOST` that reaches no daemon, so a
 leaked Docker call fails at once instead of waiting on this machine's engine. Do not repeat
 explicit verification through the hook. Review-round fixes cover their affected
@@ -287,7 +267,7 @@ pushed SHA reuses it.
 Missing completion keeps the guard selected, and a failed static stage stops the
 gate. An older local Makefile may still run its historical direct `pytest`
 `contracts-temp` recipe before the updated shared Makefile supplement; that local
-recipe has no `SuiteLock`, while the shared recipe uses the bounded locked runner.
+recipe takes no lane slot, while the shared recipe runs the bounded slot runner.
 Older Makefiles without the completion signal may conservatively repeat the
 guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
@@ -306,8 +286,8 @@ after each test its peak with its largest finished child. A chunk over its share
 again a file at a time; one the cap kills, or a single file over its share, ends
 the recording and leaves the last map. On beast
 on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
-holds the full-suite lock and hands it to any queued gate between chunks
-(`SuiteLock.queued`), so a push waits only for the chunks already running. Each process records,
+takes two lane slots for the whole recording and does not hold the clone lock, so a
+push's pytest uses another slot. Each process records,
 through `sys.monitoring`, which source files' functions each test file started,
 its collection included, so a function run while a test file is collected counts
 that file as a reader.

@@ -42,6 +42,12 @@ sources:
   - resource: "services/api/migrations/versions/20260911_cheaperinference_user_byok.py"
   - resource: "services/api/scripts/migrate_workos_identities.py"
   - resource: "services/api/scripts/reconcile_workos_identities.py"
+  - resource: "services/api/src/ge_api/services/identity_sync.py"
+  - resource: "services/api/src/ge_api/services/workos_webhook.py"
+  - resource: "services/api/src/ge_api/routers/workos_webhook.py"
+  - resource: "web/src/app/api/workos/webhook/route.ts"
+  - resource: "services/worker/src/ge_worker/schedules.py"
+  - resource: "https://workos.com/docs/events/data-syncing/webhooks"
   - resource: "https://workos.com/docs/events/data-syncing/events-api"
   - resource: "https://workos.com/docs/events/data-syncing/data-reconciliation"
   - resource: "https://workos.com/docs/authkit/reauthentication"
@@ -66,26 +72,30 @@ The Events API client requests only `user.deleted`, in ascending order, from the
 HTTPS WorkOS endpoint with an operator-provided environment API key. Redirects fail;
 responses are limited to 100 events and 1 MB, with a 10-second HTTP timeout. Validate
 that this key belongs to the same WorkOS environment as the configured client ID.
-There is no public webhook route or browser-accessible API key in this slice.
+No browser-accessible API key exists. The one public route is the signed webhook hint
+described under "Webhook hint and catch-up (2026-11-07)", which carries no event data.
 
-Each invocation applies one page. A PostgreSQL transaction serializes consumers per
-provider, stores permanent subject tombstones, and advances the cursor together.
-Retries are safe. An empty successful poll updates `checked_at`; a failed fetch does
-not advance it. `checked_at` records the last successful page, not proof that all
-backlog is drained. Run successive invocations until fewer than 100 events are read.
+`IdentityLifecycle.reconcile` applies one page. A PostgreSQL transaction serializes
+consumers per provider, stores permanent subject tombstones, and advances the cursor
+together. `IdentityLifecycle.drain` repeats it until a page holds fewer than 100 events
+(`PAGE_SIZE`) or leaves the cursor where it was, so a backlog of any size applies in one
+run; each page is its own transaction, so a failure between pages keeps what committed.
+Retries are safe. An empty successful pass updates `checked_at`; a failed fetch does not
+advance it.
 
 ```sh
 uv run python services/api/scripts/reconcile_workos_identities.py
 ```
 
-The command reads `WORKOS_API_KEY`, the existing GE API database settings, and
+The command drains every page (`services/identity_sync.sync_identities`), then fills
+profiles. It reads `WORKOS_API_KEY`, the existing GE API database settings, and
 `GE_IDENTITY__OIDC_ISSUER` / `GE_IDENTITY__WORKOS_CLIENT_ID`. Supply these through the
 operator's managed environment. It never accepts an event payload from the caller.
 Use a separate reconciliation workload identity. The key stays server-side: the
-reconcile workload and the API's People invitations read `WORKOS_API_KEY`
-(`ApiSettings.workos_api_key`), and no browser request carries it. The main VM runs the
-scheduled reconcile as its `identity-sync` service; People marks it stale after three
-missed intervals. After the deletion page, each pass also fills a missing email or name on
+reconcile workload, the webhook catch-up and the API's People invitations read
+`WORKOS_API_KEY` (`ApiSettings.workos_api_key`), and no browser request carries it. The
+main worker runs the scheduled reconcile as its `workos-identity` registry row (below);
+People marks it stale after three missed intervals. After the deletions, each pass also fills a missing email or name on
 every account that can still sign in (`DatabasePrincipalRepository.recover_missing_profiles`).
 It uses the sign-in lookup, cooldown and write rules, so an account does not have to sign in
 again to be filled. A failed pass logs `identity sync pass failed` at ERROR and exits 1, which
@@ -209,7 +219,15 @@ Identity tables, tombstones and owner mapping are unchanged.
 
 ## Scheduled reconcile and its freshness (2026-09-25)
 
-The hosted VM's `identity-sync` service runs `reconcile_workos_identities.py` every `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS` (300 on the VM). People in Settings shows the cursor's `checked_at` and marks the sync stale when it is older than three intervals or has never run, so a stalled sync is visible to the owner.
+The sync is one row of the worker's reconcile loop, `Sweep("workos-identity", <GE_API_IDENTITY_SYNC_INTERVAL_SECONDS>, "sync_workos_identities")`: `JobService.sync_workos_identities` calls the same `sync_identities` as `reconcile_workos_identities.py`. The row exists only while `WORKOS_API_KEY` and `GE_IDENTITY__WORKOS_CLIENT_ID` are set (`schedules.identity_sync_every`, passed by `ge_worker.main`), and its cadence is the one existing setting (300 on the VM), so the People threshold and the row cannot drift. A failed pass logs `identity sync pass failed` at ERROR from `worker`. The `identity-sync` compose service and its shell loop were deleted on 2026-11-07. People in Settings shows the cursor's `checked_at` and marks the sync stale when it is older than three intervals or has never run, so a stalled sync is visible to the owner.
+
+## Webhook hint and catch-up (2026-11-07)
+
+WorkOS delivers `user.deleted` to `POST /api/workos/webhook`. The web route (`web/src/app/api/workos/webhook/route.ts`, outside the AuthKit matcher like `api/zero/authorize`) reads the raw body, refuses one over the shared 256 KiB `MAX_BODY_BYTES` with 413, and forwards the bytes and `WorkOS-Signature` header with no cookie or authorization to the API's `POST /workos/webhook` (10 s, no redirect). It holds no secret and answers with the API's status and an empty body, or 503 when the API cannot be reached. The API route (`routers/workos_webhook.py`, not in the OpenAPI schema) answers 404 until both `WORKOS_WEBHOOK_SECRET` and `WORKOS_API_KEY` are set, and 401 unless the header (`t=<ms>, v1=<hex>`) is the HMAC-SHA256 of `<t>.<body>` under the secret (`signature_matches`). There is no timestamp window: a replayed delivery costs one authenticated Events API read and changes nothing.
+
+The webhook is a hint, never data. The route reads only the body's `event`, looks it up in `HINTS` (one row today, `user.deleted`, whose catch-up is `IdentityLifecycle.drain`), and runs it under a process-local lock so a burst waits there and holds no pooled connection; a second event kind is another row. Tombstones come from WorkOS's own Events API list, never from the body, so a duplicate, reordered or replayed delivery ends in the same state. An unsubscribed or unparseable event answers 200 and does nothing. A failed catch-up logs ERROR from `api` and answers 503 so WorkOS retries. A webhook WorkOS never delivers is recovered by the `workos-identity` row at its next run. Profile filling is not triggered by the hint: it runs at sign-in and on that row.
+
+The signing secret is created with the endpoint in the WorkOS dashboard and stored in `ge-main-control-plane-env` (`infra/main-vm/env.example`). The test fixtures are one real Staging delivery, signed here by the WorkOS SDK with a test secret (`services/api/tests/fixtures/workos_webhooks/README.md`); a live signature with the real secret is proved when the endpoint is registered.
 
 ## User CLI model lists schema (2026-10-02)
 

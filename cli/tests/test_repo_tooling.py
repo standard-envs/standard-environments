@@ -64,12 +64,10 @@ def test_suite_lock_is_private_and_scoped_to_the_current_user(
         "argv",
         ["suite_lock.py", "--", sys.executable, "-c", "raise SystemExit(0)"],
     )
-    lock_file = tmp_path / "ge-full-suite-501.lock"
-    lock_file.touch(mode=0o666)
-    lock_file.chmod(0o666)
-
     assert suite_lock.main() == 0
-    assert stat.S_IMODE(lock_file.stat().st_mode) == 0o600
+    slot = tmp_path / "ge-lane-0.lock"
+    assert slot.is_file()
+    assert stat.S_IMODE(slot.stat().st_mode) == 0o600
 
 
 def test_suite_lock_path_ignores_process_temp_directory_overrides(
@@ -115,8 +113,7 @@ def test_the_suite_lock_follows_the_account_and_not_home(tmp_path: Path) -> None
 def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The wrapper gives its child a temp folder named for the worktree, under
-    `~/.cache/ge-gate-tmp/`, whatever `TMPDIR` the caller had."""
+    """The wrapper gives its child the worktree temp folder and that slot's `gwN`."""
     suite_lock = _load_suite_lock()
     seen = tmp_path / "seen"
     monkeypatch.setenv("TMPDIR", str(tmp_path / "callers-own"))
@@ -125,15 +122,27 @@ def test_a_suite_run_through_the_lock_keeps_its_temp_files_under_the_cache(
         "lock_path",
         lambda *, uid=None: str(tmp_path / "ge-full-suite-501.lock"),
     )
-    report = f"import tempfile; open({str(seen)!r}, 'w').write(tempfile.gettempdir())"
+    held = [suite_lock.acquire_slots(1) for _ in range(4)]
+    report = (
+        "import os, tempfile\n"
+        f"open({str(seen)!r}, 'w').write("
+        "tempfile.gettempdir() + '\\n' + os.environ['PYTEST_XDIST_WORKER'])"
+    )
     monkeypatch.setattr(
         suite_lock.sys, "argv", ["suite_lock.py", "--", sys.executable, "-c", report]
     )
 
-    assert suite_lock.main() == 0
+    try:
+        assert suite_lock.main() == 0
+    finally:
+        for slots in held:
+            slots.close()
 
     expected = Path.home() / ".cache" / "ge-gate-tmp" / Path.cwd().name
-    assert Path(seen.read_text()) == expected
+    folder, worker = seen.read_text().splitlines()
+    assert Path(folder) == expected
+    taken = {f"gw{index}" for slots in held for index in slots.indexes}
+    assert re.fullmatch(r"gw\d+", worker) and worker not in taken
     assert suite_lock.gate_temp_dir("/work/trees/ticket-123") == str(
         Path.home() / ".cache" / "ge-gate-tmp" / "ticket-123"
     )
@@ -283,9 +292,14 @@ def test_the_suite_lock_makes_its_own_private_folder(
 
     assert suite_lock.main() == 0
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
-    locks = sorted(folder.iterdir())
-    assert [lock.suffix for lock in locks] == [".lock", ".turn"]
-    assert {stat.S_IMODE(lock.stat().st_mode) for lock in locks} == {0o600}
+    names = sorted(path.name for path in folder.iterdir())
+    assert names == [
+        f"ge-full-suite-{os.geteuid()}.lock",
+        *[f"ge-lane-{index}.lock" for index in range(10)],
+        "ge-lane-admit.lock",
+        "ge-lane-wake.stamp",
+    ]
+    assert {stat.S_IMODE(path.stat().st_mode) for path in folder.iterdir()} == {0o600}
 
 
 def test_pytest_defaults_exclude_docker_but_explicit_selection_runs_it(

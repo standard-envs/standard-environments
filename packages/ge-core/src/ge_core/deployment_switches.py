@@ -181,6 +181,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
+        "relay_events_subscription",
+        "waking open live trial streams from the relay bucket's object writes",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages; unset, an open stream updates only on job events",
+    ),
+    DeploymentSwitch(
+        "worker",
         "build_events_recovery_topic",
         "repairing missed runner-build notifications",
         SwitchIntent.PROD_ONLY,

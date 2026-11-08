@@ -4,19 +4,20 @@ from contextlib import asynccontextmanager
 from types import SimpleNamespace
 
 import pytest
+import sqlalchemy as sa
 from starlette.requests import Request
 from test_custom_benchmark_rounds_api import OWNER, STRANGER, _benchmark, _group, _trial
 
+from ge_api.db.tables import RunGroup, RunGroupJob
 from ge_api.db.tables.custom_benchmarks import CustomBenchmarkShare
 from ge_api.routers import trials as router
-from ge_api.services import task_share_invalidation
+from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.trial_stream import (
     RelayTrialStream,
     ResolvedTrialStream,
     _may_read_job_stream,
     may_continue_trial_stream,
 )
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_core.live_trajectory import LiveStreamMeta, LiveStreamState, make_stream_ref
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -86,34 +87,50 @@ async def test_shared_stream_exact_privacy_and_revocation(
     assert not await may_continue_trial_stream(session, recipient, resolved)
 
 
-async def test_open_shared_stream_stops_on_recipient_invalidation(
+async def test_an_idle_shared_stream_stops_on_a_revoking_hint(
     session, users, monkeypatch
 ):
-    """A flushed revoke and local invalidation stop the next SSE batch immediately."""
+    """A revoked grant ends an idle stream through the hint its trigger sends, with no
+    timer between the revocation and the close, and nothing more is delivered."""
+    import asyncio
+    import sys
+
     job, trial, grant, resolved = await _shared(session)
     job.status = RunStatus.RUNNING
     await session.flush()
-    cache = TrialStreamAuthorizationCache(ttl_seconds=3600)
-    monkeypatch.setattr(
-        task_share_invalidation, "trial_stream_authorization_cache", cache
-    )
+    sleeps: list[float] = []
+    original_sleep = asyncio.sleep
+
+    async def spy(delay, *args):
+        """Record every delay the trials router asks for."""
+        if delay > 0 and "routers/trials.py" in sys._getframe(1).f_code.co_filename:
+            sleeps.append(delay)
+        return await original_sleep(delay, *args)
+
+    monkeypatch.setattr(asyncio, "sleep", spy)
 
     class Reader:
-        """Advance immediately, then end deterministically even under the old bypass."""
+        """One step at the first read, then an idle bucket."""
+
+        def __init__(self):
+            """Start with no reads."""
+            self.reads = 0
 
         async def steps(self, name, *, after_sequence, after_step):
-            """Offer one more preview step on each authorized poll."""
+            """Offer one step once."""
+            self.reads += 1
+            if self.reads > 1:
+                return [], after_sequence
             return [
                 {"step_id": after_step + 1, "role": "assistant", "content": "visible"}
             ], after_sequence + 1
 
         async def meta(self, name):
-            """Bound the failing pre-fix stream without sleep or a live provider."""
-            return resolved.meta.model_copy(
-                update={"state": LiveStreamState.UNSUPPORTED}
-            )
+            """The VM still reports a running trial."""
+            return resolved.meta
 
-    relay = RelayTrialStream(None, Reader(), trial.trial_name)
+    reader = Reader()
+    relay = RelayTrialStream(None, reader, trial.trial_name)
     object.__setattr__(resolved, "relay", relay)
 
     async def resolve(*args, **kwargs):
@@ -126,14 +143,12 @@ async def test_open_shared_stream_stops_on_recipient_invalidation(
 
     @asynccontextmanager
     async def factory():
-        """Read the same flushed transaction on each authorization poll."""
+        """Read the same flushed transaction on each authorization."""
         yield session
 
     monkeypatch.setattr(router, "resolve_trial_stream", resolve)
     monkeypatch.setattr(session, "close", no_close)
-    state = SimpleNamespace(
-        sessionmaker=factory, trial_stream_authorization_cache=cache
-    )
+    state = SimpleNamespace(sessionmaker=factory)
 
     async def receive():
         """Keep the simulated HTTP peer connected."""
@@ -154,9 +169,53 @@ async def test_open_shared_stream_stops_on_recipient_invalidation(
     )
     iterator = response.body_iterator
     assert "event: step" in await anext(iterator)
+    assert "event: state" in await anext(iterator)
     await session.delete(grant)
     await session.flush()
-    await task_share_invalidation.invalidate_user_share_authorization(session, STRANGER)
+    # The flushed fixture session never commits, so the `custom_benchmark_shares`
+    # trigger's hint is delivered by hand (committed triggers: test_trial_stream_hints).
+    group_benchmark = await session.scalar(
+        sa.select(RunGroup.custom_benchmark_id)
+        .join(RunGroupJob, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == job.job_id)
+    )
+    command_wakes.receive(None, 0, COMMAND_CHANNEL, f"benchmark:{group_benchmark}")
     remaining = [event async for event in iterator]
     assert not any("event: step" in event for event in remaining)
     assert relay.closed
+    assert sleeps == []
+
+
+@pytest.mark.parametrize("retry", [False, True])
+async def test_the_stream_scopes_its_hints_to_what_its_grant_rests_on(
+    session, users, retry
+):
+    """The viewer, the job and (for a retry) the job it descends from, their group and
+    benchmark and task, in the vocabulary the `AUTH_TABLES` triggers emit."""
+    from ge_api.services.trial_stream import trial_stream_subjects
+
+    job, trial, grant, resolved = await _shared(session, retry=retry)
+    recipient = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    group = await session.scalar(
+        sa.select(RunGroupJob.group_id).where(
+            RunGroupJob.job_id == (job.retry_of_job_id or job.job_id)
+        )
+    )
+
+    subjects = await trial_stream_subjects(session, recipient, resolved)
+
+    assert {
+        f"user:{STRANGER}",
+        f"job:{job.job_id}",
+        f"trial:{trial.trial_id}",
+        f"group:{group}",
+        f"benchmark:{grant.benchmark_id}",
+        f"task:{job.task_id}",
+    } <= subjects
+    if retry:
+        assert f"job:{job.retry_of_job_id}" in subjects
+    unrelated = {s for s in subjects if s.startswith(("job:", "group:"))}
+    assert all(
+        s in {f"job:{job.job_id}", f"job:{job.retry_of_job_id}", f"group:{group}"}
+        for s in unrelated
+    )

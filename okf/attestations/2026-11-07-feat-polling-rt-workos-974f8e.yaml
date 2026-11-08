@@ -1,0 +1,56 @@
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:33:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Deletion reconciliation, Scheduled reconcile and new Webhook hint sections against services/identity_lifecycle.py (reconcile, drain, _page, PAGE_SIZE), services/identity_sync.py, services/workos_webhook.py, routers/workos_webhook.py, settings.py (workos_webhook_secret), web/src/app/api/workos/webhook/route.ts, web/src/lib/request-limits.ts, ge_worker/schedules.py (identity_sync_every, the workos-identity row), ge_worker/main.py and service.py (sync_workos_identities), the script, and the WorkOS webhooks guide (secret from the dashboard, retries on non-2xx). Searched the body for identity-sync, identity sync, webhook and 300 and changed each hit. Did not re-read the schema-head, profile-column, API-key and user-model-list sections."
+  details: "The sync drains every page (IdentityLifecycle.drain) instead of one; the identity-sync compose service is gone and the sync is the worker's workos-identity registry row at GE_API_IDENTITY_SYNC_INTERVAL_SECONDS; a signed user.deleted webhook is a hint that runs the same catch-up (new section), with no public route claim left standing."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:33:52Z"
+  kind: reread
+  status: pass
+  method: "Read the WorkOS identity bullet against compose.yaml (service deleted), env.example, schedules.py, service.py sync_workos_identities, routers/workos_webhook.py and the web relay route; searched the body for identity-sync, compose.yaml, reconcile_workos_identities and WorkOS. Did not re-read the other bullets; the registry bullet's count of settings-gated rows (four) predates the workos-identity row and is left for the merge, since other lanes add rows to it."
+  details: "The compose bullet no longer says compose runs WorkOS reconciliation every 300 s: the identity-sync loop is deleted, a signed webhook hint runs the Events API catch-up, and the workos-identity registry row recovers a lost webhook."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:33:53Z"
+  kind: reread
+  status: pass
+  method: "Read each edited sentence against infra/main-vm/compose.yaml (services api, worker, score-worker, finish-worker, web; tmpfs list), infra/control-plane/dev/alerting.tf (filter and CRITICAL name) and infra/beast/runner-publications.md; searched the body for identity-sync and identity sync and changed all seven hits (the compose list, the Cloud SQL sentence, the control-plane env table row, the Cloud Logging list, the tmpfs list, the admission-key sentence, the alerts and CPU paragraphs). Did not re-read the rest of the runbook."
+  details: "identity-sync is no longer a container: the compose list, env-secret row, log labels, tmpfs list, admission-key sentence, alert services and CPU note drop it; the alerts paragraph names the four services the filter reads and where the identity sync's ERROR line comes from."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:33:54Z"
+  kind: reread
+  status: pass
+  method: "Read the TM-32 row and the hosting-surfaces list against routers/workos_webhook.py, services/workos_webhook.py (signature_matches, HINTS), identity_lifecycle.drain, schedules.py (workos-identity row), web route.ts and proxy.ts. Searched the body for identity sync, webhook and anonymous-route claims. Did not re-read other rows."
+  details: "TM-32: a deleted user's access ends seconds after a delivered webhook or at the next sync, and over 100 queued deletions apply in one run. New hosting-surfaces bullet for the signature-checked POST /api/workos/webhook, and the anonymous-route sentence excepts it."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:33:55Z"
+  kind: reread
+  status: pass
+  method: "Read the new WorkOS webhook relay section and the edited provider-events sentence against web/src/app/api/workos/webhook/route.ts, web/src/proxy.ts (matcher), web/src/lib/request-limits.ts and the route and proxy tests. Searched the body for provider event, bridge, matcher and 256 KiB. Did not re-read the rest of the runbook."
+  details: "New section for /api/workos/webhook: outside the AuthKit matcher, 413 over the shared 256 KiB limit, raw bytes and signature forwarded with no cookie, API status returned; the sentence that provider events needed a later review points to it."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:34:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because live-events.md and web/src/proxy.test.ts changed. Searched the body for proxy, matcher, live-events, webhook, workos and identity: the only hits are its sources and covers entries. Not re-read otherwise."
+  details: "live-events.md changed its WorkOS identity bullet and proxy.test.ts gained a matcher case for /api/workos/webhook; nothing in-app docs describes changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:34:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because security-threat-model.md changed. Searched the body for threat-model, TM-, workos, identity sync and webhook: the hits are the threat-model resource entries and earlier Skill2Env attestations. The changed rows are TM-32 and a hosting-surfaces bullet; no Skill2Env claim rests on them. Not re-read otherwise."
+  details: "The threat model changed its TM-32 row and added a WorkOS webhook bullet; nothing Skill2Env intake, generation or minting describes changed."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-polling-rt-workos"
+  at: "2026-11-07T23:34:08Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because web/src/app/api/zero/authorize/route.ts changed: it imports MAX_BODY_BYTES from web/src/lib/request-limits.ts instead of declaring it, the value still 256 * 1024. Read the 256 KiB sentence (ingress and Web Request handler) against route.ts and its unchanged test; searched the body for authorize, MAX_BODY and 256. Not re-read otherwise."
+  details: "The authorize route's body limit moved to a shared constant with the same value; no Zero behaviour changed."

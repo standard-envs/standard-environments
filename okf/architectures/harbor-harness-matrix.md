@@ -56,6 +56,7 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/model_catalogs.py"
   - "packages/ge-core/src/ge_core/models/model_providers.py"
   - "packages/ge-core/src/ge_core/models/model_shapes.py"
+  - "packages/ge-core/src/ge_core/benchmark_agents/model.py"
   - "services/api/src/ge_api/deps.py"
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/settings.py"
@@ -73,6 +74,9 @@ roster and local runner, and the API serves them through `GET /agents`. Their
 source identities cover the policy closure, declared routing symbol, gateway
 channel and admission blocker. Admission rederives evidence that each policy
 calls `scoped_model_kwargs`, while cold imports use the local LiteLLM cost map.
+That function also applies `GE_PROMPT_CACHE_MODELS` when the runner set it from the
+admitted route, so each of those ports, `archipelago_responses` included, sends the
+admitted model's cache markers without a per-port decision.
 Fourteen retained real-run records bind all twelve policies to their current
 source hashes. The runner image contract covers the complete declared source
 closure. Harbor still owns execution and environments; GUI select-to-results

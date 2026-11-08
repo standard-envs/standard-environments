@@ -7,6 +7,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import async_sessionmaker
+from workos_webhook_support import EventsApi, deleted_event
 
 from ge_api.db.schema_revision import alembic_head
 from ge_api.db.tables.identity import (
@@ -152,6 +153,48 @@ async def test_concurrent_consumers_serialize_cursor_progress(isolated_engine):
     assert sorted(
         await asyncio.gather(lifecycle.reconcile(fetch), lifecycle.reconcile(fetch))
     ) == [0, 1]
+
+
+async def test_drain_applies_every_page_in_order(isolated_engine):
+    """250 events over three pages are all stored, each asked for after the last."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    events = EventsApi([deleted_event(number) for number in range(1, 251)])
+    feed = WorkOSDeletionFeed("synthetic", transport=httpx.MockTransport(events))
+
+    assert await IdentityLifecycle(sessions, PROVIDER).drain(feed.fetch) == 250
+
+    assert [call.get("after") for call in events.calls] == [
+        None,
+        "event_0100",
+        "event_0200",
+    ]
+    async with sessions() as session:
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(IdentityDeletion)
+        )
+        cursor = await session.get(IdentityEventCursor, PROVIDER)
+    assert count == 250 and cursor.event_id == "event_0250"
+
+
+async def test_drain_stops_when_a_page_does_not_move_the_cursor(isolated_engine):
+    """A feed ignoring `after` repeats its full page; drain reads it twice, stops."""
+    sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    events = EventsApi(
+        [deleted_event(number) for number in range(1, 101)], ignore_after=True
+    )
+    feed = WorkOSDeletionFeed("synthetic", transport=httpx.MockTransport(events))
+
+    await asyncio.wait_for(
+        IdentityLifecycle(sessions, PROVIDER).drain(feed.fetch), timeout=30
+    )
+
+    assert [call.get("after") for call in events.calls] == [None, "event_0100"]
+    async with sessions() as session:
+        count = await session.scalar(
+            sa.select(sa.func.count()).select_from(IdentityDeletion)
+        )
+        cursor = await session.get(IdentityEventCursor, PROVIDER)
+    assert count == 100 and cursor.event_id == "event_0100"
 
 
 async def test_explicit_mapping_dry_run_apply_replay_and_local_suspension(

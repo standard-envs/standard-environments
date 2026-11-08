@@ -519,6 +519,18 @@ uses = 1
 reason = "a wheel check on the build box: the folder the wheel is installed into, removed when the check returns"
 
 [[outside]]
+path = "scripts/cache_probe.py"
+names = ["tempfile"]
+uses = 1
+reason = "operator tooling: refuse_output_dir reads the OS temp folder only to refuse a --out inside it; the probe writes nothing there"
+
+[[outside]]
+path = "scripts/cache_probe.py"
+names = ["/tmp"]
+uses = 3
+reason = "operator tooling: the /tmp, /private/tmp and /var/tmp roots in refuse_output_dir's refusal list; the probe writes nothing there"
+
+[[outside]]
 path = "cli/src/ge_cli/_gate.py"
 names = ["tempfile"]
 uses = 1

@@ -1,0 +1,46 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:17:08Z"
+  kind: reread
+  status: pass
+  method: "Reread the Prompt caching section and the Native path wins paragraph against provider_upstream, ProviderUpstream.cache_control_points, PROMPT_CACHE_MODELS_ENV, LocalHarborRunner._credential_channels, and scoped_model_kwargs. Confirmed archipelago_responses.py calls scoped_model_kwargs and litellm.aresponses accepts the kwargs. Did not reread the session-id paragraph or the gateway registration sections."
+  details: "Direct-lane markers come from cache_control_points through GE_PROMPT_CACHE_MODELS on the agent channel. Google stays system-only. Atlas LHAW is not doubled. archipelago_responses uses scoped_model_kwargs."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:17:09Z"
+  kind: reread
+  status: pass
+  method: "Reread the Direct benchmark policies paragraph against scoped_model_kwargs and the direct-port call sites, including archipelago_responses.py. The rest of the note was not reread."
+  details: "scoped_model_kwargs applies GE_PROMPT_CACHE_MODELS for every direct port, including archipelago_responses."
+- note: "okf/agents/qualification-2026-09-10.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:17:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note because test_atlas_lhaw_port.py matches covers test_*port*.py. Searched the body for cache, marker, scoped_model, and LHAW. The only LHAW hit is the 2026-09-10 trial table, which records a gateway run and does not describe request markers. Did not reread the failure list or the rest of the note."
+- note: "okf/architectures/live-events.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:17:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note because test_local_runner.py is in covers. Searched for cache_control, scoped_model_kwargs, GE_PROMPT, and credential channels: no hits. Read item 9 and the _await_terminal sentence; they describe receipt waits, not model env. The rest was not reread."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:17:12Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Impact named this note because test_local_runner.py is in covers. Searched for cache_control, scoped_model_kwargs, GE_PROMPT, _credential_channels, and agent env: no hits. Credential hits are creation credentials, not the cache flag. The body was not otherwise reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T19:55:20Z"
+  kind: reread
+  status: pass
+  method: "Reread the direct-lane GE_PROMPT_CACHE_MODELS paragraph against scoped_model_kwargs. The rest of the note was not reread."
+  details: "A non-JSON GE_PROMPT_CACHE_MODELS fails the direct-port call and names that env var. A blank value stays unmarked."
+- note: "okf/architectures/platform-gateway.md"
+  by: "grok/feat-direct-lane-markers"
+  at: "2026-11-07T23:10:45Z"
+  kind: reread
+  status: pass
+  method: "Reread the direct-lane GE_PROMPT_CACHE_MODELS paragraph against scoped_model_kwargs in benchmark_agents/model.py and test_scoped_model_kwargs_treats_a_blank_cache_flag_as_absent. The rest of platform-gateway.md was not reread."
+  details: "An empty GE_PROMPT_CACHE_MODELS is absent and leaves the call unmarked. Any other value that is not a JSON object fails the call and names that env var."

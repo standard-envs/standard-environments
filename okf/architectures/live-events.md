@@ -56,7 +56,11 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
-  - "services/api/tests/test_share_invalidation_session_events.py"
+  - "services/api/src/ge_api/services/trial_stream.py"
+  - "services/worker/src/ge_worker/batch_events.py"
+  - "infra/gcpbatch/relay_events.tf"
+  - "services/api/tests/test_trial_stream_invalidation.py"
+  - "services/api/tests/test_authorization_hint_triggers.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
@@ -74,6 +78,10 @@ covers:
   - "services/api/scripts/reconcile_workos_identities.py"
   - "services/api/src/ge_api/services/identity_lifecycle.py"
   - "services/api/src/ge_api/services/identity.py"
+  - "services/api/src/ge_api/services/identity_sync.py"
+  - "services/api/src/ge_api/services/workos_webhook.py"
+  - "services/api/src/ge_api/routers/workos_webhook.py"
+  - "web/src/app/api/workos/webhook/route.ts"
   - "infra/main-vm/ge-release.sh"
   - "infra/main-vm/set-release.sh"
   - "infra/zero/ge-zero-release.sh"
@@ -301,11 +309,24 @@ one notice. `activity` names no row, so the owner check its REST read makes
 
 ## API: one stream per tab
 
-Task-share invalidation attaches transaction callbacks only to the SQLAlchemy
-session that requests user-wide or deployment-wide invalidation. That session
-invalidates its local authorization cache immediately and again when its outer
-transaction commits or rolls back; savepoint completion retains the pending
-invalidation. Unrelated sessions have no task-share transaction callbacks.
+A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
+subscribes before its first read to two kinds of notice. Data notices arrive on
+`worker_wakes`: `live_relay:<job>:<trial>`, which the worker's event consumer sends on
+`ge_worker_queues` in the commit that acknowledges the bucket notification of a relay write
+(`infra/gcpbatch/relay_events.tf`, `live_relay.relay_notice`), and `job:<id>`. Authorization hints
+arrive on `command_wakes` under a key of the stream's own: it scopes them with `identify` to the
+subjects its read right rests on (`trial_stream.trial_stream_subjects`: the viewer, the job and the
+retry lineage that can grant it, their run groups and benchmarks and tasks, or a draft and its base
+task), so a status change on another job wakes nothing. It authorizes at connect, when a hint or a
+LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
+`custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
+or an editor demotion reaches an open stream. A source with no trigger (campaign exposure,
+security approval) is caught by the check before the next delivery: an idle stream may outlive such
+a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
+is refused with 503 before any read. The local-lane stream waits on the native file watcher and
+`job:<id>`; it asks the watcher for no timeout, and clears its data notice just before each re-read,
+so a `job:<id>` notice landing after the open read is not lost.
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
@@ -661,26 +682,27 @@ authorization and durable evidence rules.
   `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
   reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
   both streams' one-second batch hold are marked allowed waits.
-- `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
-  GCS Pub/Sub object notifications are the event source to use for those writes.
-  Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
-  watcher timeouts. `mise.toml` forces polling for the development API because its
-  macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the
   registry rows whose period it crossed as `HousekeepingWorkflow` children without
   awaiting them, and signals the dispatcher every 30 s. The registry
-  holds 14 unconditional rows and four that settings gate (`remote-lane-reconcile`,
-  `secret-gc` and `harness-release-sync` on by default, `usage-close` off). An owner that
+  holds 14 unconditional rows and five that settings gate (`remote-lane-reconcile`,
+  `secret-gc` and `harness-release-sync` on by default, `usage-close` off, `workos-identity`
+  when the WorkOS key and client id are set). An owner that
   needs lost-notice recovery adds a `Sweep(row id, cadence, method)` line and a method,
   never a timer of its own. `JobDispatcherWorkflow` holds no timer: it waits for a
   `wake` signal or its earliest stored `look_at`/`due_at`, and the loop's 30 s signal is the
   recovery for a lost wake (a missing dispatcher is started by the `wake_dispatcher` row).
   Campaign, orphan, status, credential and repair reads remain registry rows.
-- `infra/main-vm/compose.yaml` runs WorkOS reconciliation every 300 s, as configured by
-  `infra/main-vm/env.example`. Verified provider webhooks and ordered catch-up must
-  preserve missed work. The CLI follow-up timer in
+- WorkOS identity sync no longer has a timer of its own (the `identity-sync` compose
+  service and its shell loop are deleted). A signed `user.deleted` webhook
+  (`web/src/app/api/workos/webhook/route.ts` relays it to
+  `services/api/src/ge_api/routers/workos_webhook.py`) is a hint that runs the Events API
+  catch-up `IdentityLifecycle.drain` from its stored cursor. A webhook WorkOS never delivers
+  is recovered by the registry's `workos-identity` row (`JobService.sync_workos_identities`,
+  cadence `GE_API_IDENTITY_SYNC_INTERVAL_SECONDS`, 300 s by default), which also fills
+  missing profiles. The CLI follow-up timer in
   `infra/systemd/user/ge-cli-run-followup.timer` also reruns
   `scripts/cli-run-followup.sh` every 5 min to find publication candidates and retained
   runs.
@@ -725,9 +747,19 @@ authorization and durable evidence rules.
   Cloud Logging has a tail stream. `scripts/watch_pr.py` polls GitHub every 150 s by
   default; `scripts/watch_pr_hook.py` and `.codex/hooks.json` can rearm it. Authenticated
   GitHub events must replace it before automatic PR monitoring resumes.
-- `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` polls pending tmux
-  actions every 100 ms even though the same file uses `tmux wait-for` completion tokens.
-  The existing tmux signal is a candidate for action completion.
+- `packages/ge-core/src/ge_core/benchmark_agents/apex_terminal.py` signals a second
+  `tmux wait-for` token, named from the action's status name, after every
+  duration-bounded command. The first token serves the foreground wait, whose client can
+  outlive its expired duration and then eats that signal, so the final wait cannot reuse
+  it. The final-step wait blocks on each pending action's own token under the tool
+  deadline and reads the finished statuses once, replacing the 100 ms reread. A timed-out
+  final wait leaves its client registered, so the caller abandons the terminal. A lost
+  tmux server during that wait fails at once with `ApexTerminalError`, as in `execute`
+  and `snapshot`, instead of waiting out the deadline. A lone wait client exits 0 when
+  its server dies, so the wait also raises that error when the final status read leaves
+  any action unfinished. `poll_running_actions` reads each pending status once per agent
+  step, and `_cleanup_copied` re-awaits one cleanup task against a single 10 s deadline;
+  neither repeats a read on a timer.
 - The standalone `mcp_stdio.py` helper used by EnterpriseOps, Archipelago and Atlas
   sends a one-byte startup outcome through an inherited POSIX pipe after publishing
   status; the starter waits on the pipe or its deadline and reads the receipt once.
@@ -735,7 +767,9 @@ authorization and durable evidence rules.
   The private status file remains the ownership and cleanup receipt. If the starting
   helper is absent or its identity-matched pidfd signals exit, cleanup uses recorded
   server identities to fence signals; a live mismatched helper identity is refused.
-  The separate stop-during-startup path still rereads that file every 10 ms and remains pending.
+  Stopping a helper that is still starting waits on that pidfd for up to 2 s and reads
+  the receipt once; a `stopped` receipt or an exit lets cleanup go on, and a live helper
+  with neither is refused. The 0.5 s pause between TERM and KILL is a one-shot grace.
 
 ### Test polling families
 

@@ -20,7 +20,6 @@ from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
 from ge_api.services.task_qa_wakes import TASK_QA_EVENT_CHANNEL, task_qa_wakes
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
 
@@ -61,7 +60,6 @@ async def conversation(session, qa, isolated_engine):  # noqa: F811
     )
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={
             COMMAND_CHANNEL: command_wakes.receive,
             TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,

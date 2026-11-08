@@ -914,6 +914,63 @@ def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
     assert _catalog_model(row, datetime.now(UTC)).efforts == ()
 
 
+async def test_direct_prepare_counts_a_cache_read_rate_above_input() -> None:
+    """A read rate above input is inside the ceiling, not only the input rate."""
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling, SpendRefused
+
+    catalog = json.loads((await _Transport().get()).body)
+    catalog["data"][0]["pricing"]["input_cache_read"] = "0.000005"
+    catalog["data"][0]["pricing"]["input_cache_write"] = None
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(json.dumps(catalog).encode()),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    with pytest.raises(SpendRefused):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", max_job_usd=0.40),
+        )
+
+
+async def test_direct_prepare_counts_a_cache_write_rate_above_input() -> None:
+    """A write rate above input is inside the ceiling, not only the input rate."""
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling, SpendRefused
+
+    catalog = json.loads((await _Transport().get()).body)
+    catalog["data"][0]["pricing"]["input_cache_write"] = "0.000005"
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(json.dumps(catalog).encode()),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    with pytest.raises(SpendRefused):
+        await gateway.prepare_run(
+            module.ModelSelection(
+                targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
+                attempts=1,
+                token_bound=100_000,
+            ),
+            _credential_ref(),
+            SpendCeiling(user_id="contributor", max_job_usd=0.40),
+        )
+
+
 @pytest.mark.parametrize(
     ("write_rate", "written", "expected"),
     [
