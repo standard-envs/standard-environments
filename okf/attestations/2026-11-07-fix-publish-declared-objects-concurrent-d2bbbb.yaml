@@ -124,3 +124,10 @@
   status: unknown
   method: "Dependency-only: Searched the ADR for upload_concurrency, LocalFileStorage, ObjectStorage, exists(, presence, declared and http_pool_size and found no hit; the rest was not read."
   details: "Named because gcs_storage.py gained a read-only upload_concurrency property; the ADR's text does not change."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/publish-fix-lane"
+  at: "2026-11-08T16:22:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the upload_concurrency sentence against StorageSettings.upload_concurrency (gt=0, like http_pool_size), the adapters' property and the publisher's presence check; the rest of the note was not re-read."
+  details: "upload_concurrency must be positive and is refused when settings load, and it also bounds a dataset publish's declared-object presence check."
