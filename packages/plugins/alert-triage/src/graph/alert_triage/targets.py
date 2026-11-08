@@ -28,12 +28,14 @@ class Target:
     pr_sections: tuple[PrSection, ...]
     pre_push_hook: str
     log_record_start: str
+    protected_paths: tuple[str, ...]
 
 
 def load_target(path: Path) -> Target:
     """Read one targets/*.toml row."""
     row = tomllib.loads(path.read_text())
     row["pr_sections"] = tuple(PrSection(section["title"], tuple(section["sources"])) for section in row["pr_sections"])
+    row["protected_paths"] = tuple(row["protected_paths"])
     return Target(**row)
 
 

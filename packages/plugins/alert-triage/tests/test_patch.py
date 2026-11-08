@@ -15,10 +15,8 @@ def world(tmp_path):
     return make_world(tmp_path)
 
 
-def apply(world, data, affected=()):
-    return patch.apply_patch(
-        world.clone, data, branch="bot/x", title="Fix: a", target=world.target, affected=list(affected)
-    )
+def apply(world, data):
+    return patch.apply_patch(world.clone, data, branch="bot/x", title="Fix: a", target=world.target)
 
 
 def test_a_change_is_committed_on_the_bot_branch_as_the_targets_identity(world):
@@ -63,15 +61,24 @@ def test_a_rename_out_of_a_workflow_is_a_change_to_it(world):
 )
 def test_a_path_outside_the_repository_or_inside_git_is_refused(path):
     with pytest.raises(patch.PatchRefused):
-        patch.check_paths([path], allow_workflows=True)
+        patch.check_paths([path], protected=())
 
 
-def test_a_workflow_needs_the_plan_to_affect_it():
-    with pytest.raises(patch.PatchRefused, match="workflow"):
-        patch.check_paths([".github/workflows/ci.yml"], allow_workflows=False)
-    patch.check_paths([".github/workflows/ci.yml"], allow_workflows=True)
-    assert patch.affects_workflows([".github/workflows/ci.yml"])
-    assert not patch.affects_workflows(["infra/main.tf"])
+def test_code_a_pull_requests_workflows_run_is_refused():
+    protected = (".github/workflows/", "packages/plugins/code-review/")
+    for path in (".github/workflows/ci.yml", "packages/plugins/code-review/action.yml"):
+        with pytest.raises(patch.PatchRefused, match="workflow"):
+            patch.check_paths([path], protected=protected)
+    patch.check_paths(["packages/plugins/code-review-notes.md"], protected=protected)
+
+
+@pytest.mark.parametrize("name", ["general-environments", "ge-smoke-target"])
+def test_every_target_protects_what_its_secret_bearing_workflows_run(name):
+    from alert_triage.targets import load_target
+    from at_support import GRAPH
+
+    protected = load_target(GRAPH / f"targets/{name}.toml").protected_paths
+    assert {".github/workflows/", "packages/plugins/code-review/"} <= set(protected)
 
 
 def test_a_patch_git_cannot_read_is_refused(world):

@@ -47,6 +47,12 @@ def test_an_answer_that_is_not_ok_is_no_message():
     assert client(lambda request: httpx.Response(200, json=refused)).post("x") is None
 
 
+def test_a_refusal_is_logged_with_slacks_reason(caplog):
+    refused = {"ok": False, "error": "not_in_channel"}
+    assert client(lambda request: httpx.Response(200, json=refused)).post("x") is None
+    assert "not_in_channel" in caplog.text
+
+
 def test_an_http_error_is_no_message():
     assert client(lambda request: httpx.Response(500, json={})).post("x") is None
 

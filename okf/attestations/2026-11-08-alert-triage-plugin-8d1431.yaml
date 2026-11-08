@@ -117,3 +117,17 @@
   status: pass
   method: "Re-read the gate result bullet and the not-verified list against both target rows, finish.py and ending.gate_text; not the rest of the note."
   details: "Both targets name no pre-push hook for now because the plugin image lacks the gate's tools."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T23:43:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the patch and labels text in alert-triage.md and TM-30's patch sentence against patch.check_paths, ending.end and both target rows; not the rest of either note."
+  details: "Bot patches refuse the code PR workflows run with secrets; an executor with no verdict ends as needs-you."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T23:43:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the patch and labels text in alert-triage.md and TM-30's patch sentence against patch.check_paths, ending.end and both target rows; not the rest of either note."
+  details: "Bot patches refuse the code PR workflows run with secrets; an executor with no verdict ends as needs-you."

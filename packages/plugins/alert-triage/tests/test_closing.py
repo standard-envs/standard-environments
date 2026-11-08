@@ -107,7 +107,9 @@ def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen
 
 def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, seen):
     triage = good_triage(world, level="L5", signals=["secret or token named"])
-    executor = world.report("executor", actor_files(world))
+    executor = world.report(
+        "executor", {**actor_files(world), "validation.json": json.dumps({"verdict": "accept", "reasons": "sound"})}
+    )
     run_after(world, world.outcome(triage=triage, executor=executor))
     assert seen.labels == [("m-1", "triage/pr")]
     assert len(seen.host.opened) == 1
@@ -121,6 +123,36 @@ def test_the_executor_rejecting_the_plan_opens_nothing(world, seen):
     run_after(world, world.outcome(triage=triage, executor=executor))
     assert seen.labels == [("m-1", "triage/needs-you")]
     assert seen.host.opened == [] and "the executor rejected the plan: unsafe" in seen.slack[0]
+
+
+def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen):
+    triage = good_triage(world, level="L3", signals=["major jump"])
+    run_after(world, world.outcome(triage=triage, executor=world.report("executor", actor_files(world))))
+    assert seen.labels == [("m-1", "triage/needs-you")]
+    assert seen.host.opened == [] and "no verdict on the plan" in seen.slack[0]
+
+
+def test_a_label_failure_does_not_fail_a_run_that_opened_its_pull_request(world, seen, monkeypatch, caplog):
+    def failing(*args):
+        """Gmail refusing the label."""
+        raise RuntimeError("gmail is down")
+
+    monkeypatch.setattr(step_module("step.closing"), "label_email", failing)
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    run_after(world, world.outcome(triage=triage))
+    assert len(seen.host.opened) == 1 and "gmail label failed" in caplog.text
+
+
+def test_a_label_failure_does_not_hide_the_runs_real_crash(world, seen, monkeypatch):
+    def failing(*args):
+        """Gmail refusing the label."""
+        raise RuntimeError("gmail is down")
+
+    monkeypatch.setattr(step_module("step.closing"), "label_email", failing)
+    monkeypatch.setattr(step_module("step.ending"), "push", lambda *args: (_ for _ in ()).throw(OSError("disk")))
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    with pytest.raises(OSError, match="disk"):
+        run_after(world, world.outcome(triage=triage))
 
 
 def test_a_no_action_verdict_labels_the_email_and_opens_no_pull_request(world, seen):
@@ -193,7 +225,7 @@ def test_a_patch_that_writes_where_it_must_not_is_refused(world, seen, patch_pat
     assert not (world.clone / ".git/hooks/pre-commit").exists()
 
 
-def test_a_workflow_the_plan_affects_is_allowed(world, seen):
+def test_a_workflow_is_refused_even_when_the_plan_names_it(world, seen):
     patch = world.change(".github/workflows/ci.yml", "name: ci two\n")
     triage = world.report(
         "triage",
@@ -204,7 +236,7 @@ def test_a_workflow_the_plan_affects_is_allowed(world, seen):
         },
     )
     run_after(world, world.outcome(triage=triage))
-    assert seen.labels == [("m-1", "triage/pr")]
+    assert seen.labels == [("m-1", "triage/needs-you")] and seen.host.opened == []
 
 
 def test_after_runs_no_code_from_the_target(world, seen):

@@ -95,6 +95,8 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     if (failed := unfinished(role, actor)) is not None or role is None:
         return done(NEEDS_YOU, failed or "")
     validation = read_model(role, VALIDATION, Validation) if actor == ROLE_EXECUTOR else None
+    if actor == ROLE_EXECUTOR and validation is None:
+        return done(NEEDS_YOU, "the executor recorded no verdict on the plan")
     if validation is not None and validation.verdict == "reject":
         return done(NEEDS_YOU, f"the executor rejected the plan: {redact(validation.reasons)}")
     result = read_model(role, OUTCOME, Outcome)
@@ -110,9 +112,7 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     branch, title = branch_name(target, str(event["source"]), alert.ref), fix_title(decision)
     clone_dir = ctx.work / REPO
     try:
-        head = apply_patch(
-            clone_dir, patch_file.read_bytes(), branch=branch, title=title, target=target, affected=decision.affected
-        )
+        head = apply_patch(clone_dir, patch_file.read_bytes(), branch=branch, title=title, target=target)
     except PatchRefused as refused:
         return done(NEEDS_YOU, f"the patch was refused: {refused}")
     token = GithubApp(read_secret(ctx, GITHUB_APP_SECRET)).token(target.repo, WRITE)

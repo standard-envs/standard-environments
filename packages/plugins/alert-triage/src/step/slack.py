@@ -47,7 +47,10 @@ class Slack:
         """Call one method; its body when Slack says ok, else None."""
         response = self._http.post(f"/{method}", json={"channel": self._channel, **fields})
         body: dict[str, object] = response.json()
-        return body if response.is_success and body.get("ok") is True else None
+        if response.is_success and body.get("ok") is True:
+            return body
+        logger.warning("slack %s refused: %s %s", method, response.status_code, redact(str(body.get("error"))))
+        return None
 
     def post(self, text: str) -> str | None:
         """Post a message and return its timestamp, which names it; None when Slack refused."""

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from ge_core.plugin_step import StepContext, StepOutcome
 
@@ -17,6 +18,8 @@ from .ending import end, read_text
 from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published
 from .settings import GRAPH, Settings, load_settings
 from .slack import conclude, escape
+
+logger = logging.getLogger(__name__)
 
 HEADLINE = {OPENED: "Pull request to approve", NO_ACTION: "No change", NEEDS_YOU: "Needs you"}
 
@@ -51,6 +54,9 @@ def after(ctx: StepContext, outcome: StepOutcome) -> None:
     triage = outcome.roles.get(ROLE_TRIAGE)
     summary = section(read_text(triage, TRIAGE), "Summary").strip() if triage else ""
     conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary))
-    label_email(ctx, alert.message_id, done.label)
+    try:
+        label_email(ctx, alert.message_id, done.label)
+    except Exception as error:
+        logger.warning("gmail label failed: %s", redact(f"{type(error).__name__}: {error}"))
     if crash is not None:
         raise crash
