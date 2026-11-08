@@ -51,7 +51,8 @@ Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, 
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 An operator can import missing guides as private drafts; import never publishes or
-replaces an existing page. **Update from repo** (`POST /docs/seed/update`, operators only) is
+replaces an existing page, and a target key an existing guide still holds stays with that
+guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is
 the path that does. It creates missing guides, appends a new draft revision where a file differs,
 writes nothing for an unchanged guide, and moves target keys between guides in either manifest
 order, releasing a key held by a page outside the files. **Update and publish** also publishes

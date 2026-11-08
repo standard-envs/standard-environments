@@ -624,9 +624,9 @@ it("gives every settings section a target gated like the section itself", /** Ho
   }
   expect(docsTargetAccessible("settings-people", { isAdmin: true })).toBe(false);
   expect(docsTargetAccessible("settings-people", { isOwner: true })).toBe(true);
+  expect(docsTargetAccessible("settings-plugins", {})).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", { isAdmin: true })).toBe(true);
   expect(docsTargetAccessible("settings-dataset-imports", {})).toBe(false);
-  expect(docsTargetAccessible("settings-plugins", {})).toBe(true);
 });
 
 it("opens a collapsed details disclosure when revealing harnesses-integration and maps /harnesses/versions to harnesses-mine", /** Expand closed details targets on reveal and treat saved private versions as My harnesses hosts. */ async () => {

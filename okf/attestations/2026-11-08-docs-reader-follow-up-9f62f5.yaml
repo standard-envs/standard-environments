@@ -1,0 +1,21 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/docs-reader-follow-up"
+  at: "2026-11-08T22:21:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Starter guides section of in-app-docs.md and the guide import paragraph of docs-authoring.md against import_guides, update_guides and _retire_published_keys_moved_here; the rest of both notes was not re-read."
+  details: "States that publishing rewrites only pages holding a moved key, and that import leaves a key on the guide holding it until Update from repo moves it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-reader-follow-up"
+  at: "2026-11-08T22:21:03Z"
+  kind: reread
+  status: pass
+  method: "Read the Starter guides section of in-app-docs.md and the guide import paragraph of docs-authoring.md against import_guides, update_guides and _retire_published_keys_moved_here; the rest of both notes was not re-read."
+  details: "States that publishing rewrites only pages holding a moved key, and that import leaves a key on the guide holding it until Update from repo moves it."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-reader-follow-up"
+  at: "2026-11-08T22:21:04Z"
+  kind: reread
+  status: pass
+  method: "Read the target audience sentence in docs-rendering.md against DOCS_TARGETS and SETTINGS_SECTIONS; it still holds now that the Plugins target matches its section. Searched the note for settings-plugins and found no mention; the rest was not re-read."
+  details: "No text change: the Plugins target follows its section's audience, which the note already states."

@@ -15,8 +15,15 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
   shows evidence; `task-qa/` and `benchmark-builder/` are the two examples.
 - `[[roles]]` rows (optional, one-shot plugins only): each is a name and the `harnesses` it allows (none
   listed means any harness that runs plugins). Each role is picked separately in Settings → Plugins and
-  gets its own gateway key in a run; the first role's CLI runs the plugin. A plugin with none has one
-  pick, as before. A second plugin's roles are manifest rows, not code.
+  gets its own gateway key in a run, and a run runs the roles in order, each in a HOME of its own. A
+  role after the first may name `prompt_file`, a path in the previous role's report folder: it runs only
+  if that role wrote the file, the file's text is its prompt, and a role not asked for ends the chain.
+  A plugin with none has one pick, as before. A second plugin's roles are manifest rows, not code.
+- `[step]` (optional, one-shot plugins): `before` and/or `after`, each
+  `"<package folder>:<function>"` in the plugin folder (`ge_core.plugin_step`). They are trusted code
+  shipped in this repo, run in the job outside the agents' sandbox. `before(ctx)` returns the files to put
+  in each role's HOME, by role name; `after(ctx, outcome)` runs once the roles have ended, pass or fail, and
+  reads each role's report folder. Neither is given a role's key, and an exception in either fails the run.
 - `[trigger]` (optional, one-shot plugins that read `event` targets): `subscription` names the
   Pub/Sub subscription's base, which a deployment pulls as `<subscription>-<deployment>`, and
   `intake = "<package folder>:<function>"` names a function in a package inside the plugin folder that
