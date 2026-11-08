@@ -176,3 +176,35 @@ harbor_agent = "grok-build"
 harbor_logs = "sessions/plugin"
 harbor_source = "chat_history.jsonl"
 harbor_stream = "grok-build.txt"
+
+# Harbor's LangGraph agent as a plugin harness. It has no vendor binary: the image holds
+# Harbor's own graph runner and the interpreter with the graph's packages, so nothing is
+# fetched or checked, and `command` names what runs. The plugin's skill folder is the
+# project (its langgraph.json and graph module); the runner reads its prompt from a file,
+# takes the Anthropic protocol (the gateway translates for any key, so an OpenAI key
+# works too), and writes result.json, subagents.json and summary.json into the run folder
+# `harness-run`, which Harbor's langgraph agent converts to ATIF after the run (a
+# subagent's calls are only in its own file and in the summary's totals).
+[[cli]]
+name = "langgraph"
+# The Harbor release whose runner this runs: the pin's version (a test holds them equal).
+version = "0.24.0"
+
+[cli.run]
+command = ["python", "-m", "harbor.agents.installed.langgraph_runner"]
+skills_dir = "langgraph"
+argv = [
+  "--project-dir", "{project}",
+  "--instruction-file", "{prompt_file}",
+  "--result-path", "{run_dir}/result.json",
+  "--output-path", "{run_dir}/output.txt",
+  "--summary-path", "{run_dir}/summary.json",
+  "--subagents-path", "{run_dir}/subagents.json",
+  "--model", "{provider}:{model}",
+]
+api_key_env = "ANTHROPIC_API_KEY"
+traces = ["harness-run/*.json"]
+harbor_agent = "langgraph"
+harbor_logs = ""
+harbor_source = "result.json"
+harbor_siblings = ["subagents.json", "summary.json"]

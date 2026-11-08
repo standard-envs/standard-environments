@@ -50,6 +50,11 @@ _DIGEST_LENGTHS = {"sha256": 64, "sha512": 128}
 #: A model or effort id: it lands in argv and in `-c key=value`, so never a flag.
 _PLAIN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@-]*")
 
+#: What a runner row's argv may name beside `{model}` and `{prompt}`: the project it
+#: runs, the file its prompt is in, the folder its results go to, and the provider its
+#: model is addressed in (`plugin_exec.run_plugin` fills them).
+RUNNER_VALUES = ("project", "prompt_file", "run_dir", "provider")
+
 Fetch = Callable[[str, Path], None]
 
 
@@ -120,12 +125,32 @@ class PluginRun:
     #: Files under HOME a gateway-routed run needs beside its env, path to text;
     #: `{base_url}` is the gateway's address for the CLI's protocol.
     gateway_files: Mapping[str, str] = field(default_factory=dict)
+    #: What the image holds that runs the plugin, as an executable and its leading
+    #: arguments, in place of a downloaded vendor binary; empty for a vendor CLI. The
+    #: graph runner of a LangGraph project is one: the plugin's skill folder is the
+    #: project it runs, and it is given its prompt as a file.
+    command: tuple[str, ...] = ()
+    #: Files beside the converted trace that Harbor's post-run step also reads (a
+    #: LangGraph run's subagents and summary), copied under the trace's own bounds.
+    harbor_siblings: tuple[str, ...] = ()
 
-    def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
-        """The argv after the binary, effort flags dropped when no effort is picked."""
+    def argv_for(
+        self,
+        *,
+        prompt: str,
+        model: str,
+        effort: str | None,
+        values: Mapping[str, str] | None = None,
+    ) -> list[str]:
+        """The argv after the binary, effort flags dropped when no effort is picked.
+
+        *values* fills the `RUNNER_VALUES` a runner row names; one left unfilled is
+        refused, so a row wanting a path the caller has none for fails before it runs.
+        """
         for value in (model, effort or "x"):
             if _PLAIN_ID.fullmatch(value) is None:
                 raise ValueError(f"{value!r} is not a plain model or effort id")
+        given = values or {}
         rendered: list[str] = []
         for part in self.argv:
             if part == "{effort_args}":
@@ -134,6 +159,15 @@ class PluginRun:
                         flag.replace("{effort}", effort) for flag in self.effort
                     ]
                 continue
+            for name in RUNNER_VALUES:
+                token = "{" + name + "}"
+                if token not in part:
+                    continue
+                if name not in given:
+                    raise ValueError(
+                        f"argv names {token}, which this run gave no value"
+                    )
+                part = part.replace(token, given[name])
             rendered.append(part.replace("{model}", model).replace("{prompt}", prompt))
         return rendered
 
@@ -152,6 +186,12 @@ class PinnedCli:
     signin_refusal: str | None = None
     #: How the CLI runs an in-app plugin; None when it cannot yet.
     run: PluginRun | None = None
+
+    @property
+    def is_runner(self) -> bool:
+        """Whether the image holds this row's runner, so there is nothing to fetch or
+        ask for a version."""
+        return self.run is not None and bool(self.run.command)
 
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
@@ -215,8 +255,15 @@ def _run(cli: str, raw: object) -> PluginRun | None:
     if not str(skills) or skills.is_absolute() or ".." in skills.parts:
         raise ValueError(f"{cli}: run.skills_dir must stay inside HOME")
     argv = tuple(str(part) for part in raw.get("argv") or ())
-    if not any("{prompt}" in part for part in argv):
+    if not any("{prompt}" in part or "{prompt_file}" in part for part in argv):
         raise ValueError(f"{cli}: run.argv must pass the {{prompt}}")
+    command = raw.get("command")
+    if command is not None and (
+        not isinstance(command, list)
+        or not command
+        or not all(isinstance(word, str) and word for word in command)
+    ):
+        raise ValueError(f"{cli}: run.command must be a list of words")
     key = raw.get("api_key_env")
     for field_name in ("api_key_env", "signin_env"):
         value = raw.get(field_name)
@@ -237,6 +284,12 @@ def _run(cli: str, raw: object) -> PluginRun | None:
             or value in ("", ".", "..")
         ):
             raise ValueError(f"{cli}: run.{field_name} must be a plain file name")
+    siblings = raw.get("harbor_siblings", [])
+    if not isinstance(siblings, list) or any(
+        not isinstance(name, str) or Path(name).name != name or name in ("", ".", "..")
+        for name in siblings
+    ):
+        raise ValueError(f"{cli}: run.harbor_siblings must be plain file names")
     logs = PurePosixPath(str(raw.get("harbor_logs", "")))
     if logs.is_absolute() or ".." in logs.parts:
         raise ValueError(f"{cli}: run.harbor_logs must stay inside the agent's logs")
@@ -260,6 +313,8 @@ def _run(cli: str, raw: object) -> PluginRun | None:
             for name, value in (raw.get("gateway_env") or {}).items()
         },
         gateway_files=_gateway_files(cli, raw.get("gateway_files")),
+        command=tuple(command or ()),
+        harbor_siblings=tuple(siblings),
     )
 
 
@@ -290,8 +345,14 @@ def _row(
     name, version = str(raw.get("name", "")), str(raw.get("version", ""))
     if not name or not version:
         raise ValueError("every pinned CLI row needs a name and a version")
+    run = _run(name, raw.get("run"))
     artifacts = raw.get("artifacts")
-    if not isinstance(artifacts, dict) or not artifacts:
+    if run is not None and run.command:
+        # The image holds a runner row's interpreter and package: nothing is fetched.
+        if artifacts:
+            raise ValueError(f"{name}: a runner row pins no artifacts")
+        artifacts = {}
+    elif not isinstance(artifacts, dict) or not artifacts:
         raise ValueError(f"{name}: no artifacts")
     signin = raw.get("signin_file")
     if signin is not None:
@@ -302,7 +363,6 @@ def _row(
     if not isinstance(env, dict):
         raise ValueError(f"{name}: env must be a table")
     refusal = raw.get("signin_refusal")
-    run = _run(name, raw.get("run"))
     switch = update_off.get(run.harbor_agent if run and run.harbor_agent else name, {})
     return PinnedCli(
         name=name,
@@ -462,6 +522,8 @@ def install(
     dest.mkdir(parents=True, exist_ok=True)
     installed: list[Path] = []
     for row in rows:
+        if row.is_runner:
+            continue  # the image holds it
         artifact = row.artifacts.get(target)
         if artifact is None:
             raise KeyError(f"{row.name} pins no artifact for {target}")
@@ -592,6 +654,10 @@ def plugin_binary(name: str, *, conversational: bool = False) -> Path | None:
     """Use pinned conversation binaries; one-shot runs prefer the base image."""
     if row := pinned_cli(name):
         name = row.name
+        if row.run is not None and row.is_runner:
+            # A runner row has no binary of its own: it runs the image's interpreter.
+            runner = shutil.which(row.run.command[0])
+            return Path(runner) if runner else None
     if not conversational and (installed := shutil.which(name)):
         return Path(installed)
     pinned = CONVERSATION_CLI_DIR / name
@@ -603,6 +669,8 @@ def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:
     refuse any binary that does not report its row's version."""
     bindir = bindir.resolve()  # the binary runs with its fresh home as the cwd
     for row in rows:
+        if row.is_runner:
+            continue  # no binary to ask
         home = make_home(home_base, row)
         try:
             done = subprocess.run(

@@ -81,6 +81,10 @@ SANDBOX_PATH = "/usr/local/bin:/usr/bin:/bin"
 WORK_DIR = Path("/work/plugin-run")
 #: An API key is read from this 0600 file inside the sandbox, never passed in argv.
 _KEY_FILE = ".plugin-api-key"
+#: A runner row's `{run_dir}` and `{prompt_file}`, under HOME; its trace globs name
+#: the folder.
+RUN_DIR = "harness-run"
+PROMPT_FILE = "prompt.txt"
 #: A report has no byte total (owner, 2026-10-21): files move one at a time, never
 #: whole. The per-file caps below bound what a reader opens; filing applies the same.
 #: The encoded manifest a reader opens (the API's MAX_MANIFEST_BYTES).
@@ -601,6 +605,25 @@ class Converted:
     usage_source: tuple[int, int] | None = None
 
 
+def _link_siblings(trace: Path, run: PluginRun, logs: Path) -> None:
+    """Copy each file the row names beside *trace* into *logs*, as the trace is copied.
+
+    The agent wrote them, so a link, or a file past the ATIF bounds, is left out: the
+    conversion goes on without it, as Harbor's own agent does when a file is absent.
+    """
+    for name in run.harbor_siblings:
+        sibling = trace.parent / name
+        if not plain_file(trace.parent, sibling):
+            continue
+        info = sibling.lstat()
+        try:
+            data = atif_bytes(sibling, (info.st_dev, info.st_ino))
+        except (AtifLimitExceeded, ValueError, OSError) as exc:
+            logger.warning("trace sibling %s left out: %s", name, type(exc).__name__)
+            continue
+        (logs / name).write_bytes(data)
+
+
 def harbor_conversion(
     path: Path,
     identity: tuple[int, int],
@@ -609,8 +632,10 @@ def harbor_conversion(
     model: str,
     scratch: Path,
     events: Path | None = None,
+    project: Path | None = None,
 ) -> Converted | None:
     """What Harbor's agent reads from a selected trace; None when its row selects none.
+    *project* is the folder a runner row ran, which Harbor's agent is built over.
     The caller removes a returned trajectory's folder; any other is gone here."""
     from harbor.agents.factory import AgentFactory
     from harbor.models.agent.context import AgentContext
@@ -627,6 +652,7 @@ def harbor_conversion(
         linked = logs / run.harbor_logs / (run.harbor_filename or path.name)
         linked.parent.mkdir(parents=True, exist_ok=True)
         linked.write_bytes(atif_bytes(path, identity))
+        _link_siblings(path, run, linked.parent)
         if (
             events is not None
             and run.harbor_stream
@@ -641,7 +667,9 @@ def harbor_conversion(
             else:
                 (logs / run.harbor_stream).write_bytes(stream)
         made = AgentFactory.get_agent_class(AgentName(run.harbor_agent))(
-            logs_dir=logs, model_name=model
+            logs_dir=logs,
+            model_name=model,
+            **({} if project is None else {"project_path": project}),
         )
         context = AgentContext()
         made.populate_context_post_run(context)
@@ -1088,6 +1116,7 @@ def _conversion(
     *,
     home: Path | None = None,
     events: Path | None = None,
+    project: Path | None = None,
 ) -> Callable[[Path, tuple[int, int]], Converted | None] | None:
     """Harbor's agent for *run*'s traces, with counts; None when its row names none."""
     if run.harbor_agent is None:
@@ -1099,6 +1128,7 @@ def _conversion(
         scratch=scratch,
         events=events
         or (home / run.event_trace if home is not None and run.event_trace else None),
+        project=project,
     )
 
 
@@ -1251,8 +1281,11 @@ async def run_plugin(
             )
         )
         write_gateway_files(home, row.run, base_url=order.gateway_base_url)
+        # A runner row runs its image's interpreter over the skill folder as a project,
+        # from a prompt file, and keeps its results in one folder the row's globs name.
+        project = skills / skill[1] if row.run.command else None
         command = credential_command(
-            [str(binary)],
+            [str(binary), *row.run.command[1:]],
             home=home,
             run=row.run,
             credential=order.credential,
@@ -1266,7 +1299,20 @@ async def run_plugin(
             out=str(out),
             inputs=str(inputs),
         )
-        argv = row.run.argv_for(prompt=prompt, model=order.model, effort=order.effort)
+        values: dict[str, str] = {}
+        if project is not None:
+            channel = gateway_channel(row.run)
+            (home / RUN_DIR).mkdir()
+            (home / PROMPT_FILE).write_text(prompt)
+            values = {
+                "project": str(project),
+                "prompt_file": str(home / PROMPT_FILE),
+                "run_dir": str(home / RUN_DIR),
+                **({"provider": channel.harbor_provider} if channel else {}),
+            }
+        argv = row.run.argv_for(
+            prompt=prompt, model=order.model, effort=order.effort, values=values
+        )
         launch = sandboxed([*command, *argv], home=home, env=env, launcher=launcher)
         # The CLI's output stays outside the mounted HOME, out of the agent's reach.
         stdout_path, stderr_path = logs / "stdout.jsonl", logs / "stderr.txt"
@@ -1307,7 +1353,9 @@ async def run_plugin(
                 )
         # Every session is read by Harbor once, before the result: a subagent's spend is
         # only in its own file, and the result is written before any trace is uploaded.
-        conversion = _conversion(row.run, order.model, logs.parent, events=stdout_path)
+        conversion = _conversion(
+            row.run, order.model, logs.parent, events=stdout_path, project=project
+        )
         if conversion is not None:
             convert_traces(home, logs, row.run.traces, conversion, conversions)
         lead = parse_usage(stdout_path)

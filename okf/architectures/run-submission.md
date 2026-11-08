@@ -3316,7 +3316,23 @@ through the gateway, and none reaches a CLI directly: launch freezes a
 `plugin_run_gateway_routes` row for the CLI's own model id, priced by `admit_own_key_price`
 as a job's own-key route is, the CLI keeping its own protocol and the key's provider being the
 upstream. A deployment with no gateway, or user-funded routing off, refuses the launch
-(`gateway_required`). `POST /analyses/launch` checks the settings, the credential's
+(`gateway_required`). 
+
+Since 2026-11-07 a fifth row, `langgraph`, is a runner row (`[cli.run] command`): it has no
+vendor binary, so it pins no artifact and `pinned_clis` install, check and verify skip it.
+`plugin_binary` resolves it to the image's `python`, which runs Harbor's own
+`harbor.agents.installed.langgraph_runner` over the plugin's skill folder as a LangGraph
+project (its `langgraph.json` and graph module; the runner picks the one graph, or the one
+named). `run_plugin` writes the prompt to `HOME/prompt.txt`, makes `HOME/harness-run/`, and
+fills the row's argv with `{project}`, `{prompt_file}`, `{run_dir}` and `{provider}`; the
+model is addressed as `anthropic:<model>`. The row speaks the Anthropic protocol
+(`api_key_env = ANTHROPIC_API_KEY`), so a gateway-routed run sets only `ANTHROPIC_BASE_URL`
+in the sandbox and the gateway key reaches it through the private key file, as any CLI's
+does. The row takes no sign-in. The runner writes `result.json`, `subagents.json` and
+`summary.json` into `harness-run/`. The image's interpreter must carry the graph's packages
+(deepagents and the chat-model packages); a run on an image without them fails with the
+runner's own import error.
+`POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
@@ -3481,6 +3497,15 @@ container killed during that upload still leaves the result the run is filed fro
   copied into this repo. A conversion that fails or writes nothing keeps a sibling
   `<path>.atif-status.json` receipt with the failure type, without exception text.
   The native trace remains available; conversion failure never fails the plugin run.
+  A row's `harbor_siblings` are files beside the converted trace that the agent's post-run
+  step also reads: `harbor_conversion` copies each into the same logs place, as a regular
+  file under the trace's folder within the same ATIF bounds, and leaves out a link or an
+  oversized one, so the trajectory is written without it. LangGraph's are `subagents.json`
+  (each subagent's own messages, embedded as ATIF subagent trajectories linked from the
+  coordinator's `task` result) and `summary.json` (every model call's token totals, the
+  subagent's included). A runner row's conversion is also given the skill folder as the
+  agent's project path (`project_path`), which Harbor's langgraph agent validates and does
+  not run. Its counts are `summary.json`'s, read by `populate_context_post_run`.
 Each file is masked a line at a time (`scrubber.scrub` plus the run's own credential values),
 holding at most 16 MiB: only a longer line is cut, at a character no credential value holds
 and never through one of the run's own values. A private-key block is held until its END

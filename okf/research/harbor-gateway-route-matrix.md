@@ -275,3 +275,18 @@ reuses each successful OpenAI-compatible gateway proof with the qualified model
 exact requested `OK`, with 11 prompt tokens and 2 completion tokens. The
 provider settled $0.000001; LiteLLM recorded an estimated $0.000001615. No
 Harbor task trial or cloud lane acceptance is claimed for this model yet.
+
+## 2026-11-07: langgraph through the gateway, as a plugin harness
+
+The `langgraph` row above ("forwards no base URL; there is no generic gateway route") and the
+`acp`, `langgraph`, `eve` follow-up row describe the adapter before two harbor-patches commits
+(`okf/architectures/harbor-fork-chain.md`, "2026-11-07 langgraph gateway patches"). With them
+the adapter carries a passthrough model connection: a run config's `ANTHROPIC_API_KEY` and
+`ANTHROPIC_BASE_URL`, or `OPENAI_API_KEY` and `OPENAI_BASE_URL`, reach the graph, and the
+model is addressed as `anthropic:<alias>` or `openai:<alias>`. As an in-app plugin harness it
+needs no row here: `pinned_clis.toml` names `ANTHROPIC_API_KEY` as its key variable and the
+run's sandbox gets only `ANTHROPIC_BASE_URL` (`okf/architectures/run-submission.md`, "In-app
+plugin runs"). Which API keys the gateway admits for it is the any-key rule of the alert
+triage plan's layer 1, not this row's; the proxy, not the harness, translates between the
+Anthropic protocol and a key's own provider. No retained trial proves the route yet; the
+table's langgraph rows are re-derived at the pin move, not edited here.

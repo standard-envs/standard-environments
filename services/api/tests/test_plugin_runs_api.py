@@ -66,7 +66,7 @@ GROK_SESSION = json.dumps(
     indent=2,
 )
 #: The CLIs each kind of plugin offers: every run row, or only the conversation ones.
-ONE_SHOT_CLIS = ["codex", "antigravity-cli", "claude-code", "grok-build"]
+ONE_SHOT_CLIS = ["codex", "antigravity-cli", "claude-code", "grok-build", "langgraph"]
 CONVERSATION_CLIS = ["codex", "antigravity-cli", "claude-code"]
 NATIVE_PICKS = [
     ("claude-code", "anthropic", "api_key", ANTHROPIC_KEY, "claude-sonnet-5-5"),
@@ -395,7 +395,7 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_a_credential_it_can
     assert (unsupported.status_code, unsupported.json()["detail"]) == (
         422,
         "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code, "
-        "grok-build",
+        "grok-build, langgraph",
     )
     assert uncallable.status_code == 422, uncallable.text
     assert "gateway cannot call Google" in uncallable.json()["detail"]
