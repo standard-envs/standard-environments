@@ -558,8 +558,8 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
-# Review 2026-11-07: workers, slot_fds and holders stay three arguments. Both
-# callers pass one HeldSlots, and a missing map only skips the pid rewrite.
+# Workers, slot_fds and holders stay three arguments. Both callers pass one
+# HeldSlots, and a missing map only skips the pid rewrite.
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -596,6 +596,17 @@ def run(
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
+
+    def end(pids: list[int]) -> None:
+        """Name this runner each slot's holder, then end the groups: a waiter would
+        spin on an exited leader's pid, which reads as ready until it is reaped."""
+        try:
+            for pid in pids:
+                if holders and (owner := holders.get(running[pid][1])) is not None:
+                    note_holder(owner, os.getpid())
+        finally:
+            end_lanes(pids)
+
     with (
         tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs,
         contextlib.closing(_Exits()) as exits,
@@ -633,12 +644,10 @@ def run(
                     completed.extend(exits.wait(None))
                 pid = completed.pop(0)
                 process, lane, chunk, log = running[pid]
-                end_lanes([pid])  # the unreaped leader pins its process group
+                end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
                 process.returncode = code = exit_code(pid, status, over)
-                if holders and (owner := holders.get(lane)) is not None:
-                    note_holder(owner, os.getpid())
                 free.append(lane)
                 codes.add(code)
                 print(f"bounded-suite: chunk exited {code}: {' '.join(chunk)}")
@@ -659,10 +668,10 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    end_lanes(list(running))
+                    end(list(running))
         finally:
             stop.set()
-            end_lanes(list(running))
+            end(list(running))
             stops.restore()
     if fatal:
         return fatal

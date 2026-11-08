@@ -16,6 +16,7 @@ from pathlib import Path
 
 import pytest
 
+from scripts import suite_lock
 from scripts.lanes import bounded_suite
 
 
@@ -183,21 +184,28 @@ def test_member_that_leaves_its_group_does_not_hold_cleanup() -> None:
             leader_exit.close()
 
 
+def use_lane(
+    monkeypatch: pytest.MonkeyPatch, lane: subprocess.Popen[bytes], release: int
+) -> None:
+    """Make the first pytest chunk this controlled real lane."""
+    original_popen = subprocess.Popen
+
+    def start(command: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
+        """Use the controlled real lane for the first pytest chunk."""
+        if command[1:3] != ["-m", "pytest"]:
+            return original_popen(command, **kwargs)
+        os.write(release, b"x")
+        return lane
+
+    monkeypatch.setattr(bounded_suite.subprocess, "Popen", start)
+
+
 def test_run_cleans_its_child_before_it_returns(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """The run does not return while its pytest child is still alive."""
     with lane_family() as (lane, child_exit, release):
-        original_popen = subprocess.Popen
-
-        def start(command: list[str], **kwargs: object) -> subprocess.Popen[bytes]:
-            """Use the controlled real lane for the first pytest chunk."""
-            if command[1:3] != ["-m", "pytest"]:
-                return original_popen(command, **kwargs)
-            os.write(release, b"x")
-            return lane
-
-        monkeypatch.setattr(bounded_suite.subprocess, "Popen", start)
+        use_lane(monkeypatch, lane, release)
         environment = dict(os.environ)
         environment.pop(bounded_suite.SHARE, None)
         budget = bounded_suite.Budget("test", 1, 1024, 1, False)
@@ -208,6 +216,46 @@ def test_run_cleans_its_child_before_it_returns(
             == 0
         )
         assert child_exit.ready(), "run returned while its child still ran"
+
+
+def test_run_names_itself_the_holder_before_it_cleans_an_exited_lane(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A queued run never watches the unreaped leader, which is already readable."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    slots = suite_lock.acquire_slots(1)
+    named: list[int] = []
+    clean = bounded_suite.end_lanes
+
+    def watch(pids: list[int]) -> None:
+        """Note who the slot names as cleanup starts, then clean as usual."""
+        if pids:
+            named.append(int(os.pread(slots.inherited[0], 64, 0)))
+        clean(pids)
+
+    try:
+        with lane_family() as (lane, _, release):
+            use_lane(monkeypatch, lane, release)
+            monkeypatch.setattr(bounded_suite, "end_lanes", watch)
+            environment = dict(os.environ)
+            environment.pop(bounded_suite.SHARE, None)
+            budget = bounded_suite.Budget("test", 1, 1024, 1, False)
+            assert (
+                bounded_suite.run(
+                    [["first"]],
+                    budget,
+                    [],
+                    cwd=tmp_path,
+                    environment=environment,
+                    workers=slots.indexes,
+                    slot_fds=slots.inherited,
+                    holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
+                )
+                == 0
+            )
+        assert named == [os.getpid()], "the slot still named the exited leader"
+    finally:
+        slots.close()
 
 
 def test_sigterm_during_lane_start_awaits_child_without_reaping(

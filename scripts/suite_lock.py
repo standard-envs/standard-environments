@@ -272,7 +272,7 @@ def _lock_waiter(fd: int) -> subprocess.Popen[bytes]:
 
 
 def _stop_for_signal(signum: int, _frame: object) -> None:
-    """Turn SIGTERM into SystemExit so a queued run reaps its lock helpers."""
+    """Turn a stop signal into SystemExit so a queued run reaps its lock helpers."""
     raise SystemExit(128 + signum)
 
 
@@ -370,8 +370,13 @@ def acquire_slots(count: int) -> HeldSlots:
     ]
     announced = False
     waiters: dict[int, subprocess.Popen[bytes]] = {}
-    previous_term = signal.getsignal(signal.SIGTERM)
-    signal.signal(signal.SIGTERM, _stop_for_signal)
+    # SIGHUP stops a queued run as SIGTERM does, unless the caller ignores it (`nohup`).
+    stops: list[signal.Signals] = [signal.SIGTERM]
+    if signal.getsignal(signal.SIGHUP) is not signal.SIG_IGN:
+        stops.append(signal.SIGHUP)
+    previous_stops = {signum: signal.getsignal(signum) for signum in stops}
+    for signum in stops:
+        signal.signal(signum, _stop_for_signal)
     child_read, child_write = os.pipe()
     os.set_blocking(child_read, False)
     os.set_blocking(child_write, False)
@@ -465,7 +470,8 @@ def acquire_slots(count: int) -> HeldSlots:
                     os.close(fd)
             raise
     finally:
-        signal.signal(signal.SIGTERM, previous_term)
+        for signum, handler in previous_stops.items():
+            signal.signal(signum, handler)
         signal.signal(signal.SIGCHLD, previous_child)
         os.close(child_read)
         os.close(child_write)

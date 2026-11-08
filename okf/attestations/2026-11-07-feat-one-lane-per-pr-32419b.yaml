@@ -26,3 +26,10 @@
   status: pass
   method: "Read the lane-wake and legacy-lock sentences against scripts/suite_lock.py. Did not re-read the rest of the note."
   details: "A release wakes every waiter, a killed holder does too, and a new run shares the legacy suite lock."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-one-lane-per-pr"
+  at: "2026-11-07T23:59:21Z"
+  kind: reread
+  status: pass
+  method: "Read the two new queue-paragraph sentences against acquire_slots in scripts/suite_lock.py (SIGTERM and SIGHUP stops, the SIG_IGN case) and the end helper in run() of scripts/lanes/bounded_suite.py; ran test_a_stop_signal_reaps_the_lock_helpers, test_an_ignored_sighup_stays_ignored_while_queued and test_run_names_itself_the_holder_before_it_cleans_an_exited_lane, red before and green after. Did not re-read the rest of the note."
+  details: "A queued run takes SIGHUP as a stop like SIGTERM unless the caller ignores it, and the runner names itself each slot's holder before it cleans an exited lane."

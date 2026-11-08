@@ -132,10 +132,14 @@ def test_two_runs_take_different_slots_and_a_full_pool_waits(
             slots.close()
 
 
-def _slot_child(locks: Path, count: int) -> subprocess.Popen[str]:
+def _slot_child(
+    locks: Path, count: int, *, ignore_hup: bool = False
+) -> subprocess.Popen[str]:
     """A process that takes `count` slots in `locks` and prints `got`."""
     code = (
-        "import os, suite_lock\n"
+        "import os, signal, suite_lock\n"
+        "if os.environ.get('IGNORE_HUP'):\n"
+        "    signal.signal(signal.SIGHUP, signal.SIG_IGN)\n"
         "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
         "slots = suite_lock.acquire_slots(int(os.environ['N']))\n"
         "print('got', flush=True)\n"
@@ -149,7 +153,8 @@ def _slot_child(locks: Path, count: int) -> subprocess.Popen[str]:
             "PYTHONPATH": str(Path(suite_lock.__file__).parent),
             "LOCKS": str(locks),
             "N": str(count),
-        },
+        }
+        | ({"IGNORE_HUP": "1"} if ignore_hup else {}),
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,
@@ -566,10 +571,11 @@ def test_the_wrapper_strips_xdist_behind_uv_run() -> None:
         assert suite_lock._one_worker(list(given)) == list(kept)
 
 
-def test_sigterm_reaps_the_lock_helpers(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP])
+def test_a_stop_signal_reaps_the_lock_helpers(
+    stop: signal.Signals, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SIGTERM to a queued run stops the helpers blocked on its busy slots."""
+    """SIGTERM or SIGHUP to a queued run stops the helpers blocked on its busy slots."""
     locks = tmp_path / "locks"
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
     held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
@@ -586,7 +592,7 @@ def test_sigterm_reaps_the_lock_helpers(
         ).stdout.split()
         helpers = [int(pid) for pid in listed]
         assert helpers
-        waiter.send_signal(signal.SIGTERM)
+        waiter.send_signal(stop)
         waiter.wait(timeout=5)
         for pid in helpers:
             with pytest.raises(ProcessLookupError):
@@ -598,6 +604,29 @@ def test_sigterm_reaps_the_lock_helpers(
         for pid in helpers:
             with contextlib.suppress(ProcessLookupError):
                 os.kill(pid, 9)
+        for slots in held:
+            slots.close()
+
+
+def test_an_ignored_sighup_stays_ignored_while_queued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queued run started under `nohup` keeps waiting through a hangup."""
+    locks = tmp_path / "locks"
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(locks))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
+    waiter = _slot_child(locks, 1, ignore_hup=True)
+    try:
+        assert waiter.stderr is not None and waiter.stdout is not None
+        assert "lane-slot: waiting" in _line(waiter.stderr)
+        waiter.send_signal(signal.SIGHUP)
+        held.pop().close()
+        assert "got" in _line(waiter.stdout)
+        assert waiter.wait(timeout=5) == 0
+    finally:
+        if waiter.poll() is None:
+            waiter.kill()
+            waiter.wait()
         for slots in held:
             slots.close()
 
