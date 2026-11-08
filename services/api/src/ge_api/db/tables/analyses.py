@@ -212,7 +212,7 @@ class AnalysisFile(Base):
 
 class PluginSettings(Base):
     """An admin's settings for one in-app plugin, keyed by its manifest name: who may
-    launch it, and the run form's one-target pick its runs use."""
+    launch it, and the run form's one-target pick its Admins-only runs use."""
 
     __tablename__ = "plugin_settings"
     __table_args__ = (
@@ -233,7 +233,7 @@ class PluginSettings(Base):
     agent_options: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
     )
-    #: An admin's own saved sign-in or API key, the only credential its runs use.
+    #: An admin's own saved sign-in or API key, the credential Admins-only runs use.
     credential_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
     )
@@ -244,8 +244,8 @@ class PluginSettings(Base):
 
 
 class PluginRoleSettings(Base):
-    """An admin's pick for one declared role of a plugin (`[[roles]]` in its manifest),
-    with the columns `plugin_settings` keeps for a plugin's one implicit role."""
+    """An admin's pick for one declared role of an Admins-only plugin (`[[roles]]` in
+    its manifest), with the columns `plugin_settings` keeps for its implicit role."""
 
     __tablename__ = "plugin_role_settings"
 
@@ -254,6 +254,29 @@ class PluginRoleSettings(Base):
         sa.ForeignKey("plugin_settings.plugin", ondelete="CASCADE"),
         primary_key=True,
     )
+    role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    agent: Mapped[str | None] = mapped_column(sa.Text)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    picked_model: Mapped[str | None] = mapped_column(sa.Text)
+    agent_options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, server_default=sa.text("'{}'::jsonb")
+    )
+    credential_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("user_credentials.credential_id", ondelete="SET NULL")
+    )
+    updated_at: Mapped[datetime] = created_at()
+
+
+class UserPluginPick(Base):
+    """One person's own pick for one role of a plugin open to everyone: what their
+    launches run on, with the columns `plugin_role_settings` keeps."""
+
+    __tablename__ = "user_plugin_picks"
+
+    user_id: Mapped[str] = mapped_column(
+        sa.Text, sa.ForeignKey("users.user_id", ondelete="CASCADE"), primary_key=True
+    )
+    plugin: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     role: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     agent: Mapped[str | None] = mapped_column(sa.Text)
     model: Mapped[str | None] = mapped_column(sa.Text)

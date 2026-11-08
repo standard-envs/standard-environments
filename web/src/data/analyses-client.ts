@@ -75,7 +75,7 @@ export interface AnalysisDetail extends Analysis {
 
 /** Why the caller may not launch the plugin: an admin switched it off, limited it to
  *  admins, or has not chosen its agent, model and credential yet. */
-export type LaunchRefusal = "off" | "admins_only" | "not_set_up";
+export type LaunchRefusal = "off" | "admins_only" | "not_set_up" | "not_picked";
 
 /** The plugin the Analyze control runs, the targets it reads, and why the caller may
  *  not launch it, if they may not. */
@@ -131,7 +131,7 @@ const launchOptionsWireSchema = z.object({
   plugin: z.string(),
   version: z.string(),
   targets: z.array(analysisTargetKindSchema),
-  refusal: z.enum(["off", "admins_only", "not_set_up"]).nullable(),
+  refusal: z.enum(["off", "admins_only", "not_set_up", "not_picked"]).nullable(),
 });
 
 /** One analysis's wire form, mapped to the client's names. */

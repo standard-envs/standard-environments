@@ -13,8 +13,9 @@ function diagramRuntime(): Promise<DiagramRuntime> {
     mermaid.initialize({
       startOnLoad: false, securityLevel: "strict", htmlLabels: false,
       suppressErrorRendering: true, maxTextSize: 20_000, maxEdges: 200,
-      theme: "neutral", fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif",
-      flowchart: { htmlLabels: false },
+      theme: "base", fontFamily: "-apple-system, BlinkMacSystemFont, Segoe UI, Inter, sans-serif",
+      themeVariables: { background: "#ffffff", primaryColor: "#f6f8fa", primaryBorderColor: "#d5dbe1", primaryTextColor: "#10151b", secondaryColor: "#f6f8fa", tertiaryColor: "#ffffff", lineColor: "#7a8590", fontSize: "14px" },
+      flowchart: { htmlLabels: false, nodeSpacing: 28, rankSpacing: 32, padding: 12 },
       secure: ["secure", "securityLevel", "htmlLabels", "startOnLoad", "maxTextSize", "maxEdges", "suppressErrorRendering", "themeCSS", "themeVariables", "fontFamily", "flowchart"],
     });
     return { mermaid, purify: sanitizer.default };
@@ -74,7 +75,7 @@ export async function renderDocsDiagram(code: string, id: string) {
     const height = viewBox?.[3] && Number.isFinite(viewBox[3]) && viewBox[3] > 0 ? viewBox[3] : 800;
     diagram.setAttribute("width", String(width)); diagram.setAttribute("height", String(height));
     diagram.style.backgroundColor = "#fff";
-    return { svg: new XMLSerializer().serializeToString(diagram), title: title || "Diagram", description: [title, description].filter(Boolean).join(". ").slice(0, 2000) || "Documentation diagram. A text version is available in the diagram source below.", width, height };
+    return { svg: new XMLSerializer().serializeToString(diagram), title: title ?? "", description: [title, description].filter(Boolean).join(". ").slice(0, 2000) || "Documentation diagram. A text version is available in the diagram source below.", width, height };
   } finally { scratch.remove(); }
 }
 
@@ -95,8 +96,8 @@ export function DocsDiagram({ code }: { code: string }) {
     return /** Cancel this render and release its image URL. */ () => { cancelled = true; if (url) URL.revokeObjectURL(url); };
   }, [code, id]);
   const current = result?.code === code ? result : null;
-  return <figure className="my-3 overflow-hidden rounded-xl border border-border bg-panel">
+  return <figure className="my-2 overflow-hidden rounded-xl border border-border-soft">
     <div className="overflow-x-auto p-3">{current?.image ? <Image unoptimized src={current.image.url} width={current.image.width} height={current.image.height} alt={current.image.description} className="mx-auto h-auto max-w-full" /> : <p className="text-sm text-muted" role="status">{current?.error ?? "Rendering diagram…"}</p>}</div>
-    <figcaption className="border-t border-border px-3 py-2"><span className="text-sm font-medium">{current?.image?.title ?? "Diagram"}</span><details className="mt-2 text-xs text-muted"><summary className="cursor-pointer">View diagram source</summary><pre className="mt-3 overflow-x-auto whitespace-pre-wrap font-mono">{code}</pre></details></figcaption>
+    <figcaption className="border-t border-border-soft px-3 py-2">{current?.image?.title && <span className="mb-1 block text-sm font-medium">{current.image.title}</span>}<details className="text-xs text-muted"><summary className="cursor-pointer">View diagram source</summary><pre className="mt-3 overflow-x-auto whitespace-pre-wrap font-mono">{code}</pre></details></figcaption>
   </figure>;
 }
