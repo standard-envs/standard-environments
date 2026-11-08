@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the Gateway keys section against main.py, gateway_keys.py and the worker sweep after the review round."
   details: "The facade streams instead of holding a gateway key's body; the sweep runs first in its own transaction, takes every pending row, revokes keys of owners who cannot sign in, and each key records its minting gateway."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:30:56Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Gateway keys Repair bullet against _gateways_holding and _converge in gateway_keys.py."
+  details: "A replace or retire now reaches every reachable gateway holding a copy of the saved key."

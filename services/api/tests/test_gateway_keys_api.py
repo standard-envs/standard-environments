@@ -604,3 +604,31 @@ async def test_no_key_is_made_without_an_address_to_call(
     assert response.status_code == 409, response.text
     assert gateway.names() == []
     assert (await client.get(KEYS, headers=as_user(user))).json()["enabled"] is False
+
+
+async def test_every_gateway_holding_a_saved_key_hears_its_replace_and_revoke(
+    client, users, gateway
+):
+    """PR 1650 review: a key made after a cutover must not strand the older copy."""
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+    assert (await _make(client, user, credential_id)).status_code == 201
+    old, new = gateway.gateway_id, "https://new.gateway.test"
+    gateway.gateway_id, gateway.retired = new, {old}
+    assert (await _make(client, user, credential_id)).status_code == 201
+    gateway.reached.clear()
+
+    replaced = await client.patch(
+        f"/settings/credentials/{credential_id}",
+        json={"secret": NEW_KEY},
+        headers=as_user(user),
+    )
+
+    assert replaced.status_code == 200, replaced.text
+    assert set(gateway.reached) == {("replace", old), ("replace", new)}
+    gateway.reached.clear()
+
+    await client.delete(f"/settings/credentials/{credential_id}", headers=as_user(user))
+
+    assert {"retire"} == {name for name, _ in gateway.reached if name != "revoke"}
+    assert {place for name, place in gateway.reached if name == "retire"} == {old, new}

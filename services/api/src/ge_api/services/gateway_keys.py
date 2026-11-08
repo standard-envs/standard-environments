@@ -95,9 +95,10 @@ async def issue_gateway_key(
             held.registered_at = now
             held.gateway_id = lifecycle.gateway_id
         elif held.synced_fingerprint != credential.fingerprint:
-            await lifecycle.replace_gateway_credential(
-                route, api_key, gateway_id=held.gateway_id
-            )
+            for gateway_id in await _gateways_holding(session, lifecycle, held):
+                await lifecycle.replace_gateway_credential(
+                    route, api_key, gateway_id=gateway_id
+                )
         held.synced_fingerprint = credential.fingerprint
         token_id = await lifecycle.mint_gateway_key(
             route,
@@ -182,6 +183,21 @@ async def revoke_own_gateway_key(
     return True
 
 
+async def _gateways_holding(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    held: GatewayKeyCredential,
+) -> list[str]:
+    """Each reachable gateway with a copy of this saved key: the one on record, and any
+    a key was minted on, since a key made after a cutover moves the record."""
+    minted = await session.scalars(
+        sa.select(GatewayKey.gateway_id)
+        .where(GatewayKey.credential_id == held.credential_id)
+        .distinct()
+    )
+    return sorted({held.gateway_id, *minted} & lifecycle.gateway_ids)
+
+
 async def _converge(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
@@ -216,7 +232,8 @@ async def _converge(
             await lifecycle.revoke_gateway_key(key.token_id, gateway_id=key.gateway_id)
             key.revoked_at = datetime.now(UTC)
     if credential.revoked_at is not None:
-        await lifecycle.retire_gateway_credential(route, gateway_id=held.gateway_id)
+        for gateway_id in await _gateways_holding(session, lifecycle, held):
+            await lifecycle.retire_gateway_credential(route, gateway_id=gateway_id)
         held.retired_at = datetime.now(UTC)
     elif held.synced_fingerprint != credential.fingerprint:
         api_key = await resolve_gateway_api_key(
@@ -225,9 +242,10 @@ async def _converge(
             credential_id=credential.credential_id,
             user_id=credential.user_id,
         )
-        await lifecycle.replace_gateway_credential(
-            route, api_key, gateway_id=held.gateway_id
-        )
+        for gateway_id in await _gateways_holding(session, lifecycle, held):
+            await lifecycle.replace_gateway_credential(
+                route, api_key, gateway_id=gateway_id
+            )
         held.synced_fingerprint = credential.fingerprint
     await session.flush()
 
