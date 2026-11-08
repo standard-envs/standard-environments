@@ -103,3 +103,24 @@
   status: unknown
   method: "Dependency-only: Searched the ADR for upload_concurrency, LocalFileStorage, ObjectStorage, exists(, presence and declared; it states nothing about the storage bound or the publish presence check. The rest was not read."
   details: "Named because gcs_storage.py gained a read-only upload_concurrency property; the ADR's text does not change."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/publish-fix-lane"
+  at: "2026-11-08T15:46:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the rebase onto c029dcf38: the ObjectStorage Protocol sentence and the upload_concurrency sentence against ports/storage.py, the upload_concurrency properties on GcsStorage and LocalFileStorage, build_object_storage and StorageSettings; the rest of the note was not re-read."
+  details: "ObjectStorage has a read-only upload_concurrency property, and upload_concurrency also bounds a dataset publish's declared-object presence check."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/publish-fix-lane"
+  at: "2026-11-08T15:46:15Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the rebase onto c029dcf38: the Fail-Closed Behavior bullet against PostgresDatasetPublisher._require_declared_objects_present and _require_present, and against test_declared_objects_presence.py (the missing-digest and storage-error cases); the rest of the note was not re-read."
+  details: "The presence check runs upload_concurrency digests at a time, the first absent digest refuses with publication_conflict, and a storage error surfaces alone."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/publish-fix-lane"
+  at: "2026-11-08T15:46:16Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for upload_concurrency, LocalFileStorage, ObjectStorage, exists(, presence, declared and http_pool_size and found no hit; the rest was not read."
+  details: "Named because gcs_storage.py gained a read-only upload_concurrency property; the ADR's text does not change."
