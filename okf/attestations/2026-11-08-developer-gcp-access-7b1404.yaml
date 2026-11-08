@@ -12,3 +12,10 @@
   status: unknown
   method: "Dependency-only: Searched each note's body for developer, contributor, impersonat, service account, ge-dev-, developers.tf, grant_runtime, iam, cas_staging, local backend, laptop and gcp-control-plane: no passage matches. Named because gcp-control-plane.md changed; not otherwise re-read."
   details: "Developer identities (2026-11-08): gcp-control-plane.md gains a paragraph on developers.tf; neither note describes contributor access."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/developer-gcp-access"
+  at: "2026-11-08T23:10:29Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for developer, contributor, cas_staging, plugin_run_cleanup, staging, plugin-runs and main_vm.tf: no passage matches. Named because main_vm.tf changed; not otherwise re-read."
+  details: "Developer identities (2026-11-08): cas_staging_delete and main_vm_plugin_run_cleanup also grant each developers row; the ADR does not name those grants."
