@@ -516,6 +516,7 @@ async def test_terminal_reports_delayed_exit_status(monkeypatch):
 async def test_duration_bounded_command_signals_a_second_durable_token(
     monkeypatch, duration, signals, hangs
 ):
+    """A duration adds a second signal, on a token only the final wait reads."""
     from ge_core.benchmark_agents.apex_terminal import ApexTerminal
 
     terminal = ApexTerminal(SimpleNamespace())
@@ -523,6 +524,7 @@ async def test_duration_bounded_command_signals_a_second_durable_token(
     staged = []
 
     async def checked(command, *, timeout_sec, operation, failure=None):
+        """Record the staged command, and hang the completion wait if the case says."""
         if operation == "stage terminal command":
             staged.append(command)
         if hangs and operation == "wait for terminal completion":
@@ -544,6 +546,7 @@ class _LocalShell:
     """Run Harbor-style exec commands in a local bash, as buffered exec does."""
 
     def __init__(self, tmux_dir: str) -> None:
+        """Give tmux its own socket folder, and track each process this shell starts."""
         self.env = {**os.environ, "TMUX_TMPDIR": tmux_dir}
         self.processes: list[Any] = []
 
@@ -568,12 +571,14 @@ class _LocalShell:
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs a tmux binary")
 async def test_final_wait_returns_on_durable_signal_with_real_tmux(monkeypatch):
+    """Two expired commands end the final wait on their signals, with no timed sleep."""
     from ge_core.benchmark_agents import apex_terminal
 
     sleeps = []
     real_sleep = asyncio.sleep
 
     async def counted_sleep(delay, *args, **kwargs):
+        """Record each delay, then sleep as asyncio does."""
         sleeps.append(delay)
         return await real_sleep(delay, *args, **kwargs)
 
@@ -618,6 +623,7 @@ async def test_final_wait_returns_on_durable_signal_with_real_tmux(monkeypatch):
 
 
 async def test_final_wait_times_out_at_the_tool_deadline(monkeypatch):
+    """A final wait that never returns ends at the tool deadline, actions kept."""
     from ge_core.benchmark_agents.apex_terminal import ApexTerminal
 
     terminal = ApexTerminal(SimpleNamespace(), timeout_sec=0.05)
@@ -627,6 +633,7 @@ async def test_final_wait_times_out_at_the_tool_deadline(monkeypatch):
     }
 
     async def checked(command, *, timeout_sec, operation, failure=None):
+        """Never return, so the final wait runs into its deadline."""
         await asyncio.Event().wait()
 
     monkeypatch.setattr(terminal, "_checked_exec", checked)
