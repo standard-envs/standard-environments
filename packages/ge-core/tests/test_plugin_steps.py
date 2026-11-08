@@ -1175,6 +1175,27 @@ async def test_steps_and_prompts_read_the_report_the_prepare_check_produced(
     assert second["argv"][-1] == "the checked prompt"
 
 
+async def test_a_prompt_the_report_does_not_record_survives_a_prepare_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The check's copy holds recorded files only; an unrecorded prompt still runs."""
+    import ge_core.plugin_exec as plugin_exec
+
+    async def passing(found: Any, **kwargs: Any) -> None:
+        """A check that passes and rewrites nothing."""
+
+    monkeypatch.setattr(plugin_exec, "final_check", passing)
+    recorded = (
+        '["SUMMARY.md", "second-notes.md"]\ncheck = ["true"]\nprepare_check = ["true"]'
+    )
+    ran = await _run(tmp_path, recorded=recorded)
+
+    assert (ran.result.exit_code, ran.result.error) == (0, None)
+    second = ran.seen["second"]
+    assert second is not None
+    assert second["argv"][-1] == PROMPT
+
+
 async def test_a_later_roles_refused_report_fails_the_run(tmp_path: Path) -> None:
     """A later role exiting 0 with a refused report must not file as ready."""
     second = {"writes": {"second-notes.md": "gw-key-second"}}

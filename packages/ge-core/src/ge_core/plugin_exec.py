@@ -1708,6 +1708,13 @@ def _report_tree(found: Plugin, role: _Role) -> Path:
     return cast(_Exited, role.exited).out
 
 
+def _prompt_tree(found: Plugin, role: _Role, prompt_file: str) -> Path:
+    """The folder holding *prompt_file*: a check's copy has recorded files only."""
+    if found.records(prompt_file):
+        return _report_tree(found, role)
+    return cast(_Exited, role.exited).out
+
+
 def _discard(role: _Role) -> None:
     """Remove a role's HOME, logs, checked report and the trajectories made of it."""
     if role.checked is not None:
@@ -1803,7 +1810,7 @@ async def run_plugin(
                     if spec.prompt_file is not None:
                         try:
                             prompt = _prompt_text(
-                                _report_tree(found, roles[-1]),
+                                _prompt_tree(found, roles[-1], spec.prompt_file),
                                 spec.prompt_file,
                                 cast(_Exited, roles[-1].exited).material,
                             )

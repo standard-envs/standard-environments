@@ -61,3 +61,10 @@
   status: pass
   method: "Re-read the after-step bullet and the prompt-file text against _finish_role, _report_tree and run_plugin; not the rest of the note."
   details: "A prepare check's copy is kept until the run ends and is what after and the next prompt read."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:43:48Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet against _prompt_tree, _report_tree and copy_check_report; not the rest of the note."
+  details: "An unrecorded prompt_file is read from the agent's folder because a prepare check's copy holds recorded files only."
