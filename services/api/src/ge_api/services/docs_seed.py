@@ -162,7 +162,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
             continue
         values = _guide_values(entry, known)
         # A key an existing guide holds stays there, so its help link keeps working.
-        # This import only adds private drafts; Update from repo moves keys between guides.
+        # This import only adds private drafts; Update from repo moves keys.
         values["targets"] = [
             target
             for target in values.get("targets", [])
