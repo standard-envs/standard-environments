@@ -23,17 +23,17 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_import_is_idempotent_and_private(client, users):
-    """Reimport retains all eight draft identities and does not publish them."""
+    """Reimport retains all seven draft identities and does not publish them."""
     assert (await client.post("/docs/seed", headers=READER)).status_code == 403
     first = await client.post("/docs/seed", headers=ADMIN)
     assert first.status_code == 200, first.text
     created = first.json()["created"]
-    assert len(created) == 8
+    assert len(created) == 7
     edited = await edit(client, created[0], title="Private operator edit")
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.json() == {
         "created": [],
-        "skipped": 8,
+        "skipped": 7,
         "existing": [p["id"] for p in created],
     }
     current = await client.get(
@@ -45,10 +45,15 @@ async def test_import_is_idempotent_and_private(client, users):
 
 
 async def test_import_context_targets_point_to_their_named_sections(client, users):
-    """Campaign and review help opens the corresponding imported guide headings."""
+    """Campaign, run, and review help opens the corresponding guide headings."""
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    expected = {"campaigns": "Campaigns", "review": "Human review"}
+    expected = {
+        "campaigns": "Campaigns",
+        "runs": "Runs and results",
+        "review": "Human review",
+        "task-qa": "Community benchmarks and Task QA",
+    }
     found = {}
     for page in result.json()["created"]:
         blocks = {block["id"]: block for block in page["blocks"]}
@@ -129,15 +134,15 @@ async def test_concurrent_first_imports_create_each_guide_once(
             return_exceptions=True,
         )
     assert len(backends) == 2
-    assert len(created["created"]) == 8
+    assert len(created["created"]) == 7
     assert skipped == {
         "created": [],
-        "skipped": 8,
+        "skipped": 7,
         "existing": [page["id"] for page in created["created"]],
     }
     async with factory() as session:
         assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 8
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
         )
 
 
@@ -206,7 +211,7 @@ async def test_import_keeps_existing_context_bindings(client, users):
     )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert len(result.json()["created"]) == 8
+    assert len(result.json()["created"]) == 7
     credentials = next(
         page for page in result.json()["created"] if page["slug"] == "credentials"
     )
@@ -355,3 +360,176 @@ async def test_import_preserves_draft_when_only_published_legacy_has_split_targe
         {"key": "tasks", "block_id": "intro"},
         {"key": "contribute", "block_id": "intro"},
     ]
+
+
+async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, users):
+    """Transfer runs, run-setup, campaigns, and task-qa keys from legacy guides."""
+    starting_runs = await create(
+        client,
+        slug="starting-runs",
+        title="Starting Runs",
+        targets=[
+            {"key": "run-agent", "block_id": "intro"},
+            {"key": "run-grading", "block_id": "intro"},
+            {"key": "run-execution", "block_id": "intro"},
+        ],
+    )
+    results = await create(
+        client,
+        slug="results",
+        title="Reading Results",
+        targets=[
+            {"key": "runs", "block_id": "intro"},
+            {"key": "review", "block_id": "intro"},
+        ],
+    )
+    benchmarks = await create(
+        client,
+        slug="benchmarks",
+        title="Custom Benchmarks",
+        blocks=[
+            block("Intro"),
+            {
+                "id": "benchmarks-section-2",
+                "type": "heading",
+                "props": {"level": 2},
+                "content": [
+                    {"type": "text", "text": "Custom benchmarks", "styles": {}}
+                ],
+                "children": [],
+            },
+        ],
+        targets=[
+            {"key": "benchmarks", "block_id": "intro"},
+            {"key": "campaigns", "block_id": "intro"},
+        ],
+    )
+    task_qa = await create(
+        client,
+        slug="task-qa",
+        title="Task QA",
+        targets=[{"key": "task-qa", "block_id": "intro"}],
+    )
+    await publish(client, starting_runs)
+    await publish(client, results)
+    await publish(client, benchmarks)
+    await publish(client, task_qa)
+    await edit(
+        client,
+        benchmarks,
+        title="Custom Benchmarks",
+        targets=[{"key": "benchmarks", "block_id": "intro"}],
+    )
+    existing_campaigns = await create(
+        client, slug="campaigns", title="Campaigns", targets=[]
+    )
+    existing_tasks = await create(
+        client,
+        slug="tasks",
+        title="Tasks",
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "tasks-custom-benchmarks", "block_id": "intro"},
+        ],
+    )
+    result = await client.post("/docs/seed", headers=ADMIN)
+    assert result.status_code == 200, result.text
+    created = {page["slug"]: page for page in result.json()["created"]}
+    assert "runs" in created and existing_campaigns["id"] in result.json()["existing"]
+    tasks_draft = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_tasks['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert {t["key"] for t in tasks_draft["targets"]} >= {
+        "tasks",
+        "tasks-custom-benchmarks",
+        "tasks-create-benchmark",
+        "tasks-build-agent",
+    }
+    trimmed_tasks = await edit(
+        client,
+        tasks_draft,
+        title="Tasks",
+        targets=[t for t in tasks_draft["targets"] if t["key"] != "tasks-build-agent"],
+    )
+    repeated = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated.status_code == 200, repeated.text
+    tasks_after_reimport = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_tasks['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert tasks_after_reimport["revision_id"] == trimmed_tasks["revision_id"]
+    assert tasks_after_reimport["targets"] == trimmed_tasks["targets"]
+    run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
+    assert run_targets == {
+        "runs": "runs-section-0",
+        "review": "runs-section-review",
+        "run-agent": "runs-section-agent",
+        "run-grading": "runs-section-grading",
+        "run-execution": "runs-section-execution",
+    }
+    campaigns_draft = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_campaigns['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert [t["key"] for t in campaigns_draft["targets"]] == ["campaigns"]
+    trimmed_campaigns = await edit(
+        client, campaigns_draft, title="Campaigns", targets=[]
+    )
+    repeated_campaigns = await client.post("/docs/seed", headers=ADMIN)
+    assert repeated_campaigns.status_code == 200, repeated_campaigns.text
+    campaigns_after_reimport = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_campaigns['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert campaigns_after_reimport["revision_id"] == trimmed_campaigns["revision_id"]
+    assert campaigns_after_reimport["targets"] == []
+    campaigns_draft = await edit(
+        client,
+        campaigns_after_reimport,
+        title="Campaigns",
+        targets=[{"key": "campaigns", "block_id": None}],
+    )
+    benchmarks_draft = (
+        await client.get(
+            f"/docs/pages/by-id/{benchmarks['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert benchmarks_draft["title"] == "Custom Benchmarks"
+    assert benchmarks_draft["blocks"] == benchmarks["blocks"]
+    assert benchmarks_draft["source_refs"] == benchmarks["source_refs"]
+    assert {t["key"]: t["block_id"] for t in benchmarks_draft["targets"]} == {
+        "benchmarks": "intro",
+        "task-qa": None,
+    }
+    await publish(client, created["runs"])
+    await publish(client, campaigns_draft)
+    await publish(client, benchmarks_draft)
+    starting_runs_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{starting_runs['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert starting_runs_pub["targets"] == []
+    results_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{results['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert results_pub["targets"] == []
+    benchmarks_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{benchmarks['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert {t["key"] for t in benchmarks_pub["targets"]} == {"benchmarks", "task-qa"}
+    task_qa_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{task_qa['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert task_qa_pub["targets"] == []

@@ -31,7 +31,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 /** Keep role-neutral navigation available until the account is reverified. */
 function AccountChangedShell() {
-  return <div className="app-atmosphere grid h-screen grid-rows-[auto_1fr]"><header className="flex h-[62px] items-center gap-4 border-b border-border px-4"><Link href={DEFAULT_APP_PATH}>{SITE_NAME.toLowerCase()}</Link><nav className="flex gap-4"><Link href="/tasks">Tasks</Link><Link href="/benchmarks">Benchmarks</Link></nav></header><main className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={/** Reverify the account through the normal page load. */ () => window.location.reload()}>Reload</button></main></div>;
+  return <div className="app-atmosphere grid h-screen grid-rows-[auto_1fr]"><header className="flex h-[62px] items-center gap-4 border-b border-border px-4"><Link href={DEFAULT_APP_PATH}>{SITE_NAME.toLowerCase()}</Link><nav className="flex gap-4"><Link href="/tasks">Evaluations</Link><Link href="/benchmarks">Benchmarks</Link></nav></header><main className="p-4"><p>Your account changed in another tab.</p><button type="button" onClick={/** Reverify the account through the normal page load. */ () => window.location.reload()}>Reload</button></main></div>;
 }
 
 /** Render the persistent app navigation and its documentation dock. */

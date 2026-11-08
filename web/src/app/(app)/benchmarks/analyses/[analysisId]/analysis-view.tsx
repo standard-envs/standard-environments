@@ -59,7 +59,7 @@ function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title
     };
   }
   const count = detail.jobIds.length;
-  return { href: "/tasks", eyebrow: "my tasks / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
+  return { href: "/tasks", eyebrow: "evaluations / analysis", title: `Analysis of ${count} task run${count === 1 ? "" : "s"}` };
 }
 
 /** One analysis of a round, run group or chosen jobs: its summary, sections and results. */

@@ -24,7 +24,7 @@ covers:
 The `benchmark-builder` plugin is a conversational plugin (`okf/architectures/task-qa.md`) with
 `evidence = false`. It interviews a user, picks tasks from the public catalog, shows a list, and on
 the user's reply builds a private custom benchmark of forks. It stops at a runnable benchmark: its
-tool set has no launch, publish, share or delete. Chats start from Build with agent on My tasks
+tool set has no launch, publish, share or delete. Chats start from Build with agent on Evaluations
 (`/tasks/build`), and only an admin who can write sees it, like Task QA. The harness, model and
 credential come from Settings → Plugins.
 
@@ -84,7 +84,7 @@ what they want, and to treat a change, a doubt or a question as no. A pick count
 repeated call forks only what is missing. Each chunk re-applies the catalog check through
 `catalog_tasks`, never `runnable_to`, which is true for every task for an admin. When nothing remains,
 the members are put in the list's order with its `keep` members after them, each once, a member on
-neither is dropped, and the fields are set. A dropped member's fork stays in My tasks. A list carries
+neither is dropped, and the fields are set. A dropped member's fork stays in Evaluations. A list carries
 every field, so only the ones it changed from what this chat last wrote are set; a field it left alone
 keeps whatever the page holds. A retry of `show_picks` must repeat the call exactly: the same
 `request_id` with a different list is a 409. The card shows every field the list writes, in the labels the benchmark page uses. A list orders what it picks, and members it only keeps stay in the page's order. A pick forks its task again over an edited fork, unless the list keeps that edit. Each pick stores `required_keys` from the task itself, and
@@ -113,7 +113,7 @@ while that foreign key writes the session row.
 
 `task_qa_sessions.built_benchmark_id` is `ON DELETE SET NULL` and the list keeps the id it built, so a
 delete leaves the chat and its card says the benchmark was deleted. A list that keeps members of that benchmark is refused as `deleted`, since they went with it. A new list then builds a new
-benchmark, and its forks take the next name (`-fork-2`), since the earlier forks stay in My tasks.
+benchmark, and its forks take the next name (`-fork-2`), since the earlier forks stay in Evaluations.
 
 ## Evals
 

@@ -358,7 +358,14 @@ async def edit_page(
 
 
 LEGACY_COMBINED_SLUG = "tasks-and-harnesses"
-SPLIT_KEYS = {"tasks", "harnesses"}
+LEGACY_SPLIT_SLUGS: dict[str, set[str]] = {
+    LEGACY_COMBINED_SLUG: {"tasks", "harnesses"},
+    "starting-runs": {"run-agent", "run-grading", "run-execution"},
+    "results": {"runs", "review"},
+    "benchmarks": {"campaigns"},
+    "task-qa": {"task-qa"},
+}
+SPLIT_KEYS = {key for keys in LEGACY_SPLIT_SLUGS.values() for key in keys}
 
 
 def stripped_snapshot(
@@ -383,9 +390,12 @@ def stripped_snapshot(
 async def _retire_published_legacy_split_targets(
     session: AsyncSession, principal: Principal, page_id: UUID, keys: set[str]
 ) -> None:
-    """Transfer split tasks/harnesses keys from a published legacy combined guide."""
+    """Transfer split target keys from published legacy starter guides."""
     split_keys = keys & SPLIT_KEYS
-    if not split_keys:
+    legacy_slugs = {
+        slug for slug, slug_keys in LEGACY_SPLIT_SLUGS.items() if split_keys & slug_keys
+    }
+    if not legacy_slugs:
         return
     legacy_pages = list(
         await session.scalars(
@@ -398,7 +408,7 @@ async def _retire_published_legacy_split_targets(
                     .join(DocPublication, DocPublication.revision_id == DocRevision.id)
                     .where(
                         DocRevision.page_id == DocPage.id,
-                        DocRevision.slug == LEGACY_COMBINED_SLUG,
+                        DocRevision.slug.in_(legacy_slugs),
                     )
                 ),
             )

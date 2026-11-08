@@ -109,7 +109,9 @@ its target after the page loads, and Task QA reveals are offered only to admins.
 Incidental clicks on the workspace
 wrapper do not select a target. A reveal may open a safe list route and wait
 for its visible control; hidden controls remain pending until they become visible. Run
-setup falls back to Tasks, including from the benchmark builder; Task QA falls
+setup falls back to Evaluations (`/tasks`), including from the benchmark builder, and the
+`Evaluations` header exposes contextual targets for `+ New task`, `Create custom benchmark`,
+and `Build with agent` alongside `My benchmarks`, `Forks`, and `Evaluations`; Task QA falls
 back to the benchmark library, remains pending through the Community list, and
 appears on custom benchmark details. Other benchmark route families cancel it. Selecting its tab can follow that context.
 Choosing another guide through selection or browser history, or leaving the
