@@ -223,6 +223,14 @@ describe("code blocks", /** Cover terminal, file and tabbed code rendering. */ (
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(/** Wait for the clipboard write. */ () => expect(writeText).toHaveBeenCalledWith("se task validate \\\n  --skip-quality\nse push"));
   });
+  it("treats a titled shell block as a file and copies it exactly", /** Keep a script's shebang and comments. */ async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.assign(navigator, { clipboard: { writeText } });
+    render(<DocsBlocks blocks={[code("t", "bash", "# file: test.sh\n#!/bin/bash\n# Grade it\nexec ge-rewardkit /tests")]} />);
+    expect(screen.getByRole("figure", { name: "test.sh" })).toHaveAttribute("data-chrome", "file");
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    await waitFor(/** Wait for the clipboard write. */ () => expect(writeText).toHaveBeenCalledWith("#!/bin/bash\n# Grade it\nexec ge-rewardkit /tests"));
+  });
   it("treats a shell block with no prompts as all commands", /** Keep promptless snippets copyable whole. */ async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

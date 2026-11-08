@@ -68,7 +68,7 @@ function TerminalBody({ body }: { body: string }) {
 /** A dark terminal or file window around one stored code block. */
 export function DocsCode({ blockId, source, language, header }: { blockId: string; source: string; language: unknown; header?: ReactNode }) {
   const { title, titleLine, body } = docsCodeParts(source);
-  const terminal = codeLanguage(language)?.chrome === "terminal";
+  const terminal = !title && codeLanguage(language)?.chrome === "terminal";
   const label = docsCodeLabel(source, language);
   const highlighted = useMemo(/** Color a file's code once per change. */ () => terminal ? null : highlightCode(body, language), [body, language, terminal]);
   return <figure aria-label={label} className={styles.window} data-chrome={terminal ? "terminal" : "file"}>

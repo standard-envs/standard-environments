@@ -42,10 +42,10 @@ a reveal button and is not fetched until opened. Both revealed and preview image
 share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
 
 Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
-`web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. A `bash`, `sh`,
+`web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. An untitled `bash`, `sh`,
 `shell`, `zsh` or `console` block is a terminal window whose `$ ` lines are commands, and Copy
-takes those commands without their prompts. Any other language is a file window, titled by an
-optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
+takes those commands without their prompts. Any other block is a file window that copies exactly,
+titled by an optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
 Adjacent code blocks form one tabbed group, and a passage link into a hidden tab selects it.
 A quote with a blue, green, yellow or red background is a Note, Tip, Warning or Danger callout,
 and a numbered run with any nested children is drawn as steps. None of these needs a new
