@@ -599,7 +599,10 @@ def _units(source: str) -> dict[str, _Unit] | None:
                     decorator_list=node.decorator_list,
                 )
                 units[f"{prefix}{node.name}#header"] = _Unit(
-                    ast.dump(header), frozenset({node.name}), "", frozenset()
+                    ast.dump(header),
+                    frozenset({node.name}),
+                    "",
+                    frozenset(_references(header)),
                 )
                 add(f"{prefix}{node.name}.", node.body, node.name)
             elif isinstance(node, ast.Import | ast.ImportFrom):
@@ -624,7 +627,11 @@ def _units(source: str) -> dict[str, _Unit] | None:
                 digest = hashlib.blake2b(ast.dump(node).encode(), digest_size=8)
                 label = ",".join(sorted(bound)) or f"statement:{digest.hexdigest()}"
                 units[prefix + label] = _Unit(
-                    ast.dump(node), frozenset(bound), "", frozenset(), owner or ""
+                    ast.dump(node),
+                    frozenset(bound),
+                    "",
+                    frozenset(_references(node)),
+                    owner or "",
                 )
 
     add("", module.body, None)
@@ -657,11 +664,12 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     new = _units(after) if after is not None else {}
     if old is None or new is None:
         return Change(path, frozenset(), behaves_differently=True)
-    # A dropped import only matters where its use changed, which shows on its own.
+    # A dropped import matters only if the file still uses the name it bound.
+    used = {name for unit in new.values() for name in unit.references}
     moved = [
         key
         for key, unit in old.items()
-        if (key not in new and not key.startswith(IMPORT))
+        if (key not in new and (not key.startswith(IMPORT) or unit.names & used))
         or (key in new and new[key].shape != unit.shape)
     ]
     # A field added to a class that existed changes how that class is built.

@@ -268,6 +268,20 @@ def test_a_changed_class_header_does_not_count_as_a_constant() -> None:
     assert change.names == {"Flow"}
 
 
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "def where():\n    return os.getcwd()\n",
+        "HOME = os.environ\n",
+        "class Spot(os.PathLike):\n    pass\n",
+    ],
+)
+def test_a_dropped_import_the_file_still_uses_changes_behaviour(tail: str) -> None:
+    """A name still in use now resolves to something else, or to nothing."""
+    change = sm.change_in("scripts/a.py", f"import os\n\n{tail}", f"\n\n{tail}")
+    assert change.behaves_differently and "os" in change.names
+
+
 def _chain() -> dict[str, str]:
     """A file imported through two hops, with tests at each distance chosen below."""
     return {
