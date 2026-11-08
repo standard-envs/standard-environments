@@ -1,0 +1,70 @@
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:30:24Z"
+  kind: reread
+  status: pass
+  method: "Read the runbook against scripts/cache_probe.py (CLI flags, IMPLICIT_SHARE 0.40, EXPLICIT_FLOOR 0.05, USAGE_INFLATION 1.05, DOUBLE_COUNT 1.5, provider.order pin, .env key read) and packages/ge-core/tests/test_cache_probe.py. No live probe was run. The recorded 2026-11-07 fixtures are what the tests classify."
+  details: "New runbook for scripts/cache_probe.py: manual command, classes, pin, cost, and the override row to commit."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:30:25Z"
+  kind: reread
+  status: pass
+  method: "Read the new Prompt caching paragraph against scripts/cache_probe.py and okf/runbooks/prompt-cache-probe.md, and the existing glob sentence against ProviderUpstream.cache_marker_models in provider_upstreams.py. The rest of platform-gateway.md was not re-read."
+  details: "Prompt caching section links the manual probe and says it prints override rows instead of editing the marker table."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T19:54:34Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin, key, and from-catalog sentences against scripts/cache_probe.py (_rows_for pinned gate, LITELLM_MASTER_KEY, catalog_write_prices, capture-before-gateway). The rest of the runbook was already read against the same script. No live probe was run."
+  details: "Runbook now says unpinned runs print no marker-effect rows, gateway comparisons use LITELLM_MASTER_KEY, and from-catalog keeps the write price."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:01:38Z"
+  kind: reread
+  status: pass
+  method: "Read the pin paragraph against report() in scripts/cache_probe.py: unpinned OpenRouter prints no override rows, and CheaperInference claims when every direct call 2 names one provider. The rest of the runbook was not re-read. No live probe was run."
+  details: "The pin paragraph now matches the claim rule: an unpinned OpenRouter run may label a class and still prints no override row, and one named CheaperInference provider can print rows without being a pin."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:06:44Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against run_probe, allow, and _next_call_estimate in scripts/cache_probe.py, and against the two new tests in test_cache_probe.py. The classes and pin sections were not re-read. No live probe was run."
+  details: "The cap is now a catalog price bound of 8,000 input tokens and 64 output tokens before the call is sent. A directory that already holds results.jsonl or index.json is refused."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:08:50Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against catalog_token_rates and _call_cost in scripts/cache_probe.py, and against the two new tests. The classes and pin sections were not re-read. No live probe was run."
+  details: "A catalog rate is stored only when both token prices are present. A response with no reported cost and no token counts stops the probe instead of counting as free."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "codex/feat-cache-probe"
+  at: "2026-11-07T23:22:18Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against catalog_token_rates and _next_call_estimate in scripts/cache_probe.py. The classes and pin sections were not re-read. No live probe was run."
+  details: "The pre-send bound uses the higher of the input rate and the cache-write rate."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "claude/feat-cache-probe"
+  at: "2026-11-08T00:03:59Z"
+  kind: reread
+  status: pass
+  method: "Read the Cost paragraph against _call_cost and _finite_count in scripts/cache_probe.py and against the three new tests (null cost prices cache writes at the write rate, bounds unreported writes, negative counts are not recorded). The classes, pin and commit sections were not re-read. No live probe was run."
+  details: "A response with no reported cost is priced from the catalog rate, with cache-write tokens at the higher of the write and input rates; a negative token count is read as missing and stops the probe."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-cache-probe"
+  at: "2026-11-08T00:12:09Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for control_plane_allowlist and [[outside]]: it names the file once, in its source list, and says nothing about the allowlist's rows. The rest of the note was not read against code; no Skill2Env behavior changed."
+  details: "The allowlist gained two [[outside]] rows for scripts/cache_probe.py (tempfile, /tmp); nothing this note describes changed."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "claude/feat-cache-probe"
+  at: "2026-11-08T00:35:28Z"
+  kind: reread
+  status: pass
+  method: "Read the Command paragraph against select_models, _author and run_probe in scripts/cache_probe.py and against the vendorless-rows and repeated-model-id tests. The classes, pin and commit sections were not re-read. No live probe was run."
+  details: "A CheaperInference row with no provider is its own author for --from-catalog cheapest, and a repeated model id runs once."

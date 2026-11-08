@@ -8311,7 +8311,8 @@ async def test_settle_records_serving_providers_when_no_result_file_is_written(
 async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:
-    """A success with no result file keeps provider totals through the retry rollback."""
+    """A success with no result file keeps provider totals through the retry
+    rollback."""
     from ge_api.db.tables import JobServingProvider
     from ge_core.ports.gateway_route import ProviderUsage
     from ge_core.ports.model_gateway import ModelTarget
