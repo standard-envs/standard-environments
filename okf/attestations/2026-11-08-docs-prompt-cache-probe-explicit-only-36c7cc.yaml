@@ -4,4 +4,4 @@
   kind: reread
   status: pass
   method: "Read the Classes table rows for explicit-only and flaky against _classify_one in scripts/cache_probe.py on main (the len(pairs) >= MIN_HURTS_REPEATS condition and the final else branch) and the stopped_before_cap print. The cost, command, pin and commit sections were not re-read. No live probe was run."
-  details: "explicit-only needs at least two paired repeats; a run cut short before two pairs finish is classed flaky, and the stopped_before_cap line says so."
+  details: "explicit-only needs at least two paired repeats. A run cut short to one pair can still be implicit or neither; only a pair that fits no other class falls through to flaky, and the stopped_before_cap line says the run was cut short."
