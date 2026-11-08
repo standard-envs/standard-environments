@@ -1081,7 +1081,9 @@ rows show as unfinished until that task is run. A reader who cannot see a new me
 get it and reads the setup live, because a stored page is served only to a reader who sees
 everything it covers. A saved task the reader cannot see still refuses the setup. A narrower
 selection, and any Library dataset's setup, stays the fixed list the editor saved. A member that
-later leaves drops out either way. Standard groups are unchanged.
+later leaves drops out either way. A following setup's save token moves with its members
+(`_version`), so an editor opened before a member change gets a conflict on save instead of
+quietly fixing the list. Standard groups are unchanged.
 Each group names one exact provider/model/reasoning identity, an inclusive task-version
 range and allowed harness versions. Matching runs contribute across days and allowed
 versions; new versions outside the saved boundaries remain excluded. Each group appears

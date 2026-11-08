@@ -30,3 +30,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because analyze-board.md changed. Searched the note for model setup, follows_members, _setup_families and task_families: no matches. The note was not otherwise read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:17:46Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against leaderboard_model_groups._version and write_model_settings after the stale-editor fix; the rest of the note was not read."
+  details: "A following setup's save token moves with its members."

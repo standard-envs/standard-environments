@@ -237,8 +237,12 @@ def _definition(context: ModelGroupContext) -> dict[str, Any]:
 
 
 def _version(context: ModelGroupContext) -> str:
-    """An independent concurrency token unaffected by legacy leaderboard settings."""
-    return canonical_run_group_digest(_definition(context))
+    """An independent concurrency token unaffected by legacy leaderboard settings; a
+    following setup's moves with its members, so a stale editor's save is refused."""
+    definition = _definition(context)
+    if definition.get("follows_members") and context.members is not None:
+        definition["members"] = [list(family) for family in sorted(context.members)]
+    return canonical_run_group_digest(definition)
 
 
 def _families(

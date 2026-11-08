@@ -2,6 +2,7 @@
 
 from uuid import uuid4
 
+import pytest
 import sqlalchemy as sa
 from test_custom_benchmark_rounds_api import OWNER, _benchmark, _digest
 from test_dataset_reads_api import STRANGER
@@ -15,6 +16,7 @@ from test_leaderboard_model_membership import (
 from ge_api.db.tables import CanonicalDatasetTask, CustomBenchmarkTask, Dataset, Task
 from ge_api.services import leaderboard_model_groups as groups
 from ge_api.services.analyze_stats import _setup_families
+from ge_api.services.custom_benchmarks import CustomBenchmarkConflict
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
 
@@ -114,6 +116,31 @@ async def test_a_member_that_leaves_a_following_setup_drops_out(session, users) 
     )
 
     assert await _families(session, owner) == _keys(tasks[:2])
+
+
+async def test_a_draft_opened_before_a_new_member_cannot_stop_following(
+    session, users
+) -> None:
+    """A stale editor's save is refused, so it cannot fix the list by omission."""
+    benchmark, tasks = await _benchmark(session, 2)
+    owner = _owner(benchmark)
+    await _save(session, owner, tasks)
+    context = await groups.model_group_context(session, owner)
+    draft = await groups.read_model_settings(session, context)
+
+    await _add_member(session, benchmark, 2)
+
+    context = await groups.model_group_context(session, owner)
+    with pytest.raises(CustomBenchmarkConflict):
+        await groups.write_model_settings(
+            session,
+            context,
+            groups.LeaderboardModelSettingsWrite(
+                version=draft.version, task_ids=draft.task_ids, groups=draft.groups
+            ),
+        )
+    assert context.row is not None
+    assert context.row.definition["follows_members"] is True
 
 
 async def test_a_following_setup_is_refreshed_for_any_changed_family(
