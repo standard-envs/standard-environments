@@ -37,7 +37,7 @@ from scripts.suite_lock import (
 
 @dataclass(frozen=True)
 class Budget:
-    """What one bounded run may use: lanes, memory and cores, and its priority."""
+    """What one bounded run may use: lanes, memory and cores."""
 
     name: str
     lanes: int

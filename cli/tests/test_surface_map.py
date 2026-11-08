@@ -418,6 +418,18 @@ def test_a_changed_initializer_reaches_tests_importing_its_submodules() -> None:
     assert _chosen(current, change) == {"services/api/tests/test_rows.py"}
 
 
+def test_a_new_initializer_selects_the_tests_importing_its_folder() -> None:
+    """Existing tests of `pkg.mod` now run the new `pkg/__init__.py` first."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    change = sm.change_in(package, None, "register()\n")
+    assert change.behaves_differently
+    current = _map(
+        {package: "register()\n", "services/api/src/ge_api/db/rows.py": "R = 1\n"},
+        {"services/api/tests/test_rows.py": "from ge_api.db.rows import R\n"},
+    )
+    assert _chosen(current, change) == {"services/api/tests/test_rows.py"}
+
+
 def _commit(repo: Path, files: dict[str, str]) -> str:
     """Write *files* into *repo*, commit them and return the commit."""
     for name, text in files.items():

@@ -19,16 +19,30 @@
   status: pass
   method: "Read the relation list and the export section against models.py, graph.py, surface.py and cli.py."
   details: "The aimed_at relation, the code layer and ge-okf surface are described."
-- note: "okf/architectures/knowledge-integrity.md"
-  by: "claude/feat/surface-map"
-  at: "2026-11-08T20:57:06Z"
-  kind: reread
-  status: pass
-  method: "Read the relation list and the export section against models.py, graph.py, surface.py and cli.py."
-  details: "The aimed_at relation, the code layer and ge-okf surface are described."
 - note: "okf/schemas/okf-frontmatter-v02.md"
   by: "claude/feat/surface-map"
   at: "2026-11-08T20:57:07Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched the note for RelationType and aimed_at: it lists frontmatter fields and does not enumerate graph relations. Named only because models.py gained an enum value; the rest of the note was not read."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T23:20:44Z"
+  kind: reread
+  status: pass
+  method: "Read maintenance step 4's sentences on the code layer and ge-okf surface against graph_cmd and surface_cmd in cli.py and scripts/surface_map.py; the rest of the note was not re-read."
+  details: "The step says ge-okf graph adds the code layer and ge-okf surface draws one change from the same map."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T23:20:45Z"
+  kind: reread
+  status: pass
+  method: "Read the behaviour-change paragraph and the lane paragraph against change_in and _reached_unnamed in scripts/surface_map.py, held_to_free_lanes in scripts/lanes/bounded_suite.py and free_slots in scripts/suite_lock.py."
+  details: "New sentences: added dunders and registered methods name their class, a new __init__.py selects its folder's tests, an override is not seen, and the scope is sized from slots free when it starts."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-08T23:20:46Z"
+  kind: reread
+  status: pass
+  method: "Read the code-layer paragraph against load_surface_map and add_code_layer in surface.py."
+  details: "The layer runs ge-okf's own copy of the map, never the checked-out branch's, and a copy without git metadata skips it."

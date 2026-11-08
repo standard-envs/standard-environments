@@ -24,7 +24,8 @@ from typing import Any
 
 MAP_NAME = "ge-surface-map.json"
 #: A test is aimed at the few files it links to that the fewest other tests link to.
-#: 3 selects a median of 11 test files over the last 45 merges (2026-11-08 replay).
+#: 3 selected a median of 12 test files over 45 merges when measured on 2026-11-08;
+#: that dated figure is the reason for the value, so it stays beside it.
 AIM = 3
 #: A source this many tests link to is scaffolding, unless a test is named after it:
 #: the 12 such files are test wiring, ports, tables, config, adapters (2026-11-08).
@@ -715,7 +716,9 @@ def _with_public_callers(
 def change_in(path: str, before: str | None, after: str | None) -> Change:
     """Compare a file's two versions; new code and comment edits change no behaviour."""
     if before is None:
-        return Change(path, frozenset(), behaves_differently=False)
+        # A new initializer runs before every module of its folder a test imports.
+        runs = Path(path).name == "__init__.py"
+        return Change(path, frozenset(), behaves_differently=runs)
     old = _units(before)
     new = _units(after) if after is not None else {}
     if old is None or new is None:

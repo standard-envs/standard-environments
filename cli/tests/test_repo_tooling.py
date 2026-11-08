@@ -1102,6 +1102,7 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
 
 
 def test_pre_push_prints_the_tests_the_map_did_not_choose(tmp_path: Path):
+    """The printed selection also names what the rules beside the map added."""
     _calls, output = _hook_make_calls_for_change(
         tmp_path,
         "services/api/src/ge_api/routers/tasks.py",

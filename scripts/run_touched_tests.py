@@ -528,10 +528,6 @@ def _imports_for(source: str, package: str) -> frozenset[str]:
     return cached_imports(source, package, _imported)
 
 
-#: Calls that load or find a module by its dotted name, as tests of plugins do.
-NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
-
-
 def _payload_text(node: ast.expr) -> tuple[str, bool]:
     """A `-m` or `-c` argument's text, `*` standing for each value an f-string fills
     in, and whether it was a plain string."""

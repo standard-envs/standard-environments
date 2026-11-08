@@ -8,9 +8,9 @@ import pytest
 from typer.testing import CliRunner
 
 from ge_okf.cli import app
-from ge_okf.graph import build_knowledge_graph
+from ge_okf.graph import KnowledgeGraphBuilder, build_knowledge_graph
 from ge_okf.models import NodeType, RelationType
-from ge_okf.surface import load_surface_map
+from ge_okf.surface import draw_surface, load_surface_map
 
 ROOT = Path(__file__).resolve().parents[3]
 SOURCE = "services/api/src/ge_api/visibility.py"
@@ -76,6 +76,27 @@ def test_the_graph_links_each_test_to_the_code_it_is_aimed_at(repo: Path) -> Non
         if edge.relation is RelationType.AIMED_AT
     }
     assert (AIMED, SOURCE) in edges
+
+
+def test_a_source_copy_without_git_still_builds_its_graph(repo: Path) -> None:
+    """The code layer is optional: a tree git cannot list skips it, not the graph."""
+    shutil.rmtree(repo / ".git")
+    graph = build_knowledge_graph(repo / "okf", repo, code_layer=True)
+    assert SOURCE not in {node.id for node in graph.nodes}
+
+
+def test_a_surface_edge_points_from_the_test_to_the_changed_file(repo: Path) -> None:
+    """`aimed_at` runs test to code in the code layer, so the picture reads the same."""
+    base = _git(repo, "rev-parse", "HEAD")
+    (repo / SOURCE).write_text("def count():\n    return 2\n")
+    _git(repo, "commit", "-qam", "change")
+    module = load_surface_map(repo)
+    assert module is not None
+    builder = KnowledgeGraphBuilder(workspace_root=repo, name="surface")
+    draw_surface(builder, module, module.pick(repo, base, [SOURCE]))
+    edges = {(edge.source, edge.target) for edge in builder._edges}
+    assert (AIMED, SOURCE) in edges
+    assert ("left-out:services/api/tests", SOURCE) in edges
 
 
 def test_impact_and_validation_graphs_leave_the_code_layer_out(repo: Path) -> None:

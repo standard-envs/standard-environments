@@ -55,7 +55,7 @@ def _node(identifier: str, label: str, kind: str, domain: str) -> GraphNode:
 
 
 def _aimed_at(source: str, target: str, kind: str) -> GraphEdge:
-    """An edge saying *source* is aimed at, or chosen for, *target*."""
+    """An edge from a test, or a group of tests, to the code it is aimed at."""
     return GraphEdge(
         source=source,
         target=target,
@@ -71,7 +71,10 @@ def add_code_layer(builder: KnowledgeGraphBuilder, root: Path) -> None:
     module = load_surface_map(root)
     if module is None:
         return
-    files, _parsed = module.read_facts(root, module.cache_path(root))
+    try:
+        files, _parsed = module.read_facts(root, module.cache_path(root))
+    except subprocess.CalledProcessError:
+        return
     current = module.build(files)
     for source in sorted(current.sources):
         builder._add_node(_node(source, Path(source).name, "SourceCode", "codebase"))
@@ -118,7 +121,7 @@ def draw_surface(
             builder._add_node(
                 _node(test, Path(test).name, "ChosenTest", module.test_root(test))
             )
-            builder._add_edge(_aimed_at(change.path, test, kind))
+            builder._add_edge(_aimed_at(test, change.path, kind))
     for change in picked.changes:
         left = Counter(
             module.test_root(test)
@@ -130,4 +133,4 @@ def draw_surface(
             builder._add_node(
                 _node(identifier, f"{area}: left out", "LeftOut", "left out")
             )
-            builder._add_edge(_aimed_at(change.path, identifier, f"left out {count}"))
+            builder._add_edge(_aimed_at(identifier, change.path, f"left out {count}"))
