@@ -74,8 +74,9 @@ also matches `search_text`, but only in a field's value: every document has a `s
 matching line names would return them all for that word. `search_benchmarks` asks for the same match through `search_metadata`, so its counts
 agree with a task search; the dataset listing page leaves that flag off and is unchanged. `grep_tasks`
 adds `patterns` to the same filters: each is a case-insensitive regular expression run newline-sensitive,
-so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` is rewritten to Postgres's
-`\y`, because Postgres reads `\b` as a backspace and the usual spelling would find nothing. A pattern
+so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` and `\B` are rewritten to
+Postgres's `\y` and `\Y`, because Postgres reads them as a backspace and a backslash and the usual
+spellings would find nothing. A pattern
 Postgres cannot compile answers 422 with its reason, checked in a savepoint so the chat's transaction
 survives. Grep sets no timeout of its own, and its page is `PAGE_SIZE` rows, the same as a search's.
 

@@ -711,6 +711,17 @@ async def test_a_familiar_word_boundary_means_a_word(session, users) -> None:
     assert _names(page) == {word.name}
 
 
+async def test_a_familiar_non_boundary_means_inside_a_word(session, users) -> None:
+    """In Postgres `\\B` is a literal backslash, so the usual spelling finds nothing."""
+    word, longer = await _catalog(session, 2)
+    describe(session, word, software=("qzbar",))
+    describe(session, longer, summary="Reconcile the xqzbar ledgers")
+
+    page = await _search(session, CatalogFilters(patterns=(r"\Bqzbar",)))
+
+    assert _names(page) == {longer.name}
+
+
 async def test_the_matched_lines_are_the_ones_a_pattern_found(session, users) -> None:
     """Grep shows why a task matched: its lines holding any pattern."""
     task = (await _catalog(session, 1))[0]

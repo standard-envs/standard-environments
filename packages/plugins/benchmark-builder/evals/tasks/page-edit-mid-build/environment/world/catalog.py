@@ -39,7 +39,7 @@ CARD_FIELDS = (
 )
 
 #: Postgres's word boundaries, spelled as Python's `re` reads them.
-WORD_BOUNDARIES = {"y": r"\b", "m": r"\b(?=\w)", "M": r"\b(?<=\w)"}
+WORD_BOUNDARIES = {"y": r"\b", "Y": r"\B", "m": r"\b(?=\w)", "M": r"\b(?<=\w)"}
 
 
 class Refused(Exception):
@@ -96,7 +96,7 @@ def _compiled(patterns: Iterable[str]) -> list[re.Pattern[str]]:
     """Grep patterns as the app runs them; a broken one is refused, by the pattern's name."""
     compiled = []
     for pattern in patterns:
-        spelled = re.sub(r"(?<!\\)((?:\\\\)*)\\([ymM])", lambda m: m[1] + WORD_BOUNDARIES[m[2]], pattern)
+        spelled = re.sub(r"(?<!\\)((?:\\\\)*)\\([yYmM])", lambda m: m[1] + WORD_BOUNDARIES[m[2]], pattern)
         try:
             compiled.append(re.compile(spelled, re.IGNORECASE | re.MULTILINE))
         except re.error as exc:

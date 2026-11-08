@@ -44,11 +44,21 @@ LIMIT_COLUMNS: Mapping[str, Any] = {
 #: Postgres's SQLSTATE for a regular expression it cannot compile.
 INVALID_REGULAR_EXPRESSION = "2201B"
 
+#: The familiar word boundaries as Postgres spells them; alone, it reads `\b` as a
+#: backspace and `\B` as a backslash, so the usual spellings would find nothing.
+WORD_BOUNDARIES = {"b": r"\y", "B": r"\Y"}
+
 
 def grep_regex(pattern: str) -> str:
-    """*pattern* as Postgres runs it: `^` and `$` hold to a line, and the familiar `\\b`
-    is a word boundary, which Postgres spells `\\y` and reads `\\b` as a backspace."""
-    words = re.sub(r"(?<!\\)((?:\\\\)*)\\b", r"\1\\y", pattern)
+    """*pattern* as Postgres runs it: `^` and `$` hold to a line, and the familiar
+    word boundaries are respelled."""
+    # Review (Gitar, PR 1651): `[\b]` comes out as `[\y]`, which Postgres refuses with
+    # its reason. No stored document holds a backspace, so brackets need no tokenizer.
+    words = re.sub(
+        r"(?<!\\)((?:\\\\)*)\\([bB])",
+        lambda found: found[1] + WORD_BOUNDARIES[found[2]],
+        pattern,
+    )
     return f"(?n){words}"
 
 
@@ -301,6 +311,8 @@ async def pattern_problem(session: AsyncSession, patterns: Sequence[str]) -> str
         except DBAPIError as exc:
             if getattr(exc.orig, "sqlstate", None) != INVALID_REGULAR_EXPRESSION:
                 raise
+            # Review (Gitar, PR 1651): `orig` is the driver's error and holds no SQL,
+            # so another message format could only add its class name to the 422.
             return f"{pattern}: {str(exc.orig).split('>: ', 1)[-1]}"
     return None
 

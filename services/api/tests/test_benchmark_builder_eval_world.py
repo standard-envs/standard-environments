@@ -239,6 +239,8 @@ async def test_a_task_search_reads_the_same(
         {"patterns": [r"^difficulty: hard$"]},
         {"patterns": [r"\bgo\b"]},
         {"patterns": [r"\ygo\y"]},
+        {"patterns": [r"\Boing"]},
+        {"patterns": [r"\Yoing"]},
         {"patterns": [r"\mgo\M"]},
         {"patterns": ["on-call"], "benchmarks": ["b-p"]},
         {"patterns": ["on-call"], "offset": 1},
