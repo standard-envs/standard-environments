@@ -1,0 +1,900 @@
+{
+  "entries": [
+    {
+      "insertId": "riofq7f60c4x9",
+      "jsonPayload": {
+        "container": {
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1"
+        },
+        "message": "2026-11-05 19:01:18,923 ERROR [ge_worker.service] ingest failed for job 3da263b1-7026-4b60-b65b-8aca1e586243",
+        "instance": {
+          "zone": "us-east1-b",
+          "id": "2921662067449951943",
+          "name": "ge-dev-main"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925037848Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xa",
+      "jsonPayload": {
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "Traceback (most recent call last):",
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925219846Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xb",
+      "jsonPayload": {
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_worker/service.py\", line 4026, in _finish_terminal",
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        },
+        "container": {
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925269826Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xc",
+      "jsonPayload": {
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        },
+        "message": "    result = await runner.collect(handle)",
+        "container": {
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          }
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925312456Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xd",
+      "jsonPayload": {
+        "message": "             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        },
+        "container": {
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925363801Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xe",
+      "jsonPayload": {
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "name": "/ge-finish-worker-1",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          }
+        },
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/adapters/gcp_batch_runner.py\", line 3626, in collect",
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925399264Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xf",
+      "jsonPayload": {
+        "instance": {
+          "zone": "us-east1-b",
+          "id": "2921662067449951943",
+          "name": "ge-dev-main"
+        },
+        "message": "    result_path = await self.phase_tree(handle) / \"result.json\"",
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925475335Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xg",
+      "jsonPayload": {
+        "instance": {
+          "id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "name": "ge-dev-main"
+        },
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925507366Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xh",
+      "jsonPayload": {
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/adapters/gcp_batch_runner.py\", line 3613, in phase_tree",
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925554732Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xi",
+      "jsonPayload": {
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "message": "    tree = await self._provider_read(\"cas.read\", read)",
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925606294Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xj",
+      "jsonPayload": {
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "message": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          }
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925651166Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xk",
+      "jsonPayload": {
+        "instance": {
+          "id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "name": "ge-dev-main"
+        },
+        "container": {
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        },
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/adapters/gcp_batch_runner.py\", line 924, in _provider_read"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925691326Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xl",
+      "jsonPayload": {
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "message": "    return await operation(clients)",
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925736769Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xm",
+      "jsonPayload": {
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "message": "           ^^^^^^^^^^^^^^^^^^^^^^^^",
+        "container": {
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925779887Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xn",
+      "jsonPayload": {
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        },
+        "container": {
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "name": "/ge-finish-worker-1",
+          "created": "2026-11-05T18:15:49.845058567Z"
+        },
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/adapters/gcp_batch_runner.py\", line 3611, in read"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925802132Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xo",
+      "jsonPayload": {
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "name": "/ge-finish-worker-1",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "    return await load_phase_tree(typed.job_id, phases, handle_json)",
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925851957Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xp",
+      "jsonPayload": {
+        "container": {
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          }
+        },
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        },
+        "message": "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925898381Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xq",
+      "jsonPayload": {
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/harbor/batch_evidence.py\", line 158, in load_phase_tree",
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925942406Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xr",
+      "jsonPayload": {
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "    raw = await read_layer_manifest(",
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925986003Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xs",
+      "jsonPayload": {
+        "message": "          ^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926029571Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xt",
+      "jsonPayload": {
+        "container": {
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z"
+        },
+        "instance": {
+          "name": "ge-dev-main",
+          "zone": "us-east1-b",
+          "id": "2921662067449951943"
+        },
+        "message": "        storage, digest, max_bytes=MAX_PHASE_MANIFEST_BYTES"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926084370Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xu",
+      "jsonPayload": {
+        "message": "        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+        "container": {
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "created": "2026-11-05T18:15:49.845058567Z"
+        },
+        "instance": {
+          "zone": "us-east1-b",
+          "name": "ge-dev-main",
+          "id": "2921662067449951943"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926129338Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xv",
+      "jsonPayload": {
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        },
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "name": "/ge-finish-worker-1",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "    )"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926171183Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xw",
+      "jsonPayload": {
+        "container": {
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        },
+        "instance": {
+          "id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "name": "ge-dev-main"
+        },
+        "message": "    ^"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926218954Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xx",
+      "jsonPayload": {
+        "message": "  File \"/usr/local/lib/python3.13/site-packages/ge_core/layer_manifest.py\", line 451, in read_layer_manifest",
+        "instance": {
+          "id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "name": "ge-dev-main"
+        },
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "2921662067449951943"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926376072Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xy",
+      "jsonPayload": {
+        "container": {
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z"
+        },
+        "message": "    raise TooLarge(f\"layer manifest {digest} exceeds {max_bytes} bytes\")",
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926424054Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4xz",
+      "jsonPayload": {
+        "message": "ge_core.storage_stream.TooLarge: layer manifest sha256:ad3746490ca596c1bcb5843978800540c806d42e2a099879b3403e3bb933969a exceeds 33554432 bytes",
+        "instance": {
+          "zone": "us-east1-b",
+          "id": "2921662067449951943",
+          "name": "ge-dev-main"
+        },
+        "container": {
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "name": "/ge-finish-worker-1",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          }
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.926467462Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "riofq7f60c4y0",
+      "jsonPayload": {
+        "container": {
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "name": "/ge-finish-worker-1",
+          "created": "2026-11-05T18:15:49.845058567Z"
+        },
+        "message": "2026-11-05 19:01:19,456 WARNING [ge_api.db.session] job failed job_id=3da263b1-7026-4b60-b65b-8aca1e586243 kind=harbor_run lane=gcpbatch reason=terminal_result_processing_failed retryable=False stage=agent",
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:19.458141250Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    }
+  ]
+}

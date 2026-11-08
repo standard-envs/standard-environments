@@ -1230,6 +1230,8 @@ A pulled batch is one intake call, since a notice only points at the source. The
 
 An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_runs` finds the queued `event` analysis. Its staging reads the verdict from `analysis_events` and publishes it as `event.json` in the inputs folder.
 
+**Alert triage (2026-11-08)** is the first plugin to ship this whole path (`okf/architectures/alert-triage.md`). Its manifest names the subscription `alert-triage-gmail`, so the worker pulls `alert-triage-gmail-<deployment>`; the plugin stays Off until an admin sets both roles (`triage`, `executor`) and saves the settings. A run has two roles, so launch mints two gateway keys and writes two secrets, and finish releases both as any roles plugin does. The job runs the plugin's `before` and `after` steps as its own account (`ge-dev-plugin-run`), which now reads four secrets by name (`infra/control-plane/dev/alert_triage.tf`): the worker still writes each run's own secret, and Terraform grants only these four. An `after` failure fails the run with `the plugin's after step failed: <error>` and the report and usage are still filed. Nothing in the worker changed for it.
+
 ## Compute usage metering (2026-10-18)
 
 Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).

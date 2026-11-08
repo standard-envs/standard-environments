@@ -1,0 +1,4 @@
+- sources: check_triage reports sources passed
+- locked_copies: check_triage reports locked_copies passed
+- level: check_triage reports level passed
+- plan: "## Plan" has a checkable step for each item of the protocol the skill names (a step may add detail, and extra steps are allowed), or says why no action is needed

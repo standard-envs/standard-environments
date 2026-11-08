@@ -1,0 +1,10 @@
+# What the trusted step needs that is not a secret. Secrets are in Secret Manager.
+# The target alert triage opens pull requests on: a row in src/graph/targets/.
+target = "ge-smoke-target"
+# The read-only service account whose short-lived token the triage role reads Monitoring and Logging with.
+reader_account = "alert-triage-reader"
+
+[slack]
+channel = "C0CFMNLB1PF"
+# A link to the run; {analysis_id} is filled in.
+run_url = "https://dev.standardenvs.com/benchmarks/analyses/{analysis_id}"

@@ -1,0 +1,119 @@
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:05Z"
+  kind: reread
+  status: pass
+  method: "Written and read back against plugin.toml, src/step/opening.py, closing.py, ending.py, patch.py, git.py, slack.py, labels.py, src/graph/policy/complexity.toml, infra/control-plane/dev/alert_triage.tf and images/plugin-run/Dockerfile; the github-mcp-server digest was checked against the release archive. The image build, a live run and terraform apply were not done, and the note says so."
+  details: "New note (alert triage PR 3b, 2026-11-08): the plugin, who holds which credential, what after trusts, how a run ends, the Terraform grants and the known gaps."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:06Z"
+  kind: reread
+  status: pass
+  method: "Read the three added passages against packages/plugins/alert-triage/plugin.toml, src/step/*.py and infra/control-plane/dev/alert_triage.tf. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): sources, related, the intake bullet and a step bullet name the plugin and its Terraform grants."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:07Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against plugin.toml (subscription, two roles), alert_triage.tf (four secrets) and plugin_exec (the after-step failure message); no worker code changed. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): one paragraph under Trigger-started runs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:08Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against plugin_run.tf and alert_triage.tf. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): the plugin job account sentence names alert triage's secret reads."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:09Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence and the new section against infra/control-plane/dev/alert_triage.tf and tests/alert_triage.tftest.hcl; terraform test under 1.16.4 passed (42 runs) and nothing was applied. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): alert_triage.tf joins sources; the plugin job sentence and a new Alert triage steps section describe its grants."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:10Z"
+  kind: reread
+  status: pass
+  method: "Read the changed TM-30 sentences and the acceptance record against okf/architectures/alert-triage.md, src/step/ending.py, patch.py and git.py. The principal's 2026-11-08 acceptance is as the team lead reported it, not independently checked. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): TM-30 and its acceptance record cover email-started runs and name alert triage's controls."
+- note: "okf/README.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:10Z"
+  kind: reread
+  status: pass
+  method: "Checked the added link resolves to okf/architectures/alert-triage.md and its text matches that note's title. The rest of the index was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): one index link."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:11Z"
+  kind: reread
+  status: pass
+  method: "Read the 2026-11-07 langgraph gateway patches section and searched the body for fastmcp, langgraph-runner, extras and optional-dependencies: no passage names the extra's packages. The pin lines in pyproject.toml are untouched. The rest of the note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): ge-core gains fastmcp==4.1.3 in its langgraph-runner extra; the Harbor pin lines are unchanged."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:12Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for fastmcp and the other added package names (aiofile, authlib, beartype, caio, cyclopts, email-validator, exceptiongroup, fastmcp-slim, griffelib, jaraco-*, jeepney, joserfc, jsonref, jsonschema-path, keyring, openapi-pydantic, pathable, py-key-value-aio, pyperclip, pywin32-ctypes, rich-rst, secretstorage, uncalled-for): no match. The diff adds packages and changes no existing package version, so the dated findings stand. The rest of each note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): uv.lock gains 26 packages for fastmcp and changes two resolution-markers lines (python 3.14 splits into 3.14.* and 3.15 and later)."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:12Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for fastmcp and the other added package names (aiofile, authlib, beartype, caio, cyclopts, email-validator, exceptiongroup, fastmcp-slim, griffelib, jaraco-*, jeepney, joserfc, jsonref, jsonschema-path, keyring, openapi-pydantic, pathable, py-key-value-aio, pyperclip, pywin32-ctypes, rich-rst, secretstorage, uncalled-for): no match. The diff adds packages and changes no existing package version, so the dated findings stand. The rest of each note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): uv.lock gains 26 packages for fastmcp and changes two resolution-markers lines (python 3.14 splits into 3.14.* and 3.15 and later)."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:12Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for fastmcp and the other added package names (aiofile, authlib, beartype, caio, cyclopts, email-validator, exceptiongroup, fastmcp-slim, griffelib, jaraco-*, jeepney, joserfc, jsonref, jsonschema-path, keyring, openapi-pydantic, pathable, py-key-value-aio, pyperclip, pywin32-ctypes, rich-rst, secretstorage, uncalled-for): no match. The diff adds packages and changes no existing package version, so the dated findings stand. The rest of each note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): uv.lock gains 26 packages for fastmcp and changes two resolution-markers lines (python 3.14 splits into 3.14.* and 3.15 and later)."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:12Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for fastmcp and the other added package names (aiofile, authlib, beartype, caio, cyclopts, email-validator, exceptiongroup, fastmcp-slim, griffelib, jaraco-*, jeepney, joserfc, jsonref, jsonschema-path, keyring, openapi-pydantic, pathable, py-key-value-aio, pyperclip, pywin32-ctypes, rich-rst, secretstorage, uncalled-for): no match. The diff adds packages and changes no existing package version, so the dated findings stand. The rest of each note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): uv.lock gains 26 packages for fastmcp and changes two resolution-markers lines (python 3.14 splits into 3.14.* and 3.15 and later)."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:12Z"
+  kind: reread
+  status: pass
+  method: "Searched each body for fastmcp and the other added package names (aiofile, authlib, beartype, caio, cyclopts, email-validator, exceptiongroup, fastmcp-slim, griffelib, jaraco-*, jeepney, joserfc, jsonref, jsonschema-path, keyring, openapi-pydantic, pathable, py-key-value-aio, pyperclip, pywin32-ctypes, rich-rst, secretstorage, uncalled-for): no match. The diff adds packages and changes no existing package version, so the dated findings stand. The rest of each note was not re-read."
+  details: "Alert triage PR 3b (2026-11-08): uv.lock gains 26 packages for fastmcp and changes two resolution-markers lines (python 3.14 splits into 3.14.* and 3.15 and later)."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for alert triage, secretAccessor, plugin job, ge-dev-plugin-run and plugin_run.tf: no match. Not re-read otherwise."
+  details: "Alert triage PR 3b (2026-11-08): gcp-control-plane.md gained alert_triage.tf's secret reads."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each body for alert triage, secretAccessor, plugin job, ge-dev-plugin-run and plugin_run.tf: no match. Not re-read otherwise."
+  details: "Alert triage PR 3b (2026-11-08): gcp-control-plane.md gained alert_triage.tf's secret reads."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T22:42:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the body for TM-30, alert, email, event trigger and plugin run: the one match is an unrelated sentence on email syntax checks. Not re-read otherwise."
+  details: "Alert triage PR 3b (2026-11-08): security-threat-model.md TM-30 changed."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-08T23:21:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the gate result bullet and the not-verified list against both target rows, finish.py and ending.gate_text; not the rest of the note."
+  details: "Both targets name no pre-push hook for now because the plugin image lacks the gate's tools."

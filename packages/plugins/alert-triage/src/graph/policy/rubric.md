@@ -1,0 +1,4 @@
+- sources: check_triage reports sources passed
+- locked_copies: check_triage reports locked_copies passed
+- level: check_triage reports level passed
+- plan: "## Plan" has a checkable step for each item of the fix protocol the skill names that changes or checks the repository, such as each such runbook section, leaving out opening the pull request, which code does, and anything after merge, which follows the owner's merge rather than this run (a step may add detail, and extra steps are allowed), or says why no action is needed; every step can be done in the repository without alert, metric, log or GitHub access, and each fact a step needs from those is stated in the plan's own words with its source, with no pasted email, log or advisory text

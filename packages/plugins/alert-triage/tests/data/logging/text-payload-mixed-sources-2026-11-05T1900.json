@@ -1,0 +1,883 @@
+{
+  "entries": [
+    {
+      "textPayload": "ping",
+      "insertId": "ping",
+      "resource": {
+        "type": "project",
+        "labels": {
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:00.242292400Z",
+      "logName": "projects/general-envs-poc-20260824/logs/ping",
+      "receiveTimestamp": "2026-11-05T19:00:00.242292400Z"
+    },
+    {
+      "textPayload": "ping",
+      "insertId": "ping",
+      "resource": {
+        "type": "project",
+        "labels": {
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:00.553257489Z",
+      "logName": "projects/general-envs-poc-20260824/logs/ping",
+      "receiveTimestamp": "2026-11-05T19:00:00.553257489Z"
+    },
+    {
+      "textPayload": "ping",
+      "insertId": "ping",
+      "resource": {
+        "type": "project",
+        "labels": {
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:00.560588245Z",
+      "logName": "projects/general-envs-poc-20260824/logs/ping",
+      "receiveTimestamp": "2026-11-05T19:00:00.560588245Z"
+    },
+    {
+      "textPayload": "ping",
+      "insertId": "ping",
+      "resource": {
+        "type": "project",
+        "labels": {
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:01.917155762Z",
+      "logName": "projects/general-envs-poc-20260824/logs/ping",
+      "receiveTimestamp": "2026-11-05T19:00:01.917155762Z"
+    },
+    {
+      "textPayload": "Cloud Batch server: \"batch.googleapis.com:443\"",
+      "insertId": "fjl1mff647dw3",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.517012894Z",
+      "severity": "INFO",
+      "labels": {
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "TLS Mode: using TLS transport with OAuth Application Default Credentials.",
+      "insertId": "fjl1mff647dw5",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.517580512Z",
+      "severity": "INFO",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Connecting to \"batch.googleapis.com:443\".",
+      "insertId": "fjl1mff647dw6",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "713861346151722224"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.517606891Z",
+      "severity": "INFO",
+      "labels": {
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Report.Start: config={ReportInterval:30s MinReportInterval:20s Connection:0xf2fab145c08 PubSubConnection:\u003cnil\u003e Metadata:parent:\"projects/453345977606/locations/us-east1\" zone:\"us-east1-c\" instance:\"ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n\" instance_id:713861346151722224 creation_time:{seconds:1793905202 nanos:211592062} creator:\"projects/453345977606/regions/us-east1/instanceGroupManagers/ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0\" version:\"cloud-batch-agent_20261023.00_p00\" os_release:{key:\"ID\" value:\"debian\"} os_release:{key:\"NAME\" value:\"Debian GNU/Linux\"} os_release:{key:\"VERSION\" value:\"12 (bookworm)\"} os_release:{key:\"VERSION_CODENAME\" value:\"bookworm\"} os_release:{key:\"VERSION_ID\" value:\"12\"} image_version:\"batch-debian-12-20261025-00-p00\" TimingInfo:boot_time:{seconds:1793905191 nanos:679480159} script_startup_time:{seconds:1793905201 nanos:739480159} agent_startup_time:{seconds:1793905202 nanos:211592062} JobUID:ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0 DataflowJobID: taskGroupName:0xf2fab140100 LogsPath:cloudbatch-cloudlogging-logspath UseAgentAPIServer:false NodePoolUID: ResourceProjectNum:453345977606 UserProjectNum:453345977606 NodePoolAgentSocketKill:false NodePoolAgentNoRestart:false nodePoolName:\u003cnil\u003e HandlePreemptionsGracefully:true}.",
+      "insertId": "fjl1mff647dw7",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-c",
+          "instance_id": "713861346151722224"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.713228851Z",
+      "severity": "INFO",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Report status every \"30s\".",
+      "insertId": "fjl1mff647dw8",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-c",
+          "instance_id": "713861346151722224",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.716013424Z",
+      "severity": "INFO",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "report agent state: metadata:{parent:\"projects/453345977606/locations/us-east1\" zone:\"us-east1-c\" instance:\"ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n\" instance_id:713861346151722224 creation_time:{seconds:1793905202 nanos:211592062} creator:\"projects/453345977606/regions/us-east1/instanceGroupManagers/ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0\" version:\"cloud-batch-agent_20261023.00_p00\" os_release:{key:\"ID\" value:\"debian\"} os_release:{key:\"NAME\" value:\"Debian GNU/Linux\"} os_release:{key:\"VERSION\" value:\"12 (bookworm)\"} os_release:{key:\"VERSION_CODENAME\" value:\"bookworm\"} os_release:{key:\"VERSION_ID\" value:\"12\"} image_version:\"batch-debian-12-20261025-00-p00\" machine_type:\"c2d-standard-4\"} agent_info:{state:AGENT_RUNNING job_id:\"ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0\" user_project_num:453345977606 report_time:{seconds:1793905202 nanos:716023830} task_group_id:\"group0\"} agent_timing_info:{boot_time:{seconds:1793905191 nanos:679480159} script_startup_time:{seconds:1793905201 nanos:739480159} agent_startup_time:{seconds:1793905202 nanos:211592062}}",
+      "insertId": "fjl1mff647dw9",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.716224784Z",
+      "severity": "INFO",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Server response for instance 713861346151722224: tasks:{task:\"action/STARTUP/0/0/group0\" spec:{runnables:{script:{text:\"# This script helps install docker.\\n# It has been tested successfully with the following operating systems:\\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\\n# It may or may not work correctly with other operating systems and versions.\\n\\ndocker_installed() {\\n  echo \\\"[BATCH Docker Installation]: Checking for existing docker installation.\\\"\\n  docker_version=$(docker --version 2\u003e /dev/null || echo \\\"\\\")\\n  if [ ! -z \\\"$docker_version\\\" ]; then\\n    echo \\\"[BATCH Docker Installation]: Found docker with version $docker_version.\\\"\\n    return 0\\n  fi\\n  echo \\\"[BATCH Docker Installation]: No docker found, will install.\\\"\\n  return 1\\n}\\n\\nOSID=\\\"$(. /etc/os-release && echo \\\"$ID\\\")\\\"\\nif [ ! \\\"$OSID\\\" = \\\"debian\\\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\\n    echo \\\"[BATCH Docker Installation] Warning: this is not a tested operating system, this installation may fail.\\\"\\nfi\\nif [ -f /etc/centos-release ] || [ -f /etc/rocky-release ]; then\\n    if ! docker_installed; then\\n      yum install -y yum-utils\\n      yum-config-manager \\\\\\n        --add-repo \\\\\\n        https://download.docker.com/linux/centos/docker-ce.repo\\n      yum install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin\\n    fi\\n    systemctl start docker\\nelse\\n    if docker_installed; then\\n      exit 0\\n    fi\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes ca-certificates curl gnupg lsb-release\\n    mkdir -p /etc/apt/keyrings\\n    curl --retry 5 -m 10 -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg\\n    echo \\\\\\n      \\\"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian \\\\\\n      $(lsb_release -cs) stable\\\" | tee /etc/apt/sources.list.d/docker.list \u003e /dev/null\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes docker-ce docker-ce-cli containerd.io docker-compose-plugin\\nfi\\n\"}} runnables:{script:{text:\"# This script helps to install docker credential helper for jobs using GCR or\\n# GAR images.\\n# It has been tested successfully with the following operating systems:\\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\\n# It may or may not work correctly with other operating systems and versions.\\n\\ndocker_credential_gcr_installed() {\\n  echo \\\"[BATCH Docker Credential GCR Installation]: Checking for existing docker-credential-gcr installation.\\\"\\n  docker_credential_gcr_version=$(docker-credential-gcr version 2\u003e /dev/null || echo \\\"\\\")\\n  if [ ! -z \\\"$docker_credential_gcr_version\\\" ]; then\\n    echo \\\"[BATCH Docker Credential GCR Installation]: Found docker-credential-gcr with version $docker_credential_gcr_version.\\\"\\n    return 0\\n  fi\\n  echo \\\"[BATCH Docker Credential GCR Installation]: No docker-credential-gcr found, will install.\\\"\\n  return 1\\n}\\n\\ncheckDockerImagePullError() {\\n  result=$?\\n  if [ $result != 0 ]; then\\n    echo \\\"[Batch Action] Docker image pull error.\\\"\\n    return $result;\\n  fi\\n}\\n\\nconfigure_docker_credential_helper() {\\n  OSID=\\\"$(. /etc/os-release && echo \\\"$ID\\\")\\\"\\n  OSVERSION=\\\"$(. /etc/os-release && echo \\\"$VERSION_ID\\\")\\\"\\n  if [ ! \\\"$OSID\\\" = \\\"debian\\\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\\n    echo '[Batch Docker Credential Helper Installation] Warning: this is not a tested operating system, the installation may fail.'\\n  fi\\n  REGISTRIES=us-east1-docker.pkg.dev\\n  if [ -f /etc/centos-release ]; then\\n    if [ ! -x /usr/bin/python3 ]; then\\n      # CentOS 7 does not have pre-installed python3.\\n      yum install -y python3\\n    fi\\n  fi\\n\\n  # docker-credential-gcr is pre-installed in Batch custom images.\\n  if ! grep -qi cos /etc/os-release; then\\n    if ! docker_credential_gcr_installed; then\\n      MACHINE=\\\"$(uname -m)\\\"\\n      if [ \\\"$OSID\\\" = \\\"rocky\\\" ] && [ \\\"${OSVERSION%%.*}\\\" = \\\"8\\\" ]; then\\n        # Use python3.9 as Rocky Linux 8 pre-installed python3.6 which does not work with CLOUD SDK.\\n        echo '[Batch Docker Credential Helper Installation]: Install python3.9 for Rocky Linux 8.'\\n        dnf install -y python39\\n      fi\\n      gcloud storage cp gs://batch-agent-prod-us/docker-credential-gcr-tool/docker-credential-gcr-$MACHINE.tar.gz docker-credential-gcr.tar.gz\\n      tar -xzf docker-credential-gcr.tar.gz\\n      chmod +x docker-credential-gcr\\n      cp docker-credential-gcr /usr/local/bin/\\n      if [ -x /usr/local/bin/docker-credential-gcr ]; then\\n        echo \\\"[BATCH Docker Credential Helper]: Docker Credential Helper installed.\\\"\\n      else\\n        echo \\\"[BATCH Docker Credential Helper]: Docker Credential Helper installation failed.\\\"\\n        return 1  # Indicate failure\\n      fi\\n    fi\\n\\n    if [ ! -z $REGISTRIES ]; then\\n      PATH=$PATH:/usr/local/bin docker-credential-gcr configure-docker --registries=$REGISTRIES\\n    fi\\n    PATH=$PATH:/usr/local/bin docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\\n    if ! checkDockerImagePullError; then return 1; fi\\n  else\\n    if [ ! -z $REGISTRIES ]; then\\n      sudo HOME=/var/lib/google docker-credential-gcr configure-docker --registries=$REGISTRIES\\n    fi\\n    sudo HOME=/var/lib/google docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\\n    if ! checkDockerImagePullError; then return 1; fi\\n  fi\\n}\\n\\n# Try a given function with n times including retries with exponential back off.\\n# function signature: retry retryTimes description functionName\\nretry() {\\n  local tries=$1\\n  local count=0\\n  local description=$2\\n  local wait=1\\n  until \\\"$3\\\"; do\\n    exit=$?\\n    # If failed, wait 3 ** count seconds until next retry.\\n    wait=$(($wait*3))\\n    count=$(($count + 1))\\n    if [ $count -lt $tries ]; then\\n      echo \\\"[Batch Action] $description exited $exit (tried $count/$tries), retrying in $wait seconds.\\\"\\n      sleep $wait\\n    else\\n      echo \\\"[Batch Action] $description exited $exit (tried $count/$tries), no more retries left.\\\"\\n      return $exit\\n    fi\\n  done\\n  echo \\\"[Batch Action] $description succeeded.\\\"\\n  return 0\\n}\\n\\nretry 4 \\\"Docker credential helper\\\" configure_docker_credential_helper\\n\"}} max_run_duration:{seconds:3600}} agent_task_spec:{logging_option:{labels:{key:\"ge-job-id\" value:\"80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95\"} labels:{key:\"ge-managed\" value:\"true\"} labels:{key:\"ge-phase\" value:\"agent\"}}} status:{state:PENDING} intended_state:ASSIGNED task_source:BATCH_INTERNAL job_uid:\"ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0\" task_group_id:\"group0\" location:\"us-east1\" job_id:\"ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent\"} min_report_interval:{seconds:3} use_batch_monitored_resource:true.",
+      "insertId": "fjl1mff647dwa",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.852871282Z",
+      "severity": "INFO",
+      "labels": {
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Executing runnable script:{text:\"# This script helps install docker.\\n# It has been tested successfully with the following operating systems:\\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\\n# It may or may not work correctly with other operating systems and versions.\\n\\ndocker_installed() {\\n  echo \\\"[BATCH Docker Installation]: Checking for existing docker installation.\\\"\\n  docker_version=$(docker --version 2\u003e /dev/null || echo \\\"\\\")\\n  if [ ! -z \\\"$docker_version\\\" ]; then\\n    echo \\\"[BATCH Docker Installation]: Found docker with version $docker_version.\\\"\\n    return 0\\n  fi\\n  echo \\\"[BATCH Docker Installation]: No docker found, will install.\\\"\\n  return 1\\n}\\n\\nOSID=\\\"$(. /etc/os-release && echo \\\"$ID\\\")\\\"\\nif [ ! \\\"$OSID\\\" = \\\"debian\\\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\\n    echo \\\"[BATCH Docker Installation] Warning: this is not a tested operating system, this installation may fail.\\\"\\nfi\\nif [ -f /etc/centos-release ] || [ -f /etc/rocky-release ]; then\\n    if ! docker_installed; then\\n      yum install -y yum-utils\\n      yum-config-manager \\\\\\n        --add-repo \\\\\\n        https://download.docker.com/linux/centos/docker-ce.repo\\n      yum install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin\\n    fi\\n    systemctl start docker\\nelse\\n    if docker_installed; then\\n      exit 0\\n    fi\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes ca-certificates curl gnupg lsb-release\\n    mkdir -p /etc/apt/keyrings\\n    curl --retry 5 -m 10 -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg\\n    echo \\\\\\n      \\\"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian \\\\\\n      $(lsb_release -cs) stable\\\" | tee /etc/apt/sources.list.d/docker.list \u003e /dev/null\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update\\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes docker-ce docker-ce-cli containerd.io docker-compose-plugin\\nfi\\n\"} for Task action/STARTUP/0/0/group0 in TaskGroup group0 of Job ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0.",
+      "insertId": "fjl1mff647dwb",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.861967925Z",
+      "severity": "INFO",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Runnable command line: /bin/sh -c # This script helps install docker.\n# It has been tested successfully with the following operating systems:\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\n# It may or may not work correctly with other operating systems and versions.\n\ndocker_installed() {\n  echo \"[BATCH Docker Installation]: Checking for existing docker installation.\"\n  docker_version=$(docker --version 2\u003e /dev/null || echo \"\")\n  if [ ! -z \"$docker_version\" ]; then\n    echo \"[BATCH Docker Installation]: Found docker with version $docker_version.\"\n    return 0\n  fi\n  echo \"[BATCH Docker Installation]: No docker found, will install.\"\n  return 1\n}\n\nOSID=\"$(. /etc/os-release && echo \"$ID\")\"\nif [ ! \"$OSID\" = \"debian\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\n    echo \"[BATCH Docker Installation] Warning: this is not a tested operating system, this installation may fail.\"\nfi\nif [ -f /etc/centos-release ] || [ -f /etc/rocky-release ]; then\n    if ! docker_installed; then\n      yum install -y yum-utils\n      yum-config-manager \\\n        --add-repo \\\n        https://download.docker.com/linux/centos/docker-ce.repo\n      yum install -y docker-ce docker-ce-cli containerd.io docker-compose-plugin\n    fi\n    systemctl start docker\nelse\n    if docker_installed; then\n      exit 0\n    fi\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes ca-certificates curl gnupg lsb-release\n    mkdir -p /etc/apt/keyrings\n    curl --retry 5 -m 10 -fsSL https://download.docker.com/linux/debian/gpg | gpg --dearmor --yes -o /etc/apt/keyrings/docker.gpg\n    echo \\\n      \"deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/debian \\\n      $(lsb_release -cs) stable\" | tee /etc/apt/sources.list.d/docker.list \u003e /dev/null\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 update\n    apt-get -o Acquire::Retries=3 -o DPkg::Lock::Timeout=60 install --yes docker-ce docker-ce-cli containerd.io docker-compose-plugin\nfi\n",
+      "insertId": "fjl1mff647dwc",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.861974672Z",
+      "severity": "INFO",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "[BATCH Docker Installation]: Checking for existing docker installation.",
+      "insertId": "fjl1mff647dwd",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:02.862819072Z",
+      "labels": {
+        "task_id": "action/STARTUP/0/0/group0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent",
+        "ge-managed": "true",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "[BATCH Docker Installation]: Found docker with version Docker version 29.9.2, build a82e528.",
+      "insertId": "fjl1mff647dwe",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.033628395Z",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-phase": "agent",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Task action/STARTUP/0/0/group0 runnable 0 exited with status 0",
+      "insertId": "fjl1mff647dwf",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "project_id": "general-envs-poc-20260824",
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.033700664Z",
+      "severity": "INFO",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Executing runnable script:{text:\"# This script helps to install docker credential helper for jobs using GCR or\\n# GAR images.\\n# It has been tested successfully with the following operating systems:\\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\\n# It may or may not work correctly with other operating systems and versions.\\n\\ndocker_credential_gcr_installed() {\\n  echo \\\"[BATCH Docker Credential GCR Installation]: Checking for existing docker-credential-gcr installation.\\\"\\n  docker_credential_gcr_version=$(docker-credential-gcr version 2\u003e /dev/null || echo \\\"\\\")\\n  if [ ! -z \\\"$docker_credential_gcr_version\\\" ]; then\\n    echo \\\"[BATCH Docker Credential GCR Installation]: Found docker-credential-gcr with version $docker_credential_gcr_version.\\\"\\n    return 0\\n  fi\\n  echo \\\"[BATCH Docker Credential GCR Installation]: No docker-credential-gcr found, will install.\\\"\\n  return 1\\n}\\n\\ncheckDockerImagePullError() {\\n  result=$?\\n  if [ $result != 0 ]; then\\n    echo \\\"[Batch Action] Docker image pull error.\\\"\\n    return $result;\\n  fi\\n}\\n\\nconfigure_docker_credential_helper() {\\n  OSID=\\\"$(. /etc/os-release && echo \\\"$ID\\\")\\\"\\n  OSVERSION=\\\"$(. /etc/os-release && echo \\\"$VERSION_ID\\\")\\\"\\n  if [ ! \\\"$OSID\\\" = \\\"debian\\\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\\n    echo '[Batch Docker Credential Helper Installation] Warning: this is not a tested operating system, the installation may fail.'\\n  fi\\n  REGISTRIES=us-east1-docker.pkg.dev\\n  if [ -f /etc/centos-release ]; then\\n    if [ ! -x /usr/bin/python3 ]; then\\n      # CentOS 7 does not have pre-installed python3.\\n      yum install -y python3\\n    fi\\n  fi\\n\\n  # docker-credential-gcr is pre-installed in Batch custom images.\\n  if ! grep -qi cos /etc/os-release; then\\n    if ! docker_credential_gcr_installed; then\\n      MACHINE=\\\"$(uname -m)\\\"\\n      if [ \\\"$OSID\\\" = \\\"rocky\\\" ] && [ \\\"${OSVERSION%%.*}\\\" = \\\"8\\\" ]; then\\n        # Use python3.9 as Rocky Linux 8 pre-installed python3.6 which does not work with CLOUD SDK.\\n        echo '[Batch Docker Credential Helper Installation]: Install python3.9 for Rocky Linux 8.'\\n        dnf install -y python39\\n      fi\\n      gcloud storage cp gs://batch-agent-prod-us/docker-credential-gcr-tool/docker-credential-gcr-$MACHINE.tar.gz docker-credential-gcr.tar.gz\\n      tar -xzf docker-credential-gcr.tar.gz\\n      chmod +x docker-credential-gcr\\n      cp docker-credential-gcr /usr/local/bin/\\n      if [ -x /usr/local/bin/docker-credential-gcr ]; then\\n        echo \\\"[BATCH Docker Credential Helper]: Docker Credential Helper installed.\\\"\\n      else\\n        echo \\\"[BATCH Docker Credential Helper]: Docker Credential Helper installation failed.\\\"\\n        return 1  # Indicate failure\\n      fi\\n    fi\\n\\n    if [ ! -z $REGISTRIES ]; then\\n      PATH=$PATH:/usr/local/bin docker-credential-gcr configure-docker --registries=$REGISTRIES\\n    fi\\n    PATH=$PATH:/usr/local/bin docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\\n    if ! checkDockerImagePullError; then return 1; fi\\n  else\\n    if [ ! -z $REGISTRIES ]; then\\n      sudo HOME=/var/lib/google docker-credential-gcr configure-docker --registries=$REGISTRIES\\n    fi\\n    sudo HOME=/var/lib/google docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\\n    if ! checkDockerImagePullError; then return 1; fi\\n  fi\\n}\\n\\n# Try a given function with n times including retries with exponential back off.\\n# function signature: retry retryTimes description functionName\\nretry() {\\n  local tries=$1\\n  local count=0\\n  local description=$2\\n  local wait=1\\n  until \\\"$3\\\"; do\\n    exit=$?\\n    # If failed, wait 3 ** count seconds until next retry.\\n    wait=$(($wait*3))\\n    count=$(($count + 1))\\n    if [ $count -lt $tries ]; then\\n      echo \\\"[Batch Action] $description exited $exit (tried $count/$tries), retrying in $wait seconds.\\\"\\n      sleep $wait\\n    else\\n      echo \\\"[Batch Action] $description exited $exit (tried $count/$tries), no more retries left.\\\"\\n      return $exit\\n    fi\\n  done\\n  echo \\\"[Batch Action] $description succeeded.\\\"\\n  return 0\\n}\\n\\nretry 4 \\\"Docker credential helper\\\" configure_docker_credential_helper\\n\"} for Task action/STARTUP/0/0/group0 in TaskGroup group0 of Job ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0.",
+      "insertId": "fjl1mff647dwg",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "713861346151722224",
+          "zone": "us-east1-c",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.034102389Z",
+      "severity": "INFO",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Runnable command line: /bin/sh -c # This script helps to install docker credential helper for jobs using GCR or\n# GAR images.\n# It has been tested successfully with the following operating systems:\n# - Debian GNU/Linux 10 (buster, amd64 built on 20220317, supports Shielded VM features)\n# - Debian GNU/Linux 11 (bullseye, amd64 built on 20220822, supports Shielded VM features)\n# - Debian GNU/Linux 11 (bullseye, arm64 built on 20230912, supports Shielded VM features)\n# - Debian GNU/Linux 12 (bookworm, amd64 built on 20260817, supports Shielded VM features)\n# - CentOS 7 (x86_64 built on 20220406, supports Shielded VM features)\n# - Rocky 8 (x86_64 built on 20240111, supports Shielded VM features)\n# It may or may not work correctly with other operating systems and versions.\n\ndocker_credential_gcr_installed() {\n  echo \"[BATCH Docker Credential GCR Installation]: Checking for existing docker-credential-gcr installation.\"\n  docker_credential_gcr_version=$(docker-credential-gcr version 2\u003e /dev/null || echo \"\")\n  if [ ! -z \"$docker_credential_gcr_version\" ]; then\n    echo \"[BATCH Docker Credential GCR Installation]: Found docker-credential-gcr with version $docker_credential_gcr_version.\"\n    return 0\n  fi\n  echo \"[BATCH Docker Credential GCR Installation]: No docker-credential-gcr found, will install.\"\n  return 1\n}\n\ncheckDockerImagePullError() {\n  result=$?\n  if [ $result != 0 ]; then\n    echo \"[Batch Action] Docker image pull error.\"\n    return $result;\n  fi\n}\n\nconfigure_docker_credential_helper() {\n  OSID=\"$(. /etc/os-release && echo \"$ID\")\"\n  OSVERSION=\"$(. /etc/os-release && echo \"$VERSION_ID\")\"\n  if [ ! \"$OSID\" = \"debian\" ] && [ ! -f /etc/centos-release ] && [ ! -f /etc/rocky-release ] && ! grep -qi cos /etc/os-release; then\n    echo '[Batch Docker Credential Helper Installation] Warning: this is not a tested operating system, the installation may fail.'\n  fi\n  REGISTRIES=us-east1-docker.pkg.dev\n  if [ -f /etc/centos-release ]; then\n    if [ ! -x /usr/bin/python3 ]; then\n      # CentOS 7 does not have pre-installed python3.\n      yum install -y python3\n    fi\n  fi\n\n  # docker-credential-gcr is pre-installed in Batch custom images.\n  if ! grep -qi cos /etc/os-release; then\n    if ! docker_credential_gcr_installed; then\n      MACHINE=\"$(uname -m)\"\n      if [ \"$OSID\" = \"rocky\" ] && [ \"${OSVERSION%%.*}\" = \"8\" ]; then\n        # Use python3.9 as Rocky Linux 8 pre-installed python3.6 which does not work with CLOUD SDK.\n        echo '[Batch Docker Credential Helper Installation]: Install python3.9 for Rocky Linux 8.'\n        dnf install -y python39\n      fi\n      gcloud storage cp gs://batch-agent-prod-us/docker-credential-gcr-tool/docker-credential-gcr-$MACHINE.tar.gz docker-credential-gcr.tar.gz\n      tar -xzf docker-credential-gcr.tar.gz\n      chmod +x docker-credential-gcr\n      cp docker-credential-gcr /usr/local/bin/\n      if [ -x /usr/local/bin/docker-credential-gcr ]; then\n        echo \"[BATCH Docker Credential Helper]: Docker Credential Helper installed.\"\n      else\n        echo \"[BATCH Docker Credential Helper]: Docker Credential Helper installation failed.\"\n        return 1  # Indicate failure\n      fi\n    fi\n\n    if [ ! -z $REGISTRIES ]; then\n      PATH=$PATH:/usr/local/bin docker-credential-gcr configure-docker --registries=$REGISTRIES\n    fi\n    PATH=$PATH:/usr/local/bin docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\n    if ! checkDockerImagePullError; then return 1; fi\n  else\n    if [ ! -z $REGISTRIES ]; then\n      sudo HOME=/var/lib/google docker-credential-gcr configure-docker --registries=$REGISTRIES\n    fi\n    sudo HOME=/var/lib/google docker pull us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd\n    if ! checkDockerImagePullError; then return 1; fi\n  fi\n}\n\n# Try a given function with n times including retries with exponential back off.\n# function signature: retry retryTimes description functionName\nretry() {\n  local tries=$1\n  local count=0\n  local description=$2\n  local wait=1\n  until \"$3\"; do\n    exit=$?\n    # If failed, wait 3 ** count seconds until next retry.\n    wait=$(($wait*3))\n    count=$(($count + 1))\n    if [ $count -lt $tries ]; then\n      echo \"[Batch Action] $description exited $exit (tried $count/$tries), retrying in $wait seconds.\"\n      sleep $wait\n    else\n      echo \"[Batch Action] $description exited $exit (tried $count/$tries), no more retries left.\"\n      return $exit\n    fi\n  done\n  echo \"[Batch Action] $description succeeded.\"\n  return 0\n}\n\nretry 4 \"Docker credential helper\" configure_docker_credential_helper\n",
+      "insertId": "fjl1mff647dwh",
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-c",
+          "instance_id": "713861346151722224",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.034113064Z",
+      "severity": "INFO",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "[BATCH Docker Credential GCR Installation]: Checking for existing docker-credential-gcr installation.",
+      "insertId": "fjl1mff647dwi",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.036270725Z",
+      "labels": {
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "task_id": "action/STARTUP/0/0/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "[BATCH Docker Credential GCR Installation]: Found docker-credential-gcr with version Google Container Registry Docker credential helper 2.2.1.",
+      "insertId": "fjl1mff647dwj",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.088384039Z",
+      "labels": {
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "task_id": "action/STARTUP/0/0/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Configuring supplied registries....",
+      "insertId": "fjl1mff647dwk",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.090406229Z",
+      "labels": {
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-managed": "true",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "Adding config for registries: us-east1-docker.pkg.dev",
+      "insertId": "fjl1mff647dwl",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.090468582Z",
+      "labels": {
+        "ge-phase": "agent",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "task_id": "action/STARTUP/0/0/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "ge-managed": "true"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "/root/.docker/config.json configured to use this credential helper for GCR registries",
+      "insertId": "fjl1mff647dwm",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.092109277Z",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "ge-phase": "agent",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_id": "action/STARTUP/0/0/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge-runner-validate-output/batch-runner@sha256:15bb1c399e03d06c157987dacb5fca3d78745e1be1e12f54b5827336fd932cbd: Pulling from general-envs-poc-20260824/ge-runner-validate-output/batch-runner",
+      "insertId": "fjl1mff647dwn",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.338873185Z",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-phase": "agent",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "4f4fb700ef54: Pulling fs layer",
+      "insertId": "fjl1mff647dwo",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617257847Z",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-phase": "agent",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-managed": "true"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "84a3ac0a4a77: Pulling fs layer",
+      "insertId": "fjl1mff647dwp",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617347558Z",
+      "labels": {
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "task_id": "action/STARTUP/0/0/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-phase": "agent",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "ddeed63c08ca: Pulling fs layer",
+      "insertId": "fjl1mff647dwq",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617403534Z",
+      "labels": {
+        "ge-managed": "true",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent",
+        "task_id": "action/STARTUP/0/0/group0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "56d13d89d965: Pulling fs layer",
+      "insertId": "fjl1mff647dwr",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617459879Z",
+      "labels": {
+        "ge-managed": "true",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-phase": "agent",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_id": "action/STARTUP/0/0/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "6310eb16bf42: Pulling fs layer",
+      "insertId": "fjl1mff647dws",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "location": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617511847Z",
+      "labels": {
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-managed": "true",
+        "ge-phase": "agent",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "119db5e00160: Pulling fs layer",
+      "insertId": "fjl1mff647dwt",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617560306Z",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "ge-phase": "agent",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "9b83eae799b8: Pulling fs layer",
+      "insertId": "fjl1mff647dwu",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617598699Z",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-phase": "agent",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "237e12970bdc: Pulling fs layer",
+      "insertId": "fjl1mff647dwv",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617663941Z",
+      "labels": {
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-managed": "true",
+        "ge-phase": "agent",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "d6b2328bc7ed: Pulling fs layer",
+      "insertId": "fjl1mff647dww",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "location": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617729342Z",
+      "labels": {
+        "ge-managed": "true",
+        "ge-phase": "agent",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "bb825acf9ce4: Pulling fs layer",
+      "insertId": "fjl1mff647dwx",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617763117Z",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-phase": "agent",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "5bbcb35ea63e: Pulling fs layer",
+      "insertId": "fjl1mff647dwy",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.617794514Z",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-managed": "true",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "4f4fb700ef54: Download complete",
+      "insertId": "fjl1mff647dwz",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.829059575Z",
+      "labels": {
+        "ge-managed": "true",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-phase": "agent",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_id": "action/STARTUP/0/0/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "237e12970bdc: Download complete",
+      "insertId": "fjl1mff647dx0",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824",
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:03.928535191Z",
+      "labels": {
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "task_id": "action/STARTUP/0/0/group0",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-phase": "agent",
+        "ge-managed": "true"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "2026-11-05 19:00:04.435 UTC [31]: [1483-1] db=,user= LOG:  checkpoint starting: time",
+      "insertId": "s=caf2bc52e9e943fe8ac4e3110553d5d0;i=5a652;b=9f32071b75a749df93cde8d11fc781b2;m=33f6f62fe3;t=65f8c1a78a0cb;x=bcd4d9c7ea88d745-0@a1",
+      "resource": {
+        "type": "cloudsql_database",
+        "labels": {
+          "database_id": "general-envs-poc-20260824:ge-litellm-poc-pg",
+          "region": "us-east1",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:04.437195Z",
+      "severity": "INFO",
+      "labels": {
+        "INSTANCE_UID": "4-42061c41-29cb-401e-a6f8-364992e39320",
+        "PROJECT_NUMBER": "453345977606",
+        "SOURCE_ID": "36626337373539303330643164333865e3b0c442",
+        "LOG_BUCKET_NUM": "16"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/cloudsql.googleapis.com%2Fpostgres.log",
+      "receiveTimestamp": "2026-11-05T19:00:36.091086745Z"
+    },
+    {
+      "textPayload": "bb825acf9ce4: Download complete",
+      "insertId": "fjl1mff647dx1",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "location": "us-east1-c",
+          "resource_container": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:05.028064613Z",
+      "labels": {
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-phase": "agent",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95",
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "ge-managed": "true",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    },
+    {
+      "textPayload": "119db5e00160: Download complete",
+      "insertId": "fjl1mff647dx2",
+      "resource": {
+        "type": "batch.googleapis.com/Job",
+        "labels": {
+          "job_id": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+          "resource_container": "general-envs-poc-20260824",
+          "location": "us-east1-c"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:05.028400072Z",
+      "labels": {
+        "hostname": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0-group0-0-0q0n",
+        "task_group_name": "projects/453345977606/locations/us-east1/jobs/ge-80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95-agent/taskGroups/group0",
+        "ge-managed": "true",
+        "job_uid": "ge-80ea1ba3-a7c6-4-cb0db087-1e2e-40df0",
+        "ge-phase": "agent",
+        "task_id": "action/STARTUP/0/0/group0",
+        "ge-job-id": "80ea1ba3-a7c6-4721-83c4-0b8fa2d88f95"
+      },
+      "logName": "projects/general-envs-poc-20260824/logs/batch_agent_logs",
+      "receiveTimestamp": "2026-11-05T19:00:12.757061035Z"
+    }
+  ],
+  "nextPageToken": "evgGCvMGAUI4sNzH99U20cHJxL0QAbhZQVY42__a3wW4SGLijhmdRGXCffbpyREGypp3xr4YhozIJnT-BKcZR_VMNf6rjgwrt1rhfDr2vq-KjltCr7oL_pr3ReLqBEIxFVJAYXV7t6SEtZnuY04DvhtpSaZORyIaD5iQPNt-uASQT0U4WQ_lCQ9KzuOU-JpItj0ZM4ND60FfPhwRHpKDVeVLYXWIszg04UNCSu-SkzVzaCHxct21XTxFK18MWdbyN7McaLcx33bBhJN2uCpjXOevOQSDEmhxmmpV7XhaooPG4alatvcvRJ9a3-fjQB2DKDnn5z6puHgAGdVTZ7SFeH1XEh8uyUA9nqvnP-yzwgY8eCeTRoLKB7YUDMe3JKc0045oTPlTQzMj9sW3ody2jdjm7bTcI7z84lcsUDtUevBiqPbyK3OdKxsU-vkCOFTpCZJqK89sI4qZf8ZfAVhfS07Rk9_Mo2YXq4Og2wQeZ1MpVQLV2_xiMK-ewM1GkMq-H7zGoIUdxfBsiQpRBeSO3m3anJY5GzQJuc7xlxeWBPs4gwbve-OWR0uoELvnqk9TMab4VgJ4GaAAGsr79-gen_eBW2UT9In0FTJTgUbgmMRHy5eE6tFAIm0mv9Qqz0Ij6EfDK23bjS_jpV_0h-e0CRZ859Mj-wSG-JBzUYPgLUFag4c75IdEOGrcYMUTGTQnOZJYeXC-pJRAvNPy784KRinw5UHcicvUoNDKpUNIYmB9eVVWF6K8cQjI_7HkEFi7iZ0KYvxDekHAYbfrs7MydBM2oOCufNldRtgpQ03ecKvDHZABnCeXT45D-iRqGaAxcUjWDsTZhmAu4c9e8-lQnJjSbF-ANULeqMWuYx8SM3uN1QzBnGXU-HhmZ0u3_p-061Dg9-UF1-CjF5JQ2vBLfOo9rBs3RdxEcQJiW27f8poyO72yDD-JkBLn_SgiQiu0y358L_lJpOQduetvMNG2EO5U-_8lZvp7LVBTv42b_UAiAPDg3Sq2IItEgMZcOviatkQa0Si8ueUKQ7_XnL9s0nf9bB3F54255rjNrl7I6o_RbdSXhpOP8bD8w68UcnW4fxpSEdruZCNDwqltmGE_4icVIDKLpHh_GYnk5uYWttJ-8FeWKj0oiOsND-6ieLPudlz2NAT-Q3ONjbcKnXFNoSs-WJsWEidb5xAB"
+}

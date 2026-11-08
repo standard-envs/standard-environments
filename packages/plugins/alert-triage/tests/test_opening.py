@@ -1,0 +1,140 @@
+"""The trusted `before` step: the target cloned with a read token, each role handed only what it may hold."""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from pathlib import Path
+
+import pytest
+from step_world import ALERT, make_world, step_module
+
+from ge_core.plugin_exec import _place
+
+APP_CREDENTIALS = "app-private-key-SENTINEL-0001"
+SLACK_TOKEN = "xoxb-SLACK-SENTINEL-0002"
+READ_TOKEN = "read-token-SENTINEL-0003"
+GOOGLE_TOKEN = "google-reader-SENTINEL-0004"
+
+
+class Seen:
+    """What `before` did outside the files it returned."""
+
+    def __init__(self) -> None:
+        self.permissions: list[dict[str, str]] = []
+        self.cloned: list[tuple[str, str]] = []
+        self.posted: list[str] = []
+        self.reader: list[tuple[str, str]] = []
+
+
+@pytest.fixture
+def world(tmp_path):
+    made = make_world(tmp_path)
+    subprocess.run(["rm", "-rf", str(made.clone)], check=True)
+    return made
+
+
+@pytest.fixture
+def seen(world, monkeypatch) -> Seen:
+    """Secret Manager, GitHub, Google and Slack replaced; the clone is real, from the local origin."""
+    state = Seen()
+    opening, slack = step_module("step.opening"), step_module("step.slack")
+    secrets = {"alert-triage-github-app": APP_CREDENTIALS, "alert-triage-slack-bot-token": SLACK_TOKEN}
+
+    class App:
+        def __init__(self, credentials: str) -> None:
+            assert credentials == APP_CREDENTIALS
+
+        def token(self, repo: str, permissions: dict[str, str]) -> str:
+            state.permissions.append(permissions)
+            return READ_TOKEN
+
+    class Client:
+        def __init__(self, token: str, channel: str) -> None:
+            assert token == SLACK_TOKEN
+
+        def post(self, text: str) -> str:
+            state.posted.append(text)
+            return "1794175346.192179"
+
+    def clone(target, token, dest):
+        state.cloned.append((target.repo, token))
+        subprocess.run(["git", "clone", "-q", str(world.origin), str(dest)], check=True)
+
+    def reader(project: str, account: str) -> str:
+        state.reader.append((project, account))
+        return GOOGLE_TOKEN
+
+    monkeypatch.setattr(opening, "read_secret", lambda ctx, name: secrets[name])
+    monkeypatch.setattr(slack, "read_secret", lambda ctx, name: secrets[name])
+    monkeypatch.setattr(opening, "GithubApp", App)
+    monkeypatch.setattr(slack, "Slack", Client)
+    monkeypatch.setattr(opening, "clone", clone)
+    monkeypatch.setattr(opening, "reader_token", reader)
+    return state
+
+
+def homes(world, files) -> dict[str, Path]:
+    """Each role's HOME as the platform lays `before`'s files into it."""
+    placed = {}
+    for role, mapping in files.items():
+        home = world.tmp / f"home-{role}"
+        home.mkdir()
+        _place(home, mapping)
+        placed[role] = home
+    return placed
+
+
+def everything_in(home: Path) -> str:
+    """All the text under a HOME, the clone's git files included."""
+    return "\n".join(p.read_text(errors="replace") for p in home.rglob("*") if p.is_file() and not p.is_symlink())
+
+
+def test_triage_gets_the_clone_and_its_read_tokens(world, seen):
+    files = step_module("step.opening").before(world.ctx)
+    assert set(files) == {"triage", "executor"}
+    triage = homes(world, files)["triage"]
+    run = json.loads((triage / ".alert-triage/run.json").read_text())
+    assert run == {"target": "ge-smoke-target", "project": "proj", "github": READ_TOKEN, "google": GOOGLE_TOKEN}
+    assert (triage / "repo/a.txt").read_text() == "one\n"
+
+
+def test_the_executor_gets_a_copy_of_the_clone_and_no_token(world, seen):
+    files = step_module("step.opening").before(world.ctx)
+    assert set(files["executor"]) == {"repo"}
+    executor = homes(world, files)["executor"]
+    assert (executor / "repo/a.txt").exists() and not (executor / ".alert-triage").exists()
+    text = everything_in(executor)
+    assert READ_TOKEN not in text and GOOGLE_TOKEN not in text
+
+
+def test_only_a_read_token_is_ever_minted_and_the_reader_is_a_service_account_of_its_own(world, seen):
+    step_module("step.opening").before(world.ctx)
+    assert seen.permissions == [{"contents": "read", "pull_requests": "read"}]
+    assert seen.cloned == [("davidbzyk/ge-smoke-target", READ_TOKEN)]
+    assert seen.reader == [("proj", "alert-triage-reader")]
+
+
+def test_a_value_the_step_keeps_is_in_no_home(world, seen):
+    files = step_module("step.opening").before(world.ctx)
+    for home in homes(world, files).values():
+        text = everything_in(home)
+        assert APP_CREDENTIALS not in text and SLACK_TOKEN not in text
+
+
+def test_the_opening_message_says_what_the_run_is_looking_at(world, seen):
+    step_module("step.opening").before(world.ctx)
+    assert seen.posted == ["*Alert triage* · aikido 52083655 · looking at: Critical issue: undici"]
+    assert (world.ctx.work / "slack.json").read_text() == '{"ts": "1794175346.192179"}'
+
+
+def test_alert_text_in_the_message_is_masked_and_cannot_mention_anyone(world, seen):
+    text = step_module("step.opening").opening_text(
+        {**ALERT, "subject": "<!channel> token ghp_" + "a1B2c3D4" * 5}, "52083655"
+    )
+    assert "<!channel>" not in text and "&lt;!channel&gt;" in text and "ghp_" not in text
+
+
+def test_the_step_keeps_the_clone_for_after(world, seen):
+    step_module("step.opening").before(world.ctx)
+    assert (world.ctx.work / "repo/.git").is_dir()

@@ -1,0 +1,380 @@
+{
+  "alertPolicies": [
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/10758895346494886647",
+      "displayName": "GE critical log line",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T13:51:52.560516225Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-31T20:15:08.412908679Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "displayName": "CRITICAL from api, worker, score-worker, finish-worker or identity-sync",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/10758895346494886647/conditions/10758895346494886266",
+          "conditionMatchedLog": {
+            "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message=~\"^[^ ]+ [^ ]+ CRITICAL |^CRITICAL:\"",
+            "labelExtractors": {
+              "service": "EXTRACT(jsonPayload.container.metadata.\"com.docker.compose.service\")"
+            }
+          }
+        }
+      ],
+      "documentation": {
+        "content": "A control-plane process logged CRITICAL: a worker that refused to poll, crashed or stalled. A stall is followed by every thread's stack in the same container's log. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "notificationRateLimit": {
+          "period": "300s"
+        },
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/13680057170350341011",
+      "displayName": "ge-dev-pg memory above 90%",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-28T19:12:34.928686397Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-28T19:12:34.928686397Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"general-envs-poc-20260824:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/memory/utilization\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 0.9,
+            "duration": "600s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MEAN"
+              }
+            ]
+          },
+          "displayName": "memory utilization above 90% for 10 minutes",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/13680057170350341011/conditions/13680057170350338756"
+        }
+      ],
+      "documentation": {
+        "content": "Postgres is near its memory limit, where Cloud SQL kills it and drops every session. Runbook: okf/runbooks/main-vm.md, section Memory.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/15690951438208264862",
+      "displayName": "ge-dev-pg sessions waiting on locks",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-28T16:58:22.170154572Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-28T16:58:22.170154572Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"general-envs-poc-20260824:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/postgresql/backends_in_wait\" AND metric.label.wait_event_type = \"Lock\" AND metric.label.backend_type = \"client backend\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 9,
+            "duration": "600s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MAX",
+                "crossSeriesReducer": "REDUCE_SUM"
+              }
+            ]
+          },
+          "displayName": "10+ client sessions waiting on locks for 10 minutes",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/15690951438208264862/conditions/15690951438208265437"
+        }
+      ],
+      "documentation": {
+        "content": "Sessions are queued behind a lock. Runbook: okf/runbooks/main-vm.md, section Lock pile-ups.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/16171804082465627764",
+      "displayName": "GE site down",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T13:51:57.453338783Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-11-04T14:39:59.598800191Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"ge-site-down-https-dev-standardenvs-com-health-4pJBvYjS3Vw\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 1,
+            "duration": "120s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_NEXT_OLDER",
+                "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+                "groupByFields": [
+                  "resource.label.host"
+                ]
+              }
+            ]
+          },
+          "displayName": "/health failing in two or more regions",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/16171804082465627764/conditions/16171804082465624901"
+        }
+      ],
+      "documentation": {
+        "content": "https://dev.standardenvs.com/health failed from two or more regions for two minutes. If /health fails too, the tunnel or web is down; if only /health/api fails, the API or its database or storage is down or hung (it answers 503 after 8 s); the web log names which. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677",
+      "displayName": "ge-dev-pg WAL above 3 GiB",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T16:01:57.649739234Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-11-03T19:36:05.491550818Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"cloudsql_database\" AND resource.labels.database_id = \"general-envs-poc-20260824:ge-dev-pg\" AND metric.type = \"cloudsql.googleapis.com/database/disk/bytes_used_by_data_type\" AND metric.labels.data_type = \"Wal\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 3221225472,
+            "duration": "300s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_MAX"
+              }
+            ]
+          },
+          "displayName": "ge-dev-pg WAL above 3 GiB",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/17392261554502865677/conditions/17392261554502866956"
+        }
+      ],
+      "documentation": {
+        "content": "Cloud SQL WAL stayed above twice what checkpoints keep for five minutes. Something is likely holding it, most often the Zero logical slot, though a long heavy write burst can also exceed max_wal_size, which is a soft limit. Inspect pg_replication_slots retained bytes and consumer lag using infra/zero/README.md. Preserve replication slots while diagnosing.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542",
+      "displayName": "GE failed jobs",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T13:51:59.781899414Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-19T14:30:02.354094926Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/ge/job_failures\" AND metric.label.reason != \"credential_configuration\" AND metric.label.reason != \"credential_unusable\" AND metric.label.reason != \"owner_inactive\" AND metric.label.reason != \"environment_configuration\"",
+            "comparison": "COMPARISON_GT",
+            "duration": "0s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "300s",
+                "perSeriesAligner": "ALIGN_SUM"
+              }
+            ]
+          },
+          "displayName": "Failed jobs by kind and reason",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/5226336176826717542/conditions/5226336176826718719"
+        }
+      ],
+      "documentation": {
+        "content": "Jobs reached failed with the named kind and reason. The `job failed` log lines carry each job id, lane and retryable flag. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164",
+      "displayName": "GE error log lines",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T13:51:56.180924289Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-19T14:30:05.275402979Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/ge/error_lines\"",
+            "comparison": "COMPARISON_GT",
+            "duration": "0s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "300s",
+                "perSeriesAligner": "ALIGN_SUM"
+              }
+            ]
+          },
+          "displayName": "ERROR lines by service and logger",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/5802517260014047164/conditions/5802517260014045009"
+        }
+      ],
+      "documentation": {
+        "content": "One or more ERROR lines from the named service and logger in the last 5 minutes. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/6102247196322598443",
+      "displayName": "GE missed job events",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-30T18:26:58.389480816Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-10-30T18:26:58.389480816Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"gce_instance\" AND metric.type = \"logging.googleapis.com/user/ge/missed_events\"",
+            "comparison": "COMPARISON_GT",
+            "duration": "0s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "300s",
+                "perSeriesAligner": "ALIGN_SUM"
+              }
+            ]
+          },
+          "displayName": "Batch or Cloud Run events missed, by source",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/6102247196322598443/conditions/6102247196322598448"
+        }
+      ],
+      "documentation": {
+        "content": "The reconcile found a job or run whose state changed with no Pub/Sub event: a publisher grant is wrong or missing, the sink is broken, or the consumer is down. Check the subscriptions' oldest unacked age. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    },
+    {
+      "name": "projects/general-envs-poc-20260824/alertPolicies/9675633955260024495",
+      "displayName": "GE API not ready",
+      "combiner": "OR",
+      "creationRecord": {
+        "mutateTime": "2026-10-19T13:51:58.643730367Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "mutationRecord": {
+        "mutateTime": "2026-11-04T14:39:58.632174378Z",
+        "mutatedBy": "davidbzyk@gmail.com"
+      },
+      "conditions": [
+        {
+          "conditionThreshold": {
+            "filter": "resource.type = \"uptime_url\" AND metric.type = \"monitoring.googleapis.com/uptime_check/check_passed\" AND metric.label.check_id = \"ge-api-not-ready-https-dev-standardenvs-com-health-api-a_Ki9WIVF8I\"",
+            "comparison": "COMPARISON_GT",
+            "thresholdValue": 1,
+            "duration": "120s",
+            "aggregations": [
+              {
+                "alignmentPeriod": "60s",
+                "perSeriesAligner": "ALIGN_NEXT_OLDER",
+                "crossSeriesReducer": "REDUCE_COUNT_FALSE",
+                "groupByFields": [
+                  "resource.label.host"
+                ]
+              }
+            ]
+          },
+          "displayName": "/health/api failing in two or more regions",
+          "name": "projects/general-envs-poc-20260824/alertPolicies/9675633955260024495/conditions/9675633955260024724"
+        }
+      ],
+      "documentation": {
+        "content": "https://dev.standardenvs.com/health/api failed from two or more regions for two minutes. If /health fails too, the tunnel or web is down; if only /health/api fails, the API or its database or storage is down or hung (it answers 503 after 8 s); the web log names which. Runbook: okf/runbooks/main-vm.md, section Alerts.",
+        "mimeType": "text/markdown"
+      },
+      "notificationChannels": [
+        "projects/general-envs-poc-20260824/notificationChannels/14126150922913298241"
+      ],
+      "enabled": true,
+      "alertStrategy": {
+        "autoClose": "1800s"
+      }
+    }
+  ],
+  "totalSize": 9
+}

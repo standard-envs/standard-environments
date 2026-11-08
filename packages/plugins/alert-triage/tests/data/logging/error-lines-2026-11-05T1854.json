@@ -1,0 +1,100 @@
+{
+  "entries": [
+    {
+      "insertId": "riofq7f60c4x9",
+      "jsonPayload": {
+        "instance": {
+          "name": "ge-dev-main",
+          "id": "2921662067449951943",
+          "zone": "us-east1-b"
+        },
+        "message": "2026-11-05 19:01:18,923 ERROR [ge_worker.service] ingest failed for job 3da263b1-7026-4b60-b65b-8aca1e586243",
+        "container": {
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "name": "/ge-finish-worker-1",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "zone": "us-east1-b",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:01:18.925037848Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:01:19.946649616Z"
+    },
+    {
+      "insertId": "ibf0wuf741aeq",
+      "jsonPayload": {
+        "container": {
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "name": "/ge-finish-worker-1"
+        },
+        "message": "2026-11-05 19:00:43,232 ERROR [ge_worker.service] ingest failed for job 3da263b1-7026-4b60-b65b-8aca1e586243",
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        }
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "zone": "us-east1-b",
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:43.234725480Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:00:44.253040037Z"
+    },
+    {
+      "insertId": "2s323pf6tfr9p",
+      "jsonPayload": {
+        "instance": {
+          "id": "2921662067449951943",
+          "name": "ge-dev-main",
+          "zone": "us-east1-b"
+        },
+        "container": {
+          "metadata": {
+            "com.docker.compose.service": "finish-worker"
+          },
+          "created": "2026-11-05T18:15:49.845058567Z",
+          "id": "8647f7c03858da93820433dcf543c62dd99fb71f2e671e45db79c26ff84a2994",
+          "name": "/ge-finish-worker-1",
+          "imageId": "sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695",
+          "imageName": "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/control-plane@sha256:b3ecdcccd9fd4a276993a222c35fb8348013309463598cbf92f555f3a1a4c695"
+        },
+        "message": "2026-11-05 19:00:04,864 ERROR [ge_worker.service] ingest failed for job 3da263b1-7026-4b60-b65b-8aca1e586243"
+      },
+      "resource": {
+        "type": "gce_instance",
+        "labels": {
+          "instance_id": "2921662067449951943",
+          "project_id": "general-envs-poc-20260824",
+          "zone": "us-east1-b"
+        }
+      },
+      "timestamp": "2026-11-05T19:00:04.892658963Z",
+      "logName": "projects/general-envs-poc-20260824/logs/gcplogs-docker-driver",
+      "receiveTimestamp": "2026-11-05T19:00:05.909527632Z"
+    }
+  ]
+}

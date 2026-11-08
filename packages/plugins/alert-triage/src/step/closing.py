@@ -1,0 +1,56 @@
+"""What runs after the roles: the change pushed and its pull request opened, the email labeled, Slack told."""
+
+from __future__ import annotations
+
+import json
+
+from ge_core.plugin_step import StepContext, StepOutcome
+
+from ..graph.alert_triage.alert import Alert, alert_for
+from ..graph.alert_triage.layout import EVENT, ROLE_TRIAGE, TRIAGE
+from ..graph.alert_triage.redact import redact
+from ..graph.alert_triage.targets import load_target
+from ..graph.alert_triage.triage.gate import section
+from ..intake.gmail.mailbox import gmail_client
+from ..intake.secret_store import SecretStore
+from .ending import end, read_text
+from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published
+from .settings import GRAPH, Settings, load_settings
+from .slack import conclude, escape
+
+HEADLINE = {OPENED: "Pull request to approve", NO_ACTION: "No change", NEEDS_YOU: "Needs you"}
+
+
+def closing_text(ctx: StepContext, settings: Settings, done: Published, alert: Alert, summary: str) -> str:
+    """The message that says how the run ended; all of it is masked, and none of it can mention or link."""
+    verdict = f" · {done.verdict} at {done.level}" if done.verdict else ""
+    outcome = f"{HEADLINE[done.label]}: {done.pr_url or done.why}"
+    run = settings.run_url.format(analysis_id=ctx.analysis_id)
+    lines = [f"*Alert triage* · {alert.ref}{verdict}", summary, outcome, f"Run: {run}"]
+    return escape(redact("\n".join(line for line in lines if line)))
+
+
+def label_email(ctx: StepContext, message_id: str, label: str) -> None:
+    """Label the alert email with how the run ended."""
+    with SecretStore(ctx.project, token=ctx.token) as secrets, gmail_client(secrets) as gmail:
+        gmail.label(message_id, label)
+
+
+def after(ctx: StepContext, outcome: StepOutcome) -> None:
+    """Settle the run from what the roles reported, then tell Slack and label the email.
+    A crash still labels the email and updates Slack, then fails the run so it shows."""
+    settings = load_settings()
+    target = load_target(GRAPH / "targets" / f"{settings.target}.toml")
+    event = json.loads((ctx.inputs / EVENT).read_text())
+    alert = alert_for(event)
+    crash: Exception | None = None
+    try:
+        done = end(ctx, outcome, target, event, alert)
+    except Exception as error:
+        done, crash = Published(NEEDS_YOU, f"the step failed: {type(error).__name__}"), error
+    triage = outcome.roles.get(ROLE_TRIAGE)
+    summary = section(read_text(triage, TRIAGE), "Summary").strip() if triage else ""
+    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary))
+    label_email(ctx, alert.message_id, done.label)
+    if crash is not None:
+        raise crash

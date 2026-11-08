@@ -1,0 +1,157 @@
+"""The triage role's graph: the alert read from its staged file, triage and the fixer run, the prompt written."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import shutil
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+from alert_triage import triage_run
+from alert_triage.layout import RUN_FILE
+from alert_triage.redact import redact
+from alert_triage.targets import load_target
+from at_support import GRAPH
+from langchain_core.messages import AIMessage, HumanMessage
+from step_world import ALERT, DECISION, REPORT
+
+READ_TOKEN = "github-read-token-0123456789"
+GOOGLE_TOKEN = "google-reader-token-0123456789"
+
+
+class Triage:
+    """A triage agent that records a decision and writes the report, as the deep agent does."""
+
+    def __init__(self, decision: dict | None, run_dir: Path) -> None:
+        self.decision, self.run_dir, self.input = decision, run_dir, None
+
+    async def ainvoke(self, input_value, config=None):
+        self.input = input_value
+        if self.decision is not None:
+            (self.run_dir / "decision.json").write_text(json.dumps(self.decision))
+            (self.run_dir / "triage.md").write_text(REPORT)
+        return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
+
+
+class Fixer:
+    """A fixer that edits a.txt in its worktree and answers, as the shell-backed agent does."""
+
+    def __init__(self, worktree: Path, home: Path, seen: dict) -> None:
+        self.worktree, self.home, self.seen = worktree, home, seen
+
+    def stream(self, input_value, config, stream_mode):
+        self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
+        self.seen["plan"] = input_value["messages"][0]["content"]
+        (self.worktree / "a.txt").write_text("fixed\n")
+        yield {"messages": [HumanMessage("plan"), AIMessage("fixed a.txt")]}
+
+
+class Run:
+    """One run of the role in a HOME, with the agents replaced."""
+
+    def __init__(self, tmp_path: Path, repo: Path, monkeypatch, decision: dict | None) -> None:
+        self.home = tmp_path / "home"
+        self.home.mkdir()
+        shutil.copytree(repo, self.home / "repo", symlinks=True)
+        self.inputs, self.out = self.home / "inputs", self.home / "alert-triage"
+        self.inputs.mkdir()
+        (self.inputs / "event.json").write_text(json.dumps(ALERT))
+        (self.home / ".alert-triage").mkdir()
+        run = {"target": "ge-smoke-target", "project": "proj", "github": READ_TOKEN, "google": GOOGLE_TOKEN}
+        (self.home / RUN_FILE).write_text(json.dumps(run))
+        self.seen: dict = {}
+        self.agent: Triage | None = None
+        monkeypatch.setenv("HOME", str(self.home))
+        real = load_target(GRAPH / "targets/ge-smoke-target.toml")
+        monkeypatch.setattr(triage_run, "load_target", lambda path: replace(real, pre_push_hook=""))
+
+        @asynccontextmanager
+        async def hub(server):
+            yield []
+
+        def build(**kwargs):
+            self.agent = Triage(decision, kwargs["run_dir"])
+            return self.agent
+
+        monkeypatch.setattr(triage_run, "github_tools", hub)
+        monkeypatch.setattr(triage_run, "github_server", lambda token: token)
+        monkeypatch.setattr(triage_run, "build_triage_agent", build)
+        monkeypatch.setattr(
+            triage_run,
+            "build_fixer_agent",
+            lambda **kwargs: Fixer(kwargs["worktree"], self.home, self.seen),
+        )
+
+    def invoke(self) -> dict:
+        message = f"inputs: {self.inputs}\nreport: {self.out}\nTriage the alert."
+        return asyncio.run(triage_run.TriageRun(object()).ainvoke({"messages": [{"role": "user", "content": message}]}))
+
+
+@pytest.fixture
+def run_for(tmp_path, repo, monkeypatch):
+    def make(decision: dict | None) -> Run:
+        return Run(tmp_path, repo, monkeypatch, decision)
+
+    return make
+
+
+def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruction(run_for):
+    run = run_for(DECISION)
+    run.invoke()
+    first = run.agent.input["messages"][0]["content"]
+    assert "Aikido found undici 7.30.0" in first and "Triage the alert." not in first
+
+
+def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_it(run_for):
+    run = run_for(DECISION)
+    run.invoke()
+    assert not (run.home / RUN_FILE).exists() and run.seen["run_file_present"] is False
+    assert redact(f"fetched with {READ_TOKEN} and {GOOGLE_TOKEN}") == "fetched with [redacted] and [redacted]"
+
+
+def test_a_fixer_route_leaves_a_patch_and_an_outcome_and_counts_the_fixers_messages(run_for):
+    run = run_for(DECISION)
+    result = run.invoke()
+    outcome = json.loads((run.out / "outcome.json").read_text())
+    assert outcome["changed"] is True and outcome["branch"] == "bot/aikido-52083655"
+    assert b"+fixed" in (run.out / "patch.diff").read_bytes()
+    assert run.seen["plan"].startswith("1. Change a.txt.")
+    assert [m.content for m in result["messages"]] == ["alert", "triaged", "plan", "fixed a.txt"]
+    assert not (run.out / "executor-prompt.md").exists()
+
+
+def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothing_itself(run_for):
+    run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
+    run.invoke()
+    prompt = (run.out / "executor-prompt.md").read_text()
+    assert "1. Change a.txt." in prompt and "--target ge-smoke-target" in prompt
+    assert "--branch bot/aikido-52083655" in prompt and "--out alert-triage" in prompt
+    assert not (run.out / "patch.diff").exists() and "plan" not in run.seen
+
+
+def test_l5_goes_to_the_executor_with_a_prompt(run_for):
+    run = run_for({**DECISION, "level": "L5", "signals": ["secret or token named"]})
+    run.invoke()
+    assert (run.out / "executor-prompt.md").exists()
+
+
+def test_a_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
+    run = run_for({**DECISION, "verdict": "not_affecting", "level": "L0", "signals": ["package absent"]})
+    run.invoke()
+    assert sorted(p.name for p in run.out.iterdir()) == ["decision.json", "triage.md"]
+
+
+def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):
+    run = run_for(None)
+    result = run.invoke()
+    assert not list(run.out.iterdir()) and len(result["messages"]) == 2
+
+
+def test_the_runner_builds_the_graph_from_the_model_it_picked(monkeypatch):
+    seen = []
+    monkeypatch.setattr(triage_run, "init_chat_model", lambda model, **kwargs: seen.append((model, kwargs)) or "chat")
+    graph = triage_run.make_graph({"configurable": {"model": "anthropic:claude-haiku-5-5", "model_kwargs": {"x": 1}}})
+    assert (graph.model, seen) == ("chat", [("anthropic:claude-haiku-5-5", {"x": 1})])

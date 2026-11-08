@@ -212,7 +212,9 @@ async def test_the_graph_runner_is_refused_for_a_plugin_with_no_graph(
 
     assert refused.status_code == 422, refused.text
     assert "langgraph cannot run plugins yet" in refused.json()["detail"]
-    assert "langgraph" not in listed.json()[0]["clis"]
+    clis = {row["plugin"]: row["clis"] for row in listed.json()}
+    assert "langgraph" not in clis["run-analysis"]
+    assert "langgraph" in clis["alert-triage"]
 
 
 async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
@@ -406,16 +408,18 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
 
     assert contributor.status_code == 403
     assert borrowed.status_code == 422
-    assert [p["plugin"] for p in listed.json()] == [
+    rows = {row["plugin"]: row for row in listed.json()}
+    assert list(rows) == [
+        "alert-triage",
         "benchmark-builder",
         "run-analysis",
         "task-qa",
         "trace-to-skill",
     ]
-    assert listed.json()[0]["conversational"] is True
-    assert listed.json()[2]["conversational"] is True
-    assert listed.json()[2]["launch"] == "admins"
-    assert (listed.json()[1]["launch"], listed.json()[1]["clis"]) == (
+    assert rows["benchmark-builder"]["conversational"] is True
+    assert rows["task-qa"]["conversational"] is True
+    assert rows["task-qa"]["launch"] == "admins"
+    assert (rows["run-analysis"]["launch"], rows["run-analysis"]["clis"]) == (
         "everyone",
         ONE_SHOT_CLIS,
     )
@@ -1647,6 +1651,7 @@ async def test_grok_build_runs_one_shot_plugins_on_a_grok_sign_in(
         "grok-build cannot run plugins yet; choose codex, antigravity-cli, claude-code",
     )
     assert {row["plugin"]: row["clis"] for row in listed.json()} == {
+        "alert-triage": [*ONE_SHOT_CLIS, "langgraph"],
         "benchmark-builder": CONVERSATION_CLIS,
         "run-analysis": ONE_SHOT_CLIS,
         "task-qa": CONVERSATION_CLIS,

@@ -3597,7 +3597,7 @@ installs every pinned row with run instructions (`pinned_clis --plugins`) under
 `/opt/ge/conversation-clis` and checks each one's version; a row with no archive `member`
 is a bare executable, installed from its verified download (Grok). Terraform
 creates the job, its account `ge-dev-plugin-run` (CAS read and create, delete only under
-`staging/`, no secret role of its own) and the worker's run, read and cancel rights;
+`staging/`, and read of alert triage's four named secrets in `alert_triage.tf`, the only secret role Terraform gives it) and the worker's run, read and cancel rights;
 each release sets the job's image with `--sandbox-launcher` (`okf/runbooks/main-vm.md`).
 
 Custom-benchmark observability can also read existing group lineage, jobs and

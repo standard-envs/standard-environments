@@ -1,0 +1,31 @@
+# The write-path smoke: general-environments at the parent of #1439, in a private scratch copy.
+# Only repo and remote differ from general-environments.toml; a test holds the rest equal.
+repo = "davidbzyk/ge-smoke-target"
+remote = "https://github.com/davidbzyk/ge-smoke-target.git"
+default_branch = "main"
+branch_prefix = "bot/"
+runbook = "okf/runbooks/aikido-findings.md"
+commit_name = "alert-triage"
+commit_email = "alert-triage@users.noreply.github.com"
+# Empty: this repository's gate needs Postgres and tools the plugin image does not have.
+pre_push_hook = ""
+# Where one log record starts in this repo's Cloud Logging output; other lines continue it.
+log_record_start = '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+ '
+
+# What fills each heading of the pull request: `report:<heading>` of /triage.md, or the alert,
+# the executor's validation, or the pre-push gate's result.
+[[pr_sections]]
+title = "Summary"
+sources = ["alert", "report:Summary"]
+
+[[pr_sections]]
+title = "Triage evidence"
+sources = ["report:Confirmed Facts", "report:Affected Surfaces", "report:Decision"]
+
+[[pr_sections]]
+title = "Plan validation"
+sources = ["validation"]
+
+[[pr_sections]]
+title = "Verification"
+sources = ["gate"]

@@ -1,0 +1,168 @@
+"""The triage agent's read-only tools over Monitoring, Logging, OSV.dev and the repository."""
+
+import functools
+import json
+import re
+import subprocess
+from collections.abc import Callable
+from dataclasses import asdict
+from datetime import datetime
+from pathlib import Path
+from threading import Lock
+
+from langchain_core.tools import BaseTool, ToolException, tool
+
+from ..advisories import OSVClient, OSVError, lowest_clear_version
+from ..monitoring import MonitoringClient, MonitoringError, Series
+from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
+from .gate import LOCKED_COPIES_FILE
+from .locked import locked_copies as find_locked_copies
+
+_REPORTED = (ValueError, MonitoringError, LoggingError, OSVError)
+
+
+def _reported(body: Callable[..., str]) -> Callable[..., str]:
+    """Report a bad argument or an API refusal to the model; MaskToolResults masks either."""
+
+    @functools.wraps(body)
+    def run(*args: object, **kwargs: object) -> str:
+        try:
+            return body(*args, **kwargs)
+        except _REPORTED as error:
+            raise ToolException(str(error)) from error
+
+    return run
+
+
+def _when(value: str) -> datetime:
+    """Parse an RFC 3339 time the model supplied; the clients refuse one without a timezone."""
+    return datetime.fromisoformat(value)
+
+
+def _summary(series: Series) -> dict[str, object]:
+    """Reduce a time series to what triage reads: labels, extent, extremes and false samples."""
+    points = series.points
+    first, last = points[0] if points else None, points[-1] if points else None
+    values = [value for _, value in points]
+    return {
+        "metric": series.metric_type,
+        "metric_labels": series.metric_labels,
+        "resource_labels": series.resource_labels,
+        "points": len(points),
+        "first": {"time": first[0].isoformat(), "value": first[1]} if first else None,
+        "last": {"time": last[0].isoformat(), "value": last[1]} if last else None,
+        "min": min(values) if values else None,
+        "max": max(values) if values else None,
+        "false_count": sum(1 for value in values if value is False),
+    }
+
+
+def read_tools(
+    *,
+    monitoring: MonitoringClient,
+    logs: LoggingClient,
+    osv: OSVClient,
+    repo_dir: Path,
+    run_dir: Path,
+    record_start: re.Pattern[str],
+) -> list[BaseTool]:
+    """Build the agent's tools; none can write outside the run's own evidence."""
+    # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
+    evidence_lock = Lock()
+
+    @tool
+    @_reported
+    def gcp_alerts(opened_after: str) -> str:
+        """List Google Cloud alerts, open and closed, opened at or after `opened_after`, each with its policy name then.
+        `opened_after` is RFC 3339 with a timezone, e.g. 2026-11-05T00:00:00Z."""
+        alerts = monitoring.alerts(opened_after=_when(opened_after))
+        return json.dumps(
+            [
+                {
+                    "opened": a.open_time.isoformat(),
+                    "closed": a.close_time.isoformat() if a.close_time else None,
+                    "state": a.state,
+                    "policy": a.policy_display_name,
+                    "metric": a.metric_type,
+                    "resource": a.resource_type,
+                    "resource_labels": a.resource_labels,
+                }
+                for a in alerts
+            ]
+        )
+
+    @tool
+    @_reported
+    def metric_summary(filter: str, start: str, end: str) -> str:
+        """Summarize the Cloud Monitoring series matching a filter over (start, end], times RFC 3339 with a timezone.
+        Per series: labels, point count, first, last, min, max, and how many samples were false (uptime checks)."""
+        return json.dumps([_summary(s) for s in monitoring.time_series(filter, start=_when(start), end=_when(end))])
+
+    @tool
+    @_reported
+    def log_records(filter: str, start: str, end: str) -> str:
+        """Return Cloud Logging records matching a filter within [start, end], oldest first, times RFC 3339 with a zone.
+        A traceback is joined onto the record it belongs to."""
+        entries = logs.entries(filter, start=_when(start), end=_when(end))
+        return json.dumps(
+            [
+                {
+                    "time": r.timestamp.isoformat(),
+                    "service": r.service,
+                    "log": r.log_name,
+                    "message": r.message,
+                }
+                for r in merge_continuations(entries, record_start)
+            ]
+        )
+
+    @tool
+    @_reported
+    def locked_copies(package: str) -> str:
+        """List every lockfile copy of a package checked against OSV.dev: path, version, vulnerable, lowest fixing
+        version (null: no fix) and advisory IDs. No rows: absent. Full list: /evidence/locked-copies.json."""
+        rows, full = [], []
+        for copy in find_locked_copies(repo_dir, package):
+            found = osv.affecting(package, copy.ecosystem, copy.version)
+            row = {
+                "path": copy.path,
+                "version": copy.version,
+                "vulnerable": bool(found),
+                "floor": lowest_clear_version(copy.version, found),
+                "advisories": [a.id for a in found],
+            }
+            rows.append(row)
+            full.append({**row, "detail": [asdict(a) for a in found]})
+        with evidence_lock:
+            evidence = run_dir / LOCKED_COPIES_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            kept[package] = full
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
+        return json.dumps(rows)
+
+    @tool
+    @_reported
+    def git_history(text: str) -> str:
+        """Search the repository's commit messages for text, newest first: each match's short hash, date and subject.
+        Use a package, policy or issue ID."""
+        result = subprocess.run(
+            ["git", "-C", str(repo_dir), "log", "-i", "-F", f"--grep={text}", "--format=%h %cs %s"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if result.returncode != 0:
+            raise ValueError(result.stderr.strip())
+        return result.stdout
+
+    tools: list[BaseTool] = [
+        gcp_alerts,
+        metric_summary,
+        log_records,
+        locked_copies,
+        git_history,
+    ]
+    for each in tools:
+        each.handle_tool_error = True
+    return tools

@@ -1,0 +1,49 @@
+{
+  "ok": true,
+  "channel": "C0CFMNLB1PF",
+  "ts": "1794175346.192179",
+  "text": "Alert triage: wiring check, updated.",
+  "message": {
+    "user": "U0CFGUPJL5V",
+    "type": "message",
+    "edited": {
+      "user": "U0CFGUPJL5V",
+      "ts": "1794175346.000000"
+    },
+    "bot_id": "B0CG079GS65",
+    "app_id": "A0CFY4WPYP4",
+    "text": "Alert triage: wiring check, updated.",
+    "team": "T0CFWNC9C5A",
+    "bot_profile": {
+      "id": "B0CG079GS65",
+      "deleted": false,
+      "name": "Alert Triage",
+      "updated": 1794175247,
+      "app_id": "A0CFY4WPYP4",
+      "user_id": "U0CFGUPJL5V",
+      "icons": {
+        "image_36": "https://a.slack-edge.com/80588/img/plugins/app/bot_36.png",
+        "image_48": "https://a.slack-edge.com/80588/img/plugins/app/bot_48.png",
+        "image_72": "https://a.slack-edge.com/80588/img/plugins/app/service_72.png"
+      },
+      "team_id": "T0CFWNC9C5A"
+    },
+    "blocks": [
+      {
+        "type": "rich_text",
+        "block_id": "Bkyw",
+        "elements": [
+          {
+            "type": "rich_text_section",
+            "elements": [
+              {
+                "type": "text",
+                "text": "Alert triage: wiring check, updated."
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}
