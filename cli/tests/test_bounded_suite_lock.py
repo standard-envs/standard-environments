@@ -238,7 +238,7 @@ def _exited(pid: int) -> None:
     """Block until `pid` exits. An already-gone pid returns at once."""
     if sys.platform == "linux":
         try:
-            handle = os.pidfd_open(pid)
+            handle = bounded_suite._open_pidfd(pid)
         except OSError as exc:
             if exc.errno == errno.ESRCH:
                 return
