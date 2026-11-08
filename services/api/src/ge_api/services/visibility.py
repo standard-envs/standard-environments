@@ -6,10 +6,9 @@ from typing import Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy import event
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import Session, aliased
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import (
     Campaign,
@@ -36,12 +35,6 @@ from ge_api.services.task_access import (
 from ge_api.services.task_access import (
     visible_to as visible_to,
 )
-from ge_api.services.task_share_invalidation import (
-    publish_task_share_invalidation,
-)
-from ge_api.services.trial_stream_auth_cache import (
-    invalidate_trial_stream_authorization,
-)
 from ge_core.models.review import ReviewState
 from ge_core.models.task import NOT_USER_SETTABLE, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -49,35 +42,6 @@ from ge_core.ports.identity import Principal
 
 class VisibilityForbidden(PermissionError):
     """A forbidden visibility value or task-sharing operation."""
-
-
-_TRIAL_STREAM_INVALIDATION_PENDING = "trial_stream_invalidation_pending"
-
-
-@event.listens_for(Session, "after_commit")
-def _invalidate_trial_stream_authorization_after_commit(session: Session) -> None:
-    if session.in_nested_transaction():
-        return
-    for key in session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, set()):
-        invalidate_trial_stream_authorization(key)
-
-
-@event.listens_for(Session, "after_rollback")
-def _discard_trial_stream_authorization_after_rollback(session: Session) -> None:
-    if session.in_nested_transaction():
-        return
-    session.info.pop(_TRIAL_STREAM_INVALIDATION_PENDING, None)
-
-
-def _invalidate_trial_stream_authorization_for_write(
-    session: AsyncSession, *, task_id: UUID, user_id: str
-) -> None:
-    key = (user_id, task_id)
-    invalidate_trial_stream_authorization(key)
-    pending = session.sync_session.info.setdefault(
-        _TRIAL_STREAM_INVALIDATION_PENDING, set()
-    )
-    pending.add(key)
 
 
 def private_job(job: JobSubmission) -> bool:
@@ -378,12 +342,6 @@ async def grant_share(
         share.can_edit = can_edit
         share.granted_by = principal.user_id
     await session.flush()
-    _invalidate_trial_stream_authorization_for_write(
-        session, task_id=task.task_id, user_id=user_id
-    )
-    await publish_task_share_invalidation(
-        session, task_id=task.task_id, user_id=user_id
-    )
     return share
 
 
@@ -402,15 +360,7 @@ async def revoke_share(
         )
     )
     await session.flush()
-    removed = bool(cast(CursorResult[Any], result).rowcount)
-    if removed:
-        _invalidate_trial_stream_authorization_for_write(
-            session, task_id=task.task_id, user_id=user_id
-        )
-        await publish_task_share_invalidation(
-            session, task_id=task.task_id, user_id=user_id
-        )
-    return removed
+    return bool(cast(CursorResult[Any], result).rowcount)
 
 
 async def _require_security_approval(session: AsyncSession, task_id: UUID) -> None:

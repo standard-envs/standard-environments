@@ -153,6 +153,7 @@ def test_provider_events_are_read_only_in_production() -> None:
         "GE_GCPBATCH__EVENTS_TOPIC",
         "GE_WORKER_BATCH_EVENTS_SUBSCRIPTION",
         "GE_WORKER_RUN_EVENTS_SUBSCRIPTION",
+        "GE_WORKER_RELAY_EVENTS_SUBSCRIPTION",
         "GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC",
     }
     rows = {row.env: row for row in DEPLOYMENT_SWITCHES if row.env in names}

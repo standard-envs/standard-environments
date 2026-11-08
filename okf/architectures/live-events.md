@@ -56,7 +56,11 @@ covers:
   - "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - "packages/ge-core/tests/test_oidc_identity.py"
   - "services/api/src/ge_api/services/task_share_invalidation.py"
-  - "services/api/tests/test_share_invalidation_session_events.py"
+  - "services/api/src/ge_api/services/trial_stream.py"
+  - "services/worker/src/ge_worker/batch_events.py"
+  - "infra/gcpbatch/relay_events.tf"
+  - "services/api/tests/test_trial_stream_invalidation.py"
+  - "services/api/tests/test_authorization_hint_triggers.py"
   - "services/api/src/ge_api/services/worker_wakes.py"
   - "services/api/migrations/versions/20261105_worker_user_wakes.py"
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
@@ -301,11 +305,24 @@ one notice. `activity` names no row, so the owner check its REST read makes
 
 ## API: one stream per tab
 
-Task-share invalidation attaches transaction callbacks only to the SQLAlchemy
-session that requests user-wide or deployment-wide invalidation. That session
-invalidates its local authorization cache immediately and again when its outer
-transaction commits or rolls back; savepoint completion retains the pending
-invalidation. Unrelated sessions have no task-share transaction callbacks.
+A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
+subscribes before its first read to two kinds of notice. Data notices arrive on
+`worker_wakes`: `live_relay:<job>:<trial>`, which the worker's event consumer sends on
+`ge_worker_queues` in the commit that acknowledges the bucket notification of a relay write
+(`infra/gcpbatch/relay_events.tf`, `live_relay.relay_notice`), and `job:<id>`. Authorization hints
+arrive on `command_wakes` under a key of the stream's own: it scopes them with `identify` to the
+subjects its read right rests on (`trial_stream.trial_stream_subjects`: the viewer, the job and the
+retry lineage that can grant it, their run groups and benchmarks and tasks, or a draft and its base
+task), so a status change on another job wakes nothing. It authorizes at connect, when a hint or a
+LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
+`custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
+or an editor demotion reaches an open stream. A source with no trigger (campaign exposure,
+security approval) is caught by the check before the next delivery: an idle stream may outlive such
+a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
+is refused with 503 before any read. The local-lane stream waits on the native file watcher and
+`job:<id>`; it asks the watcher for no timeout, and clears its data notice just before each re-read,
+so a `job:<id>` notice landing after the open read is not lost.
 
 `main.py` adds `ge_live_changes` to the existing `TaskShareAuthorizationListener`, and the
 listener calls `live_wakes.resync` after a reconnect (notices may have been lost while it was
@@ -661,11 +678,6 @@ authorization and durable evidence rules.
   `LiveWakes._wake_on_timer` stays as a lease-expiry keepalive that sets heartbeat intent and
   reads no application state, and `stream_changes`' identity retry (failure-only backoff) and
   both streams' one-second batch hold are marked allowed waits.
-- `services/api/src/ge_api/routers/trials.py` reads GCS relay batches every 1.5 s;
-  GCS Pub/Sub object notifications are the event source to use for those writes.
-  Local trial streams use `watchfiles` and reread metadata after four quiet 250 ms
-  watcher timeouts. `mise.toml` forces polling for the development API because its
-  macOS watcher has gone deaf; a strict native-watch claim needs platform evidence.
 - `services/worker/src/ge_worker/schedules.py` is the shared bounded reconcile that Code
   rule 10 allows. The one `reconcile.<deployment>` workflow, `ReconcileWorkflow`, is the
   one recurring timer: it sleeps to each tick (the finest row, 10 s by default), starts the

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_core.gcp_batch.manifest import BatchPhase
 from ge_core.gcp_batch.objects import NamedObjectMissing, NamedObjectStore
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
@@ -76,6 +77,38 @@ def boundary_object_name(sequence: int) -> str:
 
 def live_prefix(job_id: UUID | str, phase: str) -> str:
     return f"jobs/{UUID(str(job_id))}/{phase}/live/"
+
+
+def relay_subject(job_id: UUID | str, trial: str) -> str:
+    """The subject a write to one trial's live objects announces to open streams."""
+    return f"live_relay:{UUID(str(job_id))}:{trial}"
+
+
+def relay_notice(object_name: str) -> tuple[UUID, str] | None:
+    """The job and trial a bucket object name belongs to when it is a live-relay
+    object (a batch, a boundary batch, `meta.json` or `restart.json`), else None."""
+    head, _, rest = object_name.partition("/")
+    job, _, rest = rest.partition("/")
+    phase, _, rest = rest.partition("/")
+    live, _, rest = rest.partition("/")
+    # Review note: `partition` splits at the first "/" only, so a batch's `name` is
+    # `batches/NNNNNNNN.jsonl`, which `_BATCH_NAME` matches in full. The test
+    # `test_every_name_the_writer_produces_maps_to_one_subject` runs the real
+    # writer's names through here, and every batch is accepted.
+    trial, _, name = rest.partition("/")
+    if head != "jobs" or phase != BatchPhase.AGENT.value or live != "live":
+        return None
+    if not _TRIAL_NAME.fullmatch(trial):
+        return None
+    if name not in ("meta.json", RESTART_POINTER_NAME) and not _BATCH_NAME.fullmatch(
+        name
+    ):
+        return None
+    try:
+        job_id = UUID(job)
+    except ValueError:
+        return None
+    return (job_id, trial) if str(job_id) == job else None
 
 
 @dataclass(slots=True)

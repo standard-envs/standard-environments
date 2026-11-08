@@ -118,7 +118,6 @@ from ge_api.services.round_completion import (
 from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.stored_leaderboard import stored_groups_summary
 from ge_api.services.task_reads import task_reads
-from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_api.services.watched_groups import benchmark_group, is_watched, set_watched
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
@@ -1270,7 +1269,6 @@ async def remove_benchmark_share(
         await require_grant_change(session, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
         raise http_error(exc) from exc
-    await invalidate_user_share_authorization(session, user_id)
     await session.execute(
         sa.delete(CustomBenchmarkShare).where(
             CustomBenchmarkShare.benchmark_id == benchmark_id,

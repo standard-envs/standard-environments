@@ -284,35 +284,6 @@ async def test_missing_duplicate_or_inactive_email_cannot_receive_a_grant(
     assert (await client.get(path, headers=as_user(OWNER))).json() == []
 
 
-async def test_grant_change_invalidates_cached_stream_access(
-    client, session, users
-) -> None:
-    """Revocation removes a cached stream grant as well as the database grant."""
-    from ge_api.services.trial_stream_auth_cache import trial_stream_authorization_cache
-
-    benchmark_id, tasks = await _benchmark_with_forks(session, client, 1)
-    await session.execute(
-        sa.update(User)
-        .where(User.user_id == STRANGER)
-        .values(email="friend@example.com")
-    )
-    path = f"/custom-benchmarks/{benchmark_id}/shares"
-    await client.put(path, headers=as_user(OWNER), json={"email": "friend@example.com"})
-    key = (STRANGER, tasks[0].task_id)
-
-    async def allow() -> bool:
-        """Represent the stream's pre-revocation authorization."""
-        return True
-
-    async def refuse() -> bool:
-        """Represent its next database check after revocation."""
-        return False
-
-    assert await trial_stream_authorization_cache.authorize(key, allow)
-    await client.delete(f"{path}/{STRANGER}", headers=as_user(OWNER))
-    assert not await trial_stream_authorization_cache.authorize(key, refuse)
-
-
 async def test_viewer_reads_saved_comparison_groups(client, session, users) -> None:
     """Comparison reads accept View while writes still require Edit."""
     benchmark_id, _ = await _benchmark_with_forks(session, client, 0)

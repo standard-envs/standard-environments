@@ -12,7 +12,6 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from ge_api.db.tables import RunGroupSummaryAsk
 from ge_api.services import run_group_summaries as summaries
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 
 
@@ -197,7 +196,6 @@ async def test_a_committed_ask_wakes_the_consumer_and_clears(
     monkeypatch.setattr(summaries, "worker_wakes", wakes)
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),

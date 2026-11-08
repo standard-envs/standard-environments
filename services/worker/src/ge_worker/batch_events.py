@@ -1,5 +1,7 @@
-"""Pub/Sub consumer for Batch and Cloud Run events: each sets its row's `look_at`,
-then wakes the workflow once. A message only says "look", so a repeat costs little."""
+"""Pub/Sub consumer for Batch, Cloud Run and relay-bucket events: a job or run event
+sets its row's `look_at` and wakes the workflow once; a relay-object notice announces
+its trial on the private queue channel. A message only says "look", so a repeat is
+cheap."""
 
 from __future__ import annotations
 
@@ -19,8 +21,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import Analysis, JobSubmission
 from ge_api.db.tables.task_qa import TaskQaSession
+from ge_api.services.worker_wakes import QUEUE_CHANNEL
 from ge_core.gcp_batch.handle import batch_job_id
 from ge_core.gcp_batch.manifest import BatchPhase
+from ge_core.live_relay import relay_notice, relay_subject
 from ge_core.ports.runner import RunStatus
 from ge_core.scrubber import scrub
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, WakeTable
@@ -159,14 +163,30 @@ def cloud_run_execution(message: Received) -> str | None:
         return None
 
 
+def relay_object_name(message: Received) -> tuple[UUID, str] | None:
+    """The job and trial a bucket notice's `objectId` attribute names when it is a
+    live-relay object; any other `jobs/` object is dropped without decoding `data`."""
+    return relay_notice(message.attributes.get("objectId", ""))
+
+
+def relay_announcement(name: tuple[UUID, str]) -> str:
+    """The queue-channel subject open streams of that trial wait on."""
+    return relay_subject(*name)
+
+
 @dataclass(frozen=True)
 class Route:
     """How one subscription's messages find rows: what a message names, and the
-    tables whose column holds that name, with the conditions that keep a row live."""
+    tables whose column holds that name, with the conditions that keep a row live.
+    *announce* turns a name into a subject sent on the queue channel in the same
+    commit; *skips_are_normal* silences the "not ours" log for a prefix shared with
+    objects the route never parses."""
 
     name: str
     parse: Callable[[Received], Any | None]
     columns: tuple[tuple[WakeTable, Any, tuple[Any, ...]], ...]
+    announce: Callable[[Any], str] | None = None
+    skips_are_normal: bool = False
 
 
 BATCH_EVENTS = Route(
@@ -185,6 +205,14 @@ RUN_EVENTS = Route(
             (TaskQaSession.status.in_(("starting", "running")),),
         ),
     ),
+)
+
+RELAY_EVENTS = Route(
+    "relay",
+    relay_object_name,
+    (),
+    announce=relay_announcement,
+    skips_are_normal=True,
 )
 
 Wake = Callable[[list[Any], WakeTable], Awaitable[int]]
@@ -231,14 +259,14 @@ class EventConsumer:
         database failure nacks the batch; messages naming no row of ours are acked."""
         names: set[Any] = set()
         for message in batch:
-            if (name := route.parse(message)) is None:
+            if (name := route.parse(message)) is not None:
+                names.add(name)
+            elif not route.skips_are_normal:
                 logger.info(
                     "%s event not ours or unparseable: %s",
                     route.name,
                     scrub(str(message.attributes)),
                 )
-            else:
-                names.add(name)
         try:
             woken = await self._commit(route, names)
         except Exception:
@@ -254,12 +282,20 @@ class EventConsumer:
     async def _commit(
         self, route: Route, names: set[Any]
     ) -> dict[WakeTable, list[Any]]:
-        """Set `look_at` on every active row of this deployment the names match, in one
-        commit; the rows' ids by table."""
+        """Set `look_at` on every active row of this deployment the names match, and
+        announce each name the route announces, all in one commit; the rows' ids by
+        table."""
         woken: dict[WakeTable, list[Any]] = {}
         if not names:
             return woken
         async with self._sessions() as session:
+            if route.announce is not None:
+                for name in names:
+                    await session.execute(
+                        sa.select(
+                            sa.func.pg_notify(QUEUE_CHANNEL, route.announce(name))
+                        )
+                    )
             for table, column, live in route.columns:
                 ids = list(
                     await session.scalars(
@@ -286,6 +322,7 @@ async def build_event_consumer(
     paths = (
         (BATCH_EVENTS, worker.batch_events_subscription),
         (RUN_EVENTS, worker.run_events_subscription),
+        (RELAY_EVENTS, worker.relay_events_subscription),
     )
     configured = [(route, path) for route, path in paths if path]
     if not configured:

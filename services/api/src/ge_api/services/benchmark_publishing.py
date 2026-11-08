@@ -25,7 +25,6 @@ from ge_api.services.custom_benchmarks import (
     require_live,
 )
 from ge_api.services.task_access import is_published
-from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_core.ports.identity import Principal
 
 
@@ -55,7 +54,6 @@ async def set_published(
         await close_listing(session, benchmark_id)
     await publication_changed(session)
     await session.flush()
-    await invalidate_all_share_authorization(session)
     return benchmark
 
 

@@ -19,7 +19,6 @@ from test_cli_model_listing import (
 
 from ge_api.db.tables import User, UserCliModels
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.user_cli_models import read_listing, request_listing
 from ge_api.services.worker_wakes import QUEUE_CHANNEL, WorkerWakes
 from ge_worker import cli_model_listing as listing
@@ -100,7 +99,6 @@ async def queue(isolated_engine, sessions, store, tmp_path, http, monkeypatch):
     state.allow_held_connection = False
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={QUEUE_CHANNEL: received},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),

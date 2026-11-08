@@ -40,7 +40,6 @@ from ge_api.services.runner_handles import PostgresHandleStore
 from ge_api.services.score_drain import set_score_drain_starter
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.watched_groups import launch_watched_groups
 from ge_api.services.worker_wakes import LIVE_CHANNEL, QUEUE_CHANNEL, worker_wakes
 from ge_api.settings import ApiSettings, get_api_settings
@@ -141,7 +140,6 @@ async def serve(settings: WorkerSettings) -> None:
         await assert_database_schema_current(sessionmaker)
         listener = TaskShareAuthorizationListener(
             database.required_database_url(),
-            TrialStreamAuthorizationCache(),
             cloud_sql_instance=database.cloud_sql_instance,
             cloud_sql_impersonate=database.cloud_sql_impersonate,
             channels={

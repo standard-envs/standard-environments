@@ -16,7 +16,6 @@ from test_trial_artifacts_api import RUNNER, _task
 from ge_api.db.tables import DisplayProjectionJob, Task, TaskDisplayProjection, User
 from ge_api.services import display_preparation as preparation
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Role
@@ -145,7 +144,6 @@ async def queue(isolated_engine, monkeypatch):
     sa.event.listen(isolated_engine.sync_engine, "before_cursor_execute", executed)
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: received},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),

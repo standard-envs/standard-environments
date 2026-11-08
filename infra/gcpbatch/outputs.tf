@@ -27,3 +27,8 @@ output "batch_events_topic" { value = google_pubsub_topic.batch_events.id }
 output "batch_events_subscriptions" {
   value = { for deployment, sub in google_pubsub_subscription.batch_events : deployment => sub.id }
 }
+# Live-relay object-write topic, and each deployment's pull subscription.
+output "relay_events_topic" { value = google_pubsub_topic.relay_events.id }
+output "relay_events_subscriptions" {
+  value = { for deployment, sub in google_pubsub_subscription.relay_events : deployment => sub.id }
+}

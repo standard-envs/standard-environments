@@ -39,7 +39,6 @@ from ge_api.services.owned_run_deletion import (
 from ge_api.services.run_groups import request_group_cancel
 from ge_api.services.run_outputs import LiveRelayStore
 from ge_api.services.task_access import is_published
-from ge_api.services.task_share_invalidation import invalidate_all_share_authorization
 from ge_core.ports.identity import ADMIN_ROLES, Principal
 
 #: An admin may delete someone else's private benchmark after this long idle (D1).
@@ -257,8 +256,6 @@ async def delete_benchmark(
     if is_published(benchmark):
         from ge_api.services.campaigns import end_benchmark_campaigns
 
-        # Deletion closes the publication to every reader, as an unpublish does.
-        await invalidate_all_share_authorization(session)
         await end_benchmark_campaigns(session, benchmark_id)
         await publication_changed(session)
     await close_listing(session, benchmark_id)

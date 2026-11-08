@@ -131,10 +131,12 @@ class WorkerSettings(BaseSettings):
     #: The job's account, the one reader each run's `ge-plugin-<id>` secret names.
     plugin_run_service_account: str | None = None
 
-    #: Pull subscriptions this deployment reads: Batch job state changes and Cloud Run
-    #: execution ends. Unset, the provider reconcile finds every change.
+    #: Pull subscriptions this deployment reads: Batch job state changes, Cloud Run
+    #: execution ends and live-relay object writes. Unset, the provider reconcile finds
+    #: every change, and an open trial stream updates only on job events.
     batch_events_subscription: str | None = None
     run_events_subscription: str | None = None
+    relay_events_subscription: str | None = None
     #: One runner-build recovery hint per existing estate reconcile, never per build.
     build_events_recovery_topic: str | None = Field(
         default=None,
@@ -144,6 +146,7 @@ class WorkerSettings(BaseSettings):
     @field_validator(
         "batch_events_subscription",
         "run_events_subscription",
+        "relay_events_subscription",
         "build_events_recovery_topic",
         mode="before",
     )

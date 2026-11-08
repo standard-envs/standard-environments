@@ -35,7 +35,6 @@ from ge_api.services.image_spec import (
 )
 from ge_api.services.images import ResolvedImage
 from ge_api.services.task_share_invalidation import TaskShareAuthorizationListener
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 from ge_api.services.worker_wakes import LIVE_CHANNEL, WorkerWakes
 from ge_api.testing import SuiteSession, as_user, worker_sessions
 from ge_core.config import Settings
@@ -921,7 +920,6 @@ async def test_committed_cancellation_stops_image_build_and_seals_cancelled(
     monkeypatch.setattr(worker_service, "worker_wakes", wakes)
     listener = TaskShareAuthorizationListener(
         isolated_engine.url.render_as_string(hide_password=False),
-        TrialStreamAuthorizationCache(),
         channels={LIVE_CHANNEL: wakes.receive},
         on_reconnect=(wakes.resync,),
         on_disconnect=(wakes.disconnect,),

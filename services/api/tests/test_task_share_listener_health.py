@@ -6,7 +6,6 @@ import contextlib
 import pytest
 
 from ge_api.services import task_share_invalidation as invalidation
-from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 
 INTERVAL = 0.2
 DEADLINE = 0.2
@@ -89,7 +88,6 @@ async def test_a_silent_listener_connection_is_dropped_and_every_stream_resyncs(
     disconnected, reconnected = asyncio.Event(), asyncio.Event()
     listener = invalidation.TaskShareAuthorizationListener(
         link.url,
-        TrialStreamAuthorizationCache(),
         on_disconnect=(disconnected.set,),
         on_reconnect=(reconnected.set,),
     )
@@ -109,7 +107,7 @@ async def test_a_healthy_listener_connection_is_left_open(link):
     """The probe answers every interval, so nothing closes or reconnects."""
     disconnected = asyncio.Event()
     listener = invalidation.TaskShareAuthorizationListener(
-        link.url, TrialStreamAuthorizationCache(), on_disconnect=(disconnected.set,)
+        link.url, on_disconnect=(disconnected.set,)
     )
     await listener.start()
     try:

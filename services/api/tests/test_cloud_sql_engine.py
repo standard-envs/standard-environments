@@ -115,7 +115,6 @@ async def test_the_share_listener_connects_in_process_when_env_names_an_instance
 ) -> None:
     """Review (in-process Cloud SQL): LISTEN dialled the host-less URL."""
     from ge_api.services import task_share_invalidation
-    from ge_api.services.trial_stream_auth_cache import TrialStreamAuthorizationCache
 
     seen: dict[str, Any] = {}
 
@@ -126,7 +125,6 @@ async def test_the_share_listener_connects_in_process_when_env_names_an_instance
     monkeypatch.setattr(task_share_invalidation, "connect_one", fake_connect_one)
     listener = task_share_invalidation.TaskShareAuthorizationListener(
         RUNTIME_URL,
-        TrialStreamAuthorizationCache(),
         cloud_sql_instance=INSTANCE,
         cloud_sql_impersonate=RUNTIME_SA,
     )

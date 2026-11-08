@@ -19,7 +19,6 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.identity import can_sign_in
 from ge_api.services.prompt_discovery import lock_source
-from ge_api.services.task_share_invalidation import invalidate_user_share_authorization
 from ge_core.ports.identity import Principal
 
 
@@ -133,7 +132,6 @@ async def grant_benchmark(
     if users[0].user_id == benchmark.owner_id:
         raise CustomBenchmarkInvalid("The benchmark owner already has access.")
     await require_approved_members(session, benchmark_id)
-    await invalidate_user_share_authorization(session, users[0].user_id)
     await session.execute(
         insert(CustomBenchmarkShare)
         .values(
