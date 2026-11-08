@@ -35,7 +35,7 @@ from ge_api.testing import as_user
 from ge_core.conversation_tools import OPERATIONS, Operation
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.identity import Principal, Role
-from ge_core.run_plugins import plugins_root
+from ge_core.run_plugins import DEFAULT_ROLE, plugins_root
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 
@@ -1526,14 +1526,16 @@ async def test_an_api_key_conversation_freezes_a_gateway_route_on_its_session(
 
     assert response.status_code == 201, response.text
     session_id = UUID(response.json()["session_id"])
-    route = await session.get(PluginRunGatewayRoute, session_id)
+    route = await session.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
     assert route is not None
     assert (route.cli_model, route.key_alias, route.token_id) == (
         "gpt-6-luna",
         f"ge-job-{session_id}",
         None,
     )
-    assert await session.get(PluginRunGatewayRoute, UUID(first["session_id"]))
+    assert await session.get(
+        PluginRunGatewayRoute, (UUID(first["session_id"]), DEFAULT_ROLE)
+    )
 
 
 async def test_a_conversation_on_another_providers_key_runs_the_id_the_key_serves(
@@ -1565,7 +1567,7 @@ async def test_a_conversation_on_another_providers_key_runs_the_id_the_key_serve
     assert response.status_code == 201, response.text
     session_id = UUID(response.json()["session_id"])
     row = await session.get(TaskQaSession, session_id)
-    route = await session.get(PluginRunGatewayRoute, session_id)
+    route = await session.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
     assert row is not None and route is not None
     assert (row.agent, row.model) == ("claude-code", "gpt-6-luna")
     assert (route.protocol, route.model, route.cli_model, route.upstream_model) == (

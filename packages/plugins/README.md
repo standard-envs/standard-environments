@@ -13,6 +13,10 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
   description, skill and timeout; its `[conversation]` table lists the broker operations its
   agent may call (`ge_core.conversation_tools.OPERATIONS`), describes them, and says whether it
   shows evidence; `task-qa/` and `benchmark-builder/` are the two examples.
+- `[[roles]]` rows (optional, one-shot plugins only): each is a name and the `harnesses` it allows (none
+  listed means any harness that runs plugins). Each role is picked separately in Settings → Plugins and
+  gets its own gateway key in a run; the first role's CLI runs the plugin. A plugin with none has one
+  pick, as before. A second plugin's roles are manifest rows, not code.
 - `src/`: the plugin itself; its skills sit in `src/plugin/skills/`, as in `code-review/`.
 - `tests/`: the plugin's tests.
 - `evals/`: eval tasks for the plugin.

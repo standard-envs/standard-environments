@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { AgentSelector } from "@/components/agent-selector";
 import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row-scroll";
@@ -22,6 +22,7 @@ import {
   selectionOf,
   type PluginLaunch,
   type PluginPick,
+  type PluginRole,
   type PluginRun,
   type PluginSettings,
 } from "@/data/plugin-settings-client";
@@ -81,18 +82,34 @@ export function Plugins() {
   );
 }
 
-/** One plugin's settings form: who may launch it, and the run form's own picker for
- *  how its runs are made. */
-function PluginForm({ plugin }: { plugin: PluginSettings }) {
-  const queryClient = useQueryClient();
+/** What one role's picker reports upward: the pick to save, or why it cannot be saved. */
+interface RoleReport {
+  readonly pick: PluginPick | null;
+  /** A pick was made that cannot be saved as it stands. */
+  readonly blocked: boolean;
+}
+
+/** The key a plugin with one pick reports under. */
+const SINGLE = "";
+
+/** One pick's run-form picker: the roster the plugin's CLIs (or a role's) draw on, the
+ *  saved pick it reopens on, and the pick it reports as the admin changes it. */
+function PickSelector({
+  label,
+  saved,
+  clis,
+  onReport,
+}: {
+  label: string | null;
+  saved: PluginPick & Pick<PluginSettings, "gateway">;
+  clis: readonly string[];
+  onReport: (report: RoleReport) => void;
+}) {
   const { identity } = useIdentity();
   const vault = useVault(identity.userId);
-  const [launch, setLaunch] = useState<PluginLaunch>(
-    plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
-  );
   const [chosen, setChosen] = useState<readonly RunTargetSelection[] | null>(() => {
-    const saved = selectionOf(plugin);
-    return saved ? [saved] : null;
+    const reopened = selectionOf(saved);
+    return reopened ? [reopened] : null;
   });
   const [listings, setListings] = useState<ReadonlyMap<string, CredentialModelListing>>(new Map());
   const pick = useTargetPick(identity.userId, chosen, listings, vault.resources.credentials);
@@ -108,13 +125,82 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
   });
   const first = pick.selectedTargets[0];
   const refusal = pick.pickRefusal ?? (request ? routeRefusal(request) : null);
-  const saved = request && first && !refusal ? pickFromRequest(request, first) : null;
-  const agents = pick.picker.agents.filter((agent) => plugin.clis.includes(agent.name));
+  const picked = request && first && !refusal ? pickFromRequest(request, first) : null;
+  const agents = pick.picker.agents.filter((agent) => clis.includes(agent.name));
+  const blocked = chosen !== null && !picked;
+  const reported = JSON.stringify([picked, blocked]);
+  useEffect(() => {
+    onReport({ pick: picked, blocked });
+    // The report is the pick's content, so it repeats only when that changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reported]);
+
+  return (
+    <fieldset className="grid min-w-0 max-w-[340px] gap-3">
+      <legend className="mb-2 font-mono text-[10.5px] text-faint">
+        {label ? `how the ${label} role runs` : "how its runs are made"}
+      </legend>
+      <AgentSelector
+        agents={agents}
+        rows={pick.picker.rows}
+        rowErrors={pick.picker.rowErrors}
+        unreadable={pick.picker.unreadable}
+        targets={chosen ?? []}
+        onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
+        isLoading={pick.agents.isPending}
+        devUserId={identity.userId}
+        credentials={vault.resources.credentials}
+        endpoints={vault.resources.endpoints}
+        maxTargets={1}
+        onCredentialListingsChange={setListings}
+        onLoadAgentModels={pick.agents.loadAgentModels}
+        onRelist={pick.agents.relist}
+      />
+      {refusal && first ? (
+        <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
+      ) : null}
+      <span className="font-mono text-[11px] text-faint">
+        Supported harnesses: {clis.join(", ")}.
+      </span>
+    </fieldset>
+  );
+}
+
+/** Whether a saved pick names a CLI, a model and a credential. */
+function isSet(pick: PluginPick): boolean {
+  return Boolean(pick.agent && pick.model && pick.credentialId);
+}
+
+/** One plugin's settings form: who may launch it, and the run form's own picker for
+ *  how its runs are made, one for each role a plugin declares. */
+function PluginForm({ plugin }: { plugin: PluginSettings }) {
+  const queryClient = useQueryClient();
+  const [launch, setLaunch] = useState<PluginLaunch>(
+    plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
+  );
+  const roles: readonly PluginRole[] = plugin.roles ?? [];
+  const [reports, setReports] = useState<Readonly<Record<string, RoleReport>>>({});
+  const report = useCallback(
+    (key: string) => (next: RoleReport) => setReports((current) => ({ ...current, [key]: next })),
+    [],
+  );
+  const keys = roles.length > 0 ? roles.map((role) => role.role) : [SINGLE];
+  const blocked = keys.some((key) => reports[key]?.blocked);
   const save = useMutation({
-    mutationFn: () => savePluginSettings(plugin.plugin, { launch, ...(saved ?? UNSET) }),
+    mutationFn: () =>
+      savePluginSettings(
+        plugin.plugin,
+        roles.length > 0
+          ? {
+              launch,
+              ...UNSET,
+              rolePicks: Object.fromEntries(roles.map((role) => [role.role, reports[role.role]?.pick ?? UNSET])),
+            }
+          : { launch, ...(reports[SINGLE]?.pick ?? UNSET) },
+      ),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY }),
   });
-  const setUp = Boolean(plugin.agent && plugin.model && plugin.credentialId);
+  const setUp = roles.length > 0 ? roles.every(isSet) : isSet(plugin);
 
   return (
     <section aria-label={plugin.title} className="surface-card space-y-3 p-4">
@@ -143,34 +229,16 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
             ))}
           </select>
         </label>
-        <fieldset className="grid min-w-0 max-w-[340px] gap-3">
-          <legend className="mb-2 font-mono text-[10.5px] text-faint">how its runs are made</legend>
-          <AgentSelector
-            agents={agents}
-            rows={pick.picker.rows}
-            rowErrors={pick.picker.rowErrors}
-            unreadable={pick.picker.unreadable}
-            targets={chosen ?? []}
-            onTargetsChange={(next) => setChosen(next.length > 0 ? [next[0]] : [])}
-            isLoading={pick.agents.isPending}
-            devUserId={identity.userId}
-            credentials={vault.resources.credentials}
-            endpoints={vault.resources.endpoints}
-            maxTargets={1}
-            onCredentialListingsChange={setListings}
-            onLoadAgentModels={pick.agents.loadAgentModels}
-            onRelist={pick.agents.relist}
-          />
-          {refusal && first ? (
-            <span role="alert" className="font-mono text-[11px] text-warn">{refusal}</span>
-          ) : null}
-          <span className="font-mono text-[11px] text-faint">
-            Supported harnesses: {plugin.clis.join(", ")}.
-          </span>
-        </fieldset>
+        {roles.length > 0 ? (
+          roles.map((role) => (
+            <PickSelector key={role.role} label={role.role} saved={role} clis={role.clis} onReport={report(role.role)} />
+          ))
+        ) : (
+          <PickSelector label={null} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+        )}
         <div className="flex items-center gap-3 sm:col-span-2">
           {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
-          <Button type="submit" variant="primary" disabled={save.isPending || (chosen !== null && !saved && launch !== "off")}>
+          <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
             {save.isPending ? "Saving…" : "Save"}
           </Button>
           {!setUp ? (

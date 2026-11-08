@@ -24,6 +24,7 @@ from temporalio.service import RPCError
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
 from ge_api.db.tables import (
     Analysis,
+    AnalysisRolePick,
     DeletedAnalysisRun,
     PluginRunGatewayRoute,
     UserCredential,
@@ -54,6 +55,9 @@ from ge_api.services.gateway_login_models import ensure_login_model
 from ge_api.services.jobs import JobSubmissionRefused, admit_own_key_price
 from ge_api.services.plugin_results import file_plugin_result
 from ge_api.services.plugin_runs import (
+    FrozenPick,
+    analysis_picks,
+    extra_role_payers,
     parties_active,
     queued_run_refusal,
     route_price,
@@ -71,13 +75,19 @@ from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.cli_listing import listing_row, rotation_of
 from ge_core.config import get_settings
 from ge_core.gcp_batch.objects import NamedObjectStore
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind, agent_secret
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialProvider,
+    agent_secret,
+)
 from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.models.provider_upstreams import provider_upstream
-from ge_core.pinned_clis import pinned_cli
+from ge_core.pinned_clis import PluginRun, pinned_cli
 from ge_core.plugin_exec import (
     ORDER_ENV,
     PluginOrder,
+    RoleRoute,
     execution_timeout,
     run_files,
 )
@@ -174,6 +184,8 @@ class Launched(BaseModel):
     execution: str
     secret_version: str
     secret_ref: str
+    #: The ids of the secrets handed to the roles after the first, deleted with its own.
+    extra_secrets: list[str] = []
 
 
 class Seen(BaseModel):
@@ -415,49 +427,11 @@ class PluginRunActivities:
             refusal = await queued_run_refusal(session, analysis, found.name)
             if refusal is not None or not analysis.agent:
                 raise PluginRunUnavailable(refusal or "the run names no CLI")
-            cli = pinned_cli(analysis.agent)
-            if cli is None or cli.run is None:
-                raise PluginRunUnavailable(f"{analysis.agent} cannot run plugins")
-            credential = await session.get(UserCredential, analysis.credential_id)
-            if (
-                credential is None
-                or credential.kind not in _KINDS
-                or credential_health(credential) not in RUNNABLE_HEALTH
-            ):
-                raise PluginRunUnavailable("the plugin's credential is not usable")
-            # As principal resolution reads them: suspended or deleted refuses.
-            if not await parties_active(
-                session, analysis.submitted_by, credential.user_id
-            ):
-                raise PluginRunUnavailable("the run's launcher or payer is suspended")
-            if (credential.provider, credential.kind) in REFRESHABLE:
-                await refresh_subscription_credential_if_due(
-                    session,
-                    deps.store,
-                    credential_id=credential.credential_id,
-                    user_id=credential.user_id,
-                    # Review (PR 1235), shown not to occur: 75 recorded plugin runs
-                    # took at most 40 minutes (median 11), so the provider's lead
-                    # (grok: 5 of its token's 6 hours) covers a run with room to spare.
-                    within=preflight_lead(credential),
-                )
-            secret_ref = credential.secret_ref
-            provider, kind = credential.provider, credential.kind
-            credential_id = credential.credential_id
-            route = await session.get(
-                PluginRunGatewayRoute, analysis.analysis_id, with_for_update=True
-            )
-            if kind is CredentialKind.API_KEY and route is None:
-                raise PluginRunUnavailable(NO_ROUTE)
-            # Review (PR 1614), shown not to occur: a launch failing after the mint
-            # still reaches `plugin_run_finish` (the workflow's `finally`), which
-            # revokes by alias when no token was saved; a failed revoke is retried.
-            # Minting under this lock, as jobs' `_gateway_runtime` does, stops a twin.
-            runtime = (
-                await activate_gateway(deps, session, route, payer=credential.user_id)
-                if route is not None
-                else None
-            )
+            frozen = await analysis_picks(session, analysis, found)
+            launches = [
+                await _activate_role(deps, session, analysis, role, frozen[role])
+                for role in found.role_names
+            ]
             order_fields: dict[str, Any] = {
                 "analysis_id": analysis.analysis_id,
                 "plugin": found.name,
@@ -465,44 +439,56 @@ class PluginRunActivities:
                 "target": analysis.target_kind,
                 "target_ids": _target_ids(analysis, await _job_ids(session, analysis)),
                 "skill": skill,
-                "cli": analysis.agent,
-                "model": analysis.picked_model or analysis.model or "",
-                "effort": analysis.effort,
-                "credential": _KINDS[credential.kind],
-                "gateway_base_url": runtime.base_url if runtime is not None else None,
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
         async with deps.sessions() as session, session.begin():
-            await record_credential_use(session, credential_id)
-        # The CLI gets what a trial gets: grok's session without its refresh token.
-        if runtime is not None:
-            # The CLI holds the run's gateway key; the stored key stays at the gateway.
-            secret = runtime.key
-        else:
-            stored = await deps.store.get(secret_ref)
-            secret = agent_secret(cli.run, provider, kind, stored)
-        version = await deps.secrets.ensure_secret(
-            f"{SECRET_PREFIX}{analysis_id}",
-            secret.encode(),
-            accessor=deps.job_account,
-            labels={"ge-plugin-run": analysis_id},
-            allow_version_add=True,
-        )
+            for item in launches:
+                await record_credential_use(session, item.credential_id)
+        versions = [
+            await deps.secrets.ensure_secret(
+                _role_secret_id(analysis_id, None if index == 0 else item.role),
+                (await _role_secret(deps, item)).encode(),
+                accessor=deps.job_account,
+                labels={"ge-plugin-run": analysis_id},
+                allow_version_add=True,
+            )
+            for index, item in enumerate(launches)
+        ]
+        first, *later = launches
+        extra_secrets = [_role_secret_id(analysis_id, item.role) for item in later]
+        version, secret_ref = versions[0], first.secret_ref
         order = PluginOrder(
             **order_fields,
+            cli=first.pick.agent or "",
+            model=first.model,
+            effort=first.pick.effort,
+            credential=first.credential,
+            gateway_base_url=first.base_url,
             secret_version=version,
             cas_bucket=deps.cas_bucket,
             cas_project=deps.cas_project,
+            roles=tuple(
+                RoleRoute(
+                    role=item.role,
+                    cli=item.pick.agent or "",
+                    model=item.model,
+                    effort=item.pick.effort,
+                    credential=item.credential,
+                    secret_version=versions[index],
+                    gateway_base_url=item.base_url,
+                )
+                for index, item in enumerate(later, start=1)
+            ),
         )
         # Review (PR 827), edge case: a lost `:run` response leaves an execution nothing
         # records. Launch is tried once and the failure path deletes the run's secret,
         # so one that has not read it yet exits with no sign-in; matching executions by
         # label would add a reconcile path for that rare case.
         execution = await deps.jobs.run(
-            # A direct run leaves the gateway field out, so an image older than it
-            # (which forbids unknown fields) still reads the order during a rollout.
-            {ORDER_ENV: order.model_dump_json(exclude=_unset_gateway(order))},
+            # A direct run omits the gateway field and a one-role run the roles, so an
+            # image older than either (which forbids unknown fields) reads the order.
+            {ORDER_ENV: order.model_dump_json(exclude=_unset_fields(order))},
             timeout_seconds=timeout,
             record=cloud_run_recorder(
                 deps.sessions,
@@ -536,7 +522,10 @@ class PluginRunActivities:
         except BaseException as exc:
             message = str(exc)
             recovery = Launched(
-                execution=execution, secret_version=version, secret_ref=secret_ref
+                execution=execution,
+                secret_version=version,
+                secret_ref=secret_ref,
+                extra_secrets=extra_secrets,
             ).model_dump()
             failure_type = (
                 STARTED_CANCELLED
@@ -553,7 +542,10 @@ class PluginRunActivities:
                 message, recovery, type=failure_type, non_retryable=True
             ) from exc
         return Launched(
-            execution=execution, secret_version=version, secret_ref=secret_ref
+            execution=execution,
+            secret_version=version,
+            secret_ref=secret_ref,
+            extra_secrets=extra_secrets,
         )
 
     @activity.defn(name="plugin_run_poll")
@@ -577,7 +569,10 @@ class PluginRunActivities:
             # As launch reads them: a deletion tombstone stops the run it paid for, and
             # the analysis is cancelled as a revoke cancels it, so no late report files.
             gone = row is None or not await parties_active(
-                session, row.submitted_by, row.user_id
+                session,
+                row.submitted_by,
+                row.user_id,
+                *await extra_role_payers(session, UUID(analysis_id)),
             )
             if row is not None and gone and row.status == AnalysisStatus.QUEUED:
                 await session.execute(
@@ -666,6 +661,19 @@ class PluginRunActivities:
                         Analysis.analysis_id == UUID(analysis_id)
                     )
                 )
+                # Roles after the first, by the rows a kept run still has and the
+                # secrets its launch named; either may be all there is to go on.
+                # Review (PR 1640), edge case: a run deleted during its launch, whose
+                # launch result is also lost, leaves a later role's secret in our own
+                # vault; that takes a delete and a lost result within one launch.
+                later = await session.scalars(
+                    sa.select(AnalysisRolePick.role)
+                    .where(AnalysisRolePick.analysis_id == UUID(analysis_id))
+                    .order_by(AnalysisRolePick.role)
+                )
+                extras = {_role_secret_id(analysis_id, role) for role in later} | set(
+                    launched.extra_secrets if launched is not None else ()
+                )
             if launched is not None and launched.secret_version:
                 await _publish_rotation(deps, analysis_id, launched)
             result = await read_plugin_result(deps.named, UUID(analysis_id))
@@ -695,7 +703,8 @@ class PluginRunActivities:
             completed = True
         finally:
             if completed:
-                await deps.secrets.delete_secret(f"{SECRET_PREFIX}{analysis_id}")
+                for secret_id in (_role_secret_id(analysis_id), *sorted(extras)):
+                    await deps.secrets.delete_secret(secret_id)
         await keep_findings(deps.sessions, deps.storage, UUID(analysis_id))
         await _collect_refinement(deps, analysis_id)
 
@@ -723,7 +732,7 @@ async def activate_gateway(
         # No live key holds the route to its old gateway (a cutover since it was
         # frozen, or its last key lapsed), so its next key is minted on this one.
         route.gateway_id = lifecycle.gateway_id
-        route.secret_ref = lifecycle.secret_ref(route.run_id)
+        route.secret_ref = lifecycle.secret_ref(route.route_id)
     if upstream is None:
         raise PluginRunUnavailable("the run's gateway route names no provider")
     if not deps.byok_enabled:
@@ -757,7 +766,7 @@ async def activate_gateway(
     )
     activated = await lifecycle.prepare(
         GatewayRouteRequest(
-            job_id=route.run_id,
+            job_id=route.route_id,
             user_id=payer,
             model=route.cli_model,
             deployment_alias=route.deployment_alias,
@@ -805,7 +814,7 @@ async def _reprice(
 def plugin_gateway_route(route: PluginRunGatewayRoute) -> GatewayRoute:
     """The gateway's view of a plugin run's or conversation's key."""
     return GatewayRoute(
-        job_id=route.run_id,
+        job_id=route.route_id,
         gateway_id=route.gateway_id,
         key_alias=route.key_alias,
         secret_ref=route.secret_ref,
@@ -832,24 +841,31 @@ async def release_gateway(deps: PluginRunDeps, run_id: str) -> None:
 async def release_route(
     deps: PluginRunDeps, session: AsyncSession, run_id: str
 ) -> None:
-    """`release_gateway` inside the caller's transaction, so a caller already holding
-    a connection never waits on the pool for a second one."""
-    route = await session.get(PluginRunGatewayRoute, UUID(run_id), with_for_update=True)
-    if route is None or route.released_at is not None:
-        return
-    route.ended_at = datetime.now(UTC)
-    if deps.gateway is None:
-        return
-    try:
-        await deps.gateway.release(plugin_gateway_route(route))
-    except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
-        logger.warning(
-            "gateway key for run %s not revoked: %s",
-            run_id,
-            scrub(f"{type(exc).__name__}: {exc}")[:300],
-        )
-        return
-    route.released_at = datetime.now(UTC)
+    """`release_gateway` inside the caller's transaction, so a caller already holding a
+    connection never waits on the pool for a second one; each role's key on its own."""
+    routes = await session.scalars(
+        sa.select(PluginRunGatewayRoute)
+        .where(PluginRunGatewayRoute.run_id == UUID(run_id))
+        .order_by(PluginRunGatewayRoute.role)
+        .with_for_update()
+    )
+    for route in routes:
+        if route.released_at is not None:
+            continue
+        route.ended_at = datetime.now(UTC)
+        if deps.gateway is None:
+            continue
+        try:
+            await deps.gateway.release(plugin_gateway_route(route))
+        except Exception as exc:  # noqa: BLE001 -- a filed run never fails on cleanup
+            logger.warning(
+                "gateway key for run %s role %s not revoked: %s",
+                run_id,
+                route.role,
+                scrub(f"{type(exc).__name__}: {exc}")[:300],
+            )
+            continue
+        route.released_at = datetime.now(UTC)
 
 
 async def _announce_launch(deps: PluginRunDeps, analysis_id: str) -> None:
@@ -950,9 +966,125 @@ def _refusal(exc: Exception) -> bool:
     return isinstance(exc, PluginRunUnavailable | ValueError)
 
 
-def _unset_gateway(order: PluginOrder) -> set[str] | None:
-    """The order fields to leave out: the gateway address when the run is direct."""
-    return {"gateway_base_url"} if order.gateway_base_url is None else None
+def _unset_fields(order: PluginOrder) -> set[str] | None:
+    """The order fields to leave out: the gateway address of a direct run, and the
+    roles of a plugin with one."""
+    unset = set()
+    if order.gateway_base_url is None:
+        unset.add("gateway_base_url")
+    if not order.roles:
+        unset.add("roles")
+    return unset or None
+
+
+def _role_secret_id(analysis_id: str, later_role: str | None = None) -> str:
+    """The secret holding a role's credential: the first role's keeps the run's own
+    name, and a later role's (*later_role*) adds its name."""
+    base = f"{SECRET_PREFIX}{analysis_id}"
+    return base if later_role is None else f"{base}-{later_role}"
+
+
+@dataclass(frozen=True)
+class _RoleLaunch:
+    """A launching run's role once its transaction ends: the frozen pick, the credential
+    it pays with, and the gateway key minted for an API key."""
+
+    role: str
+    pick: FrozenPick
+    run: PluginRun
+    kind: CredentialKind
+    provider: CredentialProvider
+    credential_id: UUID
+    secret_ref: str
+    runtime: GatewayRuntime | None
+
+    @property
+    def model(self) -> str:
+        """The model id the role's CLI is run with."""
+        return self.pick.picked_model or self.pick.model or ""
+
+    @property
+    def credential(self) -> RunCredential:
+        """How the credential reaches the CLI."""
+        return _KINDS[self.kind]
+
+    @property
+    def base_url(self) -> str | None:
+        """The gateway address the role's key is for; None for a sign-in."""
+        return self.runtime.base_url if self.runtime is not None else None
+
+
+async def _activate_role(
+    deps: PluginRunDeps,
+    session: AsyncSession,
+    analysis: Analysis,
+    role: str,
+    pick: FrozenPick,
+) -> _RoleLaunch:
+    """Check one role's CLI and credential, refresh a sign-in that is due, and mint the
+    gateway key of an API key, as launch needs them."""
+    cli = pinned_cli(pick.agent or "")
+    if not pick.agent or cli is None or cli.run is None:
+        raise PluginRunUnavailable(f"{pick.agent or 'the run'} cannot run plugins")
+    credential = (
+        await session.get(UserCredential, pick.credential_id)
+        if pick.credential_id
+        else None
+    )
+    if (
+        credential is None
+        or credential.kind not in _KINDS
+        or credential_health(credential) not in RUNNABLE_HEALTH
+    ):
+        raise PluginRunUnavailable("the plugin's credential is not usable")
+    # As principal resolution reads them: suspended or deleted refuses.
+    if not await parties_active(session, analysis.submitted_by, credential.user_id):
+        raise PluginRunUnavailable("the run's launcher or payer is suspended")
+    if (credential.provider, credential.kind) in REFRESHABLE:
+        await refresh_subscription_credential_if_due(
+            session,
+            deps.store,
+            credential_id=credential.credential_id,
+            user_id=credential.user_id,
+            # Review (PR 1235), shown not to occur: 75 recorded plugin runs took at most
+            # 40 minutes (median 11), so the provider's lead (grok: 5 of its token's 6
+            # hours) covers a run with room to spare.
+            within=preflight_lead(credential),
+        )
+    route = await session.get(
+        PluginRunGatewayRoute, (analysis.analysis_id, role), with_for_update=True
+    )
+    if credential.kind is CredentialKind.API_KEY and route is None:
+        raise PluginRunUnavailable(NO_ROUTE)
+    # Review (PR 1614), shown not to occur: a launch failing after the mint still
+    # reaches `plugin_run_finish` (the workflow's `finally`), which revokes by alias
+    # when no token was saved; a failed revoke is retried. Minting under this lock, as
+    # jobs' `_gateway_runtime` does, stops a twin.
+    runtime = (
+        await activate_gateway(deps, session, route, payer=credential.user_id)
+        if route is not None
+        else None
+    )
+    return _RoleLaunch(
+        role,
+        pick,
+        cli.run,
+        credential.kind,
+        credential.provider,
+        credential.credential_id,
+        credential.secret_ref,
+        runtime,
+    )
+
+
+async def _role_secret(deps: PluginRunDeps, item: _RoleLaunch) -> str:
+    """What a role's CLI is handed: its run's gateway key, or the stored sign-in
+    without the refresh token a trial would not get either."""
+    if item.runtime is not None:
+        # The CLI holds the run's gateway key; the stored key stays at the gateway.
+        return item.runtime.key
+    stored = await deps.store.get(item.secret_ref)
+    return agent_secret(item.run, item.provider, item.kind, stored)
 
 
 #: Why an API key with no gateway route is not launched; a key reaches a CLI only so.

@@ -24,6 +24,7 @@ from ge_api.testing import as_user
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.ports.runner import RunStatus
+from ge_core.run_plugins import DEFAULT_ROLE
 
 ADMIN = "dev-admin"
 LAB = "dev-lab"
@@ -1775,7 +1776,7 @@ async def test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model(
 
     assert launched.status_code == 201, launched.text
     analysis_id = UUID(launched.json()["analysis_id"])
-    route = await session.get(PluginRunGatewayRoute, analysis_id)
+    route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None
     assert (route.model, route.cli_model, route.protocol, route.upstream_model) == (
         "openai/gpt-6-luna",
@@ -1879,7 +1880,7 @@ async def test_a_cross_provider_launch_keeps_the_harness_channel_and_the_keys_up
 
     assert launched.status_code == 201, launched.text
     analysis_id = UUID(launched.json()["analysis_id"])
-    route = await session.get(PluginRunGatewayRoute, analysis_id)
+    route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None
     assert (
         route.provider,

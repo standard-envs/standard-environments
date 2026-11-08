@@ -11,7 +11,14 @@ from pathlib import Path
 import pytest
 
 from ge_core import runner_contract
-from ge_core.run_plugins import PluginManifestError, load_plugins, plugin, plugins_root
+from ge_core.run_plugins import (
+    DEFAULT_ROLE,
+    PluginManifestError,
+    load_plugins,
+    plugin,
+    plugins_root,
+    role_route_id,
+)
 
 REPO_PLUGINS = Path(__file__).resolve().parents[3] / "packages" / "plugins"
 
@@ -132,6 +139,74 @@ def test_a_one_shot_plugin_still_needs_its_run_contract(
 
     with pytest.raises(PluginManifestError, match="epsilon"):
         load_plugins(tmp_path)
+
+
+def test_a_manifest_declares_its_roles_in_order(tmp_path: Path) -> None:
+    """`[[roles]]` rows are the plugin's picks, in manifest order, each with the
+    harnesses it allows; none listed allows any harness that runs plugins."""
+    _write_plugin(
+        tmp_path,
+        "roled",
+        extra=(
+            '[[roles]]\nname = "graph"\nharnesses = ["codex"]\n'
+            '[[roles]]\nname = "executor"\n'
+        ),
+    )
+
+    found = plugin("roled", tmp_path)
+
+    assert found.role_names == ("graph", "executor")
+    assert [role.harnesses for role in found.manifest.roles] == [("codex",), ()]
+
+
+def test_a_plugin_without_roles_has_the_one_implicit_role(tmp_path: Path) -> None:
+    """No `[[roles]]` is today's single pick, under the default role's name."""
+    _write_plugin(tmp_path, "solo")
+
+    assert plugin("solo", tmp_path).role_names == (DEFAULT_ROLE,)
+    assert plugin("solo", tmp_path).manifest.roles == ()
+
+
+@pytest.mark.parametrize(
+    ("extra", "message"),
+    [
+        ('[[roles]]\nname = "a"\n[[roles]]\nname = "a"\n', "role names must be unique"),
+        ('[[roles]]\nname = "a"\nharnesses = ["nope"]\n', "unknown harnesses"),
+        ('[[roles]]\nname = "A b"\n', "should match pattern"),
+        ('[[roles]]\nname = "a"\nharness = ["codex"]\n', "Extra inputs"),
+    ],
+    ids=["duplicate", "unknown-harness", "bad-name", "typo"],
+)
+def test_a_role_the_loader_cannot_use_is_refused_at_load(
+    tmp_path: Path, extra: str, message: str
+) -> None:
+    """A repeated name, a harness no row runs plugins with, an unusable name and a typo
+    in a role row each fail at load, naming the plugin."""
+    _write_plugin(tmp_path, "roled", extra=extra)
+
+    with pytest.raises(PluginManifestError, match=f"(?s)roled.*{message}"):
+        load_plugins(tmp_path)
+
+
+def test_a_conversational_plugin_has_one_pick_not_roles(tmp_path: Path) -> None:
+    """Task QA's session freezes one pick, so a chat manifest declaring roles fails."""
+    _write_chat_plugin(tmp_path, "chat", extra='[[roles]]\nname = "a"\n')
+
+    with pytest.raises(PluginManifestError, match="not roles"):
+        load_plugins(tmp_path)
+
+
+def test_a_roles_route_is_named_by_its_own_id(tmp_path: Path) -> None:
+    """The default role keeps the run's own id, so a one-role run's key names do not
+    change; every other role has a stable id of its own the gateway can tell apart."""
+    from uuid import uuid4
+
+    run = uuid4()
+
+    assert role_route_id(run, DEFAULT_ROLE) == run
+    assert role_route_id(run, "graph") == role_route_id(run, "graph")
+    assert len({run, role_route_id(run, "graph"), role_route_id(run, "executor")}) == 3
+    assert role_route_id(run, "graph") != role_route_id(uuid4(), "graph")
 
 
 def test_a_missing_skill_entry_is_refused_by_plugin_name(tmp_path: Path) -> None:

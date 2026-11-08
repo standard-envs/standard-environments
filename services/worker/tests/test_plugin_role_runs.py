@@ -1,0 +1,354 @@
+"""A plugin that declares roles runs on one gateway route per role: each role's key is
+minted, handed over and revoked on its own, and a plugin with one role is untouched."""
+
+from __future__ import annotations
+
+import dataclasses
+from pathlib import Path
+from uuid import UUID
+
+import pytest
+import sqlalchemy as sa
+from test_cli_model_listing import SALT, _access_expiry
+from test_plugin_run_activities import (
+    ADMIN,
+    EXECUTION,
+    OPENAI_KEY,
+    FakeGateway,
+    FakeJobs,
+    FakeSecrets,
+    _deps,
+    _route_row,
+    _seed,
+)
+from test_plugin_run_activities import sessions as sessions
+from test_plugin_run_activities import store as store
+
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisRolePick,
+    PluginRoleSettings,
+    PluginRunGatewayRoute,
+    PluginSettings,
+    User,
+    UserCredential,
+)
+from ge_api.services.credentials import register_credential
+from ge_core.adapters.cloud_run_jobs import ExecutionState
+from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.models.user import Role
+from ge_core.plugin_exec import ORDER_ENV, PluginOrder
+from ge_core.plugin_exec import CredentialKind as RunCredential
+from ge_core.ports.gateway_route import GatewayRoute, GatewayRuntime
+from ge_core.run_plugins import plugin, plugins_root, role_route_id
+from ge_worker.plugin_runs import PluginRunActivities, Seen
+
+ANTHROPIC_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3
+SKILL = "cas:sha256:" + "b" * 64 + "/analyze-runs"
+
+
+def _write_role_plugin(root: Path) -> None:
+    """A minimal one-shot plugin called run-analysis with a reader and a writer role,
+    as `[[roles]]` in a manifest declares them."""
+    folder = root / "run-analysis"
+    (folder / "src" / "skills" / "go").mkdir(parents=True)
+    (folder / "src" / "skills" / "go" / "SKILL.md").write_text("---\nname: go\n---\n")
+    (folder / "src" / "scripts").mkdir()
+    (folder / "src" / "config").mkdir()
+    (folder / "src" / "config" / "rules.toml").write_text(
+        'archive_suffixes = [".zip"]\n'
+    )
+    (folder / "src" / "go.md").write_text("Run {target} into {out} with {model}.\n")
+    (folder / "plugin.toml").write_text(
+        'name = "run-analysis"\ntitle = "T"\nversion = "1.0.0"\ndescription = "d"\n'
+        'targets = ["jobs", "run_group"]\nagent_timeout_sec = 60\n'
+        '[skill]\nname = "go"\nentry = "src/skills/go/SKILL.md"\n'
+        'include = ["src/scripts"]\n'
+        '[inputs]\nfolder = "in"\nomit_suffixes_from = "src/config/rules.toml"\n'
+        '[report]\nfolder = "out"\nfiles = ["SUMMARY.md"]\n'
+        '[instruction]\ntemplate = "src/go.md"\n'
+        '[instruction.target]\njobs = "-j {id}"\nrun_group = "-g {id}"\n'
+        '[[roles]]\nname = "reader"\nharnesses = ["codex"]\n'
+        '[[roles]]\nname = "writer"\nharnesses = ["claude-code", "codex"]\n'
+    )
+
+
+@pytest.fixture
+def role_plugin(tmp_path, monkeypatch) -> Path:
+    """The two-role plugin as the only shipped one."""
+    root = tmp_path / "plugins"
+    _write_role_plugin(root)
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
+    return root
+
+
+class KeyedGateway(FakeGateway):
+    """A gateway that mints a different key for each route, as the real one does."""
+
+    async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
+        """The key minted for this route alone."""
+        return GatewayRuntime(
+            key=f"sk-key-{route.job_id}", base_url="https://gateway.example"
+        )
+
+
+async def _seed_two_roles(sessions, store) -> UUID:  # noqa: ANN001
+    """A queued run of the two-role plugin as launch admission writes it: the reader's
+    pick on the analysis row, the writer's in `analysis_role_picks`, a route for each
+    (`freeze_gateway_route`), and the settings each was copied from."""
+    analysis_id = await _seed(sessions, store, routed=False)
+    gateway = FakeGateway()
+    async with sessions() as session, session.begin():
+        analysis = await session.get(Analysis, analysis_id)
+        reader = await session.get(UserCredential, analysis.credential_id)
+        writer = await register_credential(
+            session,
+            store,
+            user_id=ADMIN,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=ANTHROPIC_KEY,
+            salt=SALT,
+            label="writer",
+            expires_at=_access_expiry(ANTHROPIC_KEY),
+        )
+        settings = await session.get(PluginSettings, "run-analysis")
+        settings.agent = settings.model = settings.credential_id = None
+        session.add_all(
+            [
+                PluginRoleSettings(
+                    plugin="run-analysis",
+                    role="reader",
+                    agent="codex",
+                    model="openai/gpt-6-luna",
+                    picked_model="gpt-6-luna",
+                    agent_options={"reasoning_effort": "high"},
+                    credential_id=reader.credential_id,
+                ),
+                PluginRoleSettings(
+                    plugin="run-analysis",
+                    role="writer",
+                    agent="claude-code",
+                    model="anthropic/claude-sonnet-5-5",
+                    picked_model="claude-sonnet-5-5",
+                    credential_id=writer.credential_id,
+                ),
+                AnalysisRolePick(
+                    analysis_id=analysis_id,
+                    role="writer",
+                    agent="claude-code",
+                    model="anthropic/claude-sonnet-5-5",
+                    picked_model="claude-sonnet-5-5",
+                    credential_id=writer.credential_id,
+                ),
+                _route_row(analysis_id, reader, gateway, role="reader"),
+            ]
+        )
+        later = _route_row(analysis_id, writer, gateway, role="writer")
+        later.provider = CredentialProvider.ANTHROPIC
+        later.protocol = "anthropic_compatible"
+        later.model = later.upstream_model = "anthropic/claude-sonnet-5-5"
+        later.cli_model = "claude-sonnet-5-5"
+        later.deployment_alias = "ge-own-test-claude-sonnet-5-5"
+        session.add(later)
+    return analysis_id
+
+
+async def test_each_role_launches_on_its_own_minted_key(
+    sessions, store, tmp_path, role_plugin
+) -> None:
+    """The run's gateway names each role's route by its own id, so the two keys are
+    two keys: the first role's is the order's secret, the writer's has a secret of its
+    own, and the order carries the writer's route beside the reader's."""
+    analysis_id = await _seed_two_roles(sessions, store)
+    gateway, jobs, secrets = KeyedGateway(), FakeJobs(), FakeSecrets()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets), gateway=gateway
+    )
+
+    launched = await PluginRunActivities(deps).launch(str(analysis_id), SKILL)
+
+    reader, writer = (role_route_id(analysis_id, name) for name in ("reader", "writer"))
+    assert len({reader, writer, analysis_id}) == 3
+    assert [(r.job_id, r.model) for r in gateway.prepared] == [
+        (reader, "gpt-6-luna"),
+        (writer, "claude-sonnet-5-5"),
+    ]
+    assert secrets.versions[f"ge-plugin-{analysis_id}"] == [f"sk-key-{reader}".encode()]
+    assert secrets.versions[f"ge-plugin-{analysis_id}-writer"] == [
+        f"sk-key-{writer}".encode()
+    ]
+    assert launched.extra_secrets == [f"ge-plugin-{analysis_id}-writer"]
+    ((env, _),) = jobs.runs
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert (order.cli, order.model, order.credential) == (
+        "codex",
+        "gpt-6-luna",
+        RunCredential.API_KEY,
+    )
+    ((later,),) = [order.roles]
+    assert (later.role, later.cli, later.model, later.credential) == (
+        "writer",
+        "claude-code",
+        "claude-sonnet-5-5",
+        RunCredential.API_KEY,
+    )
+    assert later.gateway_base_url == "https://gateway.example"
+    assert later.secret_version.endswith(
+        f"/secrets/ge-plugin-{analysis_id}-writer/versions/1"
+    )
+    async with sessions() as session:
+        routes = list(
+            await session.scalars(
+                sa.select(PluginRunGatewayRoute).order_by(PluginRunGatewayRoute.role)
+            )
+        )
+    assert [(r.role, r.token_id) for r in routes] == [
+        ("reader", f"token-{reader}"),
+        ("writer", f"token-{writer}"),
+    ]
+    assert all(r.minted_at is not None for r in routes)
+
+
+async def test_a_finish_revokes_each_roles_key_and_deletes_each_roles_secret(
+    sessions, store, tmp_path, role_plugin
+) -> None:
+    """Filing the run releases both routes on their own and deletes both secrets, and a
+    retried finish revokes nothing twice."""
+    analysis_id = await _seed_two_roles(sessions, store)
+    gateway, jobs, secrets = KeyedGateway(), FakeJobs(), FakeSecrets()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets), gateway=gateway
+    )
+    activities = PluginRunActivities(deps)
+    launched = await activities.launch(str(analysis_id), SKILL)
+    seen = Seen(state=ExecutionState.FAILED, message="exit 1")
+
+    for _ in range(2):
+        await activities.finish(str(analysis_id), seen, launched)
+
+    assert {r.key_alias for r in gateway.released} == {
+        f"ge-job-{role_route_id(analysis_id, name)}" for name in ("reader", "writer")
+    }
+    assert len(gateway.released) == 2
+    assert set(secrets.deleted) == {
+        f"ge-plugin-{analysis_id}",
+        f"ge-plugin-{analysis_id}-writer",
+    }
+    async with sessions() as session:
+        released = list(
+            await session.scalars(sa.select(PluginRunGatewayRoute.released_at))
+        )
+    assert len(released) == 2 and all(at is not None for at in released)
+
+
+async def test_a_roles_failed_revoke_leaves_only_its_route_for_the_reconcile(
+    sessions, store, tmp_path, role_plugin
+) -> None:
+    """One role's key that cannot be revoked is ended and unreleased for the worker's
+    reconcile; the other role's key is revoked and released as usual."""
+
+    class WriterUnreachable(KeyedGateway):
+        """A gateway that cannot revoke the writer's key."""
+
+        async def release(self, route: GatewayRoute) -> None:
+            """Fail the writer's revoke."""
+            if route.job_id == role_route_id(analysis_id, "writer"):
+                raise OSError("gateway unavailable")
+            await super().release(route)
+
+    analysis_id = await _seed_two_roles(sessions, store)
+    gateway = WriterUnreachable()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+    )
+
+    await PluginRunActivities(deps).finish(
+        str(analysis_id), Seen(state=ExecutionState.FAILED, message="exit 1")
+    )
+
+    async with sessions() as session:
+        reader = await session.get(PluginRunGatewayRoute, (analysis_id, "reader"))
+        writer = await session.get(PluginRunGatewayRoute, (analysis_id, "writer"))
+    assert (reader.ended_at is not None, reader.released_at is not None) == (True, True)
+    assert (writer.ended_at is not None, writer.released_at is not None) == (
+        True,
+        False,
+    )
+
+
+async def test_a_later_roles_suspended_payer_stops_a_run_already_executing(
+    sessions, store, tmp_path, role_plugin
+) -> None:
+    """The next look reads every role's payer, so a suspension of whoever pays for the
+    writer's key stops the run as the first role's would."""
+    analysis_id = await _seed_two_roles(sessions, store)
+    other = "second-payer"
+    async with sessions() as session, session.begin():
+        session.add(User(user_id=other, role=Role.ADMIN, is_active=True))
+        await session.flush()
+        pick = await session.get(AnalysisRolePick, (analysis_id, "writer"))
+        credential = await session.get(UserCredential, pick.credential_id)
+        credential.user_id = other
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(
+        dataclasses.replace(
+            _deps(sessions, store, tmp_path, jobs, secrets), gateway=KeyedGateway()
+        )
+    )
+    launched = await activities.launch(str(analysis_id), SKILL)
+    seen = await activities.poll(str(analysis_id), launched.execution)
+    assert (seen.state, jobs.cancelled) == (ExecutionState.RUNNING, [])
+    async with sessions() as session, session.begin():
+        await session.execute(
+            sa.update(User).where(User.user_id == other).values(is_active=False)
+        )
+
+    seen = await activities.poll(str(analysis_id), launched.execution)
+
+    assert (seen.state, jobs.cancelled) == (ExecutionState.CANCELLED, [EXECUTION])
+
+
+@pytest.mark.parametrize(
+    ("kind", "secret", "gateway_field"),
+    [
+        (CredentialKind.API_KEY, OPENAI_KEY, True),
+        (CredentialKind.OAUTH_SUBSCRIPTION, None, False),
+    ],
+)
+async def test_a_one_role_plugins_order_is_written_exactly_as_before_roles(
+    sessions, store, tmp_path, kind, secret, gateway_field
+) -> None:
+    """A plugin with no roles sends the order it always sent, byte for byte: the same
+    fields in the same order, and neither `roles` nor, for a sign-in, a gateway field,
+    so a job image older than either still reads it."""
+    from test_cli_model_listing import _codex_auth
+
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=kind,
+        secret=secret or _codex_auth("rt-seeded"),
+    )
+    gateway, jobs, secrets = FakeGateway(), FakeJobs(), FakeSecrets()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets), gateway=gateway
+    )
+
+    await PluginRunActivities(deps).launch(str(analysis_id), SKILL)
+
+    ((env, _),) = jobs.runs
+    root = plugins_root()
+    assert root is not None
+    version = plugin("run-analysis", root).version
+    expected = (
+        f'{{"analysis_id":"{analysis_id}","plugin":"run-analysis","version":"{version}"'
+        ',"target":"jobs","target_ids":[],'
+        f'"skill":"{SKILL}","cli":"codex","model":"gpt-6-luna","effort":"high",'
+        f'"credential":"{"api_key" if gateway_field else "signin"}",'
+        f'"secret_version":"projects/p/secrets/ge-plugin-{analysis_id}/versions/1",'
+        '"cas_bucket":"cas-bucket","cas_project":"p"'
+        + (',"gateway_base_url":"https://gateway.example"' if gateway_field else "")
+        + "}"
+    )
+    assert env[ORDER_ENV] == expected

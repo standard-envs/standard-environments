@@ -3338,6 +3338,13 @@ health, a live probe and the model against its catalog, then queues an analysis 
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
 
+A plugin whose manifest declares `[[roles]]` is picked role by role (2026-11-08): the pick of each lives in
+`plugin_role_settings`, a plugin with none keeps its one pick in `plugin_settings` as the implicit role
+`default`, and launch is refused as `not_set_up` until every role is picked. Launch freezes every role's pick
+(the first role's on the `analyses` row, later roles' in `analysis_role_picks`) and one
+`plugin_run_gateway_routes` row per role, keyed (run, role); see "Roles" in
+[the run-analysis plugin](run-analysis-plugin.md).
+
 Run-analysis 0.4 accepts comparison targets through `analysis_ids` and a member
 `baseline_analysis_id`. `analysis_sources` retains exact membership; queued launch
 reuse includes membership, baseline and previous-analysis context. Comparison

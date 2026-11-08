@@ -20,6 +20,7 @@ from ge_api.services.credentials import (
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.config import get_settings
 from ge_core.models.credential import CredentialKind, CredentialProvider
+from ge_core.run_plugins import DEFAULT_ROLE
 
 SALT = "migrate-test-salt"
 
@@ -365,5 +366,5 @@ async def test_a_gateway_route_with_no_key_yet_does_not_refuse_the_migration(
 
     await migrate_secret_store(session, files, vault)
 
-    route = await session.get(PluginRunGatewayRoute, run_id)
+    route = await session.get(PluginRunGatewayRoute, (run_id, DEFAULT_ROLE))
     assert route is not None and route.secret_ref == "kms:" + unminted[5:]
