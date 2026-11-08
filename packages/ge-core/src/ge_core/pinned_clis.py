@@ -18,7 +18,7 @@ import tempfile
 import time
 import tomllib
 import urllib.request
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
@@ -133,8 +133,8 @@ class PluginRun:
     #: Files beside the converted trace that Harbor's post-run step also reads (a
     #: LangGraph run's subagents and summary), copied under the trace's own bounds.
     harbor_siblings: tuple[str, ...] = ()
-    #: A file a plugin's skill folder must hold for this row to run it, as a graph
-    #: runner needs its project's config; None for a vendor CLI, which runs any skill.
+    #: A file one of a plugin's published include folders must hold for this row to
+    #: run it, as a graph runner needs its config; None for a vendor CLI.
     project_file: str | None = None
 
     def argv_for(
@@ -467,15 +467,20 @@ def plugin_harnesses() -> tuple[str, ...]:
     )
 
 
-def plugin_harnesses_for(skill_dir: Path) -> tuple[str, ...]:
-    """The harnesses that can run the skill in *skill_dir*: every vendor CLI, and a
-    runner row only when the folder holds the project file that row needs."""
+def plugin_harnesses_for(skill_files: Iterable[str]) -> tuple[str, ...]:
+    """The harnesses that can run a skill publishing *skill_files*: every vendor CLI,
+    and a runner row only when an include folder holds that row's project file."""
+    published = [PurePosixPath(path).parts for path in skill_files]
     return tuple(
         row.run.harbor_agent or row.name
         for row in PINNED_CLIS
         if row.run is not None
         and (
-            row.run.project_file is None or (skill_dir / row.run.project_file).is_file()
+            row.run.project_file is None
+            or any(
+                len(parts) == 2 and parts[1] == row.run.project_file
+                for parts in published
+            )
         )
     )
 

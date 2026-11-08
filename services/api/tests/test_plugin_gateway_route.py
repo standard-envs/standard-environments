@@ -1,16 +1,14 @@
 """A plugin harness runs any API key the gateway can call; a sign-in keeps its own
 provider. Admission only: launch and Task QA are covered in their own suites."""
 
-from pathlib import Path
-
 import pytest
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.plugin_runs import PluginRunRefused, _check_route
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
-#: A skill folder with no graph, as every vendor CLI here runs.
-SKILL_DIR = Path("skill")
+#: A published skill with no graph, as every vendor CLI here runs.
+SKILL_FILES = ("SKILL.md", "VERSION")
 
 #: Every provider with an own-key upstream row (`PROVIDER_UPSTREAMS`).
 GATEWAY_PROVIDERS = [
@@ -35,7 +33,7 @@ def test_an_api_key_of_every_gateway_provider_is_admitted_for_every_gateway_harn
     """The harness speaks its own protocol to the gateway and the key's provider is
     the upstream, so no pairing of the two is refused."""
     _check_route(
-        agent, _credential(provider, CredentialKind.API_KEY), skill_dir=SKILL_DIR
+        agent, _credential(provider, CredentialKind.API_KEY), skill_files=SKILL_FILES
     )
 
 
@@ -60,7 +58,9 @@ def test_a_key_the_gateway_cannot_call_or_a_harness_without_a_channel_refuses_th
     no API key has no gateway channel to carry one; each is refused, naming which."""
     with pytest.raises(PluginRunRefused, match=reason) as error:
         _check_route(
-            agent, _credential(provider, CredentialKind.API_KEY), skill_dir=SKILL_DIR
+            agent,
+            _credential(provider, CredentialKind.API_KEY),
+            skill_files=SKILL_FILES,
         )
 
     assert error.value.code == "route_not_offered"
@@ -74,12 +74,12 @@ def test_a_sign_in_still_needs_its_harnesss_own_provider() -> None:
     _check_route(
         "claude-code",
         _credential(CredentialProvider.ANTHROPIC, signin),
-        skill_dir=SKILL_DIR,
+        skill_files=SKILL_FILES,
     )
     for agent, provider in [
         ("codex", CredentialProvider.ANTHROPIC),
         ("claude-code", CredentialProvider.OPENAI),
     ]:
         with pytest.raises(PluginRunRefused) as error:
-            _check_route(agent, _credential(provider, signin), skill_dir=SKILL_DIR)
+            _check_route(agent, _credential(provider, signin), skill_files=SKILL_FILES)
         assert error.value.code == "route_not_offered"

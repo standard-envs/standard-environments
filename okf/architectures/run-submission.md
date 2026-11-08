@@ -3331,7 +3331,7 @@ in the sandbox and the gateway key reaches it through the private key file, as a
 does. The row takes no sign-in. The runner writes `result.json`, `subagents.json` and
 `summary.json` into `harness-run/`. The `plugin-run` image carries deepagents and the
 chat-model packages through ge-core's `langgraph-runner` extra, which the API package
-requests. The row is offered only to a plugin whose skill folder holds `langgraph.json`
+requests. The row is offered only to a plugin one of whose `[skill] include` folders holds `langgraph.json`, and that folder is the project it runs
 (`[cli.run] project_file`); settings and launch refuse it for any other.
 `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status

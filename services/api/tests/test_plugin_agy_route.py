@@ -1,15 +1,13 @@
 """Antigravity plugin settings use only the credential kinds in its provider row."""
 
-from pathlib import Path
-
 import pytest
 
 from ge_api.db.tables import UserCredential
 from ge_api.services.plugin_runs import PluginRunRefused, _check_route
 from ge_core.models.credential import CredentialKind, CredentialProvider
 
-#: A skill folder with no graph, as every vendor CLI here runs.
-SKILL_DIR = Path("skill")
+#: A published skill with no graph, as every vendor CLI here runs.
+SKILL_FILES = ("SKILL.md", "VERSION")
 
 
 def test_antigravity_plugin_route_refuses_api_keys():
@@ -18,5 +16,5 @@ def test_antigravity_plugin_route_refuses_api_keys():
         provider=CredentialProvider.ANTIGRAVITY, kind=CredentialKind.API_KEY
     )
     with pytest.raises(PluginRunRefused) as error:
-        _check_route("antigravity-cli", credential, skill_dir=SKILL_DIR)
+        _check_route("antigravity-cli", credential, skill_files=SKILL_FILES)
     assert error.value.code == "route_not_offered"

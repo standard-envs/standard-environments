@@ -142,7 +142,7 @@ from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
 from ge_core.ports.secrets import SecretStore
-from ge_core.run_plugins import Plugin
+from ge_core.run_plugins import Plugin, published_skill_files
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -1029,7 +1029,7 @@ def _plugin_read(
         clis=list(
             plugin_clis(
                 conversational=found.manifest.conversational,
-                skill_dir=found.skill_entry.parent,
+                skill_files=published_skill_files(found),
             )
         ),
         updated_at=row.updated_at if row else None,

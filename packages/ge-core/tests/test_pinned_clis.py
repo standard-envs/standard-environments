@@ -626,16 +626,14 @@ def test_langgraph_runs_harbors_runner_through_the_gateway_protocol() -> None:
     assert "langgraph" in pinned_clis.plugin_harnesses()
 
 
-def test_a_runner_row_is_offered_only_to_a_skill_holding_its_project(
-    tmp_path: Path,
-) -> None:
-    """Vendor CLIs run any skill; the graph runner needs a `langgraph.json`."""
-    assert "langgraph" not in pinned_clis.plugin_harnesses_for(tmp_path)
-    assert "codex" in pinned_clis.plugin_harnesses_for(tmp_path)
+def test_a_runner_row_is_offered_only_to_a_skill_publishing_its_project() -> None:
+    """Vendor CLIs run any skill; the graph runner needs its config published."""
+    plain = ("SKILL.md", "VERSION", "scripts/run.py")
+    graph = (*plain, "graph/langgraph.json", "graph/agent.py")
 
-    (tmp_path / "langgraph.json").write_text("{}")
-
-    assert "langgraph" in pinned_clis.plugin_harnesses_for(tmp_path)
+    assert "langgraph" not in pinned_clis.plugin_harnesses_for(plain)
+    assert "codex" in pinned_clis.plugin_harnesses_for(plain)
+    assert "langgraph" in pinned_clis.plugin_harnesses_for(graph)
 
 
 def test_the_langgraph_row_names_the_harbor_release_it_runs() -> None:

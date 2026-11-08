@@ -35,6 +35,7 @@ from ge_core.plugin_exec import (
     PluginResult,
     execution_timeout,
     gateway_env,
+    graph_project,
     ordered_plugin,
     parse_usage,
     run_plugin,
@@ -2769,6 +2770,20 @@ async def test_a_langgraph_run_reaches_the_gateway_and_never_carries_a_key_in_it
     assert argv[argv.index("--instruction-file") + 1].startswith(seen["home"])
     assert "analyze" in seen["prompt"].lower()
     assert seen["cwd"] == seen["home"]
+
+
+def test_a_graph_runs_from_the_include_folder_holding_its_config(
+    tmp_path: Path,
+) -> None:
+    """`publish_skill` nests an include under its name, so the project is that folder
+    and not the skill's root, where the runner would find no `langgraph.json`."""
+    row = pinned_cli("langgraph")
+    assert row is not None and row.run is not None
+    (tmp_path / "graph").mkdir()
+    (tmp_path / "graph" / "langgraph.json").write_text("{}")
+    (tmp_path / "scripts").mkdir()
+
+    assert graph_project(tmp_path, row.run) == tmp_path / "graph"
 
 
 async def test_a_langgraph_run_reports_what_its_summary_and_subagents_cost(

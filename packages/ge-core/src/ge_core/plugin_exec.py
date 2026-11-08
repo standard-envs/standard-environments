@@ -1191,6 +1191,13 @@ def routed_env(
     return {}
 
 
+def graph_project(skill_dir: Path, run: PluginRun) -> Path:
+    """The folder a runner row runs: the published include holding the row's project
+    file (`skill_layout` nests an include under its name), else the skill folder."""
+    held = sorted(skill_dir.glob(f"*/{run.project_file}")) if run.project_file else []
+    return held[0].parent if held else skill_dir
+
+
 def write_gateway_files(home: Path, run: PluginRun, *, base_url: str | None) -> None:
     """Write the files a gateway-routed run's CLI reads beside its env, into its HOME;
     none for a run with no gateway address. They hold the address, never a key."""
@@ -1281,9 +1288,9 @@ async def run_plugin(
             )
         )
         write_gateway_files(home, row.run, base_url=order.gateway_base_url)
-        # A runner row runs its image's interpreter over the skill folder as a project,
-        # from a prompt file, and keeps its results in one folder the row's globs name.
-        project = skills / skill[1] if row.run.command else None
+        # A runner row runs its image's interpreter over the include folder holding its
+        # project, from a prompt file, and keeps results in the folder its globs name.
+        project = graph_project(skills / skill[1], row.run) if row.run.command else None
         command = credential_command(
             [str(binary), *row.run.command[1:]],
             home=home,

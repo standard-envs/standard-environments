@@ -8,7 +8,6 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -89,16 +88,19 @@ from ge_core.run_plugins import (
     load_plugins,
     plugin,
     plugins_root,
+    published_skill_files,
 )
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
 
 
-def plugin_clis(*, conversational: bool, skill_dir: Path) -> tuple[str, ...]:
+def plugin_clis(
+    *, conversational: bool, skill_files: tuple[str, ...]
+) -> tuple[str, ...]:
     """Match settings choices and admission to the plugin's runtime requirements."""
     from ge_core.conversation import conversation_clis
 
-    return conversation_clis() if conversational else plugin_harnesses_for(skill_dir)
+    return conversation_clis() if conversational else plugin_harnesses_for(skill_files)
 
 
 #: A plugin run uses the admin's own sign-in or API key; no platform or OpenRouter
@@ -279,14 +281,14 @@ def _check_route(
     agent: str | None,
     credential: UserCredential | None,
     *,
-    skill_dir: Path,
+    skill_files: tuple[str, ...],
     conversational: bool = False,
 ) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with: a
     sign-in of its own provider, or an API key the gateway can call."""
     if agent is None:
         return
-    allowed = plugin_clis(conversational=conversational, skill_dir=skill_dir)
+    allowed = plugin_clis(conversational=conversational, skill_files=skill_files)
     if agent not in allowed:
         raise PluginRunRefused(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
@@ -371,7 +373,7 @@ async def save_settings(
         pick.agent,
         credential,
         conversational=found.manifest.conversational,
-        skill_dir=found.skill_entry.parent,
+        skill_files=published_skill_files(found),
     )
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
@@ -490,7 +492,7 @@ async def launch_plugin_run(
     )
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
-    _check_route(row.agent, credential, skill_dir=found.skill_entry.parent)
+    _check_route(row.agent, credential, skill_files=published_skill_files(found))
     # Review (PR 827), by design: saving their own credential is the owner's consent to
     # sponsor runs, and a role change does not withdraw it; revoking the credential
     # stops queued and running analyses, and any admin can switch the plugin off.
