@@ -1,6 +1,8 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
+from litellm.exceptions import AuthenticationError
 from litellm.integrations.custom_logger import CustomLogger
+from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
 
 SERVED_BY_KEY = "served_by"
 
@@ -28,6 +30,18 @@ class ServingProviderStamp(CustomLogger):
             if observed is not None or forged:
                 md["spend_logs_metadata"] = meta
         return kwargs, result
+
+    async def async_pre_call_deployment_hook(self, kwargs, call_type):
+        """Refuse a call whose named credential holds no key: LiteLLM would otherwise
+        fall back to this gateway's own provider key (proof 2026-11-08, finding 2)."""
+        name = kwargs.get("litellm_credential_name")
+        if name and not CredentialAccessor.get_credential_values(name).get("api_key"):
+            raise AuthenticationError(
+                message="this key's saved credential is gone",
+                llm_provider="ge-gateway",
+                model=str(kwargs.get("model")),
+            )
+        return kwargs
 
 
 proxy_handler_instance = ServingProviderStamp()

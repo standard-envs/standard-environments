@@ -143,6 +143,8 @@ from ge_api.db.tables.docs import (
 )
 from ge_api.db.tables.endpoints import EndpointModel, ModelEndpoint, RelaySlot
 from ge_api.db.tables.gateway_routes import (
+    GatewayKey,
+    GatewayKeyCredential,
     GatewayLoginModel,
     JobGatewayRoute,
     PluginRunGatewayRoute,
@@ -430,6 +432,8 @@ __all__ = [
     "JobEnv",
     "JobLogRedactionContext",
     "JobLogRedactionCredential",
+    "GatewayKey",
+    "GatewayKeyCredential",
     "GatewayLoginModel",
     "JobGatewayRoute",
     "PluginRunGatewayRoute",

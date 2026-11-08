@@ -14,6 +14,7 @@ import {
 import * as fixtures from "./fixtures";
 import { trialDetail } from "./trial.test-support";
 import * as api from "./client";
+import { gatewayKeyKeys } from "./gateway-keys-hooks";
 import * as authoringApi from "./authoring-client";
 import * as datasetApi from "./dataset-client";
 import * as forkComparisonApi from "./fork-comparison-client";
@@ -1300,6 +1301,25 @@ describe("useVault", () => {
 
     expect(JSON.stringify(client.getQueryCache().getAll())).not.toContain(secret);
     expect(JSON.stringify(client.getMutationCache().getAll())).not.toContain(secret);
+  });
+
+  it("refreshes the gateway key picker when a saved key changes", async () => {
+    vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+    vi.spyOn(api, "revokeCredential").mockResolvedValue(undefined as never);
+    const { client, Wrapper } = wrapper({ gcTime: Infinity });
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const mounted = renderHook(() => useVault("dev-contributor"), {
+      wrapper: Wrapper,
+    });
+    await waitFor(() => expect(mounted.result.current.isLoading).toBe(false));
+
+    await act(async () => {
+      await mounted.result.current.actions["credentials.revoke"]?.("some-credential");
+    });
+
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: gatewayKeyKeys.own("dev-contributor"),
+    });
   });
 
   it("keeps stored credentials usable when credential option discovery fails", async () => {
