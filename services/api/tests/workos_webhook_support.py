@@ -130,12 +130,13 @@ def own_sessions(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:
 async def deliver(
     client: httpx.AsyncClient,
     body: bytes = BODY,
-    signature: str | None = SIGNATURE,
+    signature: str | bytes | None = SIGNATURE,
 ) -> httpx.Response:
     """POST a delivery the way WorkOS does: raw bytes and the signature header."""
-    headers = {"Content-Type": "application/json"}
+    headers = {b"Content-Type": b"application/json"}
     if signature is not None:
-        headers["WorkOS-Signature"] = signature
+        raw = signature if isinstance(signature, bytes) else signature.encode()
+        headers[b"WorkOS-Signature"] = raw
     return await client.post("/workos/webhook", content=body, headers=headers)
 
 

@@ -29,7 +29,7 @@ def signature_matches(secret: str, header: str, body: bytes) -> bool:
         part.strip().split("=", 1) for part in header.split(",") if "=" in part
     )
     stamp, claimed = fields.get("t", ""), fields.get("v1", "")
-    if not (stamp.isascii() and stamp.isdigit() and claimed):
+    if not (stamp.isascii() and stamp.isdigit() and claimed.isascii() and claimed):
         return False
     signed = f"{stamp}.".encode() + body
     expected = hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()

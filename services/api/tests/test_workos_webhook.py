@@ -48,6 +48,7 @@ def test_a_webhook_signed_by_the_workos_sdk_verifies() -> None:
         (SECRET, sign(BODY, stamp="abc"), BODY),
         (SECRET, "garbage", BODY),
         (SECRET, "", BODY),
+        (SECRET, f"t={STAMP}, v1=\u00e9", BODY),
     ],
     ids=[
         "altered-byte",
@@ -57,6 +58,7 @@ def test_a_webhook_signed_by_the_workos_sdk_verifies() -> None:
         "non-numeric-t",
         "no-fields",
         "empty",
+        "non-ascii-v1",
     ],
 )
 def test_a_signature_that_does_not_cover_the_delivery_is_refused(
@@ -105,20 +107,26 @@ async def test_the_hint_body_never_creates_a_tombstone(
     assert len(events.calls) == 1
 
 
-@pytest.mark.parametrize("case", ["tampered", "unsigned", "wrong-secret"])
+@pytest.mark.parametrize(
+    "case", ["tampered", "unsigned", "wrong-secret", "non-ascii-v1"]
+)
 async def test_a_bad_signature_never_reaches_workos(
     client, api_app, isolated_engine, case: str
 ) -> None:
     """401 for a delivery WorkOS did not sign: no catch-up, no tombstone, no cursor."""
     events = EventsApi([deleted_event(1)])
     wired = wire_workos(api_app, own_sessions(isolated_engine), events)
-    body, signature = BODY, SIGNATURE
+    body: bytes = BODY
+    signature: str | bytes | None = SIGNATURE
     if case == "tampered":
         body = BODY.replace(b"Todd", b"Todc")
     if case == "unsigned":
         signature = None
     if case == "wrong-secret":
         signature = sign(BODY, secret="whsec_other")
+    if case == "non-ascii-v1":
+        # A latin-1 header byte, which the server decodes to a non-ASCII `v1`.
+        signature = f"t={STAMP}, v1=".encode() + b"\xe9"
 
     response = await deliver(client, body, signature)
 
