@@ -969,6 +969,74 @@ def test_a_gateway_copy_does_not_flag_a_direct_model_as_double_counted() -> None
     )
 
 
+def test_an_oversized_integer_count_is_not_recorded() -> None:
+    """An integer beyond float range is a missing count, not a crash mid-run."""
+    payload = {"usage": {"prompt_tokens": 10**400, "completion_tokens": 1}}
+    record = probe._shape_record(
+        200, payload, "openrouter", "acme/m", "unmarked", 1, 0, "n", None, "key", None
+    )
+    assert record["prompt"] is None
+    assert record["completion"] == 1
+
+
+def test_a_repeated_model_id_runs_its_experiment_once() -> None:
+    """A duplicate id would double the paid calls and overwrite its own pairs."""
+    seen: list[str] = []
+
+    def transport(method, url, body, headers):
+        """A priced reply; every posted model is counted."""
+        seen.append(body["model"])
+        return 200, {
+            "provider": "Test",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0.01,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            },
+        }
+
+    out = _scratch("repeated-model")
+    try:
+        probe.run_probe(
+            upstream="openrouter",
+            models=["acme/m", "acme/m"],
+            key="probe-test-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            transport=transport,
+        )
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert len(seen) == 8
+
+
+def test_vendorless_catalog_rows_are_each_their_own_cheapest_group() -> None:
+    """A row with no provider is not pooled with every other vendorless row."""
+
+    def row(model_id: str, price: int, provider: str | None = None) -> dict:
+        """A CheaperInference row that lists a cache-read price."""
+        found = {
+            "id": model_id,
+            "pricing": {"input_per_million": price, "cache_read_input_per_million": 1},
+        }
+        if provider:
+            found["provider"] = provider
+        return found
+
+    payload = {
+        "data": [
+            row("loose-a", 5),
+            row("loose-b", 4),
+            row("acme-big", 9, "Acme"),
+            row("acme-small", 2, "Acme"),
+        ]
+    }
+    chosen = probe.select_models(payload, "cheapest", "cheaperinference")
+    assert set(chosen) == {"loose-a", "loose-b", "acme-small"}
+
+
 def test_chat_bodies_mark_only_the_named_placement() -> None:
     """Unmarked has no marker. System marks the prefix. Both marks the user too."""
 

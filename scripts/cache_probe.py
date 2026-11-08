@@ -45,7 +45,9 @@ DOUBLE_COUNT = 1.5
 MIN_HURTS_REPEATS = 2
 #: Lines in the nonce prefix; 190 lines land between 5,000 and 6,000 tokens.
 PREFIX_LINES = 190
-#: Upper bound for one probe call, used before the response arrives.
+#: Upper bound for one probe call, used before the response arrives. In dollars it
+#: covers the recorded 11,867-token Gemini call: $0.00624 estimated, $0.005 charged
+#: (gemini_placements.jsonl).
 CALL_INPUT_BOUND = 8000
 CALL_OUTPUT_BOUND = 64
 
@@ -364,6 +366,7 @@ def run_probe(
         raise ValueError("budget must be a finite amount above zero")
     if not math.isfinite(gap_seconds) or gap_seconds < 0:
         raise ValueError("gap must be a finite amount of zero or more")
+    models = list(dict.fromkeys(models))  # a repeated id would pay for its pairs twice
     directory = refuse_output_dir(out)
     directory.mkdir(parents=True, exist_ok=True)
     if (directory / "results.jsonl").exists() or (directory / "index.json").exists():
@@ -1052,6 +1055,8 @@ def _placement_pair(
         if not capture(record, cost):
             return call2, False
         if call == 1:
+            # A non-200 with no usage stops the run (cost unknown). One that reports
+            # a cost was never recorded (74 of 74 were 200), so only this pair ends.
             if record.get("status") != 200:
                 return call2, False
             pause(gap_seconds)
@@ -1310,6 +1315,7 @@ def _pin_tag(
     ]
     if not live:
         return None
+    # A tag names an endpoint sent back to the host that listed it; see select_models.
     return str(live[0])
 
 
@@ -1604,17 +1610,20 @@ def _prompt_price(row: Mapping[str, Any], upstream: str) -> float:
 
 
 def _author(row: Mapping[str, Any], upstream: str, model_id: str) -> str:
-    """OpenRouter author, or the CheaperInference provider name."""
+    """OpenRouter author, or the CheaperInference provider name, else the model id."""
     if upstream == "openrouter":
         return model_id.split("/")[0]
-    return str(row.get("provider") or row.get("owned_by") or "?").lower()
+    return str(row.get("provider") or row.get("owned_by") or model_id).lower()
 
 
 def _finite_count(value: object) -> int | float | None:
     """A finite, non-negative count, or None when missing or not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(float(value)) and value >= 0 else None
+    try:
+        return value if math.isfinite(float(value)) and value >= 0 else None
+    except OverflowError:
+        return None
 
 
 def _positive(value: object) -> float | None:

@@ -61,3 +61,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for control_plane_allowlist and [[outside]]: it names the file once, in its source list, and says nothing about the allowlist's rows. The rest of the note was not read against code; no Skill2Env behavior changed."
   details: "The allowlist gained two [[outside]] rows for scripts/cache_probe.py (tempfile, /tmp); nothing this note describes changed."
+- note: "okf/runbooks/prompt-cache-probe.md"
+  by: "claude/feat-cache-probe"
+  at: "2026-11-08T00:35:28Z"
+  kind: reread
+  status: pass
+  method: "Read the Command paragraph against select_models, _author and run_probe in scripts/cache_probe.py and against the vendorless-rows and repeated-model-id tests. The classes, pin and commit sections were not re-read. No live probe was run."
+  details: "A CheaperInference row with no provider is its own author for --from-catalog cheapest, and a repeated model id runs once."

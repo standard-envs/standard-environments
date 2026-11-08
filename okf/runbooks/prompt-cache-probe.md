@@ -44,7 +44,7 @@ uv run python scripts/cache_probe.py \
   --out <absolute directory>
 ```
 
-`--upstream` is `openrouter` or `cheaperinference`. Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those). `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--from-catalog` keeps each OpenRouter model's cache-write price on the recorded row. `--via-litellm URL` repeats each call through that gateway with `LITELLM_MASTER_KEY`, not the upstream key, and a failed comparison is reported. The direct call is recorded before the gateway call is sent, so a spent budget is not followed by another request.
+`--upstream` is `openrouter` or `cheaperinference`. Pass `--models a,b` or `--from-catalog cache-price` (every model that lists a cache price) or `--from-catalog cheapest` (each author's cheapest of those; a CheaperInference row with no provider is its own author). A repeated model id runs once. `--repeat` is at least 2. Keys are read from `.env` (`OPENROUTER_API_KEY`, `CI_API_KEY`) and are not printed. `--from-catalog` keeps each OpenRouter model's cache-write price on the recorded row. `--via-litellm URL` repeats each call through that gateway with `LITELLM_MASTER_KEY`, not the upstream key, and a failed comparison is reported. The direct call is recorded before the gateway call is sent, so a spent budget is not followed by another request.
 
 ## Pin a provider
 
