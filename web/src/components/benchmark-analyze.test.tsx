@@ -1272,6 +1272,15 @@ it("writes no baseline into a private benchmark's URL when a row is ticked", asy
   expect(new URLSearchParams(window.location.search).has("baseline")).toBe(false);
 });
 
+it("links someone with no pick of their own to Settings instead of naming a refusal code", async () => {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { userId, role } = identityStore.PRESETS.admin;
+  client.setQueryData(launchOptionsKey(userId, role), { plugin: "run-analysis", version: "0.6.0", targets: [], refusal: "not_picked" });
+  mount("custom", client, identityStore.PRESETS.admin);
+  expect(await screen.findByRole("link", { name: "Set up analysis" })).toHaveAttribute("href", "/settings?section=plugins");
+  expect(screen.queryByText(/not picked/)).toBeNull();
+});
+
 it("reads the launch options under the key its Analyze controls share", async () => {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { userId, role } = identityStore.PRESETS.admin;

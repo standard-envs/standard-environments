@@ -3181,8 +3181,9 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     * `user_cli_models.versions` and `.requested` are one user's model lists and
       pending listings for one CLI, merged whole under a row lock (principal,
       2026-10-01: one row per user per harness, versions and models as JSONB).
-    * `plugin_settings.agent_options` and `plugin_role_settings.agent_options` are a
-      plugin's saved `POST /jobs` options, validated at launch and replayed whole.
+    * `plugin_settings.agent_options`, `plugin_role_settings.agent_options` and
+      `user_plugin_picks.agent_options` are a plugin's saved `POST /jobs` options,
+      validated at launch and replayed whole.
     * `run_groups.launch_request` is the validated launch a group was submitted
       with, replayed whole by Run again and never queried into.
     * `repo_import_trees.tree` and `.manifest` are one import commit's GitHub tree
@@ -3301,6 +3302,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         ("trial_outcomes", "usage"),
         ("user_cli_models", "requested"),
         ("user_cli_models", "versions"),
+        ("user_plugin_picks", "agent_options"),
     ], f"unexpected jsonb in category B: {offenders}"
 
 

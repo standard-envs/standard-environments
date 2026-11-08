@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import Link from "next/link";
 
+import { PickYourOwnLink } from "@/components/pick-your-own-link";
 import { Button } from "@/components/ui/button";
 import {
   analysesKey,
@@ -26,16 +27,19 @@ const REPAIR: Record<string, string> = {
 };
 
 /** Whether the caller may launch, from the shared launch options: hidden when an admin
- *  switched it off or limited it to admins, disabled until it is set up. */
-function useLaunchable(): { shown: boolean; ready: boolean } {
+ *  switched it off or limited it to admins, disabled until it is set up, and a link to
+ *  Settings until the caller has picked their own. */
+function useLaunchable(): { shown: boolean; ready: boolean; needsPick: boolean } {
   const { identity } = useIdentity();
   const options = useQuery(launchOptionsQuery(identity.userId, identity.role));
   const refusal = options.data?.refusal ?? null;
   return {
     shown: options.isSuccess && refusal !== "off" && refusal !== "admins_only",
     ready: options.isSuccess && refusal === null,
+    needsPick: refusal === "not_picked",
   };
 }
+
 
 /** The launch's refusal and its repair, under the button that made it. */
 function LaunchError({ error }: { error: Error | null }) {
@@ -65,6 +69,7 @@ export function AnalyzeButton({
   const launchable = useLaunchable();
   const launch = useMutation({ mutationFn: () => launchAnalysis(target), onSuccess: onLaunched });
   if (!launchable.shown) return null;
+  if (launchable.needsPick) return <PickYourOwnLink label={label} />;
   return (
     <span className="inline-flex items-center gap-2">
       {/* A caller with no list of its own (the leaderboard) still links what it launched. */}

@@ -78,17 +78,19 @@ async def _count(session) -> tuple[int, int]:  # noqa: ANN001
     )
 
 
+@pytest.mark.parametrize("launch", ["admins", "everyone"])
 async def test_one_event_starts_one_queued_run_as_the_settings_admin(
-    client, api_app, session, users
+    client, api_app, session, users, launch
 ) -> None:
     """The run is queued for the admin who saved the settings, on their pick, and its
     event row holds the key and the intake's verdict."""
-    await _set_up(client)
+    credential_id = await _set_up(client, launch)
 
     run = await _launch(api_app, session, TriggerEvent("1a185c8971a79804", VERDICT))
 
     assert run.target_kind == AnalysisTarget.EVENT
     assert run.status == AnalysisStatus.QUEUED
+    assert str(run.credential_id) == credential_id
     assert (run.submitted_by, run.agent, run.picked_model) == (
         ADMIN,
         "antigravity-cli",

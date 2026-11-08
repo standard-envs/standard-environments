@@ -27,6 +27,7 @@ from ge_core.ports.runner import RunStatus
 from ge_core.run_plugins import DEFAULT_ROLE
 
 ADMIN = "dev-admin"
+DEV = "dev-dev"
 LAB = "dev-lab"
 OPENAI_KEY = "sk-proj-" + "Lb4Rt8v" * 7
 OPENROUTER_KEY = "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m"
@@ -137,11 +138,42 @@ async def _save(client, credential_id: str, launch: str = "everyone", **pick):  
     )
 
 
-async def _set_up(client, launch: str = "everyone") -> str:  # noqa: ANN001
-    """The admin's codex settings for run-analysis on their own OpenAI key."""
+async def _own_pick(
+    client,  # noqa: ANN001
+    user: str = OWNER,
+    plugin: str = "run-analysis",
+    credential_id: str | None = None,
+) -> str:
+    """*user* saves their own codex pick for *plugin*; its credential's id."""
+    credential_id = credential_id or await _credential(client, user)
+    own = await client.put(
+        f"/settings/plugins/mine/{plugin}",
+        json={**CODEX_PICK, "credential_id": credential_id},
+        headers=as_user(user),
+    )
+    assert own.status_code == 200, own.text
+    return credential_id
+
+
+async def _own_credential(client, user: str = OWNER) -> str:  # noqa: ANN001
+    """The credential of *user*'s saved run-analysis pick."""
+    listed = await client.get("/settings/plugins/mine", headers=as_user(user))
+    [card] = [item for item in listed.json() if item["plugin"] == "run-analysis"]
+    return card["credential_id"]
+
+
+async def _set_up(
+    client,  # noqa: ANN001
+    launch: str = "everyone",
+    launcher: str | None = OWNER,
+) -> str:
+    """The admin's codex settings for run-analysis on their own OpenAI key, whose id is
+    returned, and on Everyone the *launcher*'s own pick on a key of theirs."""
     credential_id = await _credential(client)
     saved = await _save(client, credential_id, launch)
     assert saved.status_code == 200, saved.text
+    if launch == "everyone" and launcher is not None:
+        await _own_pick(client, launcher)
     return credential_id
 
 
@@ -184,7 +216,7 @@ async def test_the_graph_runner_is_refused_for_a_plugin_with_no_graph(
 
 
 async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
-    """Unset reads not set up; then everyone may launch, admins only, or nobody."""
+    """Unset reads not picked; then everyone may launch, admins only, or nobody."""
     unset = await _options(client)
     credential_id = await _set_up(client)
     everyone = await _options(client)
@@ -193,7 +225,7 @@ async def test_launch_options_follow_the_admins_switch(client, session, users) -
         await _save(client, credential_id, launch)
         states[launch] = (await _options(client), await _options(client, ADMIN))
 
-    assert unset == "not_set_up"
+    assert unset == "not_picked"
     assert everyone is None
     assert states["admins"] == ("admins_only", None)
     assert states["off"] == ("off", "off")
@@ -211,8 +243,8 @@ def _stack(monkeypatch, name: str) -> None:  # noqa: ANN001
 async def test_a_launch_queues_an_analysis_and_no_job(
     client, session, users, monkeypatch
 ) -> None:
-    """The analysis is the launcher's, queued with the admin's CLI and model and stamped
-    with this stack's deployment; nothing is submitted to a run lane."""
+    """The analysis is the launcher's, queued with their CLI and model and stamped with
+    this stack's deployment; nothing is submitted to a run lane."""
     await _set_up(client)
     _stack(monkeypatch, "stack-a")
     group_id = (await _custom_run_group(session, OWNER)).group_id
@@ -344,14 +376,14 @@ async def test_a_relaunch_never_restamps_an_unstamped_run_already_executing(
 
 
 async def test_refused_launches_create_nothing(client, session, users) -> None:
-    """Not set up or admins only: each refusal names its code and queues nothing."""
+    """Not picked or admins only: each refusal names its code and queues nothing."""
     group_id = (await _custom_run_group(session, OWNER)).group_id
     before = await _counts(session)
     unset = await _launch(client, group_id=group_id)
     await _set_up(client, launch="admins")
     admins_only = await _launch(client, group_id=group_id)
 
-    assert (unset.status_code, unset.json()["detail"]["code"]) == (409, "not_set_up")
+    assert (unset.status_code, unset.json()["detail"]["code"]) == (409, "not_picked")
     assert (admins_only.status_code, admins_only.json()["detail"]["code"]) == (
         403,
         "admins_only",
@@ -607,7 +639,8 @@ async def test_a_revoked_credential_is_refused_and_queues_nothing(
 
     from ge_api.db.tables import UserCredential
 
-    credential_id = await _set_up(client)
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     group_id = (await _custom_run_group(session, OWNER)).group_id
     row = await session.get(UserCredential, UUID(credential_id))
     assert row is not None
@@ -633,7 +666,8 @@ async def test_a_credential_revoked_while_the_checks_run_is_refused(
 
     from ge_api.db.tables import UserCredential
 
-    credential_id = await _set_up(client)
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
     async def revoked_meanwhile(session, **_):  # noqa: ANN001, ANN202
@@ -763,13 +797,10 @@ async def test_a_second_plugin_launches_beside_a_running_one(
             manifest.read_text().replace('name = "run-analysis"', f'name = "{name}"', 1)
         )
     monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path))
-    credential_id = await _set_up(client)
-    saved = await client.put(
-        "/settings/plugins/second-analysis",
-        json={**CODEX_PICK, "credential_id": credential_id},
-        headers=as_user(ADMIN),
+    await _set_up(client)
+    await _own_pick(
+        client, plugin="second-analysis", credential_id=await _own_credential(client)
     )
-    assert saved.status_code == 200, saved.text
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
     first = await _launch(client, group_id=group_id)
@@ -816,6 +847,7 @@ async def test_a_round_launch_is_for_contributors_and_names_its_round(
     from test_dataset_reads_api import _stored_round
 
     await _set_up(client)
+    await _own_pick(client, LAB)
     stored = await _stored_round(session, two_publications["alpha"])
     before = await _counts(session)
 
@@ -853,11 +885,11 @@ async def test_a_credential_the_provider_rejects_is_refused_before_queuing(
 
     monkeypatch.setattr(credentials_module, "probe_credential", reject)
     monkeypatch.setattr(plugin_runs, "CredentialPreflight", Forced)
-    await _set_up(client)
+    await _set_up(client, "admins")
     job = await _job(session, OWNER)
     before = await _counts(session)
 
-    launched = await _launch(client, job_ids=[job.job_id])
+    launched = await _launch(client, DEV, job_ids=[job.job_id])
 
     assert launched.status_code == 409, launched.text
     assert launched.json()["detail"] == {
@@ -913,7 +945,7 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
     from sqlalchemy.ext.asyncio import async_sessionmaker
 
     from ge_api.analysis_targets import PluginLaunch
-    from ge_api.db.tables import PluginSettings, User
+    from ge_api.db.tables import PluginSettings, User, UserPluginPick
     from ge_api.services.analyses import target_spec
     from ge_api.services.credentials import register_credential
     from ge_api.settings import get_api_settings
@@ -933,17 +965,19 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
         credential = await register_credential(
             session,
             services.secrets,
-            user_id=ADMIN,
+            user_id=OWNER,
             provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
             label="analysis",
             secret=OPENAI_KEY,
             salt="plugin-race",
         )
+        session.add(PluginSettings(plugin="run-analysis", launch=PluginLaunch.EVERYONE))
         session.add(
-            PluginSettings(
+            UserPluginPick(
+                user_id=OWNER,
                 plugin="run-analysis",
-                launch=PluginLaunch.EVERYONE,
+                role=DEFAULT_ROLE,
                 agent="codex",
                 model="openai/gpt-6-luna",
                 picked_model="gpt-6-luna",
@@ -1088,15 +1122,16 @@ async def test_a_queued_round_run_stops_once_its_launcher_lost_the_contributor_r
 async def test_revoking_the_credential_cancels_the_runs_spending_it(
     client, session, users
 ) -> None:
-    """Codex security (PR 827): an admin who revokes the credential after a bad launch
-    cancels the analyses that hold it (the worker suite stops a running one)."""
-    credential_id = await _set_up(client)
+    """Codex security (PR 827): revoking the credential after a bad launch cancels the
+    analyses that hold it (the worker suite stops a running one)."""
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     job = await _job(session, OWNER)
     launched = await _launch(client, job_ids=[job.job_id])
     assert launched.status_code == 201, launched.text
 
     revoked = await client.delete(
-        f"/settings/credentials/{credential_id}", headers=as_user(ADMIN)
+        f"/settings/credentials/{credential_id}", headers=as_user(OWNER)
     )
 
     assert revoked.status_code in (200, 204), revoked.text
@@ -1110,7 +1145,8 @@ async def test_a_launch_takes_the_credential_admission_lock_a_revoke_takes(
 ) -> None:
     """Codex (PR 827): like every credential-funded launch, queueing a run serializes
     with a revoke of its credential, so a revoke cannot miss it."""
-    credential_id = await _set_up(client)
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     job = await _job(session, OWNER)
     locked: list[str] = []
     real = plugin_runs.lock_credential_admission_scope
@@ -1147,7 +1183,8 @@ async def test_a_launch_records_the_pick_its_run_will_use(
 ) -> None:
     """Codex (PR 827): the queued analysis holds the credential, model id and options
     checked at the click, so the worker never reads later settings."""
-    credential_id = await _set_up(client)
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     job = await _job(session, OWNER)
 
     launched = await _launch(client, job_ids=[job.job_id])
@@ -1171,7 +1208,7 @@ async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
 
     from ge_api.db.tables import Identity, IdentityDeletion
 
-    await _set_up(client)
+    await _set_up(client, "admins")
     job = await _job(session, OWNER)
     session.add(Identity(provider="workos", subject="admin-sub", user_id=ADMIN))
     session.add(
@@ -1185,7 +1222,7 @@ async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
     await session.commit()
     before = await _counts(session)
 
-    refused = await _launch(client, job_ids=[job.job_id])
+    refused = await _launch(client, DEV, job_ids=[job.job_id])
 
     assert (refused.status_code, refused.json()["detail"]["code"]) == (
         409,
@@ -1655,13 +1692,13 @@ async def test_private_override_cannot_use_another_users_sponsored_credential(
 
     from ge_api.services import skill_refinement
 
-    await _set_up(client)
+    await _set_up(client, "admins")
     job = await _job(session, OWNER)
     job_id = job.job_id
     await session.commit()
-    uploaded = await _upload(client, _skills(tmp_path / "private-skill"), user=OWNER)
+    uploaded = await _upload(client, _skills(tmp_path / "private-skill"), user=DEV)
     overlay_id = UUID(uploaded.json()["overlay_id"])
-    shipped = await _launch(client, job_ids=[job_id])
+    shipped = await _launch(client, DEV, job_ids=[job_id])
     assert shipped.status_code == 201, shipped.text
     queued = await session.get(Analysis, UUID(shipped.json()["analysis_id"]))
     queued.skill_overlay_id = overlay_id
@@ -1677,7 +1714,7 @@ async def test_private_override_cannot_use_another_users_sponsored_credential(
     queued.status = AnalysisStatus.FAILED
     await session.commit()
     monkeypatch.setattr(skill_refinement, "active_plugin_overlay", active)
-    refused = await _launch(client, job_ids=[job_id])
+    refused = await _launch(client, DEV, job_ids=[job_id])
     assert refused.status_code == 409, refused.text
     assert "credential owner" in refused.json()["detail"]["message"]
 
@@ -1768,7 +1805,8 @@ async def test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model(
 ) -> None:
     """Where the gateway is set up, a run on an API key is routed through it: the key
     serves the CLI's own model id from the login's one entry for that model."""
-    credential_id = await _set_up(client)
+    await _set_up(client)
+    credential_id = await _own_credential(client)
     _with_gateway(api_app, monkeypatch)
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
@@ -1876,7 +1914,7 @@ async def test_a_cross_provider_launch_keeps_the_harness_channel_and_the_keys_up
     assert response.status_code == 200, response.text
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
-    launched = await _launch(client, group_id=group_id)
+    launched = await _launch(client, ADMIN, group_id=group_id)
 
     assert launched.status_code == 201, launched.text
     analysis_id = UUID(launched.json()["analysis_id"])

@@ -205,13 +205,13 @@ async def _seed(
     expires_at: datetime | None = None,
     routed: bool | None = None,
 ) -> UUID:
-    """The admin's codex settings on their own credential, and one queued launch; an API
+    """An Admins-only card on the admin's credential and one dev's queued launch; an API
     key is admitted with its gateway route (`routed`), as launch admission writes it."""
     async with sessions() as session, session.begin():
         session.add_all(
             [
                 User(user_id=ADMIN, role=Role.ADMIN, is_active=True),
-                User(user_id=LAUNCHER, role=Role.CONTRIBUTOR, is_active=True),
+                User(user_id=LAUNCHER, role=Role.DEV, is_active=True),
             ]
         )
         await session.flush()
@@ -229,7 +229,7 @@ async def _seed(
         session.add(
             PluginSettings(
                 plugin="run-analysis",
-                launch=PluginLaunch.EVERYONE,
+                launch=PluginLaunch.ADMINS,
                 agent="codex",
                 model="openai/gpt-6-luna",
                 picked_model="gpt-6-luna",
@@ -990,14 +990,13 @@ async def test_a_stack_with_no_plugin_job_fails_only_its_own_queued_runs(
 
 
 @pytest.mark.parametrize(
-    "change", ["off", "withdrawn", "replaced", "admins", "demoted"]
+    "change", ["off", "withdrawn", "replaced", "everyone", "demoted"]
 )
 async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
     sessions, store, tmp_path, change
 ) -> None:
     """Security review (PR 827): the frozen pick never outlives the launch's rules; a
-    plugin switched off or to admins, or its credential withdrawn or replaced, starts
-    no run."""
+    switch or role the launcher no longer passes, or a lost credential, stops it."""
     from ge_worker.plugin_runs import PluginRunUnavailable
 
     analysis_id = await _seed(sessions, store)
@@ -1006,8 +1005,12 @@ async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
         assert settings is not None
         if change == "off":
             settings.launch = PluginLaunch.OFF
-        elif change == "admins":
-            settings.launch = PluginLaunch.ADMINS
+        elif change == "everyone":
+            settings.launch = PluginLaunch.EVERYONE
+        elif change == "demoted":
+            launcher = await session.get(User, LAUNCHER)
+            assert launcher is not None
+            launcher.role = Role.CONTRIBUTOR
         elif change == "withdrawn":
             settings.credential_id = None
         else:
@@ -1029,6 +1032,25 @@ async def test_switching_off_or_withdrawing_the_credential_stops_a_queued_run(
         await activities.launch(str(analysis_id), "cas:x/y")
 
     assert (jobs.runs, secrets.versions) == ([], {})
+
+
+async def test_a_run_open_to_everyone_starts_on_its_launchers_own_credential(
+    sessions, store, tmp_path
+) -> None:
+    """On Everyone a queued run spends only its launcher's credential, and it starts."""
+    analysis_id = await _seed(sessions, store)
+    async with sessions() as session, session.begin():
+        settings = await session.get(PluginSettings, "run-analysis")
+        analysis = await session.get(Analysis, analysis_id)
+        assert settings is not None and analysis is not None
+        settings.launch = PluginLaunch.EVERYONE
+        analysis.submitted_by = ADMIN
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
+
+    await activities.launch(str(analysis_id), "cas:x/y")
+
+    assert len(jobs.runs) == 1
 
 
 async def test_the_party_check_holds_no_lock_a_deletion_would_wait_on(
