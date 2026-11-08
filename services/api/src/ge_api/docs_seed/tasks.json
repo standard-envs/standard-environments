@@ -376,7 +376,115 @@
         },
         {
           "type": "text",
-          "text": " access). Each custom benchmark pins a set of evaluation versions and gives you a dedicated workspace with four tabs:",
+          "text": " access). Each custom benchmark pins a set of evaluation versions and gives you a dedicated workspace with five permanent tabs (",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Tasks",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Leaderboard",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Runs",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Analyze",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Run scores",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ") plus two conditional tabs (",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Prompts",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Task QA",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "):",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "my-benchmarks-tasks",
+      "type": "bulletListItem",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Tasks: ",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "lists the benchmark's member evaluations, their pinned versions, and per-evaluation graded trial counts, and lets you reorder, remove, or launch runs against selected evaluations.",
           "styles": {}
         }
       ],
@@ -425,54 +533,6 @@
         {
           "type": "text",
           "text": "launches new runs across all evaluations in the benchmark and tracks per-trial status, logs, and scores.",
-          "styles": {}
-        }
-      ],
-      "children": []
-    },
-    {
-      "id": "my-benchmarks-prompts",
-      "type": "bulletListItem",
-      "props": {
-        "textColor": "default",
-        "backgroundColor": "default",
-        "textAlignment": "left"
-      },
-      "content": [
-        {
-          "type": "text",
-          "text": "Prompts: ",
-          "styles": {
-            "bold": true
-          }
-        },
-        {
-          "type": "text",
-          "text": "appears when the benchmark is linked to a connected GitHub repository that declares a ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "[prompts]",
-          "styles": {
-            "code": true
-          }
-        },
-        {
-          "type": "text",
-          "text": " section in ",
-          "styles": {}
-        },
-        {
-          "type": "text",
-          "text": "se.toml",
-          "styles": {
-            "code": true
-          }
-        },
-        {
-          "type": "text",
-          "text": ", letting you edit agent skills in the browser and commit them back to your repository.",
           "styles": {}
         }
       ],
@@ -539,6 +599,102 @@
       "children": []
     },
     {
+      "id": "my-benchmarks-scores",
+      "type": "bulletListItem",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Run scores: ",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "inspects completed evaluation rounds and per-evaluation score breakdowns across model configurations.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "my-benchmarks-prompts",
+      "type": "bulletListItem",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Prompts: ",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "appears when the benchmark is linked to a connected GitHub repository that declares a ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "[prompts]",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " section in ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "se.toml",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", letting you edit agent skills in the browser and commit them back to your repository.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "my-benchmarks-qa",
+      "type": "bulletListItem",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Task QA: ",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "appears for admins to triage evaluation issues, inspect trial trajectories, and propose edits.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
       "id": "create-custom-benchmark",
       "type": "heading",
       "props": {
@@ -579,7 +735,7 @@
         },
         {
           "type": "text",
-          "text": " opens a setup form where you name your benchmark, choose its visibility, and select how its evaluations are populated via the ",
+          "text": " opens a setup form where you select how its evaluations are populated via the ",
           "styles": {}
         },
         {
@@ -591,7 +747,7 @@
         },
         {
           "type": "text",
-          "text": " dropdown: either by importing committed evaluation folders from a connected GitHub repository (",
+          "text": " dropdown\u2014either by importing committed evaluation folders from a connected GitHub repository (",
           "styles": {}
         },
         {
@@ -615,7 +771,55 @@
         },
         {
           "type": "text",
-          "text": ". You can also validate and push individual evaluations directly from your terminal with the ",
+          "text": "\u2014and fill in the benchmark's ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "name",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "description",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "taxonomy",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " terms (Domain, Capability, Environment), and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "tags",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ". Newly created custom benchmarks are private to your account (accessible to you, operators, and collaborators you share them with). You can also validate and push individual evaluations directly from your terminal with the ",
           "styles": {}
         },
         {
@@ -671,7 +875,7 @@
           "content": [
             {
               "type": "text",
-              "text": "Settings → Repositories",
+              "text": "Settings \u2192 Repositories",
               "styles": {}
             }
           ]
@@ -810,7 +1014,7 @@
       "content": [
         {
           "type": "text",
-          "text": "schema = 1\n\n[generate]\ncommand = [\"python3\", \"generator/generate.py\"]\noutput = \"evals/team-tasks\"\n\n[pipeline]\ndigest_command = [\"python3\", \"generator/generate.py\", \"--digest\"]\n\n[prompts]\nskills = \"src/plugin/skills\"\nmirrors = [\"evals/team-tasks/*/environment/skills\"]\n\n# Optional validation receipt and secret-scanner allowlist:\n# [gate]\n# evidence = \"gate.json\"\n#\n# [scan]\n# allow = [\"**/fixtures/**\"]",
+          "text": "schema = 1\n\n[generate]\ncommand = [\"python3\", \"generator/generate.py\"]\noutput = \"evals/team-tasks\"\n\n[pipeline]\ndigest_command = [\"python3\", \"generator/generate.py\", \"--digest\"]\n\n[prompts]\nskills = [\"src/plugin/skills\"]\nmirrors = [\"evals/team-tasks/*/environment/skills\"]\n\n# Optional validation receipt and secret-scanner allowlist:\n# [gate]\n# evidence = \"gate.json\"\n#\n# [scan]\n# allow = [\"**/fixtures/**\"]",
           "styles": {}
         }
       ],
@@ -834,7 +1038,7 @@
         },
         {
           "type": "text",
-          "text": " — ",
+          "text": " \u2014 ",
           "styles": {}
         },
         {
@@ -906,7 +1110,7 @@
         },
         {
           "type": "text",
-          "text": " — ",
+          "text": " \u2014 ",
           "styles": {}
         },
         {
@@ -954,7 +1158,7 @@
         },
         {
           "type": "text",
-          "text": " — ",
+          "text": " \u2014 ",
           "styles": {}
         },
         {
@@ -1038,7 +1242,7 @@
         },
         {
           "type": "text",
-          "text": " — ",
+          "text": " \u2014 ",
           "styles": {}
         },
         {
@@ -1163,7 +1367,7 @@
         },
         {
           "type": "text",
-          "text": " — Harbor ",
+          "text": " \u2014 Harbor ",
           "styles": {}
         },
         {
@@ -1235,7 +1439,7 @@
         },
         {
           "type": "text",
-          "text": " for multi-step tasks) — the prompt given to the agent, starting with a ",
+          "text": " for multi-step tasks) \u2014 the prompt given to the agent, starting with a ",
           "styles": {}
         },
         {
@@ -1271,7 +1475,7 @@
         },
         {
           "type": "text",
-          "text": " — files injected into the container at runtime, optional ",
+          "text": " \u2014 files injected into the container at runtime, optional ",
           "styles": {}
         },
         {
@@ -1331,7 +1535,7 @@
         },
         {
           "type": "text",
-          "text": " (optional) — a content-addressed pointer file (",
+          "text": " (optional) \u2014 a content-addressed pointer file (",
           "styles": {}
         },
         {
@@ -1403,7 +1607,7 @@
         },
         {
           "type": "text",
-          "text": ") — the grading context built into the separate verifier image (",
+          "text": ") \u2014 the grading context built into the separate verifier image (",
           "styles": {}
         },
         {
@@ -1629,26 +1833,26 @@
           "content": [
             {
               "type": "text",
-              "text": "Settings → Repositories",
+              "text": "Settings \u2192 Repositories",
               "styles": {}
             }
           ]
         },
         {
           "type": "text",
-          "text": ") to import the changed evaluation folders into the content-addressed store, trigger any ",
+          "text": ") to import the changed evaluation folders into the content-addressed store, record any validated gate receipts, and\u2014when zero task folders fail\u2014automatically update the linked custom benchmark to the new commit's evaluation versions while keeping historical run results intact (any ",
           "styles": {}
         },
         {
           "type": "text",
-          "text": "on_demand",
+          "text": "image_policy = \"on_demand\"",
           "styles": {
             "code": true
           }
         },
         {
           "type": "text",
-          "text": " container image builds, and—when zero task folders fail—automatically update the linked custom benchmark to the new commit's evaluation versions while keeping historical run results intact. Clicking ",
+          "text": " container images are built and cached when a run is launched). Clicking ",
           "styles": {}
         },
         {
@@ -1704,7 +1908,7 @@
           "content": [
             {
               "type": "text",
-              "text": "Settings → API Keys",
+              "text": "Settings \u2192 API Keys",
               "styles": {}
             }
           ]
@@ -1750,7 +1954,7 @@
       "content": [
         {
           "type": "text",
-          "text": "# 1. Store your API key from Settings -> API Keys\nse auth --url https://<your-host>/api/ge\n\n# 2. Scaffold a new Harbor 1.4 evaluation directory\nse task init my-org/my-eval\n\n# 3. Smoke-test the evaluation locally against an agent and model\nse run -t ./my-eval -a claude-code -m anthropic/claude-sonnet-4-5\n\n# 4. Run the five-check validity gate and write gate.json\nse task validate ./my-eval --json > ./my-eval/gate.json\n\n# 5. Upload the evaluation and record its local validation receipt\nse push --trust ./my-eval",
+          "text": "# 1. Store your API key from Settings -> API Keys\nse auth --url https://<your-host>/api/ge\n\n# 2. Scaffold a new Harbor 1.4 evaluation directory\nse task init my-org/my-eval\n\n# 3. Smoke-test the evaluation locally against an agent and model\nse run -t ./my-eval -a claude-code -m anthropic/claude-sonnet-4-5\n\n# 4. Run the five-check validity gate and write gate.json\nse task validate ./my-eval --json > ./my-eval/gate.json\n\n# 5. Upload the evaluation to your private Evaluations\nse push ./my-eval",
           "styles": {}
         }
       ],
@@ -1887,7 +2091,55 @@
         },
         {
           "type": "text",
-          "text": " passes. When you re-push an evaluation you already own with ",
+          "text": " passes. For evaluations that declare ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "[metadata.ge] image_policy = \"on_demand\"",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " and approved source images, you can pass ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "se push --trust ./my-eval",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " to also record the clean local ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "nop",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": "/",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "oracle",
+          "styles": {
+            "code": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " gate as a trust receipt. When you re-push an evaluation you already own with ",
           "styles": {}
         },
         {
@@ -2084,7 +2336,7 @@
         },
         {
           "type": "text",
-          "text": " (up to 50 evaluations per fork operation), the platform creates a runnable copy in your organization namespace named ",
+          "text": " (whether a single evaluation, a subset of up to 500 evaluations, or an entire benchmark with no total cap, submitted automatically in 25-evaluation batches), the platform creates a runnable copy in your organization namespace named ",
           "styles": {}
         },
         {

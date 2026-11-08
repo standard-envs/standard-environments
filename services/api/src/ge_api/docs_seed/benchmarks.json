@@ -3,11 +3,11 @@
   "title": "Benchmarks",
   "position": 3,
   "blocks": [
-    {"id": "benchmarks-scope", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Benchmarks", "styles": {"bold": true}}, {"type": "text", "text": " lists published evaluation suites and custom benchmarks curated under your account.", "styles": {}}], "children": []},
+    {"id": "benchmarks-scope", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Benchmarks", "styles": {"bold": true}}, {"type": "text", "text": " switches between ", "styles": {}}, {"type": "text", "text": "Library", "styles": {"bold": true}}, {"type": "text", "text": " (published dataset suites) and ", "styles": {}}, {"type": "text", "text": "Community", "styles": {"bold": true}}, {"type": "text", "text": " (custom benchmarks published by an admin), while your private and shared custom benchmarks live under ", "styles": {}}, {"type": "link", "href": "/tasks", "content": [{"type": "text", "text": "Evaluations", "styles": {}}]}, {"type": "text", "text": ".", "styles": {}}], "children": []},
     {"id": "benchmarks-section-0", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Benchmark library", "styles": {}}], "children": []},
     {"id": "benchmarks-body-0", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Open a benchmark suite in the library to inspect its task table, leaderboards, and recorded run history.", "styles": {}}], "children": []},
-    {"id": "benchmarks-section-2", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Custom benchmarks and Task QA", "styles": {}}], "children": []},
-    {"id": "benchmarks-body-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Curate custom benchmarks under your account and open Task QA on a custom benchmark to inspect run evidence and refine task drafts.", "styles": {}}], "children": []}
+    {"id": "benchmarks-section-2", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Community benchmarks and Task QA", "styles": {}}], "children": []},
+    {"id": "benchmarks-body-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Browse admin-published custom benchmarks under ", "styles": {}}, {"type": "text", "text": "Community", "styles": {"bold": true}}, {"type": "text", "text": ", or manage your private and shared custom benchmarks under ", "styles": {}}, {"type": "link", "href": "/tasks", "content": [{"type": "text", "text": "Evaluations", "styles": {}}]}, {"type": "text", "text": " (where admins can also open the ", "styles": {}}, {"type": "text", "text": "Task QA", "styles": {"bold": true}}, {"type": "text", "text": " tab on a custom benchmark to inspect run evidence and refine evaluation drafts).", "styles": {}}], "children": []}
   ],
   "targets": [
     {"key": "benchmarks", "block_id": "benchmarks-section-0"},
