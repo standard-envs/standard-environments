@@ -1118,6 +1118,10 @@ def test_pre_push_prints_the_tests_the_map_did_not_choose(tmp_path: Path):
         "pre-push: 1 more by other rules (shared guards, tests naming a changed "
         "file): services/worker/tests/test_names_it.py" in output
     )
+    assert (
+        "pre-push: 2 test targets in all: services/worker/tests/test_names_it.py, "
+        "services/api/tests/test_linked_tasks.py" in output
+    )
 
 
 @pytest.mark.parametrize(

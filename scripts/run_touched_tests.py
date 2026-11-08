@@ -1418,6 +1418,11 @@ def execute(
             )
         )
     if pytest_targets:
+        print(
+            f"pre-push: {len(pytest_targets)} test targets in all: "
+            f"{', '.join(pytest_targets)}",
+            flush=True,
+        )
         # The hook's own runner and lock, so an older pushed tree gets the same bounds;
         # the clone lock goes with it, so the runner can yield it between chunks.
         clone_args, clone_fds = clone_handoff()
