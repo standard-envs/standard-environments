@@ -91,6 +91,12 @@ dependencies = [
 # The API package requests this extra. A ge-core export, which is what the
 # batch runner installs, does not include the bundled CLI.
 anthropic-usage = ["claude-agent-sdk==0.2.169"]
+# What a LangGraph plugin's graph imports; the plugin-run image builds on the API's.
+langgraph-runner = [
+    "deepagents==0.7.30",
+    "langchain-anthropic==1.7.6",
+    "langchain-openai==1.7.2",
+]
 
 [build-system]
 requires = ["hatchling==1.32.0"]

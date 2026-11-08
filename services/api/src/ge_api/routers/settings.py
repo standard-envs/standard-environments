@@ -1026,7 +1026,12 @@ def _plugin_read(
         credential_id=row.credential_id if row else None,
         agent_options=row.agent_options if row else {},
         picked_model=row.picked_model if row else None,
-        clis=list(plugin_clis(conversational=found.manifest.conversational)),
+        clis=list(
+            plugin_clis(
+                conversational=found.manifest.conversational,
+                skill_dir=found.skill_entry.parent,
+            )
+        ),
         updated_at=row.updated_at if row else None,
         gateway="litellm"
         if row and picks_through_gateway(row.agent, credential)

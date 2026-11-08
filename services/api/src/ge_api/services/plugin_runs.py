@@ -8,6 +8,7 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -77,7 +78,7 @@ from ge_core.models.model_providers import (
     provider_for_harness,
 )
 from ge_core.models.model_shapes import login_deployment_alias
-from ge_core.pinned_clis import pinned_cli, plugin_harnesses
+from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.plugin_exec import gateway_channel
 from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
 from ge_core.ports.identity import Principal, Role
@@ -91,14 +92,13 @@ from ge_core.run_plugins import (
 )
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
-PLUGIN_CLIS = plugin_harnesses()
 
 
-def plugin_clis(*, conversational: bool) -> tuple[str, ...]:
+def plugin_clis(*, conversational: bool, skill_dir: Path) -> tuple[str, ...]:
     """Match settings choices and admission to the plugin's runtime requirements."""
     from ge_core.conversation import conversation_clis
 
-    return conversation_clis() if conversational else PLUGIN_CLIS
+    return conversation_clis() if conversational else plugin_harnesses_for(skill_dir)
 
 
 #: A plugin run uses the admin's own sign-in or API key; no platform or OpenRouter
@@ -279,13 +279,14 @@ def _check_route(
     agent: str | None,
     credential: UserCredential | None,
     *,
+    skill_dir: Path,
     conversational: bool = False,
 ) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with: a
     sign-in of its own provider, or an API key the gateway can call."""
     if agent is None:
         return
-    allowed = plugin_clis(conversational=conversational)
+    allowed = plugin_clis(conversational=conversational, skill_dir=skill_dir)
     if agent not in allowed:
         raise PluginRunRefused(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
@@ -366,7 +367,12 @@ async def save_settings(
         credential = await read_credential(
             session, credential_id=pick.credential_id, user_id=principal.user_id
         )
-    _check_route(pick.agent, credential, conversational=found.manifest.conversational)
+    _check_route(
+        pick.agent,
+        credential,
+        conversational=found.manifest.conversational,
+        skill_dir=found.skill_entry.parent,
+    )
     row = await session.get(PluginSettings, name, with_for_update=True)
     if row is None:
         row = PluginSettings(plugin=name)
@@ -484,7 +490,7 @@ async def launch_plugin_run(
     )
     if credential is None:
         raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
-    _check_route(row.agent, credential)
+    _check_route(row.agent, credential, skill_dir=found.skill_entry.parent)
     # Review (PR 827), by design: saving their own credential is the owner's consent to
     # sponsor runs, and a role change does not withdraw it; revoking the credential
     # stops queued and running analyses, and any admin can switch the plugin off.

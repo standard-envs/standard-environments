@@ -66,7 +66,7 @@ GROK_SESSION = json.dumps(
     indent=2,
 )
 #: The CLIs each kind of plugin offers: every run row, or only the conversation ones.
-ONE_SHOT_CLIS = ["codex", "antigravity-cli", "claude-code", "grok-build", "langgraph"]
+ONE_SHOT_CLIS = ["codex", "antigravity-cli", "claude-code", "grok-build"]
 CONVERSATION_CLIS = ["codex", "antigravity-cli", "claude-code"]
 NATIVE_PICKS = [
     ("claude-code", "anthropic", "api_key", ANTHROPIC_KEY, "claude-sonnet-5-5"),
@@ -165,6 +165,21 @@ async def _counts(session) -> tuple[int, int]:  # noqa: ANN001
     analyses = await session.scalar(sa.select(sa.func.count()).select_from(Analysis))
     jobs = await session.scalar(sa.select(sa.func.count()).select_from(JobSubmission))
     return analyses, jobs
+
+
+async def test_the_graph_runner_is_refused_for_a_plugin_with_no_graph(
+    client, session, users
+) -> None:
+    """A plugin whose skill folder holds no `langgraph.json` cannot pick the runner,
+    and its card does not offer it, since the run would stop on the missing config."""
+    credential_id = await _set_up(client)
+
+    refused = await _save(client, credential_id, agent="langgraph", model="fixture")
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert refused.status_code == 422, refused.text
+    assert "langgraph cannot run plugins yet" in refused.json()["detail"]
+    assert "langgraph" not in listed.json()[0]["clis"]
 
 
 async def test_launch_options_follow_the_admins_switch(client, session, users) -> None:
@@ -395,7 +410,7 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_a_credential_it_can
     assert (unsupported.status_code, unsupported.json()["detail"]) == (
         422,
         "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code, "
-        "grok-build, langgraph",
+        "grok-build",
     )
     assert uncallable.status_code == 422, uncallable.text
     assert "gateway cannot call Google" in uncallable.json()["detail"]

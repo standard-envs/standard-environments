@@ -208,3 +208,4 @@ harbor_agent = "langgraph"
 harbor_logs = ""
 harbor_source = "result.json"
 harbor_siblings = ["subagents.json", "summary.json"]
+project_file = "langgraph.json"

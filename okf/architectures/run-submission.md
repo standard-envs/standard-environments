@@ -3329,9 +3329,10 @@ model is addressed as `anthropic:<model>`. The row speaks the Anthropic protocol
 (`api_key_env = ANTHROPIC_API_KEY`), so a gateway-routed run sets only `ANTHROPIC_BASE_URL`
 in the sandbox and the gateway key reaches it through the private key file, as any CLI's
 does. The row takes no sign-in. The runner writes `result.json`, `subagents.json` and
-`summary.json` into `harness-run/`. The image's interpreter must carry the graph's packages
-(deepagents and the chat-model packages); a run on an image without them fails with the
-runner's own import error.
+`summary.json` into `harness-run/`. The `plugin-run` image carries deepagents and the
+chat-model packages through ge-core's `langgraph-runner` extra, which the API package
+requests. The row is offered only to a plugin whose skill folder holds `langgraph.json`
+(`[cli.run] project_file`); settings and launch refuse it for any other.
 `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is

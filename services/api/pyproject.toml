@@ -9,7 +9,8 @@ dependencies = [
     # pins Harbor exactly in ge-core; startup still imports no Harbor code and
     # resolves no executable path until the endpoint is called.
     # anthropic-usage is the Agent SDK this service's usage check imports.
-    "ge-core[anthropic-usage]",
+    # langgraph-runner is what a LangGraph plugin's graph imports in the plugin-run image.
+    "ge-core[anthropic-usage,langgraph-runner]",
     "fastapi==0.141.1",
     "uvicorn[standard]==0.52.3",
     "sqlalchemy[asyncio]==2.0.52",

@@ -133,6 +133,9 @@ class PluginRun:
     #: Files beside the converted trace that Harbor's post-run step also reads (a
     #: LangGraph run's subagents and summary), copied under the trace's own bounds.
     harbor_siblings: tuple[str, ...] = ()
+    #: A file a plugin's skill folder must hold for this row to run it, as a graph
+    #: runner needs its project's config; None for a vendor CLI, which runs any skill.
+    project_file: str | None = None
 
     def argv_for(
         self,
@@ -290,6 +293,13 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         for name in siblings
     ):
         raise ValueError(f"{cli}: run.harbor_siblings must be plain file names")
+    project_file = raw.get("project_file")
+    if project_file is not None and (
+        not isinstance(project_file, str)
+        or Path(project_file).name != project_file
+        or project_file in ("", ".", "..")
+    ):
+        raise ValueError(f"{cli}: run.project_file must be a plain file name")
     logs = PurePosixPath(str(raw.get("harbor_logs", "")))
     if logs.is_absolute() or ".." in logs.parts:
         raise ValueError(f"{cli}: run.harbor_logs must stay inside the agent's logs")
@@ -315,6 +325,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         gateway_files=_gateway_files(cli, raw.get("gateway_files")),
         command=tuple(command or ()),
         harbor_siblings=tuple(siblings),
+        project_file=project_file,
     )
 
 
@@ -453,6 +464,19 @@ def plugin_harnesses() -> tuple[str, ...]:
     """Offer catalog harness identities backed by installed plugin instructions."""
     return tuple(
         row.run.harbor_agent or row.name for row in PINNED_CLIS if row.run is not None
+    )
+
+
+def plugin_harnesses_for(skill_dir: Path) -> tuple[str, ...]:
+    """The harnesses that can run the skill in *skill_dir*: every vendor CLI, and a
+    runner row only when the folder holds the project file that row needs."""
+    return tuple(
+        row.run.harbor_agent or row.name
+        for row in PINNED_CLIS
+        if row.run is not None
+        and (
+            row.run.project_file is None or (skill_dir / row.run.project_file).is_file()
+        )
     )
 
 
