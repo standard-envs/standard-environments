@@ -144,6 +144,8 @@ def _metadata_facts(document: Mapping[str, Any] | None) -> dict[str, Any] | None
     """A search row's facts from a generated document; `read_task` has it all."""
     if document is None:
         return None
+    # Review (Codex, PR 1651): all 163,465 production documents (2026-11-08) hold every
+    # section read here, so one missing is a broken import that should not pass quietly.
     judgment = document["judgment"]
     return {
         "deliverable": judgment.get("deliverable"),
