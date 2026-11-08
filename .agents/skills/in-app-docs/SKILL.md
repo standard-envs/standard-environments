@@ -20,7 +20,7 @@ Never write limits, CLI commands, file paths, or UI labels from memory. Verify e
 - **CLI subcommands & scaffold outputs**: `cli/src/ge_cli/`
 - **UI labels, tabs & lazy-loaded sections**: `web/src/app/(app)/`
 
-Write soup-to-nuts technical documentation for every section on the page:
+Write concise technical documentation: the least a reader needs to use each section of the page, and no more:
 - Explain **what each UI surface does** and **how to use or build for it** in execution order, including rendered table columns, action buttons, and prerequisites (e.g., creating an API key in `/settings?section=api-keys` or connecting GitHub in `/settings?section=repositories`).
 - Include concrete `codeBlock` examples (directory layouts, `task.toml`, `se.toml`, `se` CLI commands) and external citations where relevant (e.g., `https://harborframework.com/docs` for Harbor task/adapter structure).
 - Focus on user-facing behavior and technical contracts; omit internal turn-by-turn state-machine trivia.
@@ -38,7 +38,8 @@ Write soup-to-nuts technical documentation for every section on the page:
 2. Format `"blocks"` in `services/api/src/ge_api/docs_seed/<slug>.json` with **one compact JSON line per block** so comprehensive guides stay well under the 1,000-line file limit, and always populate `"source_refs"` with the backing `okf/` file paths.
 3. Every `targets` entry in `services/api/src/ge_api/docs_seed/<slug>.json` must reference a registered `DOCS_TARGETS` key and a `block_id` that exists in that file's `blocks` array (or `null` for a page-level fallback).
 4. Use ` -- ` instead of em dashes (`—`) in seeded guide prose, lead each section with what the surface does and how the reader uses it, order procedural steps in execution order, and name exact UI labels, CLI flags, and limits.
-5. When splitting or renaming a seeded guide slug or moving target keys between guides, update `services/api/src/ge_api/services/docs_pages.py` and `services/api/src/ge_api/services/docs_seed.py` so existing databases with the legacy slug (in draft or published revisions) transfer or retire the moved target keys cleanly:
+5. `POST /docs/seed` only creates missing drafts, so to move edited files onto existing pages an operator uses **Update from repo** in the reader sidebar (`POST /docs/seed/update`), or **Update and publish** to publish them in one step.
+6. When splitting or renaming a seeded guide slug or moving target keys between guides, update `services/api/src/ge_api/services/docs_pages.py` and `services/api/src/ge_api/services/docs_seed.py` so existing databases with the legacy slug (in draft or published revisions) transfer or retire the moved target keys cleanly:
    - Check `page.published_revision_id` in `_retire_legacy_split_targets` even when the legacy draft already dropped the split keys.
    - Subtract `ever_owned` (all target keys ever recorded in `DocRevision.targets` for `page_id`) from `claimable` in `_claim_retired_targets` so operator-removed targets are never re-added on subsequent `/docs/seed` reimports.
    - Use a fresh `block_id` when adding a migrated section to an existing guide slug so existing installations do not accidentally bind the migrated target to an older section that shared the same `block_id`.

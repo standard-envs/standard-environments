@@ -1,0 +1,27 @@
+{
+  "slug": "settings-admin",
+  "title": "Admin settings",
+  "position": 5,
+  "parent_slug": "credentials",
+  "blocks": [
+    {"id": "settings-admin-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "These sections are for running the platform. Admins see the first two and owners see the rest.", "styles": {}}], "children": []},
+    {"id": "settings-admin-dataset-imports", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Dataset imports", "styles": {}}], "children": []},
+    {"id": "settings-admin-dataset-imports-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Bring catalog datasets onto the platform. Each row shows its readiness, source, blockers and next action, and ", "styles": {}}, {"type": "text", "text": "Recent runs", "styles": {"bold": true}}, {"type": "text", "text": " shows past imports.", "styles": {}}], "children": []},
+    {"id": "settings-admin-failed-runs", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Failed runs", "styles": {}}], "children": []},
+    {"id": "settings-admin-failed-runs-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Finds failed runs by lane and status, previews them, and purges them. ", "styles": {}}, {"type": "text", "text": "Last purge", "styles": {"bold": true}}, {"type": "text", "text": " records the previous cleanup.", "styles": {}}], "children": []},
+    {"id": "settings-admin-people", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "People", "styles": {}}], "children": []},
+    {"id": "settings-admin-people-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Lists accounts, their roles and join dates. Use ", "styles": {}}, {"type": "text", "text": "Invite someone", "styles": {"bold": true}}, {"type": "text", "text": " to add a person by email. ", "styles": {}}, {"type": "text", "text": "Pending invitations", "styles": {"bold": true}}, {"type": "text", "text": " shows who hasn't joined.", "styles": {}}], "children": []},
+    {"id": "settings-admin-compute-usage", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Compute usage", "styles": {}}], "children": []},
+    {"id": "settings-admin-compute-usage-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Shows where the month's cloud bill went, what was charged to people, and how close each lane's estimates came to what was billed. A month can be closed once it has ended.", "styles": {}}], "children": []},
+    {"id": "settings-admin-activity", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Activity", "styles": {}}], "children": []},
+    {"id": "settings-admin-activity-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "A log of recent activity on the platform.", "styles": {}}], "children": []}
+  ],
+  "targets": [
+    {"key": "settings-dataset-imports", "block_id": "settings-admin-dataset-imports"},
+    {"key": "settings-failed-runs", "block_id": "settings-admin-failed-runs"},
+    {"key": "settings-people", "block_id": "settings-admin-people"},
+    {"key": "settings-compute-usage", "block_id": "settings-admin-compute-usage"},
+    {"key": "settings-activity", "block_id": "settings-admin-activity"}
+  ],
+  "source_refs": ["okf/architectures/compute-usage-metering.md", "okf/architectures/dataset-loading-pipeline.md"]
+}

@@ -455,6 +455,12 @@ class Expected(Input):
     expected_revision_id: UUID
 
 
+class SeedUpdate(Input):
+    """Whether updating guides from the repository also publishes them."""
+
+    publish: bool = False
+
+
 class PageEdit(PageIn):
     """A complete replacement snapshot guarded by the previous draft revision."""
 

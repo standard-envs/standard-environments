@@ -135,6 +135,12 @@ export async function seedDocsPages() {
   return z.object({ created: z.array(docsPageSchema), skipped: z.number(), existing: z.array(z.string()) }).parse(await docsRequest("/seed", { method: "POST" }));
 }
 
+/** Bring every checked-in guide's draft to its file, publishing them on request. */
+export async function updateDocsFromRepo(publish: boolean) {
+  const slugs = z.array(z.string());
+  return z.object({ created: slugs, updated: slugs, unchanged: slugs, published: slugs }).parse(await docsRequest("/seed/update", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ publish }) }));
+}
+
 /** Search published guide metadata and excerpts. */
 export async function searchDocs(query: string, signal?: AbortSignal) {
   return z.object({ items: z.array(docsPageSummarySchema.extend({ excerpt: z.string() })), total: z.number() }).parse(await docsRequest(`/search?q=${encodeURIComponent(query)}&limit=100`, { signal }));

@@ -4,12 +4,12 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), page: vi.fn(), admin: false, canWrite: true, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), updateFromRepo: vi.fn(), page: vi.fn(), admin: false, canWrite: true, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
 vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin, canWrite: state.canWrite } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
-vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
+vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), updateDocsFromRepo: state.updateFromRepo, fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
 const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, position: 0, revision_id: "revision", published_revision_id: "revision", targets: [], updated_at: "2026-11-05T12:00:00Z" };
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
@@ -26,6 +26,39 @@ it("keeps the current workspace and selected passage in editor links", /** Retur
   const create = await screen.findByRole("link", { name: "Create page" });
   expect(new URL(create.getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
   expect(new URL((await screen.findByRole("link", { name: "Edit draft" })).getAttribute("href")!, window.location.origin).searchParams.get("returnTo")).toBe("/settings?tab=profile&docs=guide&docsBlock=section#security");
+});
+
+it("updates guides from the repo only after an operator confirms", /** Replacing drafts takes a second, explicit choice. */ async () => {
+  state.admin = true;
+  state.updateFromRepo.mockResolvedValue({ created: ["a"], updated: ["b", "c"], unchanged: [], published: ["a", "b", "c"] });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Update from repo" }));
+  expect(state.updateFromRepo).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Update and publish" }));
+  expect(await screen.findByText("1 created, 2 updated, 0 unchanged, 3 published")).toBeInTheDocument();
+  expect(state.updateFromRepo).toHaveBeenCalledWith(true);
+});
+it("updates only the drafts when the operator asks for that", /** Drafts stay private until published. */ async () => {
+  state.admin = true;
+  state.updateFromRepo.mockResolvedValue({ created: [], updated: ["b"], unchanged: [], published: [] });
+  mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Update from repo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update drafts" }));
+  expect(await screen.findByText("0 created, 1 updated, 0 unchanged, 0 published")).toBeInTheDocument();
+  expect(state.updateFromRepo).toHaveBeenCalledWith(false);
+});
+it("reports a failed repo update and offers no update to readers", /** Errors stay visible and readers see no control. */ async () => {
+  state.admin = true;
+  state.updateFromRepo.mockRejectedValue(new Error("a contextual help key already belongs to another page"));
+  const view = mount();
+  fireEvent.click(await screen.findByRole("button", { name: "Update from repo" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update drafts" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("already belongs");
+  view.unmount();
+  state.admin = false;
+  mount();
+  await screen.findByRole("link", { name: "First section" });
+  expect(screen.queryByRole("button", { name: "Update from repo" })).not.toBeInTheDocument();
 });
 
 it("loads the complete hierarchy in sequential bounded pages", /** Loads the complete hierarchy in sequential bounded pages. */ async () => {
