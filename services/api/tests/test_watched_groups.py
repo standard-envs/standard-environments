@@ -86,11 +86,12 @@ def _deployment_has_its_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
     _with_gateway(api_app, monkeypatch)
 
 
-async def _set_up_plugin(client) -> None:  # noqa: ANN001
-    """The admin's run-analysis settings, open to everyone, on their own key."""
+async def _set_up_plugin(client, launch: str = "everyone") -> None:  # noqa: ANN001
+    """The admin's run-analysis settings on their own key, by default open to everyone
+    with the watcher's own pick saved."""
     from test_plugin_runs_api import _set_up
 
-    await _set_up(client)
+    await _set_up(client, launch)
 
 
 def _benchmark_url(benchmark, group) -> str:  # noqa: ANN001
@@ -799,10 +800,7 @@ async def test_admins_only_sends_only_the_watchers_own_runs(
 ):
     """Nobody else's run files reach the admin's credential unasked (TM-30), since the
     switch says only an admin chooses what it reads; an admin's own runs still go."""
-    await _set_up_plugin(client)
-    settings = await session.get(PluginSettings, "run-analysis")
-    settings.launch = PluginLaunch.ADMINS
-    await session.flush()
+    await _set_up_plugin(client, "admins")
     dataset, members, _ = await _dataset(session)
     group = await _group(session, dataset, members)
     await _round(session, members)

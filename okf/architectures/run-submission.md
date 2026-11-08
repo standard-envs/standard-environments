@@ -3314,11 +3314,17 @@ report folder and files, instruction template and agent time. The control-plane 
 ships the folder at `/app/packages/plugins`. A second plugin is a second folder. A plugin
 run is not a job: no Harbor, task, trial, verifier, lane or `job_submissions` row.
 
-An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs whose pinned
+Settings → Plugins is where a CLI, model and credential are picked, and the launch switch says
+whose pick a run spends (2026-11-08, `plugin_runs.launch_picks`). On Everyone each person saves
+their own, in `user_plugin_picks`, from their own credentials, and a launch runs on the launcher's;
+someone with no pick cannot launch (`not_picked`), and every Analyze control links them to Settings
+in place of the button. On Admins only, admins and devs launch on the pick saved on the plugin's
+card, and everyone else is refused (`admins_only`). Non-admins see only plugins on Everyone, with
+no launch switch and no recent runs (`GET /settings/plugins/mine`). Only CLIs whose pinned
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
-the admin's own sign-in for that CLI's provider, or on an API key of any provider the gateway
+the picker's own sign-in for that CLI's provider, or on an API key of any provider the gateway
 can call (a CLI whose row takes no key, Antigravity and Grok Build, takes a sign-in only);
 platform-funded routes are refused with the reason. Since 2026-11-07 every API key is routed
 through the gateway, and none reaches a CLI directly: launch freezes a
@@ -3347,9 +3353,10 @@ health, a live probe and the model against its catalog, then queues an analysis 
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
 
-A plugin whose manifest declares `[[roles]]` is picked role by role (2026-11-08): the pick of each lives in
-`plugin_role_settings`, a plugin with none keeps its one pick in `plugin_settings` as the implicit role
-`default`, and launch is refused as `not_set_up` until every role is picked. Launch freezes every role's pick
+A plugin whose manifest declares `[[roles]]` is picked role by role (2026-11-08): on Admins only the pick of each
+lives in `plugin_role_settings`, and a plugin with none keeps its one pick in `plugin_settings` as the implicit role
+`default`; on Everyone each person's picks are rows of `user_plugin_picks`, one per role. Launch is refused as
+`not_set_up` (Admins only) or `not_picked` (Everyone) until every role is picked. Launch freezes every role's pick
 (the first role's on the `analyses` row, later roles' in `analysis_role_picks`) and one
 `plugin_run_gateway_routes` row per role, keyed (run, role); see "Roles" in
 [the run-analysis plugin](run-analysis-plugin.md).
@@ -3437,7 +3444,7 @@ as one `/tasks/{id}/tree` body, read page by page, which run-analysis hashes to 
 grader variant from different work; a tree that answers 404 or 409 is not recorded. Staging
 retries through worker restarts with no attempt cap, so a run staged across several releases
 is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
-[temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
+[temporal-orchestration](temporal-orchestration.md)). It writes the run's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
 or, for an API-key run (every one is gateway-routed), the key it mints for the CLI's model after
 writing the login's entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its

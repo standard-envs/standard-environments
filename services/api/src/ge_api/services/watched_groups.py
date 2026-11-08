@@ -238,8 +238,8 @@ async def _launch_group(
         return
     if await marks_of(session, boards):
         raise RuntimeError("the group's board still holds a mark")
-    # TM-30 accepts a planted run reaching the admin's credential only when the admin
-    # lets everyone launch; otherwise no one else's run files go without their click.
+    # TM-30 accepts a planted run reaching the watcher's own credential only when the
+    # admin lets everyone launch; otherwise no one else's run files go without a click.
     # Review (PR 1381), kept: a run queued under everyone still starts if the admin
     # narrows the switch while it waits. Stopping it needs a stored field and a refusal.
     plugin = await session.get(PluginSettings, ANALYZE_PLUGIN)

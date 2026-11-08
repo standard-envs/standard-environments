@@ -89,7 +89,7 @@ async def _put(client, roles: dict, *, launch: str = "everyone", **top):  # noqa
 
 async def _set_up_roles(client) -> tuple[str, str]:  # noqa: ANN001
     """The reader on the admin's OpenAI key (codex) and the writer on their Anthropic
-    key (claude-code), saved; their two credential ids."""
+    key (claude-code), saved for Admins only; their two credential ids."""
     reader = await _credential(client)
     writer = await _credential(
         client, provider="anthropic", secret=ANTHROPIC_KEY, kind="api_key"
@@ -100,6 +100,7 @@ async def _set_up_roles(client) -> tuple[str, str]:  # noqa: ANN001
             "reader": {**CODEX_PICK, "credential_id": reader},
             "writer": {**CLAUDE_PICK, "credential_id": writer},
         },
+        launch="admins",
     )
     assert saved.status_code == 200, saved.text
     return reader, writer
@@ -214,12 +215,14 @@ async def test_a_plugin_waits_until_every_role_is_picked(
     """A run needs all its roles: with one role unpicked the plugin is not set up, and a
     launch is refused with nothing queued."""
     reader = await _credential(client)
-    saved = await _put(client, {"reader": {**CODEX_PICK, "credential_id": reader}})
+    saved = await _put(
+        client, {"reader": {**CODEX_PICK, "credential_id": reader}}, launch="admins"
+    )
     assert saved.status_code == 200, saved.text
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
-    assert await _options(client) == "not_set_up"
-    launched = await _launch(client, group_id=group_id)
+    assert await _options(client, ADMIN) == "not_set_up"
+    launched = await _launch(client, ADMIN, group_id=group_id)
 
     assert launched.status_code == 409, launched.text
     assert launched.json()["detail"]["code"] == "not_set_up"
@@ -234,7 +237,7 @@ async def test_a_launch_freezes_one_pick_and_one_gateway_route_per_role(
     reader, writer = await _set_up_roles(client)
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
-    launched = await _launch(client, group_id=group_id)
+    launched = await _launch(client, ADMIN, group_id=group_id)
 
     assert launched.status_code == 201, launched.text
     analysis_id = UUID(launched.json()["analysis_id"])
@@ -280,7 +283,9 @@ async def test_a_queued_run_stops_when_a_later_roles_credential_was_withdrawn(
     role it is."""
     await _set_up_roles(client)
     group_id = (await _custom_run_group(session, OWNER)).group_id
-    analysis_id = UUID((await _launch(client, group_id=group_id)).json()["analysis_id"])
+    analysis_id = UUID(
+        (await _launch(client, ADMIN, group_id=group_id)).json()["analysis_id"]
+    )
     analysis = await session.get(Analysis, analysis_id)
     assert (
         await plugin_runs.queued_run_refusal(session, analysis, "run-analysis") is None
@@ -295,6 +300,7 @@ async def test_a_queued_run_stops_when_a_later_roles_credential_was_withdrawn(
             "reader": {**CODEX_PICK, "credential_id": str(analysis.credential_id)},
             "writer": {**CLAUDE_PICK, "credential_id": replacement},
         },
+        launch="admins",
     )
     assert changed.status_code == 200, changed.text
     session.expire_all()
@@ -312,7 +318,7 @@ async def test_revoking_a_later_roles_credential_cancels_the_run(
     the first role's does."""
     _, writer = await _set_up_roles(client)
     job = await _job(session, OWNER)
-    launched = await _launch(client, job_ids=[job.job_id])
+    launched = await _launch(client, ADMIN, job_ids=[job.job_id])
     assert launched.status_code == 201, launched.text
 
     revoked = await client.delete(
@@ -332,7 +338,7 @@ async def test_a_route_written_with_no_route_id_takes_its_run_id(
     no `route_id`; that row must land, named as a default-role route is."""
     await _set_up_roles(client)
     job = await _job(session, OWNER)
-    launched = await _launch(client, job_ids=[job.job_id])
+    launched = await _launch(client, ADMIN, job_ids=[job.job_id])
     assert launched.status_code == 201, launched.text
     table = PluginRunGatewayRoute.__table__
     frozen = (await session.execute(sa.select(table).limit(1))).mappings().one()
@@ -393,7 +399,7 @@ async def test_a_plugin_with_no_roles_keeps_its_one_pick_in_its_settings(
     )
     saved = await client.put(
         "/settings/plugins/run-analysis",
-        json={"launch": "everyone", **CODEX_PICK, "credential_id": credential},
+        json={"launch": "admins", **CODEX_PICK, "credential_id": credential},
         headers=as_user(ADMIN),
     )
 
@@ -403,8 +409,52 @@ async def test_a_plugin_with_no_roles_keeps_its_one_pick_in_its_settings(
     row = await session.get(PluginSettings, "run-analysis")
     assert (row.agent, str(row.credential_id)) == ("codex", credential)
     group_id = (await _custom_run_group(session, OWNER)).group_id
-    analysis_id = UUID((await _launch(client, group_id=group_id)).json()["analysis_id"])
+    analysis_id = UUID(
+        (await _launch(client, ADMIN, group_id=group_id)).json()["analysis_id"]
+    )
     routes = list(await session.scalars(sa.select(PluginRunGatewayRoute)))
     assert [(r.run_id, r.role, r.route_id) for r in routes] == [
         (analysis_id, "default", analysis_id)
     ]
+
+
+async def test_on_everyone_each_role_runs_on_the_launchers_own_pick(
+    client, session, users
+) -> None:
+    """A launcher picks every role for themselves; the run freezes those credentials,
+    the admin's are not used, and a launcher with one role picked is refused."""
+    admins = await _credential(client)
+    opened = await _put(client, {"reader": {**CODEX_PICK, "credential_id": admins}})
+    assert opened.status_code == 200, opened.text
+    reader = await _credential(client, OWNER)
+    writer = await _credential(
+        client, OWNER, provider="anthropic", secret=ANTHROPIC_KEY, kind="api_key"
+    )
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+
+    async def pick(roles: dict) -> None:
+        """Save OWNER's own picks by role."""
+        saved = await client.put(
+            "/settings/plugins/mine/run-analysis",
+            json={"roles": roles},
+            headers=as_user(OWNER),
+        )
+        assert saved.status_code == 200, saved.text
+
+    await pick({"reader": {**CODEX_PICK, "credential_id": reader}})
+    partly = await _options(client)
+    await pick(
+        {
+            "reader": {**CODEX_PICK, "credential_id": reader},
+            "writer": {**CLAUDE_PICK, "credential_id": writer},
+        }
+    )
+    launched = await _launch(client, group_id=group_id)
+
+    assert partly == "not_picked"
+    assert launched.status_code == 201, launched.text
+    analysis_id = UUID(launched.json()["analysis_id"])
+    row = await session.get(Analysis, analysis_id)
+    later = await session.get(AnalysisRolePick, (analysis_id, "writer"))
+    assert row is not None and str(row.credential_id) == reader
+    assert later is not None and str(later.credential_id) == writer

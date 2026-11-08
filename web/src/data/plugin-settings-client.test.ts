@@ -8,6 +8,7 @@ import {
   fetchPluginSettings,
   pickFromRequest,
   routeRefusal,
+  saveOwnPluginPick,
   savePluginSettings,
   selectionOf,
 } from "./plugin-settings-client";
@@ -205,6 +206,23 @@ describe("plugin settings roles", () => {
 
     expect(roled!.roles).toEqual([{ role: "graph", clis: ["codex"], ...NOTHING, agent: "codex", credentialId: CREDENTIAL, gateway: "litellm" }]);
     expect(solo!.roles).toEqual([]);
+  });
+
+  it("saves a person's own pick on the mine route, with no launch switch", async () => {
+    const calls: [string, unknown][] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string, init: RequestInit) => {
+        calls.push([url, JSON.parse(String(init.body))]);
+        return Response.json({ ...PLUGIN_WIRE, roles: [] });
+      }),
+    );
+
+    await saveOwnPluginPick("alert-triage", NOTHING);
+
+    expect(calls).toHaveLength(1);
+    expect(calls[0]![0]).toMatch(/\/settings\/plugins\/mine\/alert-triage$/);
+    expect(calls[0]![1]).toEqual(PICK_WIRE);
   });
 
   it("writes a role's pick under its name, and nothing about roles for a one-pick plugin", async () => {

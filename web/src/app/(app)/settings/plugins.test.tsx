@@ -16,7 +16,10 @@ afterEach(() => {
   vi.restoreAllMocks();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
 });
-beforeEach(() => void vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]));
+beforeEach(() => {
+  vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+});
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
 const AGY_SECOND_CREDENTIAL_ID = "9b2f9c1e-3f0a-4a8e-9a55-2f4f5d0e6c11";
@@ -152,7 +155,7 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
   expect(screen.getByText("Supported harnesses: codex.")).toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Manage private skill revisions" })).toHaveAttribute("href", "/settings?section=skill-revisions");
   expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "how its runs are made" })).toBeInTheDocument();
+  expect(screen.getByRole("group", { name: "how your runs are made" })).toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
@@ -434,4 +437,47 @@ it("keeps recent runs in a four-row scroll viewport when a run is expanded", asy
   expect(await within(viewport).findByRole("button", { name: "result.json" })).toBeInTheDocument();
   expect(viewport).toHaveStyle({ maxHeight: "176px" });
   expect(within(viewport).getAllByRole("button", { name: /run group.*gpt-6\.1-sol.*ready/ })).toHaveLength(6);
+});
+
+it("gives a non-admin the same card, on their own pick, with no switch and no recent runs", async () => {
+  const user = userEvent.setup();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  const admins = vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([UNSET]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  const savedByAdmin = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(UNSET);
+  const saved = vi.spyOn(pluginsApi, "saveOwnPluginPick").mockResolvedValue(UNSET);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("group", { name: "how your runs are made" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("who can launch it")).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Recent runs" })).not.toBeInTheDocument();
+  expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
+  expect(admins).not.toHaveBeenCalled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(saved).toHaveBeenCalledWith("run-analysis", {
+    agent: null,
+    model: null,
+    credentialId: null,
+    agentOptions: {},
+    pickedModel: null,
+  });
+  expect(savedByAdmin).not.toHaveBeenCalled();
+});
+
+it("tells a non-admin when no plugin is open to everyone", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([]);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByText("No plugins are open to everyone right now.")).toBeInTheDocument();
 });

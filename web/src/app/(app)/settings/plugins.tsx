@@ -8,16 +8,19 @@ import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row
 import { useTargetPick } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import type { RunTargetSelection } from "@/contracts";
+import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
 import { useVault } from "@/data/hooks";
 import {
   fetchPluginRunArchive,
   fetchPluginRunFile,
   fetchPluginRunFiles,
+  fetchOwnPluginPicks,
   fetchPluginRuns,
   fetchPluginSettings,
   pickFromRequest,
   routeRefusal,
+  saveOwnPluginPick,
   savePluginSettings,
   selectionOf,
   type PluginLaunch,
@@ -44,7 +47,7 @@ function collapsedPluginRunHeight(row: HTMLElement, index: number): number {
   return summary.getBoundingClientRect().height + padding + border + rowGapBefore(row, index);
 }
 
-/** A save with nothing picked: the plugin waits until an admin picks. */
+/** A save with nothing picked: launches wait until a pick is saved. */
 const UNSET: PluginPick = {
   agent: null,
   model: null,
@@ -59,24 +62,31 @@ const LAUNCH_LABEL: Record<PluginLaunch, string> = {
   off: "Off",
 };
 
-/** The in-app plugins, each with who may launch it and the agent, model and credential
- *  its runs use. */
+/** The in-app plugins: an admin sees every one, with who may launch it; anyone else
+ *  sees those open to everyone. Each card holds the pick the viewer's runs use. */
 export function Plugins() {
-  const plugins = useQuery({ queryKey: PLUGINS_KEY, queryFn: ({ signal }) => fetchPluginSettings(signal) });
+  const { identity, capabilities } = useIdentity();
+  const plugins = useQuery({
+    queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
+    queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
+  });
   return (
     <div className="mx-auto max-w-6xl space-y-4 p-4">
       <p className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Plugins ship with the app and run on their own: one CLI with the plugin installed, in a
-        container of its own, with no benchmark job. Choose who may launch each one, and the CLI,
-        model and credential its runs use: one of your own sign-ins or API keys. Each run&apos;s agent
-        holds the credential while it reads the run&apos;s files, which their launcher wrote.
+        container of its own, with no benchmark job. {capabilities.isAdmin ? "Choose who may launch each one. " : null}
+        Choose the CLI, model and credential your runs use: one of your own sign-ins or API keys.
+        Each run&apos;s agent holds the credential while it reads the run&apos;s files.
       </p>
       <a href="/settings?section=skill-revisions" className="block text-sm underline">
         Manage private skill revisions
       </a>
       {plugins.isError ? <p role="alert" className="text-err">Could not read the plugins.</p> : null}
+      {plugins.data?.length === 0 ? (
+        <p className="text-[13px] text-muted">No plugins are open to everyone right now.</p>
+      ) : null}
       {plugins.data?.map((plugin) => (
-        <PluginForm key={plugin.plugin} plugin={plugin} />
+        <PluginForm key={plugin.plugin} plugin={plugin} admin={capabilities.isAdmin} />
       ))}
     </div>
   );
@@ -93,14 +103,14 @@ interface RoleReport {
 const SINGLE = "";
 
 /** One pick's run-form picker: the roster the plugin's CLIs (or a role's) draw on, the
- *  saved pick it reopens on, and the pick it reports as the admin changes it. */
+ *  saved pick it reopens on, and the pick it reports as the viewer changes it. */
 function PickSelector({
   label,
   saved,
   clis,
   onReport,
 }: {
-  label: string | null;
+  label: string;
   saved: PluginPick & Pick<PluginSettings, "gateway">;
   clis: readonly string[];
   onReport: (report: RoleReport) => void;
@@ -137,9 +147,7 @@ function PickSelector({
 
   return (
     <fieldset className="grid min-w-0 max-w-[340px] gap-3">
-      <legend className="mb-2 font-mono text-[10.5px] text-faint">
-        {label ? `how the ${label} role runs` : "how its runs are made"}
-      </legend>
+      <legend className="mb-2 font-mono text-[10.5px] text-faint">{label}</legend>
       <AgentSelector
         agents={agents}
         rows={pick.picker.rows}
@@ -171,9 +179,16 @@ function isSet(pick: PluginPick): boolean {
   return Boolean(pick.agent && pick.model && pick.credentialId);
 }
 
-/** One plugin's settings form: who may launch it, and the run form's own picker for
- *  how its runs are made, one for each role a plugin declares. */
-function PluginForm({ plugin }: { plugin: PluginSettings }) {
+/** The legend over a picker: on Everyone the viewer's own runs, otherwise the plugin's. */
+function pickLegend(launch: PluginLaunch, role: string | null): string {
+  const own = launch === "everyone";
+  return role ? `how ${own ? "your" : "the"} ${role} role runs` : `how ${own ? "your" : "its"} runs are made`;
+}
+
+/** One plugin's settings form: the run form's own picker for how its runs are made, one
+ *  for each role a plugin declares. An admin also sets who may launch it and sees its runs. */
+function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean }) {
+  const { identity } = useIdentity();
   const queryClient = useQueryClient();
   const [launch, setLaunch] = useState<PluginLaunch>(
     plugin.conversational && plugin.launch === "everyone" ? "admins" : plugin.launch,
@@ -187,18 +202,20 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
   const keys = roles.length > 0 ? roles.map((role) => role.role) : [SINGLE];
   const blocked = keys.some((key) => reports[key]?.blocked);
   const save = useMutation({
-    mutationFn: () =>
-      savePluginSettings(
-        plugin.plugin,
+    mutationFn: () => {
+      const picks =
         roles.length > 0
           ? {
-              launch,
               ...UNSET,
               rolePicks: Object.fromEntries(roles.map((role) => [role.role, reports[role.role]?.pick ?? UNSET])),
             }
-          : { launch, ...(reports[SINGLE]?.pick ?? UNSET) },
-      ),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY }),
+          : (reports[SINGLE]?.pick ?? UNSET);
+      return admin ? savePluginSettings(plugin.plugin, { launch, ...picks }) : saveOwnPluginPick(plugin.plugin, picks);
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: PLUGINS_KEY });
+      void queryClient.invalidateQueries({ queryKey: launchOptionsKey(identity.userId, identity.role) });
+    },
   });
   const setUp = roles.length > 0 ? roles.every(isSet) : isSet(plugin);
 
@@ -219,22 +236,29 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
           save.mutate();
         }}
       >
-        <label className="grid max-w-[340px] gap-1 font-mono text-[10.5px] text-faint">
-          who can launch it
-          <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-            {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
-              <option key={value} value={value}>
-                {LAUNCH_LABEL[value]}
-              </option>
-            ))}
-          </select>
-        </label>
+        {admin ? (
+          <label className="grid max-w-[340px] gap-1 font-mono text-[10.5px] text-faint">
+            who can launch it
+            <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
+              {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
+                <option key={value} value={value}>
+                  {LAUNCH_LABEL[value]}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
+        {admin && launch === "everyone" ? (
+          <p className="max-w-[340px] font-mono text-[11px] text-faint">
+            Everyone picks their own credential; no one runs on yours.
+          </p>
+        ) : null}
         {roles.length > 0 ? (
           roles.map((role) => (
-            <PickSelector key={role.role} label={role.role} saved={role} clis={role.clis} onReport={report(role.role)} />
+            <PickSelector key={role.role} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
           ))
         ) : (
-          <PickSelector label={null} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+          <PickSelector label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
         )}
         <div className="flex items-center gap-3 sm:col-span-2">
           {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
@@ -251,7 +275,7 @@ function PluginForm({ plugin }: { plugin: PluginSettings }) {
           ) : null}
         </div>
       </form>
-      <PluginRuns plugin={plugin.plugin} />
+      {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
       </div>
     </section>
   );
