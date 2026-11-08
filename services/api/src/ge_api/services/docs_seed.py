@@ -13,6 +13,8 @@ from ge_api.db.tables.docs import DocPage, DocPublication, DocRevision
 from ge_api.services import docs_content, docs_pages
 from ge_core.ports.identity import Principal
 
+NEW_TASKS_KEYS = {"tasks-create-benchmark", "tasks-build-agent"}
+
 
 def load_seed_guides() -> list[dict[str, Any]]:
     """Read the starter guide manifest and resolve per-guide JSON records."""
@@ -62,18 +64,31 @@ async def _claim_retired_targets(
     retired: set[str],
     occupied: set[str],
 ) -> None:
-    """Attach split keys retired from a legacy guide onto an existing owner draft."""
-    transferred = [
-        target
-        for target in entry.get("targets", [])
-        if target["key"] in retired and target["key"] not in occupied
-    ]
-    if not transferred:
-        return
+    """Attach split or newly added keys onto an existing owner draft."""
     page, draft_rev = await docs_pages.page_revision(session, page_id, "draft")
     blocks = json.loads(draft_rev.blocks)
     block_ids = set(docs_content.block_map(blocks))
-    targets = json.loads(draft_rev.targets) + [
+    draft_targets = json.loads(draft_rev.targets)
+    draft_keys = {target["key"] for target in draft_targets}
+    claimable = set(retired)
+    if "tasks-custom-benchmarks" in draft_keys or (
+        block_ids & {"create-custom-benchmark", "build-with-agent"}
+    ):
+        prior_rows = await session.scalars(
+            sa.select(DocRevision.targets).where(DocRevision.page_id == page_id)
+        )
+        ever_owned = {
+            target["key"] for row in prior_rows for target in json.loads(row)
+        }
+        claimable.update(NEW_TASKS_KEYS - ever_owned)
+    transferred = [
+        target
+        for target in entry.get("targets", [])
+        if target["key"] in claimable and target["key"] not in occupied
+    ]
+    if not transferred:
+        return
+    targets = draft_targets + [
         {
             "key": target["key"],
             "block_id": target["block_id"] if target["block_id"] in block_ids else None,

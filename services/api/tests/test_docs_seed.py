@@ -410,10 +410,30 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     existing_campaigns = await create(
         client, slug="campaigns", title="Campaigns", targets=[]
     )
+    existing_tasks = await create(
+        client,
+        slug="tasks",
+        title="Tasks",
+        targets=[
+            {"key": "tasks", "block_id": "intro"},
+            {"key": "tasks-custom-benchmarks", "block_id": "intro"},
+        ],
+    )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
     created = {page["slug"]: page for page in result.json()["created"]}
     assert "runs" in created and existing_campaigns["id"] in result.json()["existing"]
+    tasks_draft = (
+        await client.get(
+            f"/docs/pages/by-id/{existing_tasks['id']}?view=draft", headers=ADMIN
+        )
+    ).json()
+    assert {t["key"] for t in tasks_draft["targets"]} >= {
+        "tasks",
+        "tasks-custom-benchmarks",
+        "tasks-create-benchmark",
+        "tasks-build-agent",
+    }
     run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
     assert run_targets == {
         "runs": "runs-section-0",
@@ -433,6 +453,9 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
             f"/docs/pages/by-id/{benchmarks['id']}?view=draft", headers=ADMIN
         )
     ).json()
+    assert benchmarks_draft["title"] == "Custom Benchmarks"
+    assert benchmarks_draft["blocks"] == benchmarks["blocks"]
+    assert benchmarks_draft["source_refs"] == benchmarks["source_refs"]
     assert {t["key"] for t in benchmarks_draft["targets"]} == {"benchmarks", "task-qa"}
     await publish(client, created["runs"])
     await publish(client, campaigns_draft)
