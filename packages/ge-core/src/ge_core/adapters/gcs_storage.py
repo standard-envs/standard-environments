@@ -59,6 +59,7 @@ from ge_core.ports.storage import (
     enforce_materialisation_logical_size,
 )
 from ge_core.storage_stream import (
+    DEFAULT_UPLOAD_CONCURRENCY,
     SMALL_OBJECT_BYTES,
     STREAM_CHUNK_BYTES,
     UPLOAD_CHUNK_BYTES,
@@ -298,7 +299,7 @@ class GcsStorage:
         signing_service_account: str | None = None,
         http_pool_size: int = DEFAULT_HTTP_POOL_SIZE,
         max_concurrency: int | None = None,
-        upload_concurrency: int = 32,
+        upload_concurrency: int = DEFAULT_UPLOAD_CONCURRENCY,
         upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES,
     ) -> None:
         """Open the bucket; *upload_chunk_bytes* must be a multiple GCS accepts."""
@@ -337,6 +338,7 @@ class GcsStorage:
         #: without asking the provider for more concurrent requests than
         #: `max_concurrency` allows. See `StorageSettings.upload_concurrency`.
         self._object_uploads = asyncio.Semaphore(upload_concurrency)
+        self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads: dict[str, asyncio.Task[bool]] = {}
@@ -346,6 +348,11 @@ class GcsStorage:
     async def close(self) -> None:
         """Close the SDK client."""
         await asyncio.to_thread(self._client.close)
+
+    @property
+    def upload_concurrency(self) -> int:
+        """The `StorageSettings.upload_concurrency` this store was opened with."""
+        return self._upload_concurrency
 
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""

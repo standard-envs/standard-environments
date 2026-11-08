@@ -78,7 +78,10 @@ def build_object_storage(settings: Settings) -> ObjectStorage:
     """The object store the settings name: GCS, or a local directory store."""
     match settings.storage.backend:
         case StorageBackend.LOCAL:
-            return LocalFileStorage(settings.storage_root)
+            return LocalFileStorage(
+                settings.storage_root,
+                upload_concurrency=settings.storage.upload_concurrency,
+            )
         case StorageBackend.GCS:
             assert settings.storage.bucket is not None
             assert settings.storage.project is not None

@@ -76,7 +76,7 @@ authoring itself refuses to build.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime
@@ -877,7 +877,7 @@ async def read_import_attempts(
 def _first_publication_error(
     group: BaseExceptionGroup[BaseException],
 ) -> BaseException:
-    """The exception to re-raise from a cancelled upload `TaskGroup`.
+    """The exception to re-raise from a cancelled upload or presence-check `TaskGroup`.
 
     `PublicationRefused` first when the group holds one: it is the domain
     refusal callers handle, and a transient neighbour must not be allowed to
@@ -1041,9 +1041,9 @@ class PostgresDatasetPublisher:
         # What bounds them, stated correctly: `put_file` reaches
         # `_upload_file` without ever acquiring the adapter's `_object_uploads`
         # semaphore, so these are bounded by the adapter's API-call bound
-        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which only
-        # governs `put_dir_layered`. The fan-out here is one coroutine per
-        # object with no cap of its own.
+        # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which
+        # governs `put_dir_layered` and the presence check, not `put_file`. The
+        # fan-out here is one coroutine per object with no cap of its own.
         #
         # `TaskGroup` rather than `gather`: `gather` hands the first exception
         # to its awaiter and leaves every sibling *running*, so a publication
@@ -1105,8 +1105,22 @@ class PostgresDatasetPublisher:
         of the configured storage rather than of our own receipts on purpose --
         the question is what is retrievable now, not what we believe we sent.
         """
-        for record in validated.manifest.objects:
-            if not await self._storage.exists(record.digest):
+        digests = iter(record.digest for record in validated.manifest.objects)
+        try:
+            async with asyncio.TaskGroup() as group:
+                # Review note: both stores reject a bound under 1 when opened, and the
+                # port says at least 1, so this never starts zero workers.
+                for _ in range(self._storage.upload_concurrency):
+                    group.create_task(self._require_present(digests))
+        except BaseExceptionGroup as group_error:
+            # Unwrapped as in `upload`: `publish` catches `PublicationRefused`,
+            # which an exception group would walk past.
+            raise _first_publication_error(group_error) from group_error
+
+    async def _require_present(self, digests: Iterator[str]) -> None:
+        """Check digests from the shared iterator until it is empty or one is absent."""
+        for digest in digests:
+            if not await self._storage.exists(digest):
                 raise PublicationRefused("publication_conflict", kind="storage")
 
     async def _publish_locked(
