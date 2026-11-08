@@ -13,8 +13,19 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DSN = "postgresql+asyncpg://ge:ge@localhost:5432/ge_test_zero_gate"
 
 
+def lane_worker() -> str | None:
+    """This process's `gwN` slot, or none when it is not running on a lane."""
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker or worker == "master":
+        return None
+    if re.fullmatch(r"gw\d+", worker) is None:
+        raise ValueError("Zero tests require a gwN lane identity")
+    return worker
+
+
 def run_tests() -> None:
     """Run the npm suite in the pushed tree and remove its database."""
+    worker = lane_worker()
     dsn = os.environ.get("GE_API_TEST_DATABASE_URL", DEFAULT_DSN)
     parsed = urlsplit(dsn)
     if (
@@ -33,6 +44,7 @@ def run_tests() -> None:
 
     if not Path(testing.__file__).resolve().is_relative_to(ROOT / "services/api/src"):
         raise RuntimeError("ge_api.testing is outside the pushed tree")
+    dsn = testing.worker_database_url(dsn, worker)
     previous = os.environ.get("GE_API_CLOUD_SQL_INSTANCE")
     os.environ["GE_API_CLOUD_SQL_INSTANCE"] = ""
     try:

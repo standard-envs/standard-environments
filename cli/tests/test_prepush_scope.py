@@ -1729,8 +1729,8 @@ def test_unmapped_source_refuses_without_starting_any_checks(
 def test_selected_python_tests_run_through_the_bounded_runner(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The selection runs on the gate's four lanes within 4 GB, never `-n auto`, with
-    the hook's own runner and lock so an older pushed tree gets the same bounds."""
+    """The selection runs on the gate's one lane within 1 GB, never `-n auto`, with
+    the hook's own runner and slot so an older pushed tree gets the same bounds."""
     commands: list[list[str]] = []
     monkeypatch.setattr(gate, "run", commands.append)
     gate.execute([], python_roots=["services/worker/tests"])

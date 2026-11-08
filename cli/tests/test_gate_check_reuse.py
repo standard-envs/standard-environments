@@ -67,10 +67,10 @@ raise SystemExit(bounded_suite.main())
 
 @pytest.mark.parametrize("status", [0, 7])
 @pytest.mark.timeout(30, method="signal")
-def test_temp_contract_waits_for_the_active_suite_before_starting_pytest(
+def test_temp_contract_waits_for_a_free_lane_before_starting_pytest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: int
 ) -> None:
-    """A shared Makefile waits on the host lock and signals only successful work."""
+    """A shared Makefile waits for a lane slot and signals only successful work."""
     events = tmp_path / "events"
     os.mkfifo(events)
     channel = os.open(events, os.O_RDWR)
@@ -93,8 +93,7 @@ def test_temp_contract_waits_for_the_active_suite_before_starting_pytest(
     target.write_text('def test_guard():\n    """Stand in for the temp guard."""\n')
     locks = str(tmp_path / "locks")
     monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", locks)
-    holder: suite_lock.SuiteLock | None = suite_lock.SuiteLock()
-    holder.acquire()
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT)]
     completion = tmp_path / "completion"
     process = subprocess.Popen(
         [
@@ -120,16 +119,18 @@ def test_temp_contract_waits_for_the_active_suite_before_starting_pytest(
         stderr=subprocess.PIPE,
     )
     try:
-        assert select.select([channel], [], [], 30)[0], "contract emitted no event"
-        assert os.read(channel, 7) == b"queued\n"
+        assert process.stderr is not None
+        assert select.select([process.stderr], [], [], 30)[0], "lane wait was silent"
+        waiting = os.read(process.stderr.fileno(), 200)
+        assert b"lane-slot: waiting" in waiting, waiting
         assert not completion.exists()
-        holder.close()
-        holder = None
+        held[0].close()
+        held = held[1:]
         assert select.select([channel], [], [], 30)[0], "pytest never started"
         assert os.read(channel, 7) == b"pytest\n"
     finally:
-        if holder is not None:
-            holder.close()
+        for slots in held:
+            slots.close()
         try:
             stdout, stderr = process.communicate()
         finally:

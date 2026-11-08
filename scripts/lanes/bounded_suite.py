@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Run pytest targets in small chunks on a few lanes inside one memory and CPU cap,
-each lane under an xdist worker identity, which gives it the per-worker database."""
+"""Run pytest chunks on the budget's lanes, inside that budget's memory and CPU cap.
+Each lane gets an xdist worker id and that worker's own database."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ import ctypes
 import functools
 import os
 import platform
-import re
 import select
 import selectors
 import shlex
@@ -23,11 +22,16 @@ import time
 from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Protocol
 
 if __package__ != "scripts.lanes":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from scripts.suite_lock import CloneLease, HeldLocks, SuiteLock, make_gate_temp_dir
+from scripts.suite_lock import (
+    CloneLease,
+    acquire_slots,
+    make_gate_temp_dir,
+    note_holder,
+    serial_options,
+)
 
 
 @dataclass(frozen=True)
@@ -41,10 +45,10 @@ class Budget:
     background: bool
 
 
-#: A five-file chunk peaked at 0.9 GB, so four lanes fit 4 GB and two fit 2 GB, the
-#: most a recording may take beside its owner's work.
+#: A five-file chunk peaked at 0.9 GB, so a gate takes one lane and 1 GB. A
+#: recording takes two. Ten slots in the pool let that many runs share the machine.
 BUDGETS = {
-    "gate": Budget("gate", lanes=4, memory_mb=4096, cpus=4, background=False),
+    "gate": Budget("gate", lanes=1, memory_mb=1024, cpus=1, background=False),
     "recording": Budget("recording", lanes=2, memory_mb=2048, cpus=2, background=True),
 }
 #: A process's memory grows with every test it runs, so none runs more than this.
@@ -106,18 +110,6 @@ def limited_budget(budget: Budget) -> Budget:
     )
 
 
-class Lock(Protocol):
-    """A held lock a long run can hand over between chunks."""
-
-    def queued(self) -> bool:
-        """Whether another run waits for it."""
-        ...
-
-    def step_aside(self) -> None:
-        """Hand it to the waiting run and take it back afterwards."""
-        ...
-
-
 @functools.cache
 def capped() -> bool:
     """Whether a user scope here holds its memory, swap and CPU limits: one asked for
@@ -171,18 +163,6 @@ def enter(budget: Budget) -> None:
     if prefix := wrapper(budget):
         sys.stdout.flush()
         os.execvp(prefix[0], [*prefix, sys.executable, *sys.argv])
-
-
-def serial_options(options: str) -> str:
-    """*options* without an xdist worker count, which would start a pool per lane."""
-    kept: list[str] = []
-    words = iter(shlex.split(options))
-    for word in words:
-        if word in {"-n", "--numprocesses"}:
-            next(words, None)
-        elif not re.fullmatch(r"-n=?\w+|--numprocesses=.*", word):
-            kept.append(word)
-    return shlex.join(kept)
 
 
 #: Seconds between looks at the process table while lanes run.
@@ -440,7 +420,7 @@ def end_lanes(pids: Collection[int]) -> None:
                     exits.add(pid, group)
                     pinned[pid] = group
             # A member that left its group (`setsid`) is beyond every group signal, so
-            # awaiting it would hold the suite lock until that process chooses to exit.
+            # awaiting it would hold the lane slot until that process chooses to exit.
             for pid, group in pinned.items():
                 if pid in exits.members and _left_group(pid, group):
                     exits.remove(pid)
@@ -578,6 +558,8 @@ def _meaning(code: int) -> str:
     return "pytest could not run it"
 
 
+# Workers, slot_fds and holders stay three arguments. Both callers pass one
+# HeldSlots, and a missing map only skips the pid rewrite.
 def run(
     planned: list[list[str]],
     budget: Budget,
@@ -586,7 +568,9 @@ def run(
     python: str = sys.executable,
     cwd: Path | None = None,
     environment: dict[str, str] | None = None,
-    lock: Lock | None = None,
+    workers: list[int] | None = None,
+    slot_fds: tuple[int, ...] = (),
+    holders: dict[int, int] | None = None,
     on_chunk_exit: Callable[[list[str], int], None] | None = None,
 ) -> int:
     """Run *planned* chunks on *budget*'s lanes, printing each as it ends and telling
@@ -594,14 +578,15 @@ def run(
     environment = dict(os.environ if environment is None else environment)
     if "PYTEST_ADDOPTS" in environment:
         environment["PYTEST_ADDOPTS"] = serial_options(environment["PYTEST_ADDOPTS"])
+    pytest_args = shlex.split(serial_options(shlex.join(pytest_args)))
     plugins = str(Path(__file__).resolve().parent)
     path = os.pathsep.join(filter(None, [plugins, environment.get("PYTHONPATH")]))
     pending = list(planned)
     running: dict[int, tuple[subprocess.Popen[bytes], int, list[str], Path]] = {}
-    free = list(range(budget.lanes))
+    # A slot index is the worker id. Callers that hold no slot keep gw0, gw1, ...
+    free = list(range(budget.lanes) if workers is None else workers)
     codes: set[int] = set()
     fatal = started = 0
-    turn_started = False
     completed: list[int] = []
     over: set[int] = set()
     stop = threading.Event()
@@ -611,6 +596,17 @@ def run(
     scratch = Path(environment.get("TMPDIR") or LOGS)
     scratch.mkdir(parents=True, exist_ok=True)
     stops = _Stops()
+
+    def end(pids: list[int]) -> None:
+        """Name this runner each slot's holder, then end the groups: a waiter would
+        spin on an exited leader's pid, which reads as ready until it is reaped."""
+        try:
+            for pid in pids:
+                if holders and (owner := holders.get(running[pid][1])) is not None:
+                    note_holder(owner, os.getpid())
+        finally:
+            end_lanes(pids)
+
     with (
         tempfile.TemporaryDirectory(prefix="ge-bounded-suite-", dir=scratch) as logs,
         contextlib.closing(_Exits()) as exits,
@@ -618,10 +614,7 @@ def run(
         try:
             stops.take()
             while pending or running:
-                stepping = (
-                    lock is not None and turn_started and not fatal and lock.queued()
-                )
-                while pending and free and not fatal and not stepping:
+                while pending and free and not fatal:
                     lane = free.pop(0)
                     chunk = pending.pop(0)
                     started += 1
@@ -638,22 +631,20 @@ def run(
                             env=environment
                             | {"PYTEST_XDIST_WORKER": f"gw{lane}", "PYTHONPATH": path},
                             start_new_session=True,
+                            pass_fds=slot_fds,
                         )
+                        if holders and (owner := holders.get(lane)) is not None:
+                            note_holder(owner, process.pid)
                         running[process.pid] = (process, lane, chunk, log)
-                        turn_started = True
                         if not exits.add(process.pid):
                             completed.append(process.pid)
                 if not running:
-                    if not (stepping and lock is not None):
-                        break
-                    lock.step_aside()
-                    turn_started = False
-                    continue
+                    break
                 if not completed:
                     completed.extend(exits.wait(None))
                 pid = completed.pop(0)
                 process, lane, chunk, log = running[pid]
-                end_lanes([pid])  # the unreaped leader pins its process group
+                end([pid])  # the unreaped leader pins its process group
                 _, status = os.waitpid(pid, 0)
                 running.pop(pid)
                 process.returncode = code = exit_code(pid, status, over)
@@ -677,10 +668,10 @@ def run(
                         file=sys.stderr,
                         flush=True,
                     )
-                    end_lanes(list(running))
+                    end(list(running))
         finally:
             stop.set()
-            end_lanes(list(running))
+            end(list(running))
             stops.restore()
     if fatal:
         return fatal
@@ -690,7 +681,7 @@ def run(
 
 def main() -> int:
     """`BUDGET [--suite-lock [--clone-lock PATH]] TARGET... [-- PYTEST_ARGS...]`:
-    run bounded chunks, yielding the locks held to any run queued behind."""
+    run bounded chunks on lane slots. Pytest lets the clone lock go until it ends."""
     argv = sys.argv[1:]
     if not argv or argv[0] not in BUDGETS:
         print(
@@ -720,18 +711,30 @@ def main() -> int:
         f"{budget.memory_mb} MB and {budget.cpus} cores",
         flush=True,
     )
-    if not locked:
-        return run(planned, budget, pytest_args)
-    os.environ["TMPDIR"] = make_gate_temp_dir()
-    suite = SuiteLock()
+    if locked:
+        os.environ["TMPDIR"] = make_gate_temp_dir()
     clone = CloneLease.inherited(clone_path) if clone_path else None
+    released = False
+    if clone is not None:
+        clone.release()
+        released = True
     try:
-        suite.acquire()
-        lock = HeldLocks(suite, clone) if clone else suite
-        return run(planned, budget, pytest_args, lock=lock)
+        slots = acquire_slots(budget.lanes)
+        try:
+            return run(
+                planned,
+                budget,
+                pytest_args,
+                workers=slots.indexes,
+                slot_fds=slots.inherited,
+                holders=dict(zip(slots.indexes, slots.inherited, strict=False)),
+            )
+        finally:
+            slots.close()
     finally:
-        suite.close()
-        if clone:
+        if released and clone is not None:
+            clone.acquire()
+        if clone is not None:
             clone.close()
 
 
