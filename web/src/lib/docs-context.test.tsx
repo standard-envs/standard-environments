@@ -4,8 +4,9 @@ import { createRef } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
-import { DOCS_TARGETS, docsRouteTarget, docsTargetHostsPath } from "./docs-targets";
+import { DOCS_TARGETS, docsRouteTarget, docsTargetAccessible, docsTargetHostsPath } from "./docs-targets";
 import { SourceIntegration } from "@/app/(app)/harnesses/source-integration";
+import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
@@ -583,7 +584,7 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   }
   expect(docsRouteTarget("/runs")?.slug).toBe("runs");
   expect(docsRouteTarget("/campaigns")?.slug).toBe("campaigns");
-  expect(docsRouteTarget("/review")?.slug).toBe("runs");
+  expect(docsRouteTarget("/review")?.slug).toBe("review");
   for (const guide of seed) {
     const blockIds = new Set(guide.blocks.map(/** Collect each block ID in the seeded guide. */ (block) => block.id));
     for (const target of guide.targets ?? []) {
@@ -613,6 +614,18 @@ it("connects seeded guide targets to registered DOCS_TARGETS and reveals real Ta
   await waitFor(/** Wait for the real TaskPageSection to receive focus. */ () => expect(screen.getByRole("region", { name: "Runs" })).toHaveFocus());
   fireEvent.click(screen.getByText("Reveal task table"));
   expect(push).toHaveBeenCalledWith("/tasks");
+});
+
+it("gives every settings section a target gated like the section itself", /** Hold DOCS_TARGETS to the settings section registry. */ () => {
+  for (const section of SETTINGS_SECTIONS) {
+    const target = DOCS_TARGETS.find(/** Match the key the settings page derives. */ (item) => item.key === `settings-${section.id}`);
+    expect(target, section.id).toBeDefined();
+    expect(target && "audience" in target ? target.audience : "all", section.id).toBe(section.audience);
+  }
+  expect(docsTargetAccessible("settings-people", { isAdmin: true })).toBe(false);
+  expect(docsTargetAccessible("settings-people", { isOwner: true })).toBe(true);
+  expect(docsTargetAccessible("settings-plugins", { isAdmin: true })).toBe(true);
+  expect(docsTargetAccessible("settings-plugins", {})).toBe(false);
 });
 
 it("opens a collapsed details disclosure when revealing harnesses-integration and maps /harnesses/versions to harnesses-mine", /** Expand closed details targets on reveal and treat saved private versions as My harnesses hosts. */ async () => {

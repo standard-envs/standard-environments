@@ -233,6 +233,10 @@ Gently rounded and consistent. Controls use 10px corners, cards and panels 12px,
 
 Task QA message bubbles and the message input use white paper with neutral near-black text in both themes. The empty suggestions, conversation status, evidence and proposal details, export links, and Stop/Send controls stay in the surrounding slate chrome. Links, focus and error states retain their contrasting colors on paper, and fenced code stays dark.
 
+### Docs reader
+
+The reader stays white paper in both app themes, so documentation reads as its own surface beside the slate app: Paper fill, Paper Rule hairlines, Ink text, Ink Link accent, held in `docs-surface.module.css`. The guide title scales with the dock from 26px to 34px at weight 600, section headings are 22px, and body text is 15px at 1.7 line height with the article capped at 72ch. Navigation is a text list: labels share one left edge, the expand control follows the label, and the active row is a sky tint with no rule. Code is the one dark surface, Night Slate with 12px corners. A terminal has window lights and green prompts; a file has a title bar and syntax colors. Callouts are a 1px tinted outline on a 7% tint with an icon, never a left bar. Steps are numbered circles on a hairline rail, and diagrams use a white Mermaid theme.
+
 ### Inputs / Fields
 - **Style:** Slate Raised fill, a mid-slate outline, 10px corners.
 - **Focus:** the 2px Signal Sky outline.

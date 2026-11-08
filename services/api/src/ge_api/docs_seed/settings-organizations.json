@@ -1,0 +1,21 @@
+{
+  "slug": "settings-organizations",
+  "title": "Organizations",
+  "position": 3,
+  "parent_slug": "credentials",
+  "blocks": [
+    {"id": "settings-organizations-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "An organization is the ", "styles": {}}, {"type": "text", "text": "org", "styles": {"code": true}}, {"type": "text", "text": " in a task's ", "styles": {}}, {"type": "text", "text": "org/name", "styles": {"code": true}}, {"type": "text", "text": ". It controls who can publish and version evaluations under that name.", "styles": {}}], "children": []},
+    {"id": "settings-organizations-create-an-org", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Create an org", "styles": {}}], "children": []},
+    {"id": "settings-organizations-create-an-org-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Enter a ", "styles": {}}, {"type": "text", "text": "Name, as tasks write it", "styles": {"bold": true}}, {"type": "text", "text": " and an optional ", "styles": {}}, {"type": "text", "text": "Display name", "styles": {"bold": true}}, {"type": "text", "text": ", then select ", "styles": {}}, {"type": "text", "text": "Create org", "styles": {"bold": true}}, {"type": "text", "text": ". Publishing your first evaluation under an unclaimed name also claims it.", "styles": {}}], "children": []},
+    {"id": "settings-organizations-create-an-org-p-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "If you connected a GitHub organization under Repositories, ", "styles": {}}, {"type": "text", "text": "Create org from <login>", "styles": {"bold": true}}, {"type": "text", "text": " claims and links it in one step.", "styles": {}}], "children": []},
+    {"id": "settings-organizations-members", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Members", "styles": {}}], "children": []},
+    {"id": "settings-organizations-members-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Owners add people with ", "styles": {}}, {"type": "text", "text": "Add a member by email", "styles": {"bold": true}}, {"type": "text", "text": " and remove them with ", "styles": {}}, {"type": "text", "text": "Remove", "styles": {"bold": true}}, {"type": "text", "text": ". The last owner can't be removed.", "styles": {}}], "children": []},
+    {"id": "settings-organizations-members-p-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Link a ", "styles": {}}, {"type": "text", "text": "GitHub organization", "styles": {"bold": true}}, {"type": "text", "text": " to recognize its members automatically. They appear as ", "styles": {}}, {"type": "text", "text": "member through GitHub", "styles": {"code": true}}, {"type": "text", "text": ".", "styles": {}}], "children": []}
+  ],
+  "targets": [
+    {"key": "settings-organizations", "block_id": null},
+    {"key": "settings-organizations-create", "block_id": "settings-organizations-create-an-org"},
+    {"key": "settings-organizations-members", "block_id": "settings-organizations-members"}
+  ],
+  "source_refs": ["okf/architectures/task-orgs.md"]
+}

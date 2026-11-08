@@ -6,6 +6,10 @@ from pathlib import Path
 import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
+from ge_api.services.docs_seed import load_seed_guides
+
+GUIDES = len(load_seed_guides())
+
 
 @pytest.fixture(autouse=True)
 def authenticated_requests_only(api_app, monkeypatch):
@@ -23,17 +27,17 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_import_is_idempotent_and_private(client, users):
-    """Reimport retains all seven draft identities and does not publish them."""
+    """Reimport retains every draft identity and does not publish them."""
     assert (await client.post("/docs/seed", headers=READER)).status_code == 403
     first = await client.post("/docs/seed", headers=ADMIN)
     assert first.status_code == 200, first.text
     created = first.json()["created"]
-    assert len(created) == 7
+    assert len(created) == GUIDES
     edited = await edit(client, created[0], title="Private operator edit")
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.json() == {
         "created": [],
-        "skipped": 7,
+        "skipped": GUIDES,
         "existing": [p["id"] for p in created],
     }
     current = await client.get(
@@ -49,10 +53,10 @@ async def test_import_context_targets_point_to_their_named_sections(client, user
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
     expected = {
-        "campaigns": "Campaigns",
+        "campaigns": "Start or join",
         "runs": "Runs and results",
-        "review": "Human review",
-        "task-qa": "Community benchmarks and Task QA",
+        "review": "Review outputs",
+        "task-qa": "Task QA",
     }
     found = {}
     for page in result.json()["created"]:
@@ -134,15 +138,16 @@ async def test_concurrent_first_imports_create_each_guide_once(
             return_exceptions=True,
         )
     assert len(backends) == 2
-    assert len(created["created"]) == 7
+    assert len(created["created"]) == GUIDES
     assert skipped == {
         "created": [],
-        "skipped": 7,
+        "skipped": GUIDES,
         "existing": [page["id"] for page in created["created"]],
     }
     async with factory() as session:
         assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage))
+            == GUIDES
         )
 
 
@@ -211,7 +216,7 @@ async def test_import_keeps_existing_context_bindings(client, users):
     )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert len(result.json()["created"]) == 7
+    assert len(result.json()["created"]) == GUIDES
     credentials = next(
         page for page in result.json()["created"] if page["slug"] == "credentials"
     )
@@ -235,15 +240,17 @@ async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
     assert pages.json()["total"] == 1
 
 
-async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users):
-    """Registry has no default binding until its own guidance is available."""
+async def test_import_binds_registry_only_to_its_own_guide(client, users):
+    """Registry help opens the Registry guide and no unrelated one."""
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert all(
-        target["key"] != "registry"
+    holders = [
+        page["slug"]
         for page in result.json()["created"]
         for target in page["targets"]
-    )
+        if target["key"] == "registry"
+    ]
+    assert holders == ["registry"]
 
 
 async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
@@ -463,12 +470,14 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     assert tasks_after_reimport["revision_id"] == trimmed_tasks["revision_id"]
     assert tasks_after_reimport["targets"] == trimmed_tasks["targets"]
     run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
-    assert run_targets == {
-        "runs": "runs-section-0",
-        "review": "runs-section-review",
-        "run-agent": "runs-section-agent",
-        "run-grading": "runs-section-grading",
-        "run-execution": "runs-section-execution",
+    assert run_targets == {"runs": "runs-section-0"}
+    assert {t["key"]: t["block_id"] for t in created["run-setup"]["targets"]} == {
+        "run-agent": "run-setup-agent",
+        "run-grading": "run-setup-grading",
+        "run-execution": "run-setup-execution",
+    }
+    assert {t["key"]: t["block_id"] for t in created["review"]["targets"]} == {
+        "review": "review-review-outputs",
     }
     campaigns_draft = (
         await client.get(
@@ -507,6 +516,8 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         "task-qa": None,
     }
     await publish(client, created["runs"])
+    await publish(client, created["run-setup"])
+    await publish(client, created["review"])
     await publish(client, campaigns_draft)
     await publish(client, benchmarks_draft)
     starting_runs_pub = (
@@ -533,3 +544,184 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         )
     ).json()
     assert task_qa_pub["targets"] == []
+
+
+def _guide(slug, *targets, text="Body", title=None, parent=None):
+    """Build one seed entry in the shape the checked-in guide files use."""
+    return {
+        "slug": slug,
+        "title": title or slug.title(),
+        "position": 0,
+        "blocks": [block(text)],
+        "targets": [{"key": key, "block_id": "intro"} for key in targets],
+        "source_refs": ["okf/architectures/in-app-docs.md"],
+        **({"parent_slug": parent} if parent else {}),
+    }
+
+
+def _seed(monkeypatch, *entries):
+    """Make the update read these guides instead of the checked-in files."""
+    from ge_api.services import docs_seed
+
+    monkeypatch.setattr(docs_seed, "load_seed_guides", lambda: list(entries))
+
+
+async def _update(client, publish=False, headers=ADMIN):
+    """Call the operator update route."""
+    return await client.post(
+        "/docs/seed/update", headers=headers, json={"publish": publish}
+    )
+
+
+async def _draft(client, slug):
+    """Read an operator's current draft of one guide."""
+    response = await client.get(f"/docs/pages/{slug}?view=draft", headers=ADMIN)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+async def test_update_replaces_a_draft_and_keeps_the_old_one_in_history(
+    client, users, monkeypatch
+):
+    """An operator's edit is replaced by the file and stays restorable."""
+    _seed(monkeypatch, _guide("alpha", text="First"))
+    assert (await _update(client, headers=READER)).status_code == 403
+    assert (await _update(client)).json()["created"] == ["alpha"]
+    edited = await edit(client, await _draft(client, "alpha"), title="Operator edit")
+    _seed(monkeypatch, _guide("alpha", text="Second"))
+    result = await _update(client)
+    assert result.status_code == 200, result.text
+    assert result.json()["updated"] == ["alpha"]
+    current = await _draft(client, "alpha")
+    assert current["title"] == "Alpha"
+    assert current["blocks"][0]["content"][0]["text"] == "Second"
+    history = await client.get(f"/docs/pages/{current['id']}/history", headers=ADMIN)
+    assert edited["revision_id"] in {r["id"] for r in history.json()["items"]}
+    assert (await client.get("/docs/pages", headers=READER)).json()["total"] == 0
+
+
+async def test_update_writes_nothing_on_a_second_run(client, users, monkeypatch):
+    """An unchanged guide appends no revision and publishes nothing again."""
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "runs"))
+    assert (await _update(client, publish=True)).status_code == 200
+    before = (await _draft(client, "beta"))["revision_id"]
+    repeated = (await _update(client, publish=True)).json()
+    assert repeated == {
+        "created": [],
+        "updated": [],
+        "unchanged": ["alpha", "beta"],
+        "published": [],
+    }
+    assert (await _draft(client, "beta"))["revision_id"] == before
+
+
+@pytest.mark.parametrize(
+    ("first", "second"), [("alpha", "beta"), ("beta", "alpha")], ids=["down", "up"]
+)
+async def test_update_moves_a_target_between_guides_in_either_order(
+    client, users, monkeypatch, first, second
+):
+    """A key can move to a guide before or after its old owner in the manifest."""
+    _seed(monkeypatch, _guide(first, "campaigns"), _guide(second))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide(first), _guide(second, "campaigns"))
+    moved = await _update(client, publish=True)
+    assert moved.status_code == 200, moved.text
+    published = await client.get("/docs/pages", headers=READER)
+    owners = {
+        p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
+    }
+    assert owners == {first: [], second: ["campaigns"]}
+
+
+async def test_update_refuses_one_page_matching_two_guides(client, users, monkeypatch):
+    """A page renamed onto another guide's slug stops the update before any write."""
+    page = await create(client, slug="alpha", targets=[])
+    await publish(client, page)
+    renamed = await edit(client, page, slug="beta")
+    _seed(monkeypatch, _guide("alpha", text="First"), _guide("beta", text="Second"))
+    result = await _update(client, publish=True)
+    assert result.status_code == 409, result.text
+    assert (await _draft(client, "beta"))["revision_id"] == renamed["revision_id"]
+
+
+async def test_publishing_a_guide_after_update_drafts_takes_its_key(
+    client, users, monkeypatch
+):
+    """A key that moved in a draft-only update publishes without a conflict."""
+    _seed(monkeypatch, _guide("alpha", "campaigns"), _guide("beta"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"))
+    assert (await _update(client, publish=False)).status_code == 200
+    await publish(client, await _draft(client, "beta"))
+    published = await client.get("/docs/pages", headers=READER)
+    owners = {
+        p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
+    }
+    assert owners == {"alpha": [], "beta": ["campaigns"]}
+
+
+async def test_update_releases_a_target_held_by_a_page_outside_the_files(
+    client, users, monkeypatch
+):
+    """An operator page that held the key gives it up on both sides."""
+    other = await create(client, slug="operator-page", targets=[])
+    other = await edit(
+        client, other, targets=[{"key": "registry", "block_id": "intro"}]
+    )
+    await publish(client, other)
+    _seed(monkeypatch, _guide("alpha", "registry"))
+    result = await _update(client, publish=True)
+    assert result.status_code == 200, result.text
+    published = await client.get("/docs/pages", headers=READER)
+    owners = {
+        p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
+    }
+    assert owners == {"operator-page": [], "alpha": ["registry"]}
+
+
+async def test_update_publishes_a_child_guide_with_its_parent(
+    client, users, monkeypatch
+):
+    """A new nested guide publishes in the same step as its new parent."""
+    _seed(monkeypatch, _guide("alpha"), _guide("child", parent="alpha"))
+    result = await _update(client, publish=True)
+    assert result.status_code == 200, result.text
+    assert result.json()["published"] == ["alpha", "child"]
+    pages = (await client.get("/docs/pages", headers=READER)).json()["items"]
+    parent = next(p for p in pages if p["slug"] == "alpha")
+    assert next(p for p in pages if p["slug"] == "child")["parent_id"] == parent["id"]
+
+
+async def test_update_changes_nothing_when_any_guide_fails(
+    isolated_engine, monkeypatch
+):
+    """One invalid guide leaves every committed draft and publication as it was."""
+    import sqlalchemy as sa
+    from fastapi import HTTPException
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from ge_api.db.tables import User
+    from ge_api.db.tables.docs import DocPage
+    from ge_api.services import docs_pages, docs_seed
+    from ge_core.ports.identity import Principal, Role
+
+    factory = async_sessionmaker(
+        isolated_engine, expire_on_commit=False, autoflush=False
+    )
+    async with factory() as session, session.begin():
+        session.add(User(user_id="seed-operator", role=Role.ADMIN))
+    principal = Principal(user_id="seed-operator", role=Role.ADMIN)
+    _seed(monkeypatch, _guide("alpha", text="First"))
+    async with factory() as session:
+        await docs_seed.update_guides(session, principal, publish=True)
+    _seed(monkeypatch, _guide("alpha", "runs", text="Second"), _guide("beta", "runs"))
+    async with factory() as session:
+        with pytest.raises(HTTPException) as failure:
+            await docs_seed.update_guides(session, principal, publish=True)
+    assert failure.value.status_code == 409
+    async with factory() as session:
+        pages = list(await session.scalars(sa.select(DocPage)))
+        assert len(pages) == 1
+        _, draft = await docs_pages.page_revision(session, pages[0].id, "draft")
+        assert json.loads(draft.blocks)[0]["content"][0]["text"] == "First"
