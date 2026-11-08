@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs/gateway-keys-concise"
+  at: "2026-11-08T23:33:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for gateway and per-guide references: it names docs_seed/*.json only as a glob and says nothing about this guide. The change trims one guide's text; the note was not re-read in full."
