@@ -3316,7 +3316,7 @@ through the gateway, and none reaches a CLI directly: launch freezes a
 `plugin_run_gateway_routes` row for the CLI's own model id, priced by `admit_own_key_price`
 as a job's own-key route is, the CLI keeping its own protocol and the key's provider being the
 upstream. A deployment with no gateway, or user-funded routing off, refuses the launch
-(`gateway_required`). 
+(`gateway_required`).
 
 Since 2026-11-07 a fifth row, `langgraph`, is a runner row (`[cli.run] command`): it has no
 vendor binary, so it pins no artifact and `pinned_clis` install, check and verify skip it.
