@@ -37,6 +37,7 @@ from ge_api.services.plugin_runs import (
     freeze_gateway_route,
     load,
     parties_active,
+    picked_model,
 )
 from ge_api.services.run_group_membership import (
     credited_membership,
@@ -657,11 +658,11 @@ async def create_session(
     principal: Principal,
     request: QaCreate,
     *,
-    services: Services | None = None,
+    services: Services,
     catalogs: ModelCatalogService | None = None,
 ) -> TaskQaSession:
     """Freeze the admin's plugin pick when starting a private conversation, with its
-    own-key gateway route when the credential is an API key the gateway can reach."""
+    own-key gateway route when the credential is an API key, which has no other."""
     found = conversational_plugin(request.plugin)
     await validate_execution_capacity(
         db, request.context.model_dump(mode="json"), principal
@@ -682,6 +683,12 @@ async def create_session(
         db, principal, request.benchmark_id, request.context.model_dump(mode="json")
     )
     await validate_execution_capacity(db, context, principal)
+    credential = await db.get(UserCredential, settings.credential_id)
+    pick = (
+        picked_model(settings.model, settings.picked_model, credential)
+        if credential is not None
+        else None
+    )
     row = TaskQaSession(
         owner_id=principal.user_id,
         plugin=found.name,
@@ -691,15 +698,14 @@ async def create_session(
         plugin_version=found.version,
         skill_text=found.skill_entry.read_text(),
         agent=settings.agent,
-        model=settings.picked_model or settings.model,
+        model=pick.cli_model if pick else settings.picked_model or settings.model,
         effort=settings.agent_options.get("reasoning_effort"),
         credential_id=settings.credential_id,
     )
     await runtime_allowed(db, row, principal)
     db.add(row)
     await db.flush()
-    credential = await db.get(UserCredential, row.credential_id)
-    if services is not None and credential is not None:
+    if credential is not None:
         try:
             route = await freeze_gateway_route(
                 db,
@@ -710,6 +716,8 @@ async def create_session(
                 cli=row.agent,
                 cli_model=row.model,
             )
+        except PluginRunRefused as exc:
+            raise HTTPException(409, str(exc)) from exc
         except JobSubmissionRefused as exc:
             raise HTTPException(
                 409, "The plugin's credential is not usable; an admin must replace it"

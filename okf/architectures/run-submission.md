@@ -3309,10 +3309,14 @@ An admin picks a CLI, model and credential on Settings → Plugins. Only CLIs wh
 row carries run instructions (`pinned_clis.toml` `[cli.run]`: Codex, AGY, Claude Code and,
 since 2026-10-27, Grok Build) are offered to a one-shot plugin; Task QA offers only the rows
 with a conversation adapter, so not Grok Build. Each runs on
-the admin's own sign-in or API key for that CLI's provider; platform and OpenRouter routes
-are refused with the reason. Since 2026-11-07 an API key whose provider has an own-key
-gateway row is routed through the gateway: launch freezes a `plugin_run_gateway_routes` row
-for the CLI's own model id, priced by `admit_own_key_price` as a job's own-key route is. `POST /analyses/launch` checks the settings, the credential's
+the admin's own sign-in for that CLI's provider, or on an API key of any provider the gateway
+can call (a CLI whose row takes no key, Antigravity and Grok Build, takes a sign-in only);
+platform-funded routes are refused with the reason. Since 2026-11-07 every API key is routed
+through the gateway, and none reaches a CLI directly: launch freezes a
+`plugin_run_gateway_routes` row for the CLI's own model id, priced by `admit_own_key_price`
+as a job's own-key route is, the CLI keeping its own protocol and the key's provider being the
+upstream. A deployment with no gateway, or user-funded routing off, refuses the launch
+(`gateway_required`). `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
 queued returns it. Cancel marks the analysis `cancelled` and then cancels its workflow, so a running stage stops at its next heartbeat.
@@ -3402,8 +3406,8 @@ retries through worker restarts with no attempt cap, so a run staged across seve
 is delayed, not failed; a refusal fails it at once with its own message (2026-11-02,
 [temporal-orchestration](temporal-orchestration.md)). It writes the admin's credential to a
 per-run secret `ge-plugin-<analysis_id>` that names only the plugin job's account as reader,
-or for a gateway-routed run the key it mints for the CLI's model after writing the login's
-entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
+or, for an API-key run (every one is gateway-routed), the key it mints for the CLI's model after
+writing the login's entry, with the gateway's address on the order (`gateway_base_url`); and starts one execution of the Cloud Run job `ge-plugin-run` with the run's order as its
 only env (`plugin_exec.PluginOrder`). It looks at the execution each time its
 workflow is woken: the execution's `/Jobs.RunJob` audit entry on the `ge-run-events` subscription, the reconcile's
 listing of the job's executions (every `reconcile_interval_seconds`), a status change on the analysis row, or the

@@ -68,15 +68,18 @@ from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
     CredentialRole,
+    provider_display_name,
 )
 from ge_core.models.model_providers import (
+    ModelProvider,
     litellm_byok_provider,
+    own_key_model,
     provider_for_harness,
 )
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses
 from ge_core.plugin_exec import gateway_channel
-from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS
+from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
@@ -158,6 +161,12 @@ logger = logging.getLogger(__name__)
 
 #: What a launcher hears about an unusable analysis credential they do not own.
 _UNUSABLE = "the analysis credential is not usable; an admin must replace it"
+
+#: Why an API-key run is refused where the deployment cannot route it.
+_NO_GATEWAY = (
+    "an API key reaches a plugin's CLI only through the gateway, and this "
+    "deployment has none set up or user-funded routing is off"
+)
 
 _REFUSALS = {
     "off": "an admin has switched this plugin off",
@@ -244,13 +253,36 @@ class PluginPick:
     picked_model: str | None = None
 
 
+def _gateway_pair(
+    agent: str, credential: UserCredential
+) -> tuple[ModelProvider, GatewayChannel]:
+    """The key's own-key row (the upstream) and the harness's gateway channel (its own
+    protocol); a refusal names the one that is missing."""
+    row = pinned_cli(agent)
+    channel = gateway_channel(row.run) if row is not None and row.run else None
+    if channel is None:
+        raise PluginRunRefused(
+            f"{agent} takes a sign-in only; it has no API-key gateway route",
+            code="route_not_offered",
+        )
+    own_key = litellm_byok_provider(credential.provider)
+    if own_key is None or own_key.upstream is None:
+        raise PluginRunRefused(
+            f"the gateway cannot call {provider_display_name(credential.provider)} "
+            "API keys",
+            code="route_not_offered",
+        )
+    return own_key, channel
+
+
 def _check_route(
     agent: str | None,
     credential: UserCredential | None,
     *,
     conversational: bool = False,
 ) -> None:
-    """Refuse a CLI with no run instructions, or a credential it cannot run with."""
+    """Refuse a CLI with no run instructions, or a credential it cannot run with: a
+    sign-in of its own provider, or an API key the gateway can call."""
     if agent is None:
         return
     allowed = plugin_clis(conversational=conversational)
@@ -259,18 +291,59 @@ def _check_route(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
             code="cli_cannot_run",
         )
+    if credential is None:
+        return
+    if credential.kind is CredentialKind.API_KEY:
+        _gateway_pair(agent, credential)
+        return
     provider = provider_for_harness(agent)
-    if credential is not None and (
+    if (
         credential.kind not in PLUGIN_CREDENTIAL_KINDS
         or provider is None
         or credential.provider != provider.credential_provider
         or credential.kind not in provider.credential_kinds
     ):
         raise PluginRunRefused(
-            f"plugins run {agent} with its own sign-in or API key; "
-            "gateway and OpenRouter routes are not offered",
+            f"plugins run {agent} on its own provider's sign-in, or on an API key "
+            "the gateway can call",
             code="route_not_offered",
         )
+
+
+def picks_through_gateway(agent: str | None, credential: UserCredential | None) -> bool:
+    """Whether the picker offers this pick as a gateway route: an API key that is not
+    the harness's own provider's (`agents` lists the native one as a plain route)."""
+    if credential is None or credential.kind is not CredentialKind.API_KEY:
+        return False
+    provider = provider_for_harness(agent) if agent else None
+    return provider is None or credential.provider != provider.credential_provider
+
+
+@dataclass(frozen=True)
+class PickedModel:
+    """A saved pick as a run freezes it: the name the catalog check reads, the CLI's
+    own model id (what the run's key serves), and the id to store beside the name."""
+
+    name: str
+    cli_model: str
+    stored: str | None
+
+
+def picked_model(
+    model: str, picked: str | None, credential: UserCredential
+) -> PickedModel:
+    """A pick as the key's own-key row names it, as a job's does (`own_key_model`); the
+    picker saves a gateway selection id (`agents._own_key_choices`). Others are kept."""
+    own_key = (
+        litellm_byok_provider(credential.provider)
+        if credential.kind is CredentialKind.API_KEY
+        else None
+    )
+    named = own_key_model(own_key, picked or model) if own_key else None
+    if own_key is None or named is None:
+        return PickedModel(model, picked or model, picked)
+    cli_model = named.removeprefix(f"{own_key.harbor_model_prefix}/")
+    return PickedModel(named, cli_model, cli_model)
 
 
 async def save_settings(
@@ -481,9 +554,10 @@ async def launch_plugin_run(
         )([credential.credential_id])
         # Review (PR 827), edge case: `picked_model` is the same catalog choice's CLI
         # id (settings `pickFromRequest`); only a hand-built admin request splits them.
+        pick = picked_model(row.model, row.picked_model, credential)
         await validate_models_for_selected_credential(
             session,
-            models=[row.model],
+            models=[pick.name],
             selected={CredentialRole.AGENT: credential},
             catalogs=api.credential_model_catalogs,
             service=catalogs,
@@ -497,7 +571,7 @@ async def launch_plugin_run(
             credential,
             run_id=analysis_id,
             cli=row.agent,
-            cli_model=row.picked_model or row.model,
+            cli_model=pick.cli_model,
         )
     except (CredentialUnusable, JobSubmissionRefused) as exc:
         # The launcher may not own the credential: a fixed message, the detail logged.
@@ -528,9 +602,9 @@ async def launch_plugin_run(
         target_kind=spec.kind,
         group_id=spec.group_id,
         producer=f"{found.name}@{found.version}",
-        model=row.model,
+        model=pick.name,
         agent=row.agent,
-        picked_model=row.picked_model,
+        picked_model=pick.stored,
         effort=_effort(row.agent_options),
         credential_id=credential.credential_id,
         submitted_by=principal.user_id,
@@ -582,26 +656,19 @@ async def freeze_gateway_route(
     cli: str,
     cli_model: str,
 ) -> PluginRunGatewayRoute | None:
-    """The run's own-key gateway route, priced now; None keeps the credential direct:
-    a sign-in, a provider or CLI the gateway cannot reach, or no gateway here."""
+    """The run's own-key gateway route, priced now; None for a sign-in. An API key
+    reaches a CLI only through the gateway, so it is refused where none can route it."""
+    if credential.kind is not CredentialKind.API_KEY:
+        return None
     lifecycle = services.gateway_route_lifecycle
-    row = litellm_byok_provider(credential.provider)
-    cli_row = pinned_cli(cli)
-    channel = (
-        gateway_channel(cli_row.run)
-        if cli_row is not None and cli_row.run is not None
-        else None
-    )
     if (
-        credential.kind is not CredentialKind.API_KEY
-        or lifecycle is None
+        lifecycle is None
         or catalogs is None
         or not services.settings.cheaperinference_byok_enabled
-        or row is None
-        or row.upstream is None
-        or channel is None
     ):
-        return None
+        raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
+    row, channel = _gateway_pair(cli, credential)
+    assert row.upstream is not None
     # The CLI runs the provider's own id, so that id is what the key must serve.
     named = f"{row.harbor_model_prefix}/{cli_model}"
     upstream_model = f"{row.upstream.litellm_provider}/{cli_model}"

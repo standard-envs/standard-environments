@@ -5156,6 +5156,8 @@ class PluginSettingsRead(PluginSettingsWrite):
     #: The CLIs that can run a plugin (pinned rows with run instructions).
     clis: list[str]
     updated_at: datetime | None = None
+    #: Set when the saved pick is a gateway route, so the picker reopens on it.
+    gateway: Literal["litellm"] | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

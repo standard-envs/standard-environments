@@ -13,6 +13,7 @@ from test_plugin_runs_api import (
     ADMIN,
     _catalog_admits_the_model,  # noqa: F401 (autouse fixture)
     _counts,
+    _deployment_has_its_gateway,  # noqa: F401 (autouse fixture)
     _launch,
     _set_up,
 )

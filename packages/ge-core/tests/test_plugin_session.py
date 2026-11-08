@@ -952,7 +952,7 @@ def test_a_gateway_generation_reaches_its_cli_at_the_gateway_address(
     tmp_path, monkeypatch
 ):
     """A gateway-routed generation's CLI gets the gateway's address for its protocol;
-    a direct one gets none, and a sign-in is never a gateway key."""
+    a sign-in is never a gateway key."""
     from ge_core.pinned_clis import pinned_cli
 
     seen = {}
@@ -962,7 +962,7 @@ def test_a_gateway_generation_reaches_its_cli_at_the_gateway_address(
     row = pinned_cli("codex")
     keyed = order().model_copy(update={"credential": CredentialKind.API_KEY})
     tools = (Path("codex"), Path("launcher"))
-    for name in ("routed", "direct", "signin"):
+    for name in ("routed", "signin"):
         (tmp_path / name).mkdir()
 
     runtime._session_command(
@@ -973,9 +973,6 @@ def test_a_gateway_generation_reaches_its_cli_at_the_gateway_address(
         *tools,
     )
     assert seen["OPENAI_BASE_URL"] == "https://gateway.example/v1"
-    seen.clear()
-    runtime._session_command(keyed, "sk-x", row, tmp_path / "direct", *tools)
-    assert "OPENAI_BASE_URL" not in seen
     with pytest.raises(ValueError, match="gateway key"):
         runtime._session_command(
             order(gateway_base_url="https://gateway.example"),
@@ -984,3 +981,57 @@ def test_a_gateway_generation_reaches_its_cli_at_the_gateway_address(
             tmp_path / "signin",
             *tools,
         )
+
+
+def test_a_codex_gateway_generation_has_the_named_provider_file(tmp_path, monkeypatch):
+    """A routed conversation's HOME holds the same named provider a one-shot run's
+    does, at the gateway's address; a sign-in's holds none."""
+    from ge_core.pinned_clis import pinned_cli
+
+    monkeypatch.setattr(runtime, "sandboxed", lambda command, *, home, env, launcher: 0)
+    keyed = order().model_copy(
+        update={
+            "credential": CredentialKind.API_KEY,
+            "gateway_base_url": "https://gateway.example",
+        }
+    )
+    (tmp_path / "routed").mkdir()
+    (tmp_path / "signin").mkdir()
+    tools = (Path("codex"), Path("launcher"))
+
+    runtime._session_command(
+        keyed, "sk-x", pinned_cli("codex"), tmp_path / "routed", *tools
+    )
+    runtime._session_command(
+        order(), "x", pinned_cli("codex"), tmp_path / "signin", *tools
+    )
+
+    config = (tmp_path / "routed/.codex/config.toml").read_text()
+    assert 'base_url = "https://gateway.example/v1"' in config and "sk-x" not in config
+    assert not (tmp_path / "signin/.codex").exists()
+
+
+def test_an_api_key_generation_with_no_gateway_address_is_refused(
+    tmp_path, monkeypatch
+):
+    """An API key reaches a CLI only as the generation's gateway key, so a keyed order
+    with no address is refused before the key is written into the home."""
+    from ge_core.pinned_clis import pinned_cli
+
+    seen = []
+    monkeypatch.setattr(
+        runtime, "sandboxed", lambda command, *, home, env, launcher: seen.append(env)
+    )
+    keyed = order().model_copy(update={"credential": CredentialKind.API_KEY})
+
+    with pytest.raises(ValueError, match="only through the gateway"):
+        runtime._session_command(
+            keyed,
+            "sk-x",
+            pinned_cli("codex"),
+            tmp_path,
+            Path("codex"),
+            Path("launcher"),
+        )
+
+    assert seen == [] and not list(tmp_path.glob(".plugin-api-key"))

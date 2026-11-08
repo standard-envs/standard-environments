@@ -6,6 +6,7 @@ import {
   fetchPluginRunFiles,
   fetchPluginRuns,
   pickFromRequest,
+  routeRefusal,
   selectionOf,
 } from "./plugin-settings-client";
 
@@ -44,6 +45,21 @@ describe("pickFromRequest", () => {
   });
 });
 
+describe("routeRefusal", () => {
+  const target = { harness: "claude-code", providerModelId: "gpt-6-luna", credentialId: CREDENTIAL };
+
+  it("takes an own-key pick through the gateway, as a native pick, whatever the key's provider", () => {
+    expect(routeRefusal({ selection: [target], credentialId: CREDENTIAL, gateway: "litellm" })).toBeNull();
+    expect(routeRefusal({ selection: "codex", model: "openai/gpt-6-luna", credentialId: CREDENTIAL })).toBeNull();
+  });
+
+  it("refuses a platform-funded pick, which names no credential of the admin's own", () => {
+    const message = routeRefusal({ selection: [{ harness: "claude-code", gateway: "litellm" }], gateway: "litellm" });
+
+    expect(message).toMatch(/platform-funded/);
+  });
+});
+
 describe("selectionOf", () => {
   it("reopens the picker on what was saved, and on nothing when nothing was picked", () => {
     const target = {
@@ -59,6 +75,20 @@ describe("selectionOf", () => {
 
     expect(selectionOf(saved)).toEqual(target);
     expect(selectionOf({ ...saved, agent: null })).toBeNull();
+  });
+
+  it("reopens a saved gateway pick as a gateway route", () => {
+    const saved = {
+      agent: "claude-code",
+      model: "openai/gpt-6-luna",
+      credentialId: CREDENTIAL,
+      agentOptions: {},
+      pickedModel: "openai/gpt-6-luna",
+      gateway: "litellm" as const,
+    };
+
+    expect(selectionOf(saved)?.gateway).toBe("litellm");
+    expect(selectionOf({ ...saved, gateway: null })?.gateway).toBeUndefined();
   });
 });
 

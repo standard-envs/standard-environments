@@ -40,6 +40,7 @@ from ge_core.plugin_exec import (
     run_plugin,
     stage_inputs,
     stage_run_files,
+    write_gateway_files,
 )
 from ge_core.run_plugins import (
     RUN_FILES_LIST,
@@ -118,6 +119,8 @@ def _fake_codex(
         "    'auth_mode': auth.exists() and stat.S_IMODE(auth.stat().st_mode),\n"
         "    'api_key': os.environ.get('OPENAI_API_KEY'),\n"
         "    'base_url': os.environ.get('OPENAI_BASE_URL'),\n"
+        "    'config': (home / '.codex/config.toml').read_text()\n"
+        "        if (home / '.codex/config.toml').exists() else None,\n"
         "    'leaked': os.environ.get('GE_PARENT_ONLY'),\n"
         "    'path': os.environ.get('PATH'),\n"
         "    'cwd': os.getcwd(), 'home': str(home),\n"
@@ -259,6 +262,10 @@ def test_main_uses_pinned_claude_when_base_binary_is_absent(tmp_path, monkeypatc
     assert launches == [("claude-code", pinned)]
 
 
+#: `_run`'s default address: the gateway's for an API-key order, none for a sign-in.
+_GATEWAY_BY_KIND: object = object()
+
+
 async def _run(
     tmp_path: Path,
     credential: CredentialKind,
@@ -272,9 +279,14 @@ async def _run(
     check: tuple[str, ...] = (),
     traces: LocalNamedObjectStore | None = None,
     on_result: Callable[[PluginResult], Awaitable[None]] | None = None,
-    gateway_base_url: str | None = None,
+    gateway_base_url: str | None | object = _GATEWAY_BY_KIND,
 ) -> tuple[PluginResult, dict, LocalFileStorage]:
-    """One run against the fake codex; its result, what it saw, and the store."""
+    """One run against the fake codex: its result, what it saw, and the store. An
+    API-key order names the gateway, the only way a key reaches a CLI."""
+    if gateway_base_url is _GATEWAY_BY_KIND:
+        gateway_base_url = (
+            "https://gateway.example" if credential is CredentialKind.API_KEY else None
+        )
     storage = LocalFileStorage(tmp_path / "cas")
     found, skill = await _staged(storage)
     found = _with_check(found, check)
@@ -523,19 +535,70 @@ async def test_a_gateway_run_reaches_the_cli_at_the_gateway_address(
     tmp_path: Path,
 ) -> None:
     """A gateway-routed run hands the CLI its gateway key and the gateway's address
-    for the CLI's protocol; a direct run sets no address."""
+    for the CLI's protocol; a sign-in run sets no address."""
     _, routed, _ = await _run(
         tmp_path / "routed",
         CredentialKind.API_KEY,
         gateway_base_url="https://gateway.example",
     )
-    _, direct, _ = await _run(tmp_path / "direct", CredentialKind.API_KEY)
+    _, signed_in, _ = await _run(tmp_path / "signin", CredentialKind.SIGNIN)
 
     assert (routed["api_key"], routed["base_url"]) == (
         "sk-x",
         "https://gateway.example/v1",
     )
-    assert direct["base_url"] is None
+    assert signed_in["base_url"] is None
+
+
+async def test_a_codex_gateway_run_reads_the_gateway_as_a_named_provider(
+    tmp_path: Path,
+) -> None:
+    """A routed run's HOME holds a named provider at the gateway's address and no key,
+    since the built-in one sends a compaction item gateways reject; a sign-in's none."""
+    import tomllib
+
+    _, routed, _ = await _run(tmp_path / "routed", CredentialKind.API_KEY)
+    _, signed_in, _ = await _run(tmp_path / "signin", CredentialKind.SIGNIN)
+
+    config = tomllib.loads(routed["config"])
+    assert config["model_provider"] == "ge_gateway"
+    assert config["model_providers"]["ge_gateway"] == {
+        "name": "GE gateway",
+        "base_url": "https://gateway.example/v1",
+        "env_key": "OPENAI_API_KEY",
+        "wire_api": "responses",
+        "requires_openai_auth": False,
+    }
+    assert "sk-x" not in routed["config"]
+    assert signed_in["config"] is None
+
+
+def test_a_row_with_only_data_gets_its_gateway_files(tmp_path: Path) -> None:
+    """A new CLI's files are a row's `gateway_files`: written under HOME at the
+    channel's address with no code edit, and none without a gateway address."""
+    run = dataclasses.replace(
+        pinned_cli("codex").run,
+        gateway_files={"conf/new-cli.toml": "url = {base_url}\n"},
+    )
+
+    write_gateway_files(tmp_path / "none", run, base_url=None)
+    write_gateway_files(tmp_path, run, base_url="https://gateway.example")
+
+    assert not (tmp_path / "none").exists()
+    assert (tmp_path / "conf/new-cli.toml").read_text() == (
+        "url = https://gateway.example/v1\n"
+    )
+
+
+async def test_an_api_key_order_with_no_gateway_address_is_refused(
+    tmp_path: Path,
+) -> None:
+    """An API key reaches a CLI only as the run's gateway key, so an order carrying
+    one with no gateway address is refused before the key is written anywhere."""
+    with pytest.raises(ValueError, match="only through the gateway"):
+        await _run(tmp_path, CredentialKind.API_KEY, gateway_base_url=None)
+
+    assert not list((tmp_path / "work").glob("**/.plugin-api-key"))
 
 
 async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
@@ -546,6 +609,23 @@ async def test_a_gateway_route_never_carries_a_sign_in(tmp_path: Path) -> None:
             CredentialKind.SIGNIN,
             gateway_base_url="https://gateway.example",
         )
+
+
+def test_every_plugin_rows_gateway_channel_is_the_job_routes() -> None:
+    """A plugin row's channel, chosen by its API-key variable, is the one the same
+    harness's job route uses, so the two tables cannot name different protocols."""
+    from ge_core.harbor.provider_support import gateway_channel_for
+    from ge_core.plugin_exec import gateway_channel
+
+    keyed = [
+        row.run
+        for row in PINNED_CLIS
+        if row.run is not None and row.run.api_key_env is not None
+    ]
+    assert keyed
+    for run in keyed:
+        assert run.harbor_agent is not None
+        assert gateway_channel(run) == gateway_channel_for(run.harbor_agent)
 
 
 def test_claude_codes_gateway_env_pins_every_model_to_the_runs() -> None:

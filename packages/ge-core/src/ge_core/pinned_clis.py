@@ -117,6 +117,9 @@ class PluginRun:
     #: Set beside the gateway's address and key when the run is routed through it;
     #: `{model}` is the run's model, so background calls stay on it.
     gateway_env: Mapping[str, str] = field(default_factory=dict)
+    #: Files under HOME a gateway-routed run needs beside its env, path to text;
+    #: `{base_url}` is the gateway's address for the CLI's protocol.
+    gateway_files: Mapping[str, str] = field(default_factory=dict)
 
     def argv_for(self, *, prompt: str, model: str, effort: str | None) -> list[str]:
         """The argv after the binary, effort flags dropped when no effort is picked."""
@@ -189,6 +192,19 @@ def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
     )
 
 
+def _gateway_files(cli: str, raw: object) -> dict[str, str]:
+    """Check a `[cli.run.gateway_files]` table: each path stays inside HOME."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict) or not all(isinstance(v, str) for v in raw.values()):
+        raise ValueError(f"{cli}: run.gateway_files must map paths to text")
+    for path in raw:
+        parts = PurePosixPath(path)
+        if not path or parts.is_absolute() or ".." in parts.parts:
+            raise ValueError(f"{cli}: run.gateway_files must stay inside HOME")
+    return {str(path): str(text) for path, text in raw.items()}
+
+
 def _run(cli: str, raw: object) -> PluginRun | None:
     """Check one `[cli.run]` table: skills stay inside HOME, argv takes the prompt."""
     if raw is None:
@@ -243,6 +259,7 @@ def _run(cli: str, raw: object) -> PluginRun | None:
             str(name): str(value)
             for name, value in (raw.get("gateway_env") or {}).items()
         },
+        gateway_files=_gateway_files(cli, raw.get("gateway_files")),
     )
 
 

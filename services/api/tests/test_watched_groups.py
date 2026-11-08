@@ -78,6 +78,14 @@ def _catalog_admits_the_model(monkeypatch) -> None:  # noqa: ANN001
     monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
 
 
+@pytest.fixture(autouse=True)
+def _deployment_has_its_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
+    """The deployment has its gateway, which every API-key run must go through."""
+    from test_plugin_runs_api import _with_gateway
+
+    _with_gateway(api_app, monkeypatch)
+
+
 async def _set_up_plugin(client) -> None:  # noqa: ANN001
     """The admin's run-analysis settings, open to everyone, on their own key."""
     from test_plugin_runs_api import _set_up
@@ -209,7 +217,8 @@ async def _launch(api_app, session, kind: str, owner: UUID) -> None:  # noqa: AN
         worker_sessions(session),
         api_app.state.services,
         get_api_settings(),
-        None,
+        # Only its presence is read: the key's price is `_with_gateway`'s stub.
+        object(),  # type: ignore[arg-type]
         kind,
         owner,
     )

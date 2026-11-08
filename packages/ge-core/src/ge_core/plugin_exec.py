@@ -1150,13 +1150,29 @@ def gateway_env(run: PluginRun, *, base_url: str, model: str) -> dict[str, str]:
 def routed_env(
     run: PluginRun, *, credential: CredentialKind, base_url: str | None, model: str
 ) -> dict[str, str]:
-    """The gateway settings an order's CLI runs with; none for a direct credential,
-    and a refusal for a sign-in, since a gateway route carries a gateway key."""
-    if base_url is None:
-        return {}
-    if credential is not CredentialKind.API_KEY:
+    """The gateway env an order's CLI runs with: none for a sign-in. A sign-in with an
+    address, or an API key without one, is refused: only a gateway key crosses."""
+    if credential is CredentialKind.API_KEY:
+        if base_url is None:
+            raise ValueError("an API key runs only through the gateway")
+        return gateway_env(run, base_url=base_url, model=model)
+    if base_url is not None:
         raise ValueError("a gateway route carries a gateway key")
-    return gateway_env(run, base_url=base_url, model=model)
+    return {}
+
+
+def write_gateway_files(home: Path, run: PluginRun, *, base_url: str | None) -> None:
+    """Write the files a gateway-routed run's CLI reads beside its env, into its HOME;
+    none for a run with no gateway address. They hold the address, never a key."""
+    channel = gateway_channel(run)
+    if base_url is None or channel is None:
+        return
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    for relative, text in run.gateway_files.items():
+        path = home / relative
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with os.fdopen(os.open(path, flags, 0o600), "w", encoding="utf-8") as output:
+            output.write(text.replace("{base_url}", channel.endpoint(base_url)))
 
 
 def credential_command(
@@ -1234,6 +1250,7 @@ async def run_plugin(
                 model=order.model,
             )
         )
+        write_gateway_files(home, row.run, base_url=order.gateway_base_url)
         command = credential_command(
             [str(binary)],
             home=home,

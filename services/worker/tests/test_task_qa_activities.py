@@ -20,6 +20,7 @@ from test_plugin_run_activities import (
     FakeSecrets,
     _deps,
     _route,
+    _route_row,
     _seed,
 )
 from test_plugin_run_activities import sessions as sessions
@@ -33,6 +34,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
+from ge_core.models.credential import CredentialKind
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
@@ -45,6 +47,8 @@ async def seed_conversation(sessions, store, **credential):
     analysis_id = await _seed(sessions, store, **credential)
     async with sessions() as db, db.begin():
         analysis = await db.get(Analysis, analysis_id)
+        routed = credential.get("routed")
+        keyed = credential.get("kind", CredentialKind.API_KEY) is CredentialKind.API_KEY
         db.add(
             PluginSettings(
                 plugin="task-qa",
@@ -67,6 +71,9 @@ async def seed_conversation(sessions, store, **credential):
         )
         db.add(row)
         await db.flush()
+        if keyed if routed is None else routed:
+            stored = await db.get(UserCredential, analysis.credential_id)
+            db.add(_route_row(row.session_id, stored, FakeGateway()))
         db.add(
             TaskQaTurn(
                 session_id=row.session_id,
@@ -938,6 +945,28 @@ async def test_a_generations_release_holds_one_connection(
     await activities._release_gateway(str(session_id), 1)
 
     assert peak.peak == 1 and len(gateway.released) == 1
+
+
+async def test_a_generation_on_an_api_key_with_no_route_never_reaches_a_secret(
+    sessions, store, tmp_path
+):
+    """A session created before routes were required has an API key and no route: its
+    generation is refused, with no secret and no execution."""
+    session_id = await seed_conversation(sessions, store, routed=False)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+    activities = TaskQaActivities(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        None,
+        "test",
+        "qa-test",
+        "https://api.example.test",
+        sessions,
+    )
+
+    with pytest.raises(ValueError, match="only through the gateway"):
+        await activities.launch(str(session_id), 1)
+
+    assert (secrets.versions, jobs.runs) == ({}, [])
 
 
 async def test_each_generation_runs_on_its_own_gateway_key_and_only_the_last_revokes(

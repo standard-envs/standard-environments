@@ -19577,6 +19577,18 @@
             "title": "Description",
             "type": "string"
           },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
           "launch": {
             "$ref": "#/components/schemas/PluginLaunch",
             "default": "everyone"
