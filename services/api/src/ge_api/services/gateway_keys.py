@@ -158,7 +158,6 @@ async def list_gateway_keys(
             GatewayKey.user_id == user_id,
             GatewayKey.revoked_at.is_(None),
             GatewayKey.expires_at > datetime.now(UTC),
-            UserCredential.revoked_at.is_(None),
         )
         .order_by(GatewayKey.created_at.desc())
     )

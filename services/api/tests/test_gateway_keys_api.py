@@ -635,3 +635,26 @@ async def test_every_gateway_holding_a_saved_key_hears_its_replace_and_revoke(
 
     assert {"retire"} == {name for name, _ in gateway.reached if name != "revoke"}
     assert {place for name, place in gateway.reached if name == "retire"} == {old, new}
+
+
+async def test_a_key_stays_listed_until_the_gateway_has_revoked_it(
+    client, session, users, gateway, api_app
+):
+    """PR 1650 review: a failed credential revoke must not hide a key still live."""
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+    made = (await _make(client, user, credential_id)).json()
+    gateway.down = True
+
+    await client.delete(f"/settings/credentials/{credential_id}", headers=as_user(user))
+
+    listed = (await client.get(KEYS, headers=as_user(user))).json()
+    assert [item["key_id"] for item in listed["items"]] == [
+        made["gateway_key"]["key_id"]
+    ]
+    gateway.down = False
+    await sweep_gateway_keys(
+        session, gateway, api_app.state.services.secrets, limit=100
+    )
+    await session.commit()
+    assert (await client.get(KEYS, headers=as_user(user))).json()["items"] == []
