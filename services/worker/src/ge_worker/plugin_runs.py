@@ -447,6 +447,8 @@ class PluginRunActivities:
             route = await session.get(
                 PluginRunGatewayRoute, analysis.analysis_id, with_for_update=True
             )
+            if kind is CredentialKind.API_KEY and route is None:
+                raise PluginRunUnavailable(NO_ROUTE)
             # Review (PR 1614), shown not to occur: a launch failing after the mint
             # still reaches `plugin_run_finish` (the workflow's `finally`), which
             # revokes by alias when no token was saved; a failed revoke is retried.
@@ -953,6 +955,13 @@ def _unset_gateway(order: PluginOrder) -> set[str] | None:
     return {"gateway_base_url"} if order.gateway_base_url is None else None
 
 
+#: Why an API key with no gateway route is not launched; a key reaches a CLI only so.
+NO_ROUTE = (
+    "an API key runs only through the gateway, and this one has no gateway route; "
+    "start it again"
+)
+
+
 class PluginRunUnavailable(RuntimeError):
     """A run cannot start here; the workflow files it failed with this reason."""
 
@@ -1049,6 +1058,7 @@ __all__ = [
     "Launched",
     "PluginRunActivities",
     "PluginRunDeps",
+    "NO_ROUTE",
     "PluginRunUnavailable",
     "Seen",
     "plugin_run_workflow_id",

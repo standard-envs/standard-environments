@@ -37,6 +37,7 @@ from ge_worker.metering import (
     task_qa_attempt_key,
 )
 from ge_worker.plugin_runs import (
+    NO_ROUTE,
     PluginRunDeps,
     Seen,
     activate_gateway,
@@ -165,6 +166,8 @@ class TaskQaActivities:
             route = await db.get(
                 PluginRunGatewayRoute, row.session_id, with_for_update=True
             )
+            if kind is CredentialKind.API_KEY and route is None:
+                raise ValueError(NO_ROUTE)
             # Each generation gets its own key; minting it revokes the previous one.
             # Review (PR 1614), edge case: a commit failing after the mint leaves the
             # key live until the next mint revokes its alias or 16 days pass; nothing

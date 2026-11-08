@@ -189,6 +189,8 @@ def _deps(sessions, store, tmp_path: Path, jobs: FakeJobs, secrets: FakeSecrets)
         cas_bucket="cas-bucket",
         cas_project="p",
         secret_project="p",
+        gateway=FakeGateway(),
+        byok_enabled=True,
     )
 
 
@@ -201,8 +203,10 @@ async def _seed(
     secret: str = OPENAI_KEY,
     status: AnalysisStatus = AnalysisStatus.QUEUED,
     expires_at: datetime | None = None,
+    routed: bool | None = None,
 ) -> UUID:
-    """The admin's codex settings on their own credential, and one queued launch."""
+    """The admin's codex settings on their own credential, and one queued launch; an API
+    key is admitted with its gateway route (`routed`), as launch admission writes it."""
     async with sessions() as session, session.begin():
         session.add_all(
             [
@@ -246,14 +250,16 @@ async def _seed(
         )
         session.add(analysis)
         await session.flush()
+        if kind is CredentialKind.API_KEY if routed is None else routed:
+            session.add(_route_row(analysis.analysis_id, credential, FakeGateway()))
         return analysis.analysis_id
 
 
 async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     sessions, store, tmp_path
 ) -> None:
-    """The secret holds the admin's key and names the job's account as its reader; the
-    job's env carries the order alone, with the CLI's own model id and effort."""
+    """The secret holds the run's gateway key, not the admin's, and names the job's
+    account as reader; the env carries the order alone, with the CLI's id and effort."""
     analysis_id = await _seed(sessions, store)
     jobs, secrets = FakeJobs(), FakeSecrets()
     activities = PluginRunActivities(_deps(sessions, store, tmp_path, jobs, secrets))
@@ -262,7 +268,7 @@ async def test_a_launch_hands_the_job_an_order_and_a_secret_only_it_reads(
     launched = await activities.launch(str(analysis_id), skill)
 
     secret_id = f"ge-plugin-{analysis_id}"
-    assert secrets.versions[secret_id] == [OPENAI_KEY.encode()]
+    assert secrets.versions[secret_id] == [b"sk-run-key"]
     assert secrets.readers[secret_id] == JOB_ACCOUNT
     ((env, timeout),) = jobs.runs
     assert list(env) == [ORDER_ENV] and OPENAI_KEY not in env[ORDER_ENV]
@@ -308,7 +314,12 @@ async def test_a_launch_stamping_its_key_holds_no_lock_a_revoke_waits_on(
 ) -> None:
     """A revoke locks the credential and then its runs, so a launch that stamped the key
     while holding its run would deadlock with it and could strand a deleted secret."""
-    analysis_id = await _seed(sessions, store)
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
     activities = PluginRunActivities(
         _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets())
     )
@@ -708,7 +719,7 @@ async def test_a_queued_run_launches_on_the_pick_it_was_queued_with(
 
     order = PluginOrder.model_validate_json(jobs.runs[0][0][ORDER_ENV])
     assert (order.model, order.effort) == ("gpt-6-luna", "high")
-    assert secrets.versions[f"ge-plugin-{analysis_id}"] == [OPENAI_KEY.encode()]
+    assert secrets.versions[f"ge-plugin-{analysis_id}"] == [b"sk-run-key"]
 
 
 async def test_a_launch_refuses_a_payer_whose_identity_was_deleted(
@@ -2205,34 +2216,39 @@ class FakeGateway:
         return None
 
 
+def _route_row(
+    run_id: UUID, credential: UserCredential, gateway: FakeGateway
+) -> PluginRunGatewayRoute:
+    """The route `freeze_gateway_route` writes for codex on an OpenAI key."""
+    return PluginRunGatewayRoute(
+        run_id=run_id,
+        gateway_id=gateway.gateway_id,
+        key_alias=f"ge-job-{run_id}",
+        model="openai/gpt-6-luna",
+        cli_model="gpt-6-luna",
+        protocol="openai_compatible",
+        secret_ref=gateway.secret_ref(run_id),
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        provider=CredentialProvider.OPENAI,
+        upstream_model="openai/gpt-6-luna",
+        deployment_alias="ge-own-test-gpt-6-luna",
+        input_cost_per_token=1e-6,
+        output_cost_per_token=4e-6,
+        catalog_observed_at=datetime.now(UTC),
+    )
+
+
 async def _route(  # noqa: ANN001
     sessions, analysis_id: UUID, gateway: FakeGateway, *, run_id: UUID | None = None
 ) -> None:
     """Freeze an own-key route on the run (or *run_id*, a conversation paid by the
-    analysis's credential), as launch admission writes one."""
+    analysis's credential), as launch admission writes one; it replaces a seeded one."""
     run_id = run_id or analysis_id
     async with sessions() as session, session.begin():
         analysis = await session.get(Analysis, analysis_id)
         credential = await session.get(UserCredential, analysis.credential_id)
-        session.add(
-            PluginRunGatewayRoute(
-                run_id=run_id,
-                gateway_id=gateway.gateway_id,
-                key_alias=f"ge-job-{run_id}",
-                model="openai/gpt-6-luna",
-                cli_model="gpt-6-luna",
-                protocol="openai_compatible",
-                secret_ref=gateway.secret_ref(run_id),
-                credential_id=credential.credential_id,
-                credential_secret_ref=credential.secret_ref,
-                provider=CredentialProvider.OPENAI,
-                upstream_model="openai/gpt-6-luna",
-                deployment_alias="ge-own-test-gpt-6-luna",
-                input_cost_per_token=1e-6,
-                output_cost_per_token=4e-6,
-                catalog_observed_at=datetime.now(UTC),
-            )
-        )
+        await session.merge(_route_row(run_id, credential, gateway))
 
 
 async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_key(
@@ -2433,12 +2449,17 @@ async def test_a_lapsed_key_on_a_retired_gateway_does_not_hold_the_route(
     assert route.gateway_id == gateway.gateway_id and len(gateway.prepared) == 1
 
 
-async def test_a_direct_runs_order_leaves_the_gateway_field_out(
+async def test_a_sign_in_runs_order_leaves_the_gateway_field_out(
     sessions, store, tmp_path
 ) -> None:
-    """A run with no gateway route sends no `gateway_base_url`, so a job image older
-    than that field, which forbids unknown fields, still reads it during a rollout."""
-    analysis_id = await _seed(sessions, store)
+    """A sign-in run has no gateway route and sends no `gateway_base_url`, so a job
+    image older than that field, which forbids unknown fields, still reads it."""
+    analysis_id = await _seed(
+        sessions,
+        store,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        secret=_codex_auth("rt-seeded"),
+    )
     jobs = FakeJobs()
 
     await PluginRunActivities(
@@ -2447,6 +2468,22 @@ async def test_a_direct_runs_order_leaves_the_gateway_field_out(
 
     ((env, _),) = jobs.runs
     assert "gateway_base_url" not in json.loads(env[ORDER_ENV])
+
+
+async def test_an_api_key_run_with_no_route_never_reaches_the_runs_secret(
+    sessions, store, tmp_path
+) -> None:
+    """A queued API-key run with no route (queued before routes were required) is
+    refused: no secret, no execution."""
+    analysis_id = await _seed(sessions, store, routed=False)
+    jobs, secrets = FakeJobs(), FakeSecrets()
+
+    with pytest.raises(PluginRunUnavailable, match="only through the gateway"):
+        await PluginRunActivities(
+            _deps(sessions, store, tmp_path, jobs, secrets)
+        ).launch(str(analysis_id), "cas:sha256:" + "b" * 64 + "/analyze-runs")
+
+    assert (secrets.versions, jobs.runs) == ({}, [])
 
 
 async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
@@ -2458,7 +2495,9 @@ async def test_a_gateway_route_never_mints_a_key_with_user_funded_routing_off(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     deps = dataclasses.replace(
-        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()), gateway=gateway
+        _deps(sessions, store, tmp_path, FakeJobs(), FakeSecrets()),
+        gateway=gateway,
+        byok_enabled=False,
     )
 
     with pytest.raises(PluginRunUnavailable, match="not enabled"):

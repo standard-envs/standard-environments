@@ -21,6 +21,7 @@ from ge_api.db.tables import Analysis, JobSubmission, PluginRunGatewayRoute
 from ge_api.services import plugin_runs
 from ge_api.services.jobs import OwnKeyPrice
 from ge_api.testing import as_user
+from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.ports.runner import RunStatus
 
@@ -118,6 +119,12 @@ async def _credential(
     )
     assert response.status_code == 201, response.text
     return response.json()["credential_id"]
+
+
+@pytest.fixture(autouse=True)
+def _deployment_has_its_gateway(api_app, monkeypatch) -> None:  # noqa: ANN001
+    """The deployment has its gateway, which every API-key run must go through."""
+    _with_gateway(api_app, monkeypatch)
 
 
 async def _save(client, credential_id: str, launch: str = "everyone", **pick):  # noqa: ANN001, ANN003, ANN202
@@ -366,18 +373,18 @@ async def test_only_admins_save_settings_and_only_on_their_own_credential(
     )
 
 
-async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
+async def test_settings_take_only_a_cli_that_runs_plugins_on_a_credential_it_can_use(
     client, session, users
 ) -> None:
-    """A CLI with no run instructions, another provider's key, an OpenRouter key and
-    a run-form-only field are refused, and nothing is saved."""
+    """A CLI with no run instructions, a run-form-only field and a key the gateway
+    cannot call are refused, and nothing is saved."""
     openai = await _credential(client)
-    anthropic = await _credential(client, provider="anthropic", secret=ANTHROPIC_KEY)
-    openrouter = await _credential(client, provider="openrouter", secret=OPENROUTER_KEY)
+    google = await _credential(
+        client, provider="google", secret="AIza" + "Sy" * 17 + "k"
+    )
 
-    unsupported = await _save(client, anthropic, agent="agy", model="fixture")
-    wrong_provider = await _save(client, anthropic)
-    routed = await _save(client, openrouter)
+    unsupported = await _save(client, openai, agent="agy", model="fixture")
+    uncallable = await _save(client, google)
     gateway = await client.put(
         "/settings/plugins/run-analysis",
         json={**CODEX_PICK, "credential_id": openai, "gateway": "litellm"},
@@ -390,11 +397,8 @@ async def test_settings_take_only_a_cli_that_runs_plugins_on_its_own_credential(
         "agy cannot run plugins yet; choose codex, antigravity-cli, claude-code, "
         "grok-build",
     )
-    for refused in (wrong_provider, routed):
-        assert refused.status_code == 422, refused.text
-        assert (
-            "gateway and OpenRouter routes are not offered" in refused.json()["detail"]
-        )
+    assert uncallable.status_code == 422, uncallable.text
+    assert "gateway cannot call Google" in uncallable.json()["detail"]
     assert gateway.status_code == 422
     assert listed.json()[0]["agent"] is None
 
@@ -932,7 +936,8 @@ async def test_simultaneous_launches_of_one_target_queue_one_run(
                 target_spec(round_id=None, group_id=None, job_ids=[source.job_id]),
                 Principal(user_id=OWNER, role=Role.CONTRIBUTOR),
                 "run-analysis",
-                catalogs=None,
+                # Only its presence is read: the key's price is `_with_gateway`'s stub.
+                catalogs=object(),  # type: ignore[arg-type]
             )
             return analysis.analysis_id
 
@@ -1751,15 +1756,132 @@ async def test_an_api_key_launch_freezes_a_gateway_route_for_the_clis_model(
     )
 
 
-async def test_a_launch_where_no_gateway_is_set_up_keeps_the_key_direct(
-    client, session, users
+#: Pairs beyond a harness's own: (harness, provider, key, the roster's selection id the
+#: page saves, the CLI's id, protocol, route model, upstream); OpenRouter's is bare.
+CROSS_PROVIDER_PICKS = [
+    (
+        "claude-code",
+        "openai",
+        OPENAI_KEY,
+        "openai/gpt-6-luna",
+        "gpt-6-luna",
+        "anthropic_compatible",
+        "openai/gpt-6-luna",
+        "openai/gpt-6-luna",
+    ),
+    (
+        "claude-code",
+        "openrouter",
+        OPENROUTER_KEY,
+        "anthropic/claude-sonnet-4.5",
+        "anthropic/claude-sonnet-4.5",
+        "anthropic_compatible",
+        "openrouter/anthropic/claude-sonnet-4.5",
+        "openrouter/anthropic/claude-sonnet-4.5",
+    ),
+    (
+        "codex",
+        "anthropic",
+        ANTHROPIC_KEY,
+        "anthropic/claude-sonnet-5-5",
+        "claude-sonnet-5-5",
+        "openai_compatible",
+        "anthropic/claude-sonnet-5-5",
+        "anthropic/claude-sonnet-5-5",
+    ),
+    (
+        "codex",
+        "openrouter",
+        OPENROUTER_KEY,
+        "anthropic/claude-sonnet-4.5",
+        "anthropic/claude-sonnet-4.5",
+        "openai_compatible",
+        "openrouter/anthropic/claude-sonnet-4.5",
+        "openrouter/anthropic/claude-sonnet-4.5",
+    ),
+]
+
+
+@pytest.mark.parametrize(
+    "agent,provider,secret,saved,cli_model,protocol,route_model,upstream",
+    CROSS_PROVIDER_PICKS,
+)
+async def test_a_cross_provider_launch_keeps_the_harness_channel_and_the_keys_upstream(
+    client,
+    api_app,
+    session,
+    users,
+    monkeypatch,
+    agent,
+    provider,
+    secret,
+    saved,
+    cli_model,
+    protocol,
+    route_model,
+    upstream,
 ) -> None:
-    """With no gateway in this deployment the run takes the key itself, as before."""
-    await _set_up(client)
+    """A pick saved as the roster offers it freezes the harness's protocol, the key's
+    upstream and entry, and the id the key serves, which the catalog check names so."""
+    checked: list[list[str]] = []
+
+    async def admit(session, *, models, **_):  # noqa: ANN001, ANN202
+        """Record the names the catalog check was asked about."""
+        checked.append(list(models))
+        return {}
+
+    monkeypatch.setattr(plugin_runs, "validate_models_for_selected_credential", admit)
+    credential_id = await _credential(client, provider=provider, secret=secret)
+    response = await _save(
+        client, credential_id, agent=agent, model=saved, picked_model=saved
+    )
+    assert response.status_code == 200, response.text
     group_id = (await _custom_run_group(session, OWNER)).group_id
 
     launched = await _launch(client, group_id=group_id)
 
     assert launched.status_code == 201, launched.text
     analysis_id = UUID(launched.json()["analysis_id"])
-    assert await session.get(PluginRunGatewayRoute, analysis_id) is None
+    route = await session.get(PluginRunGatewayRoute, analysis_id)
+    assert route is not None
+    assert (
+        route.provider,
+        route.protocol,
+        route.model,
+        route.cli_model,
+        route.upstream_model,
+    ) == (CredentialProvider(provider), protocol, route_model, cli_model, upstream)
+    assert route.deployment_alias == login_deployment_alias(
+        UUID(credential_id), upstream
+    )
+    analysis = await session.get(Analysis, analysis_id)
+    assert (analysis.model, analysis.picked_model) == (route_model, cli_model)
+    assert checked == [[route_model]]
+
+
+@pytest.mark.parametrize("deployment", ["no_gateway", "routing_off"])
+async def test_an_api_key_launch_with_no_gateway_is_refused_not_run_direct(
+    client, api_app, session, users, deployment
+) -> None:
+    """An API key never reaches a CLI itself: where the deployment has no gateway, or
+    user-funded routing is off, the launch is refused and nothing is queued."""
+    await _set_up(client)
+    services = api_app.state.services
+    api_app.state.services = replace(
+        services,
+        gateway_route_lifecycle=None
+        if deployment == "no_gateway"
+        else services.gateway_route_lifecycle,
+        settings=services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": deployment != "routing_off"}
+        ),
+    )
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    before = await _counts(session)
+
+    launched = await _launch(client, group_id=group_id)
+
+    assert launched.status_code == 409, launched.text
+    assert launched.json()["detail"]["code"] == "gateway_required"
+    assert "through the gateway" in launched.json()["detail"]["message"]
+    assert await _counts(session) == before

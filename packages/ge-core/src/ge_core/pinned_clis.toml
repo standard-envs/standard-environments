@@ -67,6 +67,20 @@ traces = [".codex/sessions/**/*.jsonl"]
 harbor_agent = "codex"
 harbor_logs = "sessions/run"
 
+# A named provider, as Harbor's codex agent writes it (codex.py:1833-1862, harbor-patches#38):
+# the built-in OpenAI one sends a compaction item that gateways reject.
+[cli.run.gateway_files]
+".codex/config.toml" = """
+model_provider = "ge_gateway"
+
+[model_providers.ge_gateway]
+name = "GE gateway"
+base_url = "{base_url}"
+env_key = "OPENAI_API_KEY"
+wire_api = "responses"
+requires_openai_auth = false
+"""
+
 [[cli]]
 name = "agy"
 version = "1.4.2"

@@ -39,10 +39,11 @@ export interface PluginPick {
 
 export type PluginSettingsWrite = PluginPick & Pick<PluginSettings, "launch">;
 
-/** Why a plugin cannot run on *request*'s route; null when it can. */
+/** Why a plugin cannot run on *request*'s route; null when it can. Only a pick with no
+ * credential of the admin's own (a platform-funded route) is refused. */
 export function routeRefusal(request: RunLaunchRequest): string | null {
-  if (request.gateway || typeof request.selection !== "string" || !request.credentialId) {
-    return "Plugins run with your own sign-in or API key; gateway and OpenRouter routes are not offered.";
+  if (!request.credentialId) {
+    return "Plugins run on your own sign-in or API key; platform-funded routes are not offered.";
   }
   return null;
 }

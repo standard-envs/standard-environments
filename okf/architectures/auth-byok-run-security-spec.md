@@ -644,3 +644,9 @@ decides who may spend it this way. The worker copies that credential into a per-
 ends; the CLI uses it inside a sandbox that sees no cloud credentials. A sign-in the CLI
 refreshed comes back only if it keeps the account and carries a new refresh token
 (`cli_listing.rotation_of`).
+
+Since 2026-11-07 an API key on the settings row never enters the sandbox: every API-key run, of
+any provider the gateway can call and for any CLI whose row takes a key, gets a gateway key
+serving only the CLI's model (`plugin_runs.freeze_gateway_route`, `activate_gateway`), and the
+run is refused where there is no gateway (`gateway_required`, `routed_env`). Only a sign-in, which
+the CLI must hold itself, is still handed to the sandbox as before.

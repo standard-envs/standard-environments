@@ -6,6 +6,7 @@ import {
   fetchPluginRunFiles,
   fetchPluginRuns,
   pickFromRequest,
+  routeRefusal,
   selectionOf,
 } from "./plugin-settings-client";
 
@@ -41,6 +42,21 @@ describe("pickFromRequest", () => {
       agentOptions: {},
       pickedModel: "gpt-6-luna",
     });
+  });
+});
+
+describe("routeRefusal", () => {
+  const target = { harness: "claude-code", providerModelId: "gpt-6-luna", credentialId: CREDENTIAL };
+
+  it("takes an own-key pick through the gateway, as a native pick, whatever the key's provider", () => {
+    expect(routeRefusal({ selection: [target], credentialId: CREDENTIAL, gateway: "litellm" })).toBeNull();
+    expect(routeRefusal({ selection: "codex", model: "openai/gpt-6-luna", credentialId: CREDENTIAL })).toBeNull();
+  });
+
+  it("refuses a platform-funded pick, which names no credential of the admin's own", () => {
+    const message = routeRefusal({ selection: [{ harness: "claude-code", gateway: "litellm" }], gateway: "litellm" });
+
+    expect(message).toMatch(/platform-funded/);
   });
 });
 

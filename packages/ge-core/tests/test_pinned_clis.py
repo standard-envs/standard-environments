@@ -108,6 +108,19 @@ def test_a_row_that_could_fetch_anything_is_refused(tmp_path: Path) -> None:
         load_rows(path)
 
 
+def test_a_gateway_files_path_must_stay_inside_home(tmp_path: Path) -> None:
+    """A row's gateway file is written under HOME, so a path out of it never loads."""
+    path = tmp_path / "rows.toml"
+    for escape in ("../escape", "/etc/passwd"):
+        path.write_text(_AGY_ROW + f'[cli.run.gateway_files]\n"{escape}" = "x"\n')
+        with pytest.raises(ValueError, match="gateway_files must stay inside HOME"):
+            load_rows(path)
+
+    path.write_text(_AGY_ROW + '[cli.run.gateway_files]\n".ok/c.toml" = "x"\n')
+    (row,) = load_rows(path)
+    assert dict(row.run.gateway_files) == {".ok/c.toml": "x"}
+
+
 _AGY_ROW = (
     '[[cli]]\nname = "agy"\nversion = "1"\n'
     'env = { AGY_CLI_DISABLE_AUTO_UPDATE = "1", KEPT = "yes" }\n'
