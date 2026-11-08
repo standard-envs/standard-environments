@@ -408,13 +408,14 @@ async def _retire_published_keys_moved_here(
     # Drafts hold a key on one page only, so a holder gave it up in its draft.
     if not keys:
         return
-    holders = await session.scalars(
-        sa.select(DocPage).where(
-            DocPage.id != page_id, DocPage.published_revision_id.is_not(None)
-        )
+    published = await session.execute(
+        sa.select(DocPage, DocRevision.targets)
+        .join(DocRevision, DocRevision.id == DocPage.published_revision_id)
+        .where(DocPage.id != page_id)
     )
-    for holder in list(holders):
-        await retire_published_targets(session, principal, holder, keys)
+    for holder, targets in published.all():
+        if keys & {target["key"] for target in json.loads(targets)}:
+            await retire_published_targets(session, principal, holder, keys)
 
 
 async def retire_published_targets(

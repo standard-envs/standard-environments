@@ -12,7 +12,7 @@
     {"id": "analyze-metrics-note", "type": "quote", "props": {"backgroundColor": "blue"}, "content": [{"type": "text", "text": "While scores are being recalculated, the board says so and keeps showing the last stored numbers.", "styles": {}}], "children": []},
     {"id": "analyze-se-analyze", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "SE analyze", "styles": {}}], "children": []},
     {"id": "analyze-se-analyze-p", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "SE analyze", "styles": {"bold": true}}, {"type": "text", "text": " runs an agent over a finished run's files and writes a report: why attempts passed or failed, whose fault each failure was, and what to change. Launch it on a trial, a run group or a comparison.", "styles": {}}], "children": []},
-    {"id": "analyze-se-analyze-p-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Admins choose its harness, model and credential in ", "styles": {}}, {"type": "link", "href": "/docs/settings-plugins", "content": [{"type": "text", "text": "Settings → Plugins", "styles": {}}]}, {"type": "text", "text": ". Until those are picked, launches wait.", "styles": {}}], "children": []}
+    {"id": "analyze-se-analyze-p-2", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Its harness, model and credential are picked in ", "styles": {}}, {"type": "link", "href": "/docs/settings-plugins", "content": [{"type": "text", "text": "Settings → Plugins", "styles": {}}]}, {"type": "text", "text": ": your own pick when it's set to Everyone, or the one admins saved when it's set to Admins only. Until those are picked, launches wait.", "styles": {}}], "children": []}
   ],
   "targets": [
   ],

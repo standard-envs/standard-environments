@@ -634,6 +634,33 @@ async def test_update_moves_a_target_between_guides_in_either_order(
     assert owners == {first: [], second: ["campaigns"]}
 
 
+async def test_update_publishes_the_checked_in_guides(client, users):
+    """The real guide files publish together, then leave nothing to write."""
+    first = await _update(client, publish=True)
+    assert first.status_code == 200, first.text
+    assert len(first.json()["created"]) == len(first.json()["published"]) == GUIDES
+    repeated = (await _update(client, publish=True)).json()
+    assert len(repeated["unchanged"]) == GUIDES
+    assert repeated["published"] == []
+
+
+async def test_import_leaves_a_moved_key_until_update_moves_it(
+    client, users, monkeypatch
+):
+    """Import keeps a key on the guide holding it; only the update hands it over."""
+    _seed(monkeypatch, _guide("alpha", "campaigns"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"))
+    imported = await client.post("/docs/seed", headers=ADMIN)
+    assert imported.status_code == 200, imported.text
+    assert (await _draft(client, "beta"))["targets"] == []
+    held = (await _draft(client, "alpha"))["targets"]
+    assert [target["key"] for target in held] == ["campaigns"]
+    assert (await _update(client, publish=True)).status_code == 200
+    moved = (await _draft(client, "beta"))["targets"]
+    assert [target["key"] for target in moved] == ["campaigns"]
+
+
 async def test_update_refuses_one_page_matching_two_guides(client, users, monkeypatch):
     """A page renamed onto another guide's slug stops the update before any write."""
     page = await create(client, slug="alpha", targets=[])
@@ -659,6 +686,29 @@ async def test_publishing_a_guide_after_update_drafts_takes_its_key(
         p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
     }
     assert owners == {"alpha": [], "beta": ["campaigns"]}
+
+
+async def test_publishing_touches_only_pages_holding_its_keys(
+    client, users, monkeypatch
+):
+    """Publishing reads target metadata and rewrites only the page holding the key."""
+    from ge_api.services import docs_pages
+
+    _seed(monkeypatch, _guide("alpha", "campaigns"), _guide("beta"), _guide("gamma"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"), _guide("gamma"))
+    assert (await _update(client, publish=False)).status_code == 200
+    original = docs_pages.retire_published_targets
+    touched = []
+
+    async def spy(session, principal, page, keys):
+        """Record which page the publish rewrites."""
+        touched.append(str(page.id))
+        await original(session, principal, page, keys)
+
+    monkeypatch.setattr(docs_pages, "retire_published_targets", spy)
+    await publish(client, await _draft(client, "beta"))
+    assert touched == [(await _draft(client, "alpha"))["id"]]
 
 
 async def test_update_releases_a_target_held_by_a_page_outside_the_files(
