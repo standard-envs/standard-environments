@@ -1314,8 +1314,8 @@ activation affects that user's newly admitted executions of the same plugin vers
 Queued-launch deduplication includes the resolved overlay identity, so resetting or
 changing the active skill admits a distinct run while preserving existing work.
 A private override must belong to the configured credential owner, checked at admission
-and again by the worker before staging and secret materialization. Shared sponsored
-launches still work for shipped plugin instructions. Before staging any private
+and again by the worker before staging and secret materialization. Launches on an
+Admins-only card's credential still work for shipped plugin instructions. Before staging any private
 override, the installed plugin name/version must match the admitted producer; a
 deployment change refuses the queued override and requires a fresh launch.
 New admissions use the shipped bundle until a compatible revision is prepared.

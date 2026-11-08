@@ -749,7 +749,7 @@ async def test_public_round_metrics_cannot_be_synthesized_by_another_viewer(
     from unittest.mock import AsyncMock
 
     from test_plugin_inputs import _reads
-    from test_plugin_runs_api import _launch, _set_up
+    from test_plugin_runs_api import _launch, _own_pick, _set_up
 
     from ge_api.plugin_inputs import comparison_inputs
     from ge_api.services import plugin_runs
@@ -762,6 +762,7 @@ async def test_public_round_metrics_cannot_be_synthesized_by_another_viewer(
         AsyncMock(return_value={}),
     )
     await _set_up(client)
+    await _own_pick(client, STRANGER)
     ids = [row.analysis_id for row in public_metric_reports]
     response = await _launch(
         client,

@@ -1,4 +1,4 @@
-/** Admin settings for the in-app plugins: who may launch each, and how its runs are made. */
+/** Settings for the in-app plugins: who may launch each, and how its runs are made. */
 import { z } from "zod";
 
 import type { LaunchOptions, RunTargetSelection } from "@/contracts";
@@ -41,21 +41,23 @@ export interface PluginRole extends PluginPick {
 export interface PluginPick {
   readonly agent: string | null;
   readonly model: string | null;
-  /** One of the saving admin's own sign-ins or API keys for the CLI's provider. */
+  /** One of the saver's own sign-ins or API keys for the CLI's provider. */
   readonly credentialId: string | null;
   readonly agentOptions: LaunchOptions;
   /** The picker's own model id, so the page reopens on the pick. */
   readonly pickedModel: string | null;
 }
 
-export type PluginSettingsWrite = PluginPick &
-  Pick<PluginSettings, "launch"> & {
-    /** The pick of each declared role, by role name; left out for a plugin with one pick. */
-    readonly rolePicks?: Readonly<Record<string, PluginPick>>;
-  };
+/** A person's own pick for a plugin open to everyone. */
+export type PluginPickWrite = PluginPick & {
+  /** The pick of each declared role, by role name; left out for a plugin with one pick. */
+  readonly rolePicks?: Readonly<Record<string, PluginPick>>;
+};
+
+export type PluginSettingsWrite = PluginPickWrite & Pick<PluginSettings, "launch">;
 
 /** Why a plugin cannot run on *request*'s route; null when it can. Only a pick with no
- * credential of the admin's own (a platform-funded route) is refused. */
+ * credential of the viewer's own (a platform-funded route) is refused. */
 export function routeRefusal(request: RunLaunchRequest): string | null {
   if (!request.credentialId) {
     return "Plugins run on your own sign-in or API key; platform-funded routes are not offered.";
@@ -175,18 +177,38 @@ export async function fetchPluginSettings(signal?: AbortSignal): Promise<PluginS
   return z.array(pluginWireSchema).parse(await parsed(response)).map(fromWire);
 }
 
+/** The plugins open to everyone, each with the caller's own pick. */
+export async function fetchOwnPluginPicks(signal?: AbortSignal): Promise<PluginSettings[]> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/mine`, { cache: "no-store", signal });
+  return z.array(pluginWireSchema).parse(await parsed(response)).map(fromWire);
+}
+
+/** A write's pick, and each declared role's when it names them, as the API takes it. */
+function picksWrite(write: PluginPickWrite) {
+  return {
+    ...pickWrite(write),
+    ...(write.rolePicks
+      ? { roles: Object.fromEntries(Object.entries(write.rolePicks).map(([role, pick]) => [role, pickWrite(pick)])) }
+      : {}),
+  };
+}
+
 /** Save one plugin's settings: who may launch it and its saved pick. */
 export async function savePluginSettings(plugin: string, write: PluginSettingsWrite): Promise<PluginSettings> {
   const response = await fetch(`${API_BASE_URL}/settings/plugins/${encodeURIComponent(plugin)}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      launch: write.launch,
-      ...pickWrite(write),
-      ...(write.rolePicks
-        ? { roles: Object.fromEntries(Object.entries(write.rolePicks).map(([role, pick]) => [role, pickWrite(pick)])) }
-        : {}),
-    }),
+    body: JSON.stringify({ launch: write.launch, ...picksWrite(write) }),
+  });
+  return fromWire(pluginWireSchema.parse(await parsed(response)));
+}
+
+/** Save the caller's own pick for a plugin open to everyone. */
+export async function saveOwnPluginPick(plugin: string, write: PluginPickWrite): Promise<PluginSettings> {
+  const response = await fetch(`${API_BASE_URL}/settings/plugins/mine/${encodeURIComponent(plugin)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(picksWrite(write)),
   });
   return fromWire(pluginWireSchema.parse(await parsed(response)));
 }

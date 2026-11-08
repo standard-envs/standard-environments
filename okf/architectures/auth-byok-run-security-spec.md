@@ -634,12 +634,14 @@ Unless a local `dev_header` fixture is in use (`may_spend_platform`), a non-owne
 
 Skill2Env admission checks the saved native Codex credential owner, health, stored CLI model listing, and requested reasoning effort. Local generation receives only that credential; the separate validation process receives none. Native login rotation compares against the admitted vault bytes, preserving concurrent replacement. Source snapshots and candidate manifests contain no login material. Hosted enablement still requires live isolation proof.
 
-## In-app plugin runs spend an admin's credential (2026-10-11)
+## In-app plugin runs spend the launcher's or an admin's credential (2026-10-11)
 
-A plugin run is no job: its launcher is whoever pressed Analyze, and the run spends the
-credential on its plugin's settings row, which a save refuses unless it is the saving admin's
-own (`plugin_runs.save_settings`). The admin's launch switch (everyone, admins only, or off)
-decides who may spend it this way. The worker copies that credential into a per-run secret
+A plugin run is no job: its launcher is whoever pressed Analyze. Since 2026-11-08 the launch
+switch also decides whose credential the run spends (`plugin_runs.launch_picks`). A plugin on
+Everyone spends the launcher's own saved pick, kept in `user_plugin_picks`, and nobody runs on
+anyone else's. A plugin on Admins only spends the credential on its settings row, which admins
+and devs share. Either save refuses a credential that is not the saver's own
+(`plugin_runs.save_own_pick`, `save_settings`). The worker copies the credential into a per-run secret
 `ge-plugin-<analysis_id>` that only the plugin job's account reads, and deletes it when the run
 ends; the CLI uses it inside a sandbox that sees no cloud credentials. A sign-in the CLI
 refreshed comes back only if it keeps the account and carries a new refresh token
@@ -652,6 +654,6 @@ run is refused where there is no gateway (`gateway_required`, `routed_env`). Onl
 the CLI must hold itself, is still handed to the sandbox as before.
 
 A plugin that declares roles (2026-11-08) spends one saved credential per role, each of which a save
-refuses unless it is the saving admin's own. Each role has its own gateway key and its own secret
+refuses unless it is the saver's own. Each role has its own gateway key and its own secret
 (`ge-plugin-<analysis_id>-<role>` for roles after the first), and revoking any role's credential, or
 suspending its payer, stops the run as the first role's does.
