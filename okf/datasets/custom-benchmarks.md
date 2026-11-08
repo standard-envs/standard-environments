@@ -800,7 +800,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   set (`PUT /repo-sources/{id}/benchmark`) and starts its first import. A link or start that fails keeps the form, says which
   of the two failed, and links to the created benchmark (`okf/architectures/repo-imports.md`).
 - **Benchmarks**: the public catalog only; private collections are neither fetched
-  nor displayed here. They remain available under My tasks.
+  nor displayed here. They remain available under Evaluations.
 - **`/benchmarks/custom/{id}`**: fields and edit, members (rendered by the same
   `TaskSetTable`, so a member whose task read says `run_readiness.runnable` is false shows
   the reason and cannot be ticked) with move (`↑ ↓`), a `⠿` grip in the "#" cell, and a `⋯` menu
@@ -822,10 +822,10 @@ in many. The public benchmark page has no such column, since its rows are the or
   version and its runs at once, then rereads the task list, the repository import views
   and every run and run-group read; a failed delete previews again (Keep closes it while that counts), and a 404 there means the
   delete committed with its answer lost, so the row goes (`okf/architectures/run-submission.md`). The same confirm (`components/task-delete.tsx`) serves a `⋯` menu holding
-  "Delete task…" on every My tasks and Forks row of `/tasks` for anyone who can write, with the
+  "Delete task…" on every Evaluations and Forks row of `/tasks` for anyone who can write, with the
   same re-preview after a failed delete and the same 404 rule (one `useTaskDeletion` hook serves
   both tables). Both offer it on private versions only, since the delete API refuses any other
-  visibility; a delete that empties a later My tasks or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
+  visibility; a delete that empties a later Evaluations or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
   "Show all graded runs" for the page). The Trials column and Show all use the
   same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`); zero or unknown counts stay collapsed. Initial and continuation pages use the bounded
@@ -921,7 +921,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   in place of the page on a first load, above the cached page on a refetch.
 - **Task workbench**: Edit shows on the owner's private task when the workspace's
   `can_edit` is true (the current version), in place of Submit; opening it
-  invalidates the cached draft list and the draft's cached workspace, so My tasks
+  invalidates the cached draft list and the draft's cached workspace, so Evaluations
   shows a new draft and a resumed one opens at its current revision, and leaving
   the page aborts a pending Edit so it never navigates. A save invalidates the superseded
   version's cached preview, so its Edit does not linger. Its draft shows "Save version" in
@@ -935,7 +935,7 @@ in many. The public benchmark page has no such column, since its rows are the or
   compiled, or the app selector holds a base or app choice not yet applied (a
   state-dump choice counts only while a stateful app is selected) (both `onStagedChange`), since the redirect after a save would discard
   them. Leaving
-  the page mid-save drops the redirect; the saved version still lands in My tasks.
+  the page mid-save drops the redirect; the saved version still lands in Evaluations.
 
 ## Owned generated tasks
 

@@ -361,7 +361,7 @@ LEGACY_COMBINED_SLUG = "tasks-and-harnesses"
 LEGACY_SPLIT_SLUGS: dict[str, set[str]] = {
     LEGACY_COMBINED_SLUG: {"tasks", "harnesses"},
     "starting-runs": {"run-agent", "run-grading", "run-execution"},
-    "results": {"runs"},
+    "results": {"runs", "review"},
     "benchmarks": {"campaigns"},
     "task-qa": {"task-qa"},
 }

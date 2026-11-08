@@ -45,10 +45,14 @@ async def test_import_is_idempotent_and_private(client, users):
 
 
 async def test_import_context_targets_point_to_their_named_sections(client, users):
-    """Campaign and run help opens the corresponding imported guide headings."""
+    """Campaign, run, and review help opens the corresponding guide headings."""
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    expected = {"campaigns": "Campaigns", "runs": "Runs and results"}
+    expected = {
+        "campaigns": "Campaigns",
+        "runs": "Runs and results",
+        "review": "Human review",
+    }
     found = {}
     for page in result.json()["created"]:
         blocks = {block["id"]: block for block in page["blocks"]}
@@ -373,7 +377,10 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         client,
         slug="results",
         title="Reading Results",
-        targets=[{"key": "runs", "block_id": "intro"}],
+        targets=[
+            {"key": "runs", "block_id": "intro"},
+            {"key": "review", "block_id": "intro"},
+        ],
     )
     benchmarks = await create(
         client,
@@ -399,7 +406,13 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     created = {page["slug"]: page for page in result.json()["created"]}
     assert "runs" in created and "campaigns" in created
     run_keys = {t["key"] for t in created["runs"]["targets"]}
-    assert run_keys == {"runs", "run-agent", "run-grading", "run-execution"}
+    assert run_keys == {
+        "runs",
+        "review",
+        "run-agent",
+        "run-grading",
+        "run-execution",
+    }
     assert [t["key"] for t in created["campaigns"]["targets"]] == ["campaigns"]
     benchmarks_draft = (
         await client.get(
@@ -410,6 +423,18 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     await publish(client, created["runs"])
     await publish(client, created["campaigns"])
     await publish(client, benchmarks_draft)
+    starting_runs_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{starting_runs['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert starting_runs_pub["targets"] == []
+    results_pub = (
+        await client.get(
+            f"/docs/pages/by-id/{results['id']}?view=published", headers=READER
+        )
+    ).json()
+    assert results_pub["targets"] == []
     benchmarks_pub = (
         await client.get(
             f"/docs/pages/by-id/{benchmarks['id']}?view=published", headers=READER

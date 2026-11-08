@@ -2526,6 +2526,160 @@
         }
       ],
       "children": []
+    },
+    {
+      "id": "tasks-workbench-runs-body",
+      "type": "paragraph",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "Opening any evaluation row opens its workbench, where ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Instruction",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Criteria",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Environment",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Files",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": ", and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Gate checks",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " inspect or edit that evaluation's bundle and validity gate, and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Runs",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " launches a single-evaluation trial or inspects historical trials and scores for that evaluation.",
+          "styles": {}
+        }
+      ],
+      "children": []
+    },
+    {
+      "id": "tasks-new-draft-body",
+      "type": "paragraph",
+      "props": {
+        "textColor": "default",
+        "backgroundColor": "default",
+        "textAlignment": "left"
+      },
+      "content": [
+        {
+          "type": "text",
+          "text": "From the ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Evaluations",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " header, ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "+ New task",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " creates a browser evaluation draft under your namespace (",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Drafts",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " appear above the table until saved as a version or deleted), and ",
+          "styles": {}
+        },
+        {
+          "type": "text",
+          "text": "Skill2Env",
+          "styles": {
+            "bold": true
+          }
+        },
+        {
+          "type": "text",
+          "text": " converts an agent skill bundle into a draft evaluation.",
+          "styles": {}
+        }
+      ],
+      "children": []
     }
   ],
   "targets": [
@@ -2555,11 +2709,11 @@
     },
     {
       "key": "tasks-new-draft",
-      "block_id": "create-benchmark-cli"
+      "block_id": "tasks-new-draft-body"
     },
     {
       "key": "tasks-skill2env",
-      "block_id": null
+      "block_id": "tasks-new-draft-body"
     },
     {
       "key": "tasks-instruction",
@@ -2583,7 +2737,7 @@
     },
     {
       "key": "tasks-runs",
-      "block_id": "my-benchmarks-runs"
+      "block_id": "tasks-workbench-runs-body"
     }
   ]
 }

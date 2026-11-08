@@ -11,10 +11,13 @@
     {"id": "runs-section-grading", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Grading", "styles": {}}], "children": []},
     {"id": "runs-body-grading", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Select the judge model and credential when a task grades trajectories or outputs with an LLM rubric.", "styles": {}}], "children": []},
     {"id": "runs-section-execution", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Execution", "styles": {}}], "children": []},
-    {"id": "runs-body-execution", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Choose the execution lane (", "styles": {}}, {"type": "text", "text": "run on", "styles": {"code": true}}, {"type": "text", "text": "), optional VM boot disk size (", "styles": {}}, {"type": "text", "text": "boot disk (GB)", "styles": {"code": true}}, {"type": "text", "text": ", 30 to 2000 GB on lanes that size boot disks), and ", "styles": {}}, {"type": "text", "text": "Keep agent working until time budget", "styles": {"bold": true}}, {"type": "text", "text": ". When launching across a benchmark, the benchmark run launcher also configures attempts per evaluation, concurrency, and retry policy.", "styles": {}}], "children": []}
+    {"id": "runs-body-execution", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Choose the execution lane (", "styles": {}}, {"type": "text", "text": "run on", "styles": {"code": true}}, {"type": "text", "text": "), optional VM boot disk size (", "styles": {}}, {"type": "text", "text": "boot disk (GB)", "styles": {"code": true}}, {"type": "text", "text": ", 30 to 2000 GB on lanes that size boot disks), and ", "styles": {}}, {"type": "text", "text": "Keep agent working until time budget", "styles": {"bold": true}}, {"type": "text", "text": ". When launching across a benchmark, the benchmark run launcher also configures attempts per evaluation, concurrency, and retry policy.", "styles": {}}], "children": []},
+    {"id": "runs-section-review", "type": "heading", "props": {"level": 2}, "content": [{"type": "text", "text": "Human review", "styles": {}}], "children": []},
+    {"id": "runs-body-review", "type": "paragraph", "props": {}, "content": [{"type": "text", "text": "Some evaluations assess retained trial outputs through human preference in the Review workspace.", "styles": {}}], "children": []}
   ],
   "targets": [
     {"key": "runs", "block_id": "runs-section-0"},
+    {"key": "review", "block_id": "runs-section-review"},
     {"key": "run-agent", "block_id": "runs-section-agent"},
     {"key": "run-grading", "block_id": "runs-section-grading"},
     {"key": "run-execution", "block_id": "runs-section-execution"}
@@ -22,6 +25,7 @@
   "source_refs": [
     "okf/architectures/run-submission.md",
     "okf/architectures/run-outcome-classification.md",
+    "okf/architectures/repository-human-review.md",
     "okf/architectures/analyze-board.md"
   ]
 }

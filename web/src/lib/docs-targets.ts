@@ -26,6 +26,8 @@ export const DOCS_TARGETS = [
   { key: "harnesses-mine", label: "Harnesses: My harnesses", href: "/harnesses", hostExactPaths: ["/harnesses"], hostPaths: ["/harnesses/versions"], slug: "harnesses", contextNotice: "Open My harnesses to see your private harness versions." },
   { key: "runs", label: "Runs", href: "/runs", slug: "runs" },
   { key: "campaigns", label: "Campaigns", href: "/campaigns", slug: "campaigns" },
+  { key: "review", label: "Human review", href: "/review", slug: "runs" },
+  { key: "registry", label: "Registry", href: "/registry", slug: "getting-started" },
   { key: "settings", label: "Settings", href: "/settings", slug: "credentials" },
   { key: "settings-profile", label: "Settings: Profile", href: "/settings?section=profile", hostPaths: ["/settings"], slug: "credentials" },
   { key: "settings-credentials", label: "Settings: Credentials", href: "/settings?section=credentials", hostPaths: ["/settings"], slug: "credentials" },

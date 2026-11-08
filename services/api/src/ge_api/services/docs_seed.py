@@ -21,7 +21,7 @@ def load_seed_guides() -> list[dict[str, Any]]:
     return [json.loads((seed_root / path).read_text()) for path in paths]
 
 
-async def _retire_combined_guide_targets(
+async def _retire_legacy_split_targets(
     session: AsyncSession,
     principal: Principal,
     known: dict[str, UUID],
@@ -106,7 +106,7 @@ async def import_guides(session: AsyncSession, principal: Principal) -> dict[str
     owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
     if len(owners) != len(set(owners)):
         raise HTTPException(409, "one page matches multiple starter guide slugs")
-    retired = await _retire_combined_guide_targets(session, principal, known, source)
+    retired = await _retire_legacy_split_targets(session, principal, known, source)
     target_rows = await session.scalars(
         sa.select(DocRevision.targets).join(
             DocPage, DocPage.revision_id == DocRevision.id

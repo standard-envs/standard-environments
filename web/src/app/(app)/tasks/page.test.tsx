@@ -94,7 +94,13 @@ describe("TasksPage", () => {
 
     renderPage();
 
-    expect(await screen.findByRole("link", { name: "Build with agent" })).toHaveAttribute("href", "/tasks/build");
+    const buildWithAgent = await screen.findByRole("link", { name: "Build with agent" });
+    expect(buildWithAgent).toHaveAttribute("href", "/tasks/build");
+    expect(buildWithAgent).toHaveAttribute("data-docs-target", "tasks-build-agent");
+    expect(screen.getByRole("button", { name: "Create custom benchmark" })).toHaveAttribute(
+      "data-docs-target",
+      "tasks-create-benchmark",
+    );
   });
 
   it("keeps Build with agent from a contributor, whom the chat would refuse", async () => {
