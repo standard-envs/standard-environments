@@ -82,3 +82,17 @@
   status: unknown
   method: "Dependency-only: Searched this note for pinned_version_of, community_scope, job_visible_to, public_task_trial_clause, task_graded_counts, dataset_run_filter and public-task, and read the one match (Converting a round) against community_scope on this branch. No other part of the note was read."
   details: "Named by the impact check because analyze-board.md changed; nothing here changes."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T19:40:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section of custom-benchmarks.md and the returned-fork lines of run-submission.md against fork_run_returns, run_visibility, task_access and analyze_stats._with_returned_parents after the review-round fixes; the rest of each note was not read."
+  details: "Later score changes, run lists, deletion, retries and parent privacy."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-task-run-returns"
+  at: "2026-11-08T19:40:03Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Returning a fork's runs section of custom-benchmarks.md and the returned-fork lines of run-submission.md against fork_run_returns, run_visibility, task_access and analyze_stats._with_returned_parents after the review-round fixes; the rest of each note was not read."
+  details: "Later score changes, run lists, deletion, retries and parent privacy."

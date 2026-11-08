@@ -109,6 +109,17 @@ def task_versions(
     )
 
 
+def returned_fork_ids(
+    org: sa.SQLColumnExpression[str], name: sa.SQLColumnExpression[str]
+) -> sa.Select:
+    """The `task_id` of each fork whose runs were returned to this `org/name`."""
+    return (
+        sa.select(TaskRunReturn.fork_task_id)
+        .where(TaskRunReturn.parent_org == org, TaskRunReturn.parent_name == name)
+        .correlate_except(TaskRunReturn)
+    )
+
+
 def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
     """Whether the `Task` row *pinned* is *ran*'s task at the same version or a newer
     one: a dataset pinning *pinned* counts runs of *ran*."""

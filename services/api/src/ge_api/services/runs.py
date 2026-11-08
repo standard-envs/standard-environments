@@ -91,6 +91,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
     pinned_version_of,
+    returned_fork_ids,
     run_family,
     task_versions,
 )
@@ -646,7 +647,10 @@ async def list_runs(
             .subquery()
         )
         conditions.append(
-            JobSubmission.task_id.in_(task_versions(named.c.org, named.c.name))
+            sa.or_(
+                JobSubmission.task_id.in_(task_versions(named.c.org, named.c.name)),
+                JobSubmission.task_id.in_(returned_fork_ids(named.c.org, named.c.name)),
+            )
         )
     elif task_id is not None:
         conditions.append(JobSubmission.task_id == task_id)
@@ -801,18 +805,19 @@ def _graded_runs_by_tasks_statement(
     )
     # One family's runs are read once, however many of its versions were asked for.
     families = sa.select(seeds.c.org, seeds.c.name).distinct().subquery()
-    version = sa.orm.aliased(Task)
+    ran = run_family("ran")
     eligible_runs = (
         sa.select(
             JobSubmission.job_id.label("job_id"),
-            version.org.label("org"),
-            version.name.label("name"),
+            ran.c.org.label("org"),
+            ran.c.name.label("name"),
             JobSubmission.submitted_at.label("submitted_at"),
         )
-        .join(version, version.task_id == JobSubmission.task_id)
+        .select_from(JobSubmission)
+        .join(ran, ran.c.task_id == JobSubmission.task_id)
         .join(
             families,
-            sa.and_(families.c.org == version.org, families.c.name == version.name),
+            sa.and_(families.c.org == ran.c.org, families.c.name == ran.c.name),
         )
         .where(
             JobSubmission.kind == HARBOR_RUN_KIND,

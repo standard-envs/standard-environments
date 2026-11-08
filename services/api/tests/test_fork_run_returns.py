@@ -21,7 +21,13 @@ from test_dataset_reads_api import (
     _score,
 )
 
-from ge_api.db.tables import JobSubmission, Task, TaskRunReturn, Trial
+from ge_api.db.tables import (
+    JobSubmission,
+    ScoreRefreshQueue,
+    Task,
+    TaskRunReturn,
+    Trial,
+)
 from ge_api.services import analyze_stats
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
 from ge_api.services.fork_run_returns import ForkRunReturnRefused, _library_parent
@@ -30,6 +36,7 @@ from ge_api.services.run_visibility import (
     run_family,
     task_graded_counts,
 )
+from ge_api.services.task_deletion import remove_version
 from ge_api.services.visibility import public_task_trial_clause, runnable_to
 from ge_api.testing import as_user, drain_score_queue
 from ge_core.models.review import ReviewState
@@ -68,6 +75,17 @@ async def _scored(session: AsyncSession, task: Task, *, seed: str) -> Trial:
     trial = await _score(session, job, task, seed=seed, config_version="1.0.0")
     await drain_score_queue(session)
     return trial
+
+
+async def _queued(session: AsyncSession, task: Task) -> int:
+    """How many score-refresh rows wait on *task*'s family."""
+    rows = await session.scalars(
+        sa.select(ScoreRefreshQueue.queue_id).where(
+            ScoreRefreshQueue.task_org == task.org,
+            ScoreRefreshQueue.task_name == task.name,
+        )
+    )
+    return len(rows.all())
 
 
 async def _counted(session: AsyncSession, dataset: UUID) -> list[tuple[UUID, int, int]]:
@@ -171,6 +189,23 @@ async def test_a_returned_trial_is_readable_as_a_public_tasks_is(
     assert (await session.scalars(public)).all() == []
 
 
+async def test_a_returned_fork_goes_private_with_its_parent(
+    client, session, library
+) -> None:
+    """An author who pulls the parent also pulls the fork's run from public view."""
+    public = sa.select(Trial.trial_id).where(public_task_trial_clause())
+    await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert (await session.scalars(public)).all() == [library.trial.trial_id]
+
+    library.parent.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+
+    assert (await session.scalars(public)).all() == []
+    assert await _counted(session, library.dataset) == []
+
+
 @pytest.mark.parametrize(("forked_version", "outdated"), [(1, 1), (2, 0)])
 async def test_a_returned_fork_takes_its_parents_version(
     client, session, users, forked_version: int, outdated: int
@@ -204,21 +239,8 @@ async def test_a_returned_fork_takes_its_parents_version(
     ]
 
 
-async def test_returning_twice_keeps_the_first_record(client, session, library) -> None:
-    """A retried return changes nothing and leaves one row."""
-    url = f"/forks/{library.fork.task_id}/return-runs"
-    first = await client.post(url, headers=as_user(CURATOR))
-    second = await client.post(url, headers=as_user(CURATOR))
-    assert second.status_code == 200, second.text
-    assert second.json()["returned_at"] == first.json()["returned_at"]
-    rows = (await session.scalars(sa.select(TaskRunReturn))).all()
-    assert [row.returned_by for row in rows] == [CURATOR]
-
-
-async def test_a_return_and_its_undo_mark_the_parents_boards(
-    client, session, library, monkeypatch
-) -> None:
-    """Each write queues the parent's family, so the source's stored boards rebuild."""
+def _family_marks(monkeypatch) -> list[set[tuple[str, str]]]:
+    """Every family set a score-queue drain marks from now on."""
     marked: list[set[tuple[str, str]]] = []
     original = analyze_stats.mark_family_boards
 
@@ -228,6 +250,50 @@ async def test_a_return_and_its_undo_mark_the_parents_boards(
         return await original(active, families, *args, **kwargs)
 
     monkeypatch.setattr(analyze_stats, "mark_family_boards", spy)
+    return marked
+
+
+async def test_returning_twice_keeps_the_first_record(
+    client, session, library, monkeypatch
+) -> None:
+    """A retried return changes nothing, leaves one row and rebuilds no board."""
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    first = await client.post(url, headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    marked = _family_marks(monkeypatch)
+
+    second = await client.post(url, headers=as_user(CURATOR))
+    await drain_score_queue(session)
+
+    assert second.status_code == 200, second.text
+    assert second.json()["returned_at"] == first.json()["returned_at"]
+    rows = (await session.scalars(sa.select(TaskRunReturn))).all()
+    assert [row.returned_by for row in rows] == [CURATOR]
+    assert (library.parent.org, library.parent.name) not in set().union(*marked)
+
+
+async def test_deleting_a_returned_fork_refreshes_the_parents_boards(
+    client, session, library
+) -> None:
+    """The source benchmark stops showing a deleted fork's runs at the next rebuild."""
+    parent = await _member(session, library.dataset, ordinal=1, seed="second")
+    fork = await _fork(session, parent, seed="deleted")
+    fork_id = fork.task_id
+    await client.post(f"/forks/{fork_id}/return-runs", headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    assert await _queued(session, parent) == 0
+
+    await remove_version(session, fork)
+
+    assert await _queued(session, parent) == 1
+    assert await session.get(TaskRunReturn, fork_id) is None
+
+
+async def test_a_return_and_its_undo_mark_the_parents_boards(
+    client, session, library, monkeypatch
+) -> None:
+    """Each write queues the parent's family, so the source's stored boards rebuild."""
+    marked = _family_marks(monkeypatch)
     family = {(library.parent.org, library.parent.name)}
     url = f"/forks/{library.fork.task_id}/return-runs"
 
@@ -239,6 +305,62 @@ async def test_a_return_and_its_undo_mark_the_parents_boards(
     await client.delete(url, headers=as_user(CURATOR))
     await drain_score_queue(session)
     assert family in marked
+
+
+async def test_a_later_score_on_a_returned_fork_marks_the_parents_boards(
+    client, session, library, monkeypatch
+) -> None:
+    """A run landing after the return reaches the source benchmark's stored boards."""
+    await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    await drain_score_queue(session)
+    marked: list[tuple[str, UUID]] = []
+    original = analyze_stats.mark_model_group_settings
+
+    async def spy(active: AsyncSession, kind: str, owner_id: UUID, *args, **kwargs):
+        """Record each owner a family change marks, then mark it."""
+        marked.append((kind, owner_id))
+        return await original(active, kind, owner_id, *args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "mark_model_group_settings", spy)
+    await _scored(session, library.fork, seed="after-return")
+
+    assert ("dataset", library.dataset) in marked
+
+
+async def test_the_run_lists_behind_a_count_show_a_returned_run(
+    client, library
+) -> None:
+    """The batch read and the all-versions list agree with the parent's graded count."""
+    job_id = str(library.trial.job_id)
+    parent_id = str(library.parent.task_id)
+
+    async def listed() -> tuple[list[str], list[str]]:
+        """The job ids the batch read and the all-versions list hold for the parent."""
+        batch = await client.post(
+            "/runs/by-tasks",
+            headers=as_user(STRANGER),
+            json={"task_ids": [parent_id], "limit": 20},
+        )
+        assert batch.status_code == 200, batch.text
+        versions = await client.get(
+            "/runs",
+            params={"task_id": parent_id, "all_versions": "true"},
+            headers=as_user(STRANGER),
+        )
+        assert versions.status_code == 200, versions.text
+        return (
+            [row["job_id"] for row in batch.json()["tasks"][0]["items"]],
+            [row["job_id"] for row in versions.json()["items"]],
+        )
+
+    assert await listed() == ([], [])
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    await client.post(url, headers=as_user(CURATOR))
+    assert await listed() == ([job_id], [job_id])
+    await client.delete(url, headers=as_user(CURATOR))
+    assert await listed() == ([], [])
 
 
 async def test_only_an_unedited_fork_of_a_library_task_can_be_returned(

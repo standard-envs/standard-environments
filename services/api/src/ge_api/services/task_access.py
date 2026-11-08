@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import sqlalchemy as sa
+from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import Task, TaskRunReturn, TaskShare
 from ge_api.db.tables.custom_benchmarks import (
@@ -61,8 +62,18 @@ def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
 
 
 def returned_fork() -> sa.ColumnElement[bool]:
-    """Whether `Task` is a fork whose runs an admin returned to its public parent."""
-    return sa.exists().where(TaskRunReturn.fork_task_id == Task.task_id).correlate(Task)
+    """Whether `Task` is a fork whose runs an admin returned to a parent still public;
+    an author who pulls the parent pulls the fork with it."""
+    parent = aliased(Task)
+    return (
+        sa.exists()
+        .where(
+            TaskRunReturn.fork_task_id == Task.task_id,
+            TaskRunReturn.parent_task_id == parent.task_id,
+            parent.visibility == TaskVisibility.BENCHMARK,
+        )
+        .correlate(Task)
+    )
 
 
 def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:

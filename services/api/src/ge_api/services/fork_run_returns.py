@@ -50,7 +50,7 @@ async def return_runs(
     if fork is None:
         raise ForkRunReturnMissing(f"no task {fork_task_id}")
     parent = await _library_parent(session, fork)
-    await session.execute(
+    inserted = await session.scalar(
         insert(TaskRunReturn)
         .values(
             fork_task_id=fork.task_id,
@@ -62,8 +62,10 @@ async def return_runs(
             returned_by=principal.user_id,
         )
         .on_conflict_do_nothing(index_elements=[TaskRunReturn.fork_task_id])
+        .returning(TaskRunReturn.fork_task_id)
     )
-    _refresh_family(session, parent.org, parent.name)
+    if inserted is not None:
+        _refresh_family(session, parent.org, parent.name)
     return await session.get_one(TaskRunReturn, fork_task_id)
 
 
