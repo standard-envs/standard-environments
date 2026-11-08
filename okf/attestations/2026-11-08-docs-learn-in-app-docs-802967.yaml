@@ -1,7 +1,0 @@
-- note: "okf/runbooks/pre-push-reviews.md"
-  by: "claude/docs-learn-in-app-docs"
-  at: "2026-11-08T16:49:15Z"
-  kind: reread
-  status: pass
-  method: "Read okf/runbooks/pre-push-reviews.md (lines 1-474) against AGENTS.md and CLAUDE.md."
-  details: "AGENTS.md adds the PR review babysitting reminder (keep PRs out of draft so the quality gate runs, validate every finding, reply with SHA/evidence, and resolve threads); okf/runbooks/pre-push-reviews.md remains accurate."
