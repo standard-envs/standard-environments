@@ -3181,8 +3181,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     * `user_cli_models.versions` and `.requested` are one user's model lists and
       pending listings for one CLI, merged whole under a row lock (principal,
       2026-10-01: one row per user per harness, versions and models as JSONB).
-    * `plugin_settings.agent_options` is a plugin's saved `POST /jobs`
-      `agent_options`, validated by the launch-option schema and replayed whole.
+    * `plugin_settings.agent_options` and `plugin_role_settings.agent_options` are a
+      plugin's saved `POST /jobs` options, validated at launch and replayed whole.
     * `run_groups.launch_request` is the validated launch a group was submitted
       with, replayed whole by Run again and never queried into.
     * `repo_import_trees.tree` and `.manifest` are one import commit's GitHub tree
@@ -3196,6 +3196,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       read whole; state and membership stay relational and SQL reads inside none.
     * `improvement_issues.suggestion` is the suggestion as its report wrote it, handed
       whole to the next analysis; state, scope and tasks stay relational.
+    * `analysis_events.verdict` is what a plugin's intake returned for one event, staged
+      whole as the run's input; its shape is the plugin's, and the key stays relational.
     """
     offenders = list(
         await session.execute(
@@ -3215,6 +3217,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
+        # An event's intake verdict is read whole as the run's input.
+        ("analysis_events", "verdict"),
         # Derived Analyze board parts are read whole; SQL reads the relational board
         # id and part name beside them, never the JSON.
         ("analyze_board_parts", "value"),
@@ -3248,6 +3252,7 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
         # Model-group definitions are read whole; SQL never queries into them.
         ("leaderboard_model_groups", "definition"),
         ("leaderboard_model_settings", "definition"),
+        ("plugin_role_settings", "agent_options"),
         ("plugin_settings", "agent_options"),
         # A public page's stored documents are read whole by the public site.
         ("public_benchmark_parts", "value"),

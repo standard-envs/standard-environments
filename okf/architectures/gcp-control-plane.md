@@ -16,6 +16,7 @@ sources:
   - resource: "infra/control-plane/dev/github_migrations.tf"
   - resource: "infra/control-plane/dev/db_dumps.tf"
   - resource: "infra/control-plane/dev/plugin_run.tf"
+  - resource: "infra/control-plane/dev/plugin_trigger.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -284,6 +285,24 @@ reconcile's `batch event missed` and `cloud run event missed` lines, one per cha
 configured. A worker more than that far behind on a wake it was sent logs the same line. The alert
 policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
 consumer that stopped.
+
+## Plugin trigger subscriptions (2026-11-07)
+
+A plugin that declares `[trigger]` in its manifest is started by messages on a topic this project
+already holds, and `infra/control-plane/dev/plugin_trigger.tf` adds what the worker needs to
+read it. `var.plugin_triggers` maps a manifest's subscription name to its topic and to the
+secrets its intake reads; alert triage's row names Gmail's watch topic `alert-triage-gmail`
+and the secrets `alert-triage-gmail-oauth-client` and `alert-triage-gmail-refresh-token`, all
+owned by deep-alert-triage's Terraform, so this root only reads them. Each deployment in
+`event_deployments` gets a pull subscription `<name>-<deployment>` (120 s ack deadline, since an
+intake reads its source before the ack; seven-day retention, no expiry), so a stack never takes
+another's messages, and the same account that pulls the other event subscriptions
+(`ge-batch-worker`) holds `roles/pubsub.subscriber` on it and `roles/secretmanager.secretAccessor`
+on the named secrets. Nothing is pushed to the app: the existing push subscription on the topic
+keeps serving the standalone listener until alert triage's cutover. The worker consumes these
+only where `GE_WORKER_PLUGIN_TRIGGER_PROJECT` is set (`okf/runbooks/worker-loop.md`, "Trigger-started
+runs"). `tests/plugin_trigger.tftest.hcl` pins the names, the pull-only subscription and the two grants.
+Applied after the merge, never from a lane.
 
 ## Runner readiness at startup
 

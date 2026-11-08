@@ -15,6 +15,7 @@ from ge_api.analysis_targets import AnalysisTarget
 from ge_api.db.base import Base
 from ge_api.db.tables.analyses import (
     Analysis,
+    AnalysisEvent,
     AnalysisFile,
     AnalysisJob,
     AnalysisRolePick,
@@ -25,6 +26,7 @@ from ge_api.db.tables.analyses import (
     DeletedAnalysisTree,
     PluginRoleSettings,
     PluginSettings,
+    PluginTriggerState,
 )
 from ge_api.db.tables.analyze_stats import (
     AnalyzeBoardCell,
@@ -322,6 +324,7 @@ __all__ = [
     "AnalysisAttempt",
     "AnalysisMiss",
     "AnalysisTrial",
+    "AnalysisEvent",
     "AnalysisRolePick",
     "AnalysisSource",
     "DeletedAnalysisTree",
@@ -482,6 +485,7 @@ __all__ = [
     "SkillOverlay",
     "PluginRoleSettings",
     "PluginSettings",
+    "PluginTriggerState",
     "Org",
     "OrgMember",
     "UploadSession",

@@ -27,7 +27,7 @@ import { formatViewerDate } from "@/lib/utils";
 // `run_group_target` make each kind carry its id, so these assertions cannot fail on a
 // row the API returns; a union type would restate that constraint, not enforce it.
 function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
-  if (detail.targetKind === "comparison" || detail.targetKind === "refinement") return null;
+  if (detail.targetKind === "comparison" || detail.targetKind === "refinement" || detail.targetKind === "event") return null;
   if (detail.targetKind === "round") return { kind: "round", roundId: detail.roundId! };
   if (detail.targetKind === "run_group") return { kind: "run_group", groupId: detail.groupId! };
   return { kind: "jobs", jobIds: detail.jobIds };
@@ -35,6 +35,9 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
 
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  if (detail.targetKind === "event") return {
+    href: "/settings?section=plugins", eyebrow: "plugins / event run", title: "Event run",
+  };
   if (detail.targetKind === "refinement") return {
     href: "/settings?section=plugins", eyebrow: "plugins / skill refinement", title: "Skill refinement",
   };

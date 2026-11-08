@@ -15,6 +15,11 @@ sources:
   - resource: "services/worker/src/ge_worker/plugin_runs.py"
   - resource: "services/worker/src/ge_worker/workflows/plugin_run.py"
   - resource: "infra/control-plane/dev/plugin_run.tf"
+  - resource: "packages/ge-core/src/ge_core/plugin_trigger.py"
+  - resource: "services/api/src/ge_api/services/plugin_events.py"
+  - resource: "services/worker/src/ge_worker/plugin_triggers.py"
+  - resource: "infra/control-plane/dev/plugin_trigger.tf"
+  - resource: "packages/plugins/alert-triage/src/intake/ingest.py"
 stale_after: "2027-05-01"
 related:
   - "okf/architectures/run-analysis-evals.md"
@@ -61,6 +66,15 @@ A launch freezes every role's pick. The first declared role's is the `analyses` 
 
 `queued_run_refusal` checks each role's saved credential against the one the run was queued with. Revoking a role's credential, or suspending its payer, stops the run as the first role's does. Not built here: the container still runs only the first role's CLI, and nothing in `plugin_exec.run_plugin` reads a later role's route, so a plugin that declares a second role cannot use it until that reader exists.
 
+## Runs a trigger starts
+
+A plugin may start from an event instead of a click (2026-11-07, alert triage's email). Its manifest declares `[trigger]`: a subscription base name and an intake, `<package folder>:<function>` (`ge_core.run_plugins.TriggerSpec`), and reads the `event` target. With `GE_WORKER_PLUGIN_TRIGGER_PROJECT` set (production only, `deployment_switches.py`), the control worker pulls `<subscription>-<deployment>` for each such plugin (`ge_worker.plugin_triggers`, beside `batch_events.py`: a pull that returns when a message arrives, no timer). One pulled batch is one intake call, in a thread: the intake gets the plugin's stored state (`plugin_trigger_state`), the project and a Google token of the worker's account, and returns the verified events, each a key unique within the plugin plus a verdict, and the state to keep. The state is stored only after every event is launched.
+
+- **Launch.** `plugin_events.launch_event` calls `launch_plugin_run` as the admin in `plugin_settings.updated_by`, with that admin's pick and credential, so every refusal of a click applies: launch off, not set up, a suspended admin, an unusable key. An `event` run is queued like any other (`analyses.target_kind = 'event'`, `public_inputs` false, so its report goes to admins and the launcher); the dispatcher starts its workflow.
+- **One run per key.** `analysis_events(plugin, event_key)` is unique and `_active_launch` takes an advisory lock on it, so a message delivered twice returns the first run whatever its status. The verdict is stored in that row and staged as the run's only input, `event.json`; a real alert can later become an eval case from it. `_target_ids` names the analysis, since the run reads its input file, not a task.
+- **Off stops the intake.** While the plugin is off, not set up or its admin inactive, the consumer acks the notice and reads nothing, and the intake's cursor stays, so turning the plugin on catches up from it. A launch the settings refuse leaves the state unstored and acks: the next notice reads the same mail again. Any other failure nacks, and Pub/Sub redelivers.
+- **Alert triage's intake** (`packages/plugins/alert-triage/src/intake/`, moved unchanged in logic from deep-alert-triage's listener): Gmail's history cursor per mailbox with the one-hour re-list when history has expired, an exact sender pin (`senders.toml`: `hello@aikido.dev`, `alerting-noreply@google.com`, the agent's own `alert-triage:` alerts ignored), Gmail's DMARC pass for the sender's own domain, and the Gmail message id as the key. Its first notice only sets where the cursor starts, as the standalone listener's first reconcile does. It reads its Gmail OAuth client and refresh token from Secret Manager as the worker's account (`gmail_client`). The plugin's own manifest arrives with the plugin.
+
 ## Why it is this way
 
 - **Scripts own every number** (PR #941): recorded analyses stated counts no script produced, so agents write judgment only and `ra_check` refuses a script fact in an agent's block. Since run-analysis 0.18.0 (2026-11-06) a task analysis may state a count whose every item it lists with its file, so the count stays checkable; `SKILL.md` and the evals' `invented-number` hazard allow the same count. A task analysis counts which grader checks passed across attempts this way, since every grader records its checks differently and no script can count them generically.
@@ -80,3 +94,4 @@ A launch freezes every role's pick. The first declared role's is the `analyses` 
 - `MAX_SUGGESTIONS = 3`, `ra_plan`'s `MAX_JSON_BYTES`, `TAIL_BYTES` and `MAX_LISTED_FILES`, and `ra_compare`'s bounds carry no recorded measurement.
 - SKILL.md step 9 lists fewer files than `ra_publish.REPORT_FILES` requires, and `TASK-BRIEF.md.tmpl` calls its word limits script-checked though `ra_check` checks only their types. Both are editable prompts, so the fix goes through the Prompts tab and the evals' mirrors.
 - The TM-30 acceptance for an egress-enabled agent holding the admin's credential expires on 2026-11-12.
+- Gmail's watch expires after seven days. The standalone listener's daily reconcile still renews it, so the trigger's subscription keeps receiving notices until the cutover moves that renewal into the app (alert triage PR 3).

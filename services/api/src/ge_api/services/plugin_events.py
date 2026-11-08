@@ -1,0 +1,105 @@
+"""Runs a plugin's trigger starts with no click: the admin who saved its settings is the
+launcher, and the intake's event key is unique per plugin."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
+from ge_api.db.tables import Analysis, PluginSettings, PluginTriggerState
+from ge_api.services.analyses import AnalysisTargetSpec
+from ge_api.services.plugin_runs import (
+    PluginRunRefused,
+    launch_options,
+    launch_plugin_run,
+    parties_active,
+)
+from ge_api.services.run_group_retries import owner_principal
+from ge_api.settings import ApiSettings
+from ge_core.adapters.factory import Services
+from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.plugin_trigger import StateEntry, TriggerEvent
+from ge_core.ports.identity import Principal
+
+
+async def event_launcher(
+    session: AsyncSession, name: str
+) -> tuple[Principal | None, str | None]:
+    """The admin who saved *name*'s settings, acting as themselves, or the code of why
+    an event may not start a run now: off, not set up, or a launcher not active."""
+    row = await session.get(PluginSettings, name)
+    if row is None or row.updated_by is None:
+        return None, "not_set_up"
+    if row.launch == PluginLaunch.OFF:
+        return None, "off"
+    if not await parties_active(session, row.updated_by):
+        return None, "launcher_unusable"
+    principal = await owner_principal(session, row.updated_by)
+    return (
+        (principal, None)
+        if (refusal := (await launch_options(session, principal, name)).refusal) is None
+        else (None, refusal)
+    )
+
+
+async def launch_event(
+    session: AsyncSession,
+    services: Services,
+    api: ApiSettings,
+    catalogs: ModelCatalogService | None,
+    name: str,
+    event: TriggerEvent,
+) -> Analysis:
+    """Queue one run of plugin *name* for *event*, as its settings' admin; an event
+    already launched returns its run, whatever its status. A refusal raises."""
+    principal, why = await event_launcher(session, name)
+    if principal is None:
+        raise PluginRunRefused(
+            f"{name} may not start a run from an event: {why}", code=why or "off"
+        )
+    spec = AnalysisTargetSpec(
+        kind=AnalysisTarget.EVENT,
+        event_key=event.key,
+        event_verdict=dict(event.verdict),
+    )
+    return await launch_plugin_run(
+        session, services, api, spec, principal, name, catalogs=catalogs
+    )
+
+
+async def load_trigger_state(session: AsyncSession, name: str) -> dict[str, StateEntry]:
+    """Every value *name*'s intake stored, with when it was written."""
+    rows = await session.execute(
+        sa.select(
+            PluginTriggerState.key,
+            PluginTriggerState.value,
+            PluginTriggerState.updated_at,
+        ).where(PluginTriggerState.plugin == name)
+    )
+    return {key: StateEntry(value, at) for key, value, at in rows.all()}
+
+
+async def store_trigger_state(
+    session: AsyncSession, name: str, values: Mapping[str, str]
+) -> None:
+    """Write *values* as *name*'s state, stamping each with now."""
+    for key, value in values.items():
+        stmt = insert(PluginTriggerState).values(plugin=name, key=key, value=value)
+        await session.execute(
+            stmt.on_conflict_do_update(
+                index_elements=["plugin", "key"],
+                set_={"value": value, "updated_at": sa.func.now()},
+            )
+        )
+
+
+__all__ = [
+    "event_launcher",
+    "launch_event",
+    "load_trigger_state",
+    "store_trigger_state",
+]

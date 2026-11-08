@@ -3290,6 +3290,13 @@ plugin bundle at admission; staging adds recorded inputs to that exact bundle.
 The final checker still comes from the installed plugin package. New benchmark
 runs resolve adopted private overlays after idempotency replay checks and only
 when the request opts into `use_active_skill` and did not supply an overlay.
+
+A plugin that declares a `[trigger]` also reads an `event` target (2026-11-07): the worker's
+trigger consumer launches it as the admin who saved the plugin's settings, with no click, and
+`analysis_events(plugin, event_key)` holds the event's key and the intake's verdict, so one key
+starts one run. Staging publishes the verdict as `event.json` in the inputs folder; the analysis
+has no job, round or group, and its report is visible to admins and that admin
+(`run-analysis-plugin.md`, "Runs a trigger starts").
 Comparison launch records retain each resolved overlay with the original concurrency
 totals, so ordinary Run again reuses those bytes after an activation changes or is reset.
 A controlled Task QA comparison also retains its proposal identity: reruns revalidate
