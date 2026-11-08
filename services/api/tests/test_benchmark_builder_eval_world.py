@@ -27,6 +27,7 @@ from test_benchmark_builder_tools import (
     _turn,
 )
 from test_dataset_reads_api import _classify, _digest
+from test_task_catalog_search import describe
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask, Dataset
@@ -121,6 +122,10 @@ async def _catalog(session, storage, tmp_path) -> dict[str, Any]:
     q[1].runtime_verifier_environment_mode = None
     await _also_in(session, "b-p", q[0])
     await session.flush()
+    describe(session, p[0], summary="Page the on-call", servers=("slack", "email"))
+    describe(session, p[2], summary="Tune Go services", software=("Go",))
+    describe(session, q[0], summary="Page the on-call about going", difficulty="hard")
+    await session.flush()
     return {"p": p, "q": q}
 
 
@@ -196,6 +201,8 @@ def _state(result: dict[str, Any]) -> dict[str, Any]:
         {"q": "ledgers"},
         {"q": "accounts"},
         {"q": DOMAIN_LABEL},
+        {"q": "on-call"},
+        {"q": "software"},
         {"domains": [DOMAIN]},
         {"domains": [DOMAIN_LABEL]},
         {"capabilities": [CAPABILITY]},
@@ -221,6 +228,68 @@ async def test_a_task_search_reads_the_same(
     tools = await _turn(session, bundle_storage, chat)
 
     assert world.call("search_tasks", args) == await _app(tools, "search_tasks", args)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        {"patterns": ["on-call"]},
+        {"patterns": ["on-call", "going"]},
+        {"patterns": [r"^mcp_servers:.*slack"]},
+        {"patterns": [r"^difficulty: hard$"]},
+        {"patterns": [r"\bgo\b"]},
+        {"patterns": [r"\ygo\y"]},
+        {"patterns": [r"\Boing"]},
+        {"patterns": [r"\Yoing"]},
+        {"patterns": [r"\mgo\M"]},
+        {"patterns": ["on-call"], "benchmarks": ["b-p"]},
+        {"patterns": ["on-call"], "offset": 1},
+        {"patterns": ["no such words"]},
+        {"patterns": []},
+        {"patterns": ["x"], "q": "y"},
+    ],
+    ids=json.dumps,
+)
+async def test_a_grep_reads_the_same(
+    session, users, bundle_storage, tmp_path, args
+) -> None:
+    """Hits, matched lines, order and paging agree for every kind of pattern."""
+    _, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    tools = await _turn(session, bundle_storage, chat)
+
+    assert world.call("grep_tasks", args) == await _app(tools, "grep_tasks", args)
+
+
+async def test_a_broken_pattern_is_refused_on_both_sides(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The reason's wording is each engine's own; the refusal and its status agree."""
+    _, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    tools = await _turn(session, bundle_storage, chat)
+    args = {"patterns": ["(unclosed"]}
+
+    frozen, live = world.call("grep_tasks", args), await _app(tools, "grep_tasks", args)
+
+    assert frozen["status"] == live["status"] == 422
+    assert frozen["error"].startswith("(unclosed") and live["error"].startswith(
+        "(unclosed"
+    )
+
+
+async def test_a_task_read_gives_the_same_metadata(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """The whole document reaches the agent the same way, and None without one."""
+    rows, chat, world = await _worlds(session, bundle_storage, tmp_path)
+    tools = await _turn(session, bundle_storage, chat)
+
+    for task in (rows["p"][0], rows["p"][1]):
+        args = {"task_id": str(task.task_id)}
+        frozen, live = (
+            world.call("read_task", args),
+            await _app(tools, "read_task", args),
+        )
+        assert frozen["metadata"] == live["metadata"]
 
 
 @pytest.mark.parametrize(

@@ -34,7 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import session_scope
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
-from ge_api.db.tables import Task, TaskTaxonomyAssignment
+from ge_api.db.tables import Task, TaskMetadataDocument, TaskTaxonomyAssignment
+from ge_api.db.tables.task_metadata import SEARCH_TEXT
 from ge_api.services.benchmark_builder_tools import BuilderTools, _task_row
 from ge_api.services.dataset_filters import current_publication_ids, taxonomy_match
 from ge_api.services.dataset_reads import list_publications
@@ -78,7 +79,7 @@ create table tasks(
   row text not null, haystack text not null, terms text not null, assigned text not null,
   limits text not null, no_required_keys integer not null, admitted integer not null,
   benchmarks text not null, bundled integer not null, instruction_path text, instruction blob,
-  task_toml blob
+  task_toml blob, search_text text, document blob
 );
 create table benchmarks(
   name text primary key, version text, description text, task_count integer not null,
@@ -177,11 +178,22 @@ async def column_facts(session: AsyncSession, task_ids: list[UUID]) -> dict[UUID
     }
 
 
-def haystack(task: Task) -> str:
-    """Every text column `task_text_match` searches, folded."""
+async def search_texts(session: AsyncSession, task_ids: list[UUID]) -> dict[UUID, str]:
+    """Each task's grep text, by the column's own expression, so no migration need come first."""
+    rows = await session.execute(
+        sa.select(TaskMetadataDocument.task_id, sa.literal_column(SEARCH_TEXT)).where(
+            TaskMetadataDocument.task_id == sa.any_(_ids(task_ids))
+        )
+    )
+    return {task_id: text for task_id, text in rows.tuples()}
+
+
+def haystack(task: Task, search_text: str | None) -> str:
+    """Every text column `task_text_match` searches and each metadata value, folded."""
     tags = " ".join(task.tags or ())
     columns = (task.name, task.title, task.summary, task.domain, task.category, tags)
-    return "\n".join(column or "" for column in columns).casefold()
+    values = [line.partition(": ")[2] for line in (search_text or "").split("\n")]
+    return "\n".join(column or "" for column in (*columns, *values)).casefold()
 
 
 async def read_texts(storage: ObjectStorage, digest: str | None) -> tuple[str | None, bytes | None, bytes | None]:
@@ -221,6 +233,7 @@ async def _write_page(session: AsyncSession, storage: ObjectStorage, db: sqlite3
     assigned = await assigned_terms(session, ids)
     benchmarks = await memberships(session, ids)
     facts = await column_facts(session, ids)
+    texts_to_grep = await search_texts(session, ids)
     gate = asyncio.Semaphore(READERS)
 
     async def texts(digest: str | None) -> tuple[str | None, bytes | None, bytes | None]:
@@ -232,15 +245,16 @@ async def _write_page(session: AsyncSession, storage: ObjectStorage, db: sqlite3
     for row, (path, instruction, toml) in zip(page.rows, read, strict=True):
         task = row.task
         fact = facts[task.task_id]
+        search_text = texts_to_grep.get(task.task_id)
         db.execute(
-            "insert into tasks values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "insert into tasks values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (
                 str(task.task_id),
                 task.digest,
                 task.qualified_name,
                 task.title,
                 json.dumps(jsonable_encoder(_task_row(row))),
-                haystack(task),
+                haystack(task, search_text),
                 json.dumps(terms.get(task.task_id, {})),
                 json.dumps(assigned.get(task.task_id, [])),
                 json.dumps(fact["limits"]),
@@ -251,6 +265,8 @@ async def _write_page(session: AsyncSession, storage: ObjectStorage, db: sqlite3
                 path,
                 instruction,
                 toml,
+                search_text,
+                zlib.compress(json.dumps(row.metadata).encode()) if row.metadata else None,
             ),
         )
     db.commit()

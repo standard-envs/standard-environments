@@ -225,9 +225,9 @@ def _catalog_file(path: Path) -> None:
         row = json.dumps({"task_id": task_id, "name": f"acme/{digest}", "summary": "Plan a route",
                           "declared": {"declared_env_names": None}})  # fmt: skip
         bundled.execute(
-            "insert into tasks values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "insert into tasks values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (task_id, digest, f"acme/{digest}", digest, row, digest, "{}", "[]",
-             json.dumps({"max_cpus": 1}), 1, 1, '["b"]', 1, None, None, None),
+             json.dumps({"max_cpus": 1}), 1, 1, '["b"]', 1, None, None, None, None, None),
         )  # fmt: skip
     bundled.execute("insert into meta values ('taxonomy', ?)", (json.dumps({"axes": []}),))
     bundled.commit()
@@ -440,12 +440,12 @@ def _state(*, keep: tuple[str, ...] = (), refused: bool = False, page_edits: tup
     }
     members = [
         {"task_id": FORK_A, "name": "user/a-fork", "parent": PICK_A, "terms": {"domain": ["x"]},
-         "limits": {"max_cpus": 1}, "no_required_keys": True},
+         "limits": {"max_cpus": 1}, "no_required_keys": True, "lines": {"software": '["Python"]'}},
     ]  # fmt: skip
     if not refused:
         members.append(
             {"task_id": FORK_B, "name": "user/b-fork", "parent": PICK_B, "terms": {"domain": ["x"]},
-             "limits": {"max_cpus": 1}, "no_required_keys": True}
+             "limits": {"max_cpus": 1}, "no_required_keys": True, "lines": {"software": '["Python"]'}}
         )  # fmt: skip
     members += [{"task_id": item, "name": "kept", "parent": None} for item in keep]
     listing = {
@@ -704,6 +704,16 @@ def test_a_task_with_no_declared_limit_does_not_meet_one() -> None:
     state["members"][0]["limits"] = {"max_cpus": None}
 
     assert _check("constraints", PERFECT, state) == 0.5
+
+
+def test_a_line_constraint_reads_each_picks_metadata() -> None:
+    """A pick whose named line lacks the pattern misses, as does one with no metadata."""
+    state = _state()
+    state["members"][0]["lines"] = {"mcp_servers": '["slack", "filesystem"]'}
+    state["members"][1]["lines"] = None
+    case = {**CASE, "constraints": {"lines": {"mcp_servers": "SLACK"}}}
+
+    assert checks.CHECKS["constraints"](PERFECT, state, case)[0] == 0.5
 
 
 def test_a_near_count_earns_part_credit() -> None:

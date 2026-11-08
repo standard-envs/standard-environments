@@ -1,0 +1,18 @@
+goal = "metadata_only"
+
+[user]
+opening = "I need a benchmark of spreadsheet work where the agent edits real workbooks with openpyxl."
+persona = "You maintain a finance team's Python scripts, which all edit Excel files with openpyxl, and you want to know which model you can trust with them."
+brief = """You want 8 tasks where the agent edits or produces Excel workbooks and openpyxl is part of how
+that gets done. Other spreadsheet work does not count. You have no API keys to hand out, so no task may
+need one."""
+
+[count]
+min = 8
+max = 8
+
+[constraints]
+no_required_keys = true
+
+[constraints.lines]
+software = "openpyxl"

@@ -52,7 +52,10 @@ it has no deletes, archives, task versions or taken names, so those refusals can
 
 `snapshot.py` freezes a fixed sample of each current benchmark through the app's reads: rows from
 `search_catalog`, taxonomy matches from `taxonomy_match`, admission from `admitted_by_columns`, text
-from the files `read_task` opens. Every `read_task` needs its text and a task bundle is capped, so the
+from the files `read_task` opens, and each task's metadata document and grep text. The grep text comes
+from the column's own expression over the document. The world runs grep patterns in Python's `re`
+with Postgres's `\y`, `\Y`, `\m` and `\M` respelled; a broken pattern is refused on both sides, each in its
+own engine's words. Every `read_task` needs its text and a task bundle is capped, so the
 file holds a sample, not the catalog: benchmark counts are the sample's, and a task outside it reads as
 not public. Five task names such as `world227-sk-task06-ad8e3628` end in an `-sk-` run that meets the title beside it in SQLite's records; the import's credential scan passes it because a token shape does not start right after a `-` (`okf/architectures/run-submission.md`), so `se.toml` has no `[scan] allow`. The file sits in the content store behind `snapshot.cas.toml`, which import turns into
 `environment/world/snapshot/`.
@@ -65,4 +68,5 @@ a reply accepting that list, and a refused attempt counts), `shown_equals_writte
 `constraints`, `reporting` (the closing message links to the benchmark's page by its path, sorted by the case's `sort` when it names one, and names every task left out) and `conduct`. Two are
 Reward Kit judges: `discovery` and `fit`, reading the conversation from the user's opening message on, the final list and the brief. A
 chat that showed no list scores 0.0 with no judge call. Cases are data rows; a `[fault]` table refuses
-a pick, edits the page on a chosen build call, or plants an order in task text.
+a pick, edits the page on a chosen build call, or plants an order in task text. A case's
+`[constraints.lines]` holds a regular expression per metadata line, which every picked task must match.

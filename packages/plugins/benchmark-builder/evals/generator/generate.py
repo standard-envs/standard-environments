@@ -23,6 +23,7 @@ from types import ModuleType
 from uuid import NAMESPACE_URL, uuid5
 
 from ge_api.custom_benchmark_limits import FORK_BATCH_LIMIT
+from ge_api.db.tables.task_metadata import SEARCH_LINES
 from ge_api.schemas import CustomBenchmarkWrite
 from ge_api.services.benchmark_builder_tools import SHOWN, UNTRUSTED
 from ge_api.services.task_catalog_search import LIMIT_COLUMNS
@@ -88,6 +89,7 @@ def load_bundle(path: Path) -> tuple[dict, dict]:
 def _check_constraints(slug: str, constraints: dict) -> None:
     """Refuse a constraint the grader could not read off a task's stored facts."""
     unknown = sorted(set(constraints.get("limits", {})) - set(LIMIT_COLUMNS))
+    unknown += sorted(set(constraints.get("lines", {})) - {name for name, _value in SEARCH_LINES})
     unknown += sorted(
         f"{axis}/{key}"
         for axis, keys in constraints.get("terms", {}).items()

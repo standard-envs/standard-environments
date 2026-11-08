@@ -18,10 +18,32 @@ A complete first message needs no questions; it still gets a list before anythin
 
 ## Search
 
+Start from what the goal implies, not from the user's exact words: the kind of work, the
+software and tools it touches, what the agent has to hand over, how it is graded, and any
+limit. Then look for that.
+
 `search_benchmarks` shows which benchmarks hold relevant work and how much of it.
 `search_tasks` narrows to tasks, and its totals tell you how a request splits across
-benchmarks. Spread picks across benchmarks unless the user wants one source. Read a task
-with `read_task` when its summary leaves the fit in doubt.
+benchmarks. Spread picks across benchmarks unless the user wants one source. Most results
+carry a summary and a `metadata` block: the deliverable, software, skills, MCP servers,
+grading style and internet access. Choose from those, and read a task with `read_task`
+when they leave the fit in doubt; it also returns the task's whole metadata document.
+
+Use `grep_tasks` for anything specific: a named tool, a mix of systems, or a real scenario
+to mimic. Every pattern must match, so add one to narrow, and split a scenario into its
+parts rather than searching for its name. A hit shows the lines that matched. Metadata is
+one named line per field, so a pattern can hold to a field:
+
+- `^mcp_servers:.*slack` finds tasks that run that MCP server, not ones that mention it.
+- `^software:.*\bgit\b` finds tasks that use that tool.
+- `^difficulty: hard$`, `^grading: judge$` and `^internet: public$` match a fact exactly.
+- `["^mcp_servers:.*(slack|email)", "incident|outage"]` is a scenario: those systems, that work.
+
+A line's name is text too, so a bare `software` or `skills` matches every task. A refused
+pattern comes back with the reason; fix it and try again. Grep cannot see a task with no
+generated metadata, so when a result looks thin, try `search_tasks` before you call it
+short. Many tasks declare no difficulty and benchmarks word it differently: treat it as
+evidence, and never read a missing difficulty as easy.
 
 Each result carries what the task declares. Use those limits as evidence for lighter or
 heavier tasks, and say that this is inference: a short declared timeout suggests a quick

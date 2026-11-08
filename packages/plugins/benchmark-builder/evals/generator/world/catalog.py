@@ -1,4 +1,4 @@
-"""The builder's seven operations over a frozen catalog, answering as `BuilderTools` does.
+"""The builder's operations over a frozen catalog, answering as `BuilderTools` does.
 
 Reads the SQLite file `snapshot.py` wrote and holds one chat's lists and its benchmark in
 memory. A `Refused` is an HTTP refusal, which the real broker hands the model as
@@ -13,6 +13,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import re
 import sqlite3
 import zlib
 from collections import Counter
@@ -36,6 +37,9 @@ CARD_FIELDS = (
     ("Capabilities", "capability_keys"),
     ("Environments", "environment_keys"),
 )
+
+#: Postgres's word boundaries, spelled as Python's `re` reads them.
+WORD_BOUNDARIES = {"y": r"\b", "Y": r"\B", "m": r"\b(?=\w)", "M": r"\b(?<=\w)"}
 
 
 class Refused(Exception):
@@ -86,6 +90,18 @@ def argument_problem(name: str, schema: dict[str, Any], arguments: dict[str, Any
         return None
     where = ".".join(str(part) for part in error.absolute_path) or "arguments"
     return f"{name}: {where}: {error.message}"
+
+
+def _compiled(patterns: Iterable[str]) -> list[re.Pattern[str]]:
+    """Grep patterns as the app runs them; a broken one is refused, by the pattern's name."""
+    compiled = []
+    for pattern in patterns:
+        spelled = re.sub(r"(?<!\\)((?:\\\\)*)\\([yYmM])", lambda m: m[1] + WORD_BOUNDARIES[m[2]], pattern)
+        try:
+            compiled.append(re.compile(spelled, re.IGNORECASE | re.MULTILINE))
+        except re.error as exc:
+            raise Refused(422, f"{pattern}: invalid regular expression: {exc}") from exc
+    return compiled
 
 
 def _required_keys(row: sqlite3.Row) -> list[str]:
@@ -182,6 +198,7 @@ class World:
         }
         bounds = {name: args[name] for name in self.constants["limits"] if name in args}
         asked = set(args.get("benchmarks", ()))
+        patterns = _compiled(args.get("patterns", ()))
         found: dict[str, str] = {}
         for row in self.db.execute("select * from tasks"):
             names = json.loads(row["benchmarks"])
@@ -195,6 +212,7 @@ class World:
                 and (not args.get("no_required_keys") or row["no_required_keys"])
                 and (args.get("include_not_runnable") or row["admitted"])
                 and (not q or self._text_match(q, labelled, row))
+                and all(row["search_text"] is not None and p.search(row["search_text"]) for p in patterns)
             ):
                 found[row["task_id"]] = names[0]
         return found
@@ -212,22 +230,44 @@ class World:
         size = self.constants["page_size"]
         return offset + size if total > offset + size else None
 
-    def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
-        """One page of matches in the order the seed fixes, with the count per benchmark."""
+    def _page(self, args: dict[str, Any], hits: dict[str, str]) -> tuple[list[str], dict[str, Any]]:
+        """One page of *hits* in the order the seed fixes, and what a listing says around it."""
         offset = args.get("offset", 0)
         seed = args.get("seed", self.config["session_id"])
         salt = hashlib.sha256(seed.encode()).hexdigest()
-        hits = self._matches(args)
         order = sorted(hits, key=lambda task: hashlib.md5(f"{task}{salt}".encode()).hexdigest())
-        page = order[offset : offset + self.constants["page_size"]]
-        return {
-            "items": [self._row(task_id, hits[task_id]) for task_id in page],
+        return order[offset : offset + self.constants["page_size"]], {
             "total": len(hits),
             "by_benchmark": dict(Counter(hits.values())),
             "seed": seed,
             "next_offset": self._next_offset(offset, len(hits)),
             "untrusted": self.constants["untrusted"],
         }
+
+    def search_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
+        """One page of matches in the order the seed fixes, with the count per benchmark."""
+        hits = self._matches(args)
+        page, listing = self._page(args, hits)
+        return {"items": [self._row(task_id, hits[task_id]) for task_id in page], **listing}
+
+    def _hit(self, task_id: str, benchmark: str, patterns: list[re.Pattern[str]]) -> dict[str, Any]:
+        """One grep result, with the lines of its metadata that matched."""
+        row = self._row(task_id, benchmark)
+        stored = self.db.execute("select search_text from tasks where task_id = ?", (task_id,)).fetchone()
+        return {
+            "task_id": task_id,
+            "name": row["name"],
+            "benchmark": benchmark,
+            "summary": row["summary"],
+            "matched": [line for line in stored["search_text"].split("\n") if any(p.search(line) for p in patterns)],
+        }
+
+    def grep_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
+        """One page of tasks whose metadata holds every pattern, with the lines that did."""
+        patterns = _compiled(args["patterns"])
+        hits = self._matches(args)
+        page, listing = self._page(args, hits)
+        return {"items": [self._hit(task_id, hits[task_id], patterns) for task_id in page], **listing}
 
     def search_benchmarks(self, args: dict[str, Any]) -> dict[str, Any]:
         """Benchmarks in the listing's order, with how many members match."""
@@ -300,6 +340,7 @@ class World:
             "untrusted": self.constants["untrusted"],
             "instruction": self._window(text, args, source),
             "task_toml": zlib.decompress(row["task_toml"]).decode(),
+            "metadata": json.loads(zlib.decompress(row["document"])) if row["document"] else None,
         }
 
     def _form_problems(self, args: dict[str, Any]) -> str | None:
@@ -581,7 +622,7 @@ class World:
         for task_id, member in (self.benchmark or {}).get("members", {}).items():
             parent = member["parent"]
             row = self.db.execute(
-                "select terms, limits, no_required_keys from tasks where task_id = ?", (parent,)
+                "select terms, limits, no_required_keys, search_text from tasks where task_id = ?", (parent,)
             ).fetchone()
             members.append(
                 {
@@ -591,6 +632,11 @@ class World:
                     "terms": json.loads(row["terms"]) if row else None,
                     "limits": json.loads(row["limits"]) if row else None,
                     "no_required_keys": bool(row["no_required_keys"]) if row else None,
+                    "lines": dict(
+                        line.split(": ", 1) for line in (row["search_text"] or "").split("\n") if ": " in line
+                    )
+                    if row
+                    else None,
                 }
             )
         return {

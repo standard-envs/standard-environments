@@ -13,6 +13,7 @@ covers:
   - "services/api/src/ge_api/db/tables/task_metadata.py"
   - "services/api/src/ge_api/services/task_metadata_import.py"
   - "services/api/migrations/versions/20261106_task_metadata_documents.py"
+  - "services/api/migrations/versions/20261108_task_metadata_search_text.py"
   - "services/api/tests/test_task_metadata_import.py"
   - "catalog/task-metadata/README.md"
 related:
@@ -22,10 +23,10 @@ related:
 
 # Task metadata documents
 
-`task_metadata_documents` holds one generated JSON document per task version.
-Nothing reads it yet: the workspace API, the web app, Zero and search do not touch
-the table, and generated text is never written to `tasks.summary`, which ingest
-copies from `task.toml`.
+`task_metadata_documents` holds one generated JSON document per task version. The
+benchmark builder's catalog search reads it (`okf/architectures/benchmark-builder.md`).
+The workspace API, the web app, Zero and dataset listing pages do not touch the table,
+and generated text is never written to `tasks.summary`, which ingest copies from `task.toml`.
 
 ## Table
 
@@ -36,7 +37,17 @@ copies from `task.toml`.
   from (64 lowercase hex, checked).
 - `document` (JSONB) is the plugin record minus `generator`; `generator` (JSONB)
   is the plugin version, model and prompt hash. Both are replaced whole.
-- New task versions and forks get no document until one is imported.
+- `search_text` is generated from `document` and stored: one named line per field in
+  `SEARCH_LINES` (`summary: …`, `mcp_servers: […]`, `difficulty: hard`). A line break inside
+  a value is folded to a space, so `^name:` holds a pattern to one field. Postgres rebuilds the
+  column with the document, so it cannot go stale and the import never writes it. A new field is
+  a row in `SEARCH_LINES` and a migration rewriting the column.
+- `ix_task_metadata_documents_search_text` is a GIN index on `search_text` with `gin_trgm_ops`
+  (`pg_trgm`, installed by the same migration), which serves the case-insensitive regex match both
+  builder reads use. It took 108 MB and about 10 s to build over all 152,842 real records on a
+  laptop, where a grep went from 0.25-0.71 s to 4-38 ms for most patterns.
+- New task versions and forks get no document until one is imported, so builder grep does
+  not see them until then; ordinary search still does.
 
 ## Import
 

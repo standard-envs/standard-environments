@@ -1,0 +1,16 @@
+{
+ "slug": "mimic-procurement-desk",
+ "goal": "mimic_scenario",
+ "sort": null,
+ "count": {
+  "min": 12,
+  "max": 12
+ },
+ "constraints": {
+  "no_required_keys": true,
+  "lines": {
+   "mcp_servers": "(?=.*slack)(?=.*gmail)(?=.*oracle_fusion)"
+  }
+ },
+ "opening": "I want to test agents on what my procurement team does all day. They work out of Slack, Gmail and Oracle Fusion. Can you build a benchmark that looks like that?"
+}

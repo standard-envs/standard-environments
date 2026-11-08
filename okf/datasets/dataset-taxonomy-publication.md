@@ -449,7 +449,9 @@ hold on the same visible, publication-pinned task. A task keyword match must
 hold on that same task; a benchmark metadata match qualifies its taxonomy-matching
 tasks without requiring them to repeat the keyword. The benchmark builder's catalog
 search uses the same conditions: `taxonomy_match`, and `task_text_set`, which is
-`task_text_match` as a set (`okf/architectures/benchmark-builder.md`).
+`task_text_match` as a set (`okf/architectures/benchmark-builder.md`). The builder's benchmark
+search also sets `search_metadata`, which adds a match in a generated metadata value through
+`metadata_text_set`. `GET /datasets` never sets it, so listing results do not include those matches.
 
 Published task inspection uses the same immutable bundle identity pinned by the
 catalog. The tree request reads the layer manifest; a file click then retrieves

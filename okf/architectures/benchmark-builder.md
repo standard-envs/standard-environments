@@ -39,8 +39,9 @@ broker checks on every call.
 |---|---|
 | `taxonomy` | The registry's axes and terms, which filters and a benchmark's fields take. |
 | `search_benchmarks` | Current public publications, with how many members match. |
-| `search_tasks` | One page of public tasks, the total, and the total per benchmark. |
-| `read_task` | The first instruction and `task.toml` of a task a search can return, labelled untrusted. |
+| `search_tasks` | One page of public tasks, the total, and the total per benchmark. A row shows the generated summary when there is one and a compact `metadata` block. |
+| `grep_tasks` | The same filters and paging, narrowed by regular expressions over generated metadata. A hit carries the lines that matched. |
+| `read_task` | The first instruction, `task.toml` and whole metadata document of a task a search can return, labelled untrusted. |
 | `show_picks` | Stores the list the user answers. |
 | `build_benchmark` | Reconciles the benchmark to that list, up to `FORK_BATCH_LIMIT` forks a call. |
 | `chat_state` | The latest list, each pick's status, and the benchmark's state. |
@@ -67,6 +68,25 @@ task with an unindexed name list as well. Search excludes tasks failing admissio
 through `admitted_by_columns`, a SQL form of `run_readiness`'s image and accepted branches that treats
 a generated task as not admitted. Order is an md5 of the task id and a digest of the seed, so a page is a fair sample of its
 matches and not the newest ingest. A session's id is the default seed.
+
+The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). A `q`
+also matches `search_text`, but only in a field's value: every document has a `software` line, so
+matching line names would return them all for that word. `search_benchmarks` asks for the same match through `search_metadata`, so a metadata-only match
+counts there too. Benchmark counts do not apply admission, for column matches either, so one can
+exceed what a default `search_tasks` returns when a member fails admission. The dataset listing page
+leaves that flag off and is unchanged. `grep_tasks`
+adds `patterns` to the same filters: each is a case-insensitive regular expression run newline-sensitive,
+so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` and `\B` are rewritten to
+Postgres's `\y` and `\Y`, because Postgres reads them as a backspace and a backslash and the usual
+spellings would find nothing. A pattern
+Postgres cannot compile answers 422 with its reason, checked in a savepoint so the chat's transaction
+survives. Each statement of a grep runs under `GREP_TIME_LIMIT_MS` (30 s), set in a savepoint and put
+back after it, so the rest of the turn keeps its own setting; one past the limit answers 422 naming the
+patterns. Postgres only backtracks on a back-reference, so that is what reaches the limit: three took
+9.5 s over all 152,842 real records and four passed 30 s, while an ordinary pattern took 0.71 s at most
+with no index. A `q` runs an escaped literal, which holds no back-reference, so it has no limit. The
+page is `PAGE_SIZE` rows, the same as a search's. Both reads use the trigram index on `search_text`,
+because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves.
 
 ## The list and the build
 
@@ -125,6 +145,12 @@ tab.
 
 - A chat message creates a private benchmark and its forks only after the user says in words that
   the list is what they want; any other reply gets a revised list. There is no confirm button.
+- Grep cannot find a task with no generated metadata, including a new version of a public task until
+  the next import. Ordinary search still returns it, with its author's summary and no `metadata` block.
+- A grep that runs past 30 s stops and tells the agent which patterns did it, in every builder chat on
+  every harness, since the broker tool enforces it and none of it reads the lane.
+- A search result shows the model-written summary when one exists. It can be wrong, and the agent
+  is told it is untrusted. Every builder chat on every harness gets this; none of it reads the lane.
 - The list shows first, even when the first message is a complete brief.
 - A build writes the last shown list exactly; any change needs a new list and another confirmation.
 - The agent picks public catalog tasks only, for admins too.

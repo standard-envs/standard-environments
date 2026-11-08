@@ -3,22 +3,26 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, aggregate_order_by
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import CanonicalDatasetPublication as Publication
 from ge_api.db.tables import CanonicalDatasetTask as Membership
-from ge_api.db.tables import Task, TaskTaxonomyAssignment
+from ge_api.db.tables import Task, TaskMetadataDocument, TaskTaxonomyAssignment
 from ge_api.schemas import RunReadinessRead
 from ge_api.services.dataset_filters import (
     current_publication_ids,
+    metadata_text_set,
     task_text_set,
     taxonomy_match,
 )
@@ -38,12 +42,44 @@ LIMIT_COLUMNS: Mapping[str, Any] = {
     "max_instruction_bytes": Task.declared_instruction_bytes,
 }
 
+#: Postgres's SQLSTATE for a regular expression it cannot compile.
+INVALID_REGULAR_EXPRESSION = "2201B"
+
+#: Postgres's SQLSTATE for a statement its time limit cancelled.
+QUERY_CANCELED = "57014"
+
+#: How long one statement of a grep may run. Over 152,842 real records an ordinary
+#: pattern took at most 0.71 s unindexed, and four back-references passed 30 s.
+GREP_TIME_LIMIT_MS = 30_000
+
+#: The familiar word boundaries as Postgres spells them; alone, it reads `\b` as a
+#: backspace and `\B` as a backslash, so the usual spellings would find nothing.
+WORD_BOUNDARIES = {"b": r"\y", "B": r"\Y"}
+
+
+def grep_regex(pattern: str) -> str:
+    """*pattern* as Postgres runs it: `^` and `$` hold to a line, and the familiar
+    word boundaries are respelled."""
+    # Review (Gitar, PR 1651): `[\b]` comes out as `[\y]`, which Postgres refuses with
+    # its reason. No stored document holds a backspace, so brackets need no tokenizer.
+    words = re.sub(
+        r"(?<!\\)((?:\\\\)*)\\([bB])",
+        lambda found: found[1] + WORD_BOUNDARIES[found[2]],
+        pattern,
+    )
+    return f"(?n){words}"
+
+
+class GrepTooSlow(Exception):
+    """A grep ran past `GREP_TIME_LIMIT_MS`; the message is written for the agent."""
+
 
 @dataclass(frozen=True, slots=True)
 class CatalogFilters:
     """What a catalog search narrows by; each field is its own condition."""
 
     q: str = ""
+    patterns: tuple[str, ...] = ()
     domains: tuple[str, ...] = ()
     capabilities: tuple[str, ...] = ()
     environments: tuple[str, ...] = ()
@@ -56,13 +92,14 @@ class CatalogFilters:
 
 @dataclass(frozen=True, slots=True)
 class CatalogRow:
-    """One task: its benchmark, labels by axis, graded trials and admission."""
+    """One task: its benchmark, labels, graded trials, admission and document."""
 
     task: Task
     benchmark: str
     labels: Mapping[str, tuple[str, ...]]
     graded_trial_count: int
     readiness: RunReadinessRead
+    metadata: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -74,11 +111,48 @@ class CatalogPage:
     by_benchmark: Mapping[str, int]
 
 
+@dataclass(frozen=True, slots=True)
+class GrepHit:
+    """One task a grep found, and the lines of its metadata that matched."""
+
+    task: Task
+    benchmark: str
+    matched: tuple[str, ...]
+    metadata: Mapping[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class GrepPage:
+    """One page of hits, the total across pages, and that total per benchmark."""
+
+    hits: tuple[GrepHit, ...]
+    total: int
+    by_benchmark: Mapping[str, int]
+
+
+def best_summary(task: Task, metadata: Mapping[str, Any] | None) -> str | None:
+    """The generated summary when the task has one, else the author's own."""
+    generated = metadata["judgment"].get("summary") if metadata else None
+    return generated or task.summary
+
+
 def public_catalog_task() -> tuple[sa.ColumnElement[bool], ...]:
     """A public, unsuperseded task; a caller's own access never widens this."""
     return (
         Task.visibility == TaskVisibility.BENCHMARK,
         Task.superseded_by_task_id.is_(None),
+    )
+
+
+def pattern_match_set(patterns: Sequence[str]) -> sa.Select[tuple[UUID]]:
+    """Tasks whose generated metadata holds every one of *patterns*."""
+    return sa.select(TaskMetadataDocument.task_id).where(
+        *[
+            TaskMetadataDocument.search_text.regexp_match(
+                grep_regex(pattern), flags="i"
+            )
+            for pattern in patterns
+        ]
     )
 
 
@@ -97,8 +171,15 @@ def _members(filters: CatalogFilters) -> sa.Select[tuple[UUID, str]]:
         conditions.append(Publication.name.in_(filters.benchmarks))
     if filters.q:
         conditions.append(
-            Task.task_id.in_(task_text_set(filters.q).where(*public_catalog_task()))
+            sa.or_(
+                Task.task_id.in_(
+                    task_text_set(filters.q).where(*public_catalog_task())
+                ),
+                Task.task_id.in_(metadata_text_set(filters.q)),
+            )
         )
+    if filters.patterns:
+        conditions.append(Task.task_id.in_(pattern_match_set(filters.patterns)))
     conditions.extend(
         LIMIT_COLUMNS[name] <= bound for name, bound in filters.limits.items()
     )
@@ -220,6 +301,121 @@ async def _hits(
     return counts or {}, {UUID(task_id): name for task_id, name in picked or ()}
 
 
+async def _documents(
+    session: AsyncSession, task_ids: Sequence[UUID]
+) -> dict[UUID, Mapping[str, Any]]:
+    """The generated documents of *task_ids*; a task with none is simply absent."""
+    rows = await session.execute(
+        sa.select(TaskMetadataDocument.task_id, TaskMetadataDocument.document).where(
+            TaskMetadataDocument.task_id.in_(task_ids)
+        )
+    )
+    return {task_id: document for task_id, document in rows.tuples()}
+
+
+async def pattern_problem(session: AsyncSession, patterns: Sequence[str]) -> str | None:
+    """The database's reason for refusing one of *patterns*, in its own words; a
+    savepoint keeps the refusal from ending the chat's transaction."""
+    for pattern in patterns:
+        check = sa.literal("").regexp_match(grep_regex(pattern), flags="i")
+        try:
+            async with session.begin_nested():
+                await session.execute(sa.select(check))
+        except DBAPIError as exc:
+            if getattr(exc.orig, "sqlstate", None) != INVALID_REGULAR_EXPRESSION:
+                raise
+            # Review (Gitar, PR 1651): `orig` is the driver's error and holds no SQL,
+            # so another message format could only add its class name to the 422.
+            return f"{pattern}: {str(exc.orig).split('>: ', 1)[-1]}"
+    return None
+
+
+async def matched_lines(
+    session: AsyncSession, task_ids: Sequence[UUID], patterns: Sequence[str]
+) -> dict[UUID, tuple[str, ...]]:
+    """Each task's lines holding any of *patterns*, in the order its text has them."""
+    lines = (
+        sa.func.regexp_split_to_table(TaskMetadataDocument.search_text, "\n")
+        .table_valued("line", with_ordinality="position")
+        .render_derived()
+        .lateral()
+    )
+    rows = await session.execute(
+        sa.select(TaskMetadataDocument.task_id, lines.c.line)
+        .join(lines, sa.true())
+        .where(
+            TaskMetadataDocument.task_id.in_(task_ids),
+            sa.or_(
+                *[
+                    lines.c.line.regexp_match(grep_regex(pattern), flags="i")
+                    for pattern in patterns
+                ]
+            ),
+        )
+        .order_by(TaskMetadataDocument.task_id, lines.c.position)
+    )
+    found: dict[UUID, list[str]] = defaultdict(list)
+    for task_id, line in rows.tuples():
+        found[task_id].append(line)
+    return {task_id: tuple(held) for task_id, held in found.items()}
+
+
+@asynccontextmanager
+async def _grep_time_limit(
+    session: AsyncSession, patterns: Sequence[str]
+) -> AsyncIterator[None]:
+    """Hold the enclosed reads to `GREP_TIME_LIMIT_MS`; the savepoint keeps a cancelled
+    read from ending the chat's transaction, and the setting goes back after it."""
+    setting = "statement_timeout"
+    try:
+        async with session.begin_nested():
+            earlier = await session.scalar(sa.select(sa.func.current_setting(setting)))
+            await session.execute(
+                sa.select(sa.func.set_config(setting, f"{GREP_TIME_LIMIT_MS}ms", True))
+            )
+            yield
+            await session.execute(sa.select(sa.func.set_config(setting, earlier, True)))
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != QUERY_CANCELED:
+            raise
+        raise GrepTooSlow(
+            f"Stopped after {GREP_TIME_LIMIT_MS / 1000:g} s: {', '.join(patterns)}. "
+            "A chain of back-references is what runs this long; search without one."
+        ) from exc
+
+
+async def grep_catalog(
+    session: AsyncSession,
+    filters: CatalogFilters,
+    *,
+    seed: str,
+    limit: int,
+    offset: int,
+) -> GrepPage:
+    """A page of the tasks whose metadata holds every pattern, ordered by *seed*."""
+    async with _grep_time_limit(session, filters.patterns):
+        by_benchmark, picked = await _hits(session, filters, seed, limit, offset)
+        ids = list(picked)
+        lines = await matched_lines(session, ids, filters.patterns)
+    found = await session.scalars(sa.select(Task).where(Task.task_id.in_(ids)))
+    read = {task.task_id: task for task in found}
+    documents = await _documents(session, ids)
+    return GrepPage(
+        hits=tuple(
+            GrepHit(
+                task=read[task_id],
+                benchmark=benchmark,
+                matched=lines.get(task_id, ()),
+                metadata=documents.get(task_id),
+            )
+            for task_id, benchmark in picked.items()
+            if task_id in read
+        ),
+        total=sum(by_benchmark.values()),
+        by_benchmark=by_benchmark,
+    )
+
+
 async def search_catalog(
     session: AsyncSession,
     filters: CatalogFilters,
@@ -236,6 +432,7 @@ async def search_catalog(
     graded = await task_graded_counts(session, None, tasks)
     labels = await _labels(session, [task.task_id for task in tasks])
     readiness = await run_readiness(session, tasks)
+    documents = await _documents(session, [task.task_id for task in tasks])
     return CatalogPage(
         rows=tuple(
             CatalogRow(
@@ -244,6 +441,7 @@ async def search_catalog(
                 labels=labels.get(task.task_id, {}),
                 graded_trial_count=graded.get((task.org, task.name), (0, 0))[1],
                 readiness=readiness[task.task_id],
+                metadata=documents.get(task.task_id),
             )
             for task in tasks
         ),
