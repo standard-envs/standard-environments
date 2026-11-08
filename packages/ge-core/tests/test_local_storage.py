@@ -8,10 +8,11 @@ import os
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
 
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.local_storage import LocalFileStorage
-from ge_core.config import Settings
+from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.ports.storage import ObjectStorage
 
 
@@ -48,13 +49,22 @@ def test_upload_concurrency_is_exposed_and_must_be_positive(tmp_path: Path) -> N
         LocalFileStorage(tmp_path / "none", upload_concurrency=0)
 
 
+@pytest.mark.parametrize("bound", [0, -1])
+def test_a_non_positive_upload_concurrency_is_refused_when_settings_load(
+    bound: int,
+) -> None:
+    """The setting is refused where it is declared, whichever backend reads it."""
+    with pytest.raises(ValidationError):
+        StorageSettings(upload_concurrency=bound)
+
+
 def test_factory_gives_the_local_store_the_configured_upload_concurrency(
     tmp_path: Path,
 ) -> None:
     """The setting reaches the adapter, not just the settings object."""
     settings = Settings(
         data_dir=tmp_path / "data",
-        storage={"backend": "local", "upload_concurrency": 4},
+        storage=StorageSettings(backend=StorageBackend.LOCAL, upload_concurrency=4),
     )
 
     assert build_object_storage(settings).upload_concurrency == 4

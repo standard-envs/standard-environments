@@ -24,10 +24,9 @@ SATURATION_DEADLINE = 5
 
 
 class HeldStore:
-    """A store whose `exists` counts calls in flight, yielding once or holding each.
+    """A store whose `exists` counts calls in flight, then answers or holds each.
 
-    With `hold` set a call waits in `held` for the test's answer; else it says yes
-    unless the digest is in `missing`.
+    `hold` parks calls in `held`; otherwise it says yes unless the digest is `missing`.
     """
 
     def __init__(self, bound: int, *, hold: bool = False) -> None:
@@ -114,7 +113,7 @@ def _stray_tasks() -> list[asyncio.Task[object]]:
     return [task for task in asyncio.all_tasks() if task is not asyncio.current_task()]
 
 
-@pytest.mark.parametrize("bound", [4, 32])
+@pytest.mark.parametrize("bound", [1, 4, 32])
 async def test_checks_run_in_parallel_up_to_the_upload_concurrency_bound(
     canonical_import: ValidatedDatasetImport, bound: int
 ) -> None:

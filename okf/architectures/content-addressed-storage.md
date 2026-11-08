@@ -123,7 +123,7 @@ disk work (hashing, staging, materialisation) stays on asyncio's default executo
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
 bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
 directory materialisation bound and `upload_concurrency` are unchanged.
-`upload_concurrency` (default 32) also bounds how many declared objects a dataset publish checks with `exists` at once.
+`upload_concurrency` (default 32) also bounds how many declared objects a dataset publish checks with `exists` at once; like the pool size it must be positive, refused when settings load.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of

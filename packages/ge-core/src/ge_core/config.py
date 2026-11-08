@@ -149,7 +149,7 @@ class StorageSettings(BaseModel):
     #: 32 is deliberately below the 100-writes-per-second-per-object-prefix
     #: guidance and leaves the API-call bound (`http_pool_size`) as the outer
     #: limit. Set to 1 to get the old strictly-serial behaviour back.
-    upload_concurrency: int = DEFAULT_UPLOAD_CONCURRENCY
+    upload_concurrency: int = Field(default=DEFAULT_UPLOAD_CONCURRENCY, gt=0)
     #: Bytes per GCS resumable upload request; Google requires a 256 KiB multiple.
     upload_chunk_bytes: int = UPLOAD_CHUNK_BYTES
 
