@@ -223,6 +223,16 @@ describe("code blocks", /** Cover terminal, file and tabbed code rendering. */ (
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await waitFor(/** Wait for the clipboard write. */ () => expect(writeText).toHaveBeenCalledWith("se task validate \\\n  --skip-quality\nse push"));
   });
+  it("keeps focus on the tabs when arrow keys change samples", /** Let a keyboard reader keep moving between samples. */ () => {
+    render(<DocsBlocks blocks={[code("one", "toml", "# file: macOS\na = 1"), code("two", "toml", "# file: Linux\nb = 2")]} />);
+    const first = screen.getByRole("tab", { name: "macOS" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "ArrowRight" });
+    const second = screen.getByRole("tab", { name: "Linux" });
+    expect(second).toHaveFocus();
+    fireEvent.keyDown(second, { key: "ArrowRight" });
+    expect(screen.getByRole("tab", { name: "macOS" })).toHaveFocus();
+  });
   it("treats a titled shell block as a file and copies it exactly", /** Keep a script's shebang and comments. */ async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.assign(navigator, { clipboard: { writeText } });

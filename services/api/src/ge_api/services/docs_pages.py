@@ -401,35 +401,20 @@ def stripped_snapshot(
     return revision_snapshot(revision, remaining)
 
 
-async def _retire_published_legacy_split_targets(
+async def _retire_published_keys_moved_here(
     session: AsyncSession, principal: Principal, page_id: UUID, keys: set[str]
 ) -> None:
-    """Transfer split target keys from published legacy starter guides."""
-    split_keys = keys & SPLIT_KEYS
-    legacy_slugs = {
-        slug for slug, slug_keys in LEGACY_SPLIT_SLUGS.items() if split_keys & slug_keys
-    }
-    if not legacy_slugs:
+    """Take this draft's keys off other pages' published copies."""
+    # Drafts hold a key on one page only, so a holder gave it up in its draft.
+    if not keys:
         return
-    legacy_pages = list(
-        await session.scalars(
-            sa.select(DocPage).where(
-                DocPage.id != page_id,
-                DocPage.published_revision_id.is_not(None),
-                sa.exists(
-                    sa.select(1)
-                    .select_from(DocRevision)
-                    .join(DocPublication, DocPublication.revision_id == DocRevision.id)
-                    .where(
-                        DocRevision.page_id == DocPage.id,
-                        DocRevision.slug.in_(legacy_slugs),
-                    )
-                ),
-            )
+    holders = await session.scalars(
+        sa.select(DocPage).where(
+            DocPage.id != page_id, DocPage.published_revision_id.is_not(None)
         )
     )
-    for legacy_page in legacy_pages:
-        await retire_published_targets(session, principal, legacy_page, split_keys)
+    for holder in list(holders):
+        await retire_published_targets(session, principal, holder, keys)
 
 
 async def retire_published_targets(
@@ -461,7 +446,7 @@ async def publish_page(
     page, revision = await page_revision(session, page_id, "draft")
     expect(page, body.expected_revision_id)
     snapshot = revision_snapshot(revision)
-    await _retire_published_legacy_split_targets(
+    await _retire_published_keys_moved_here(
         session, principal, page.id, {t.key for t in snapshot.targets}
     )
     await validate_snapshot(session, page.id, snapshot, "published")

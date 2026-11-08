@@ -60,9 +60,9 @@ stay in History. When importing onto an installation that still holds a
 legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
 or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,
 `runs`, `run-setup`, `review`, `campaigns`, or `benchmarks`), import retires the split target bindings from the
-legacy guide's draft revision so the new drafts receive their route bindings, and
-publishing a replacement guide transfers its published bindings from the legacy guide's
-published revision.
+legacy guide's draft revision so the new drafts receive their route bindings. Publishing
+any guide takes the keys it holds off other pages' published revisions, so a key that moved
+in the drafts cannot leave its new owner unpublishable.
 Historical published slugs retain their page identity
 and remain valid parent references. If all guides already exist, import opens a
 matching private editor by stable ID.

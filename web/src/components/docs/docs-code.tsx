@@ -91,14 +91,19 @@ export function DocsCodeTabs({ items, revealBlockId, renderPanel }: { items: { i
     if (items.some(/** Check that this group holds the revealed block. */ (item) => item.id === revealBlockId)) setChosen(revealBlockId!);
   }
   const active = items.some(/** Keep the choice while the block exists. */ (item) => item.id === chosen) ? chosen : items[0]!.id;
+  const refocus = useRef(false);
+  useEffect(/** Focus the tab the arrow keys chose, once its panel's strip has mounted. */ () => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    document.getElementById(`${group}-tab-${active}`)?.focus();
+  }, [active, group]);
   /** Move between tabs with the arrow keys. */
   function move(event: KeyboardEvent<HTMLButtonElement>, index: number) {
     const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
     if (!step) return;
     event.preventDefault();
-    const next = items[(index + step + items.length) % items.length]!;
-    setChosen(next.id);
-    document.getElementById(`${group}-tab-${next.id}`)?.focus();
+    refocus.current = true;
+    setChosen(items[(index + step + items.length) % items.length]!.id);
   }
   const tabs = <div role="tablist" className={styles.tabs}>{items.map(/** Render one tab. */ (item, index) => <button key={item.id} id={`${group}-tab-${item.id}`} type="button" role="tab" aria-selected={item.id === active} aria-controls={`${group}-panel-${item.id}`} tabIndex={item.id === active ? 0 : -1} className={styles.tab} onClick={/** Show this sample. */ () => setChosen(item.id)} onKeyDown={/** Handle arrow keys on this tab. */ (event) => move(event, index)}>{item.label}</button>)}</div>;
   return <div>{items.map(/** Render one panel, with the tab strip when it is showing. */ (item) => <div key={item.id} id={`${group}-panel-${item.id}`} role="tabpanel" aria-labelledby={`${group}-tab-${item.id}`} hidden={item.id !== active}>{renderPanel(item.id, item.id === active ? tabs : undefined)}</div>)}</div>;

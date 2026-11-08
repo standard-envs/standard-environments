@@ -634,6 +634,33 @@ async def test_update_moves_a_target_between_guides_in_either_order(
     assert owners == {first: [], second: ["campaigns"]}
 
 
+async def test_update_refuses_one_page_matching_two_guides(client, users, monkeypatch):
+    """A page renamed onto another guide's slug stops the update before any write."""
+    page = await create(client, slug="alpha", targets=[])
+    await publish(client, page)
+    renamed = await edit(client, page, slug="beta")
+    _seed(monkeypatch, _guide("alpha", text="First"), _guide("beta", text="Second"))
+    result = await _update(client, publish=True)
+    assert result.status_code == 409, result.text
+    assert (await _draft(client, "beta"))["revision_id"] == renamed["revision_id"]
+
+
+async def test_publishing_a_guide_after_update_drafts_takes_its_key(
+    client, users, monkeypatch
+):
+    """A key that moved in a draft-only update publishes without a conflict."""
+    _seed(monkeypatch, _guide("alpha", "campaigns"), _guide("beta"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"))
+    assert (await _update(client, publish=False)).status_code == 200
+    await publish(client, await _draft(client, "beta"))
+    published = await client.get("/docs/pages", headers=READER)
+    owners = {
+        p["slug"]: [t["key"] for t in p["targets"]] for p in published.json()["items"]
+    }
+    assert owners == {"alpha": [], "beta": ["campaigns"]}
+
+
 async def test_update_releases_a_target_held_by_a_page_outside_the_files(
     client, users, monkeypatch
 ):

@@ -129,15 +129,21 @@ async def _claim_retired_targets(
     occupied.update(target["key"] for target in transferred)
 
 
+def _guide_owners(source: list[dict[str, Any]], known: dict[str, UUID]) -> list[UUID]:
+    """List the pages holding checked-in guides, refusing a page that matches two."""
+    owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
+    if len(owners) != len(set(owners)):
+        raise HTTPException(409, "one page matches multiple starter guide slugs")
+    return owners
+
+
 async def import_guides(session: AsyncSession, principal: Principal) -> dict[str, Any]:
     """Create missing guides privately and return stable IDs for existing guides."""
     docs_pages.operator(principal)
     await docs_pages.write_lock(session)
     source = load_seed_guides()
     known = await _known_slugs(session)
-    owners = [known[entry["slug"]] for entry in source if entry["slug"] in known]
-    if len(owners) != len(set(owners)):
-        raise HTTPException(409, "one page matches multiple starter guide slugs")
+    _guide_owners(source, known)
     retired = await _retire_legacy_split_targets(session, principal, known, source)
     target_rows = await session.scalars(
         sa.select(DocRevision.targets).join(
@@ -186,7 +192,7 @@ def _matches(revision: DocRevision, body: docs_content.PageIn) -> bool:
 async def _release_targets_outside_files(
     session: AsyncSession,
     principal: Principal,
-    owners: dict[str, str],
+    managed_keys: set[str],
     guide_pages: set[UUID],
     publish: bool,
 ) -> None:
@@ -198,12 +204,12 @@ async def _release_targets_outside_files(
     )
     for page in list(pages):
         _, draft = await docs_pages.page_revision(session, page.id, "draft")
-        snapshot = docs_pages.stripped_snapshot(draft, set(owners))
+        snapshot = docs_pages.stripped_snapshot(draft, managed_keys)
         if snapshot is not None:
             await docs_pages.append_revision(session, page, snapshot, principal)
         if publish and page.published_revision_id is not None:
             await docs_pages.retire_published_targets(
-                session, principal, page, set(owners)
+                session, principal, page, managed_keys
             )
 
 
@@ -215,14 +221,12 @@ async def update_guides(
     await docs_pages.write_lock(session)
     source = load_seed_guides()
     known = await _known_slugs(session)
-    owners = {
-        target["key"]: entry["slug"]
-        for entry in source
-        for target in entry.get("targets", [])
+    managed_keys = {
+        target["key"] for entry in source for target in entry.get("targets", [])
     }
-    guide_pages = {known[e["slug"]] for e in source if e["slug"] in known}
+    guide_pages = set(_guide_owners(source, known))
     await _release_targets_outside_files(
-        session, principal, owners, guide_pages, publish
+        session, principal, managed_keys, guide_pages, publish
     )
     result: dict[str, list[str]] = {
         "created": [],
