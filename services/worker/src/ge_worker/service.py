@@ -134,7 +134,7 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
-from ge_api.services.plugin_runs import parties_active
+from ge_api.services.plugin_runs import extra_role_payers, parties_active
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
     schedule_automatic_run_group_retries,
@@ -6030,7 +6030,12 @@ class JobService:
             runs = [
                 row.analysis_id
                 for row in launched.all()
-                if not await parties_active(session, row.submitted_by, row.user_id)
+                if not await parties_active(
+                    session,
+                    row.submitted_by,
+                    row.user_id,
+                    *await extra_role_payers(session, row.analysis_id),
+                )
             ]
             live = await session.scalars(
                 sa.select(TaskQaSession).where(
@@ -6258,7 +6263,9 @@ class JobService:
         # release backs off 300 s and leaves the query, so takes budget once per window.
         if self._gateway_release_backoff:
             query = query.where(
-                PluginRunGatewayRoute.run_id.notin_(list(self._gateway_release_backoff))
+                PluginRunGatewayRoute.route_id.notin_(
+                    list(self._gateway_release_backoff)
+                )
             )
         routes = list(
             await session.scalars(
@@ -6273,10 +6280,11 @@ class JobService:
             try:
                 await lifecycle.release(plugin_gateway_route(route))
             except Exception as exc:  # noqa: BLE001 -- retried after its backoff
-                self._gateway_release_backoff[route.run_id] = time.monotonic() + 300
+                self._gateway_release_backoff[route.route_id] = time.monotonic() + 300
                 logger.warning(
-                    "gateway key for run %s still not revoked: %s",
+                    "gateway key for run %s role %s still not revoked: %s",
                     route.run_id,
+                    route.role,
                     shape_scrub(f"{type(exc).__name__}: {exc}")[:300],
                 )
                 return

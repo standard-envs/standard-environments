@@ -19371,6 +19371,186 @@
         "title": "PluginLaunchOptionsRead",
         "type": "object"
       },
+      "PluginPickWrite": {
+        "additionalProperties": false,
+        "description": "How one pick of a plugin's runs is made: its CLI, model and credential.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
+          }
+        },
+        "title": "PluginPickWrite",
+        "type": "object"
+      },
+      "PluginRoleRead": {
+        "description": "One declared role of a plugin with its saved pick.",
+        "properties": {
+          "agent": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "agent_options": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                }
+              ]
+            },
+            "maxProperties": 16,
+            "title": "Agent Options",
+            "type": "object"
+          },
+          "clis": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Clis",
+            "type": "array"
+          },
+          "credential_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Credential Id"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "const": "litellm",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "picked_model": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Picked Model"
+          },
+          "role": {
+            "title": "Role",
+            "type": "string"
+          }
+        },
+        "required": [
+          "role",
+          "clis"
+        ],
+        "title": "PluginRoleRead",
+        "type": "object"
+      },
       "PluginRunLaunch": {
         "additionalProperties": false,
         "description": "Run an in-app plugin over exactly one target.",
@@ -19623,6 +19803,13 @@
             "title": "Plugin",
             "type": "string"
           },
+          "roles": {
+            "items": {
+              "$ref": "#/components/schemas/PluginRoleRead"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
           "targets": {
             "items": {
               "$ref": "#/components/schemas/AnalysisTarget"
@@ -19738,6 +19925,13 @@
               }
             ],
             "title": "Picked Model"
+          },
+          "roles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/PluginPickWrite"
+            },
+            "title": "Roles",
+            "type": "object"
           }
         },
         "title": "PluginSettingsWrite",

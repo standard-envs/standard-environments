@@ -5125,12 +5125,11 @@ class PluginLaunchOptionsRead(BaseModel):
     )
 
 
-class PluginSettingsWrite(BaseModel):
-    """An admin's settings for one plugin: who may launch it, and how it runs."""
+class PluginPickWrite(BaseModel):
+    """How one pick of a plugin's runs is made: its CLI, model and credential."""
 
     model_config = ConfigDict(extra="forbid")
 
-    launch: PluginLaunch = PluginLaunch.EVERYONE
     #: The CLI and model id its runs use; `picked_model` reopens the picker on it.
     agent: str | None = Field(default=None, min_length=1, max_length=200)
     model: str | None = Field(default=None, min_length=1, max_length=200)
@@ -5142,10 +5141,34 @@ class PluginSettingsWrite(BaseModel):
     )
 
 
-class PluginSettingsRead(PluginSettingsWrite):
+class PluginSettingsWrite(PluginPickWrite):
+    """An admin's settings for one plugin: who may launch it, and how it runs."""
+
+    launch: PluginLaunch = PluginLaunch.EVERYONE
+    #: A plugin that declares roles is picked by role name, in `roles` and not above.
+    roles: dict[str, PluginPickWrite] = Field(default_factory=dict)
+
+
+class PluginRoleRead(PluginPickWrite):
+    """One declared role of a plugin with its saved pick."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    role: str
+    #: The CLIs this role may run on; the plugin's CLIs when its manifest lists none.
+    clis: list[str]
+    #: Set when the saved pick is a gateway route, so the picker reopens on it.
+    gateway: Literal["litellm"] | None = None
+
+
+class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
     model_config = ConfigDict(extra="ignore")
+
+    launch: PluginLaunch = PluginLaunch.EVERYONE
+    #: The plugin's declared roles with their picks; empty for a plugin with one pick.
+    roles: list[PluginRoleRead] = Field(default_factory=list)
 
     plugin: str
     conversational: bool = False

@@ -104,6 +104,21 @@ class CredentialKind(StrEnum):
     API_KEY = "api_key"
 
 
+class RoleRoute(BaseModel):
+    """A later role's route in an order: its CLI, model and credential, and the secret
+    version holding its key; the first role's are the order's own fields."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    role: str
+    cli: str
+    model: str
+    effort: str | None = None
+    credential: CredentialKind
+    secret_version: str
+    gateway_base_url: str | None = None
+
+
 class PluginOrder(BaseModel):
     """What one run does: the worker writes it, the container reads it; no secrets."""
 
@@ -130,6 +145,9 @@ class PluginOrder(BaseModel):
     # order (`extra="forbid"`), so a run in deploy.yml's accepted seconds before the
     # job's image moves fails loudly; it never sends the gateway key to the provider.
     gateway_base_url: str | None = None
+    #: The roles after the first, each with its own route; empty for a one-role plugin,
+    #: whose order is then written without this field.
+    roles: tuple[RoleRoute, ...] = ()
 
 
 class PluginResult(BaseModel):

@@ -30,6 +30,7 @@ from ge_core.models.credential import CredentialKind, agent_secret
 from ge_core.pinned_clis import pinned_cli
 from ge_core.plugin_exec import CredentialKind as RuntimeCredential
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_core.run_plugins import DEFAULT_ROLE
 from ge_worker.metering import (
     close_cloud_run,
     cloud_run_recorder,
@@ -164,7 +165,9 @@ class TaskQaActivities:
             credential_id = credential.credential_id
             owner, plugin = row.owner_id, row.plugin
             route = await db.get(
-                PluginRunGatewayRoute, row.session_id, with_for_update=True
+                PluginRunGatewayRoute,
+                (row.session_id, DEFAULT_ROLE),
+                with_for_update=True,
             )
             if kind is CredentialKind.API_KEY and route is None:
                 raise ValueError(NO_ROUTE)

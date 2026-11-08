@@ -60,7 +60,7 @@ from ge_core.ports.gateway_route import (
     LoginModelRegistration,
 )
 from ge_core.ports.runner import RunStatus
-from ge_core.run_plugins import plugin
+from ge_core.run_plugins import DEFAULT_ROLE, plugin, role_route_id
 from ge_core.storage_stream import CorruptObject
 from ge_worker.plugin_runs import (
     Launched,
@@ -2217,17 +2217,23 @@ class FakeGateway:
 
 
 def _route_row(
-    run_id: UUID, credential: UserCredential, gateway: FakeGateway
+    run_id: UUID,
+    credential: UserCredential,
+    gateway: FakeGateway,
+    role: str = DEFAULT_ROLE,
 ) -> PluginRunGatewayRoute:
-    """The route `freeze_gateway_route` writes for codex on an OpenAI key."""
+    """The route `freeze_gateway_route` writes for codex on an OpenAI key (*role*)."""
+    route_id = role_route_id(run_id, role)
     return PluginRunGatewayRoute(
         run_id=run_id,
+        role=role,
+        route_id=route_id,
         gateway_id=gateway.gateway_id,
-        key_alias=f"ge-job-{run_id}",
+        key_alias=f"ge-job-{route_id}",
         model="openai/gpt-6-luna",
         cli_model="gpt-6-luna",
         protocol="openai_compatible",
-        secret_ref=gateway.secret_ref(run_id),
+        secret_ref=gateway.secret_ref(route_id),
         credential_id=credential.credential_id,
         credential_secret_ref=credential.secret_ref,
         provider=CredentialProvider.OPENAI,
@@ -2285,7 +2291,7 @@ async def test_a_gateway_routed_launch_hands_the_cli_its_run_key_not_the_stored_
     order = PluginOrder.model_validate_json(env[ORDER_ENV])
     assert order.gateway_base_url == "https://gateway.example"
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None and route.token_id == f"token-{analysis_id}"
     assert route.minted_at is not None
 
@@ -2302,7 +2308,7 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     async with sessions() as session, session.begin():
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
         route.catalog_observed_at = datetime.now(UTC) - timedelta(days=2)
     asked: list[str] = []
 
@@ -2336,7 +2342,7 @@ async def test_a_routes_expired_price_is_priced_again_before_its_key_is_minted(
     ((registration,),) = [gateway.registered]
     assert registration.input_cost_per_token == 2e-6
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None and route.input_cost_per_token == 2e-6
 
 
@@ -2352,7 +2358,7 @@ async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     async with sessions() as session, session.begin():
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
         route.credential_secret_ref = "local:replaced-key-version"
     asked: list[str] = []
 
@@ -2384,7 +2390,7 @@ async def test_a_key_replaced_since_pricing_is_priced_again_at_launch(
 
     assert asked == ["gpt-6-luna"]
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
         credential = await session.get(UserCredential, route.credential_id)
     assert route.credential_secret_ref == credential.secret_ref
 
@@ -2398,7 +2404,7 @@ async def test_a_route_frozen_before_a_gateway_cutover_mints_on_the_new_gateway(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     async with sessions() as session, session.begin():
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
         route.gateway_id = "https://retired-gateway.example"
         route.secret_ref = f"retired-secret:{analysis_id}"
     deps = dataclasses.replace(
@@ -2412,7 +2418,7 @@ async def test_a_route_frozen_before_a_gateway_cutover_mints_on_the_new_gateway(
     )
 
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert (route.gateway_id, route.secret_ref) == (
         gateway.gateway_id,
         gateway.secret_ref(analysis_id),
@@ -2430,7 +2436,7 @@ async def test_a_lapsed_key_on_a_retired_gateway_does_not_hold_the_route(
     gateway = FakeGateway()
     await _route(sessions, analysis_id, gateway)
     async with sessions() as session, session.begin():
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
         route.gateway_id = "https://retired-gateway.example"
         route.secret_ref = f"retired-secret:{analysis_id}"
         route.minted_at = datetime.now(UTC) - timedelta(days=VIRTUAL_KEY_DAYS + 1)
@@ -2445,7 +2451,7 @@ async def test_a_lapsed_key_on_a_retired_gateway_does_not_hold_the_route(
     )
 
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route.gateway_id == gateway.gateway_id and len(gateway.prepared) == 1
 
 
@@ -2561,7 +2567,7 @@ async def test_a_finish_revokes_a_gateway_routed_runs_key_once(
     ((released,),) = [gateway.released]
     assert released.key_alias == f"ge-job-{analysis_id}"
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None and route.released_at is not None
 
 
@@ -2592,7 +2598,7 @@ async def test_a_failed_revoke_leaves_the_route_ended_for_the_reconcile(
     )
 
     async with sessions() as session:
-        route = await session.get(PluginRunGatewayRoute, analysis_id)
+        route = await session.get(PluginRunGatewayRoute, (analysis_id, DEFAULT_ROLE))
     assert route is not None
     assert route.ended_at is not None and route.released_at is None
 

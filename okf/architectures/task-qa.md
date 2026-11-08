@@ -206,7 +206,7 @@ A session on an API key always goes through the platform gateway like a plugin r
 (2026-11-07), the key being any provider's the gateway can call: where the deployment has no
 gateway or user-funded routing is off, `create_session` refuses it (409), and a generation whose
 session has no route (created before the rule) fails with "start it again". `create_session` freezes a `plugin_run_gateway_routes` row keyed on the
-session id with the key's admitted price, and each generation's launch mints a fresh gateway
+session id and the `default` role (a conversational plugin has no roles) with the key's admitted price, and each generation's launch mints a fresh gateway
 key for the CLI's model into the generation secret, revoking the previous generation's key.
 The order carries `gateway_base_url`, and the runtime sets the CLI's gateway address from it.
 A price older than admission allows is fetched again at launch. Finish revokes the key only

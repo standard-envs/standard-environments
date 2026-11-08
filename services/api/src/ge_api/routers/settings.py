@@ -26,7 +26,7 @@ import logging
 import time
 import zipfile
 from collections import OrderedDict, deque
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
@@ -40,7 +40,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
-from ge_api.db.tables import Analysis, PluginSettings, User, UserCredential
+from ge_api.db.tables import (
+    Analysis,
+    PluginRoleSettings,
+    PluginSettings,
+    User,
+    UserCredential,
+)
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
     Admin,
@@ -65,6 +71,7 @@ from ge_api.schemas import (
     CredentialModelsRefreshRead,
     CredentialOptionRead,
     CredentialUsageRead,
+    PluginRoleRead,
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
@@ -113,6 +120,7 @@ from ge_api.services.plugin_runs import (
     load,
     picks_through_gateway,
     plugin_clis,
+    plugin_role_settings,
     plugin_settings,
     save_settings,
 )
@@ -1001,13 +1009,44 @@ async def write_own_profile(
     return _own_profile(await save_profile(session, principal.user_id, body))
 
 
+def _role_reads(
+    found: Plugin,
+    saved: Mapping[str, PluginRoleSettings],
+    credentials: Mapping[UUID, UserCredential],
+) -> list[PluginRoleRead]:
+    """A plugin's declared roles with their saved picks; an unsaved role shows empty."""
+    reads = []
+    for spec in found.manifest.roles:
+        row = saved.get(spec.name)
+        credential = (
+            credentials.get(row.credential_id) if row and row.credential_id else None
+        )
+        reads.append(
+            PluginRoleRead(
+                role=spec.name,
+                clis=list(spec.harnesses or plugin_clis(conversational=False)),
+                agent=row.agent if row else None,
+                model=row.model if row else None,
+                credential_id=row.credential_id if row else None,
+                agent_options=row.agent_options if row else {},
+                picked_model=row.picked_model if row else None,
+                gateway="litellm"
+                if row and picks_through_gateway(row.agent, credential)
+                else None,
+            )
+        )
+    return reads
+
+
 def _plugin_read(
     found: Plugin,
     row: PluginSettings | None,
     credential: UserCredential | None = None,
+    roles: list[PluginRoleRead] | None = None,
 ) -> PluginSettingsRead:
     """One shipped plugin with its settings; an unsaved one shows the defaults."""
     return PluginSettingsRead(
+        roles=roles or [],
         plugin=found.name,
         conversational=found.manifest.conversational,
         title=found.manifest.title,
@@ -1049,7 +1088,14 @@ async def list_plugin_settings(
 ) -> list[PluginSettingsRead]:
     """Admins only: who may launch each plugin, and its agent, model and credential."""
     found = await plugin_settings(session)
+    saved = await plugin_role_settings(session, [item.name for item, _ in found])
     ids = [row.credential_id for _, row in found if row and row.credential_id]
+    ids += [
+        role.credential_id
+        for roles in saved.values()
+        for role in roles.values()
+        if role.credential_id
+    ]
     credentials = {
         credential.credential_id: credential
         for credential in await session.scalars(
@@ -1061,6 +1107,7 @@ async def list_plugin_settings(
             item,
             row,
             credentials.get(row.credential_id) if row and row.credential_id else None,
+            _role_reads(item, saved[item.name], credentials),
         )
         for item, row in found
     ]
@@ -1330,6 +1377,16 @@ async def put_plugin_settings(
                 agent_options=body.agent_options,
                 picked_model=body.picked_model,
             ),
+            roles={
+                role: PluginPick(
+                    agent=write.agent,
+                    model=write.model,
+                    credential_id=write.credential_id,
+                    agent_options=write.agent_options,
+                    picked_model=write.picked_model,
+                )
+                for role, write in body.roles.items()
+            },
         )
     except PluginRunRefused as exc:
         code = (
@@ -1343,9 +1400,22 @@ async def put_plugin_settings(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="choose one of your own saved credentials",
         ) from exc
-    credential = (
-        await session.get(UserCredential, row.credential_id)
-        if row.credential_id
-        else None
+    found = load(name)
+    saved = (await plugin_role_settings(session, [name]))[name]
+    credentials = {
+        credential.credential_id: credential
+        for credential in await session.scalars(
+            sa.select(UserCredential).where(
+                UserCredential.credential_id.in_(
+                    [r.credential_id for r in saved.values() if r.credential_id]
+                    + ([row.credential_id] if row.credential_id else [])
+                )
+            )
+        )
+    }
+    return _plugin_read(
+        found,
+        row,
+        credentials.get(row.credential_id) if row.credential_id else None,
+        _role_reads(found, saved, credentials),
     )
-    return _plugin_read(load(name), row, credential)

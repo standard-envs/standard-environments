@@ -5,8 +5,10 @@ import {
   fetchPluginRunFile,
   fetchPluginRunFiles,
   fetchPluginRuns,
+  fetchPluginSettings,
   pickFromRequest,
   routeRefusal,
+  savePluginSettings,
   selectionOf,
 } from "./plugin-settings-client";
 
@@ -171,5 +173,60 @@ describe("plugin run reads", () => {
 
     stubFetch(new Response("nothing kept yet", { status: 404 }));
     await expect(fetchPluginRunArchive(ANALYSIS)).rejects.toThrow("Download failed (404).");
+  });
+});
+
+const PICK_WIRE = { agent: null, model: null, credential_id: null, agent_options: {}, picked_model: null };
+const PLUGIN_WIRE = {
+  plugin: "alert-triage",
+  title: "Alert triage",
+  version: "0.1.0",
+  description: "Triage alerts.",
+  targets: ["jobs"],
+  launch: "admins",
+  clis: ["codex"],
+  updated_at: null,
+  ...PICK_WIRE,
+};
+const NOTHING = { agent: null, model: null, credentialId: null, agentOptions: {}, pickedModel: null };
+
+describe("plugin settings roles", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("reads each declared role with its own CLIs and pick, and none for a one-pick plugin", async () => {
+    stubFetch(
+      Response.json([
+        { ...PLUGIN_WIRE, roles: [{ role: "graph", clis: ["codex"], ...PICK_WIRE, agent: "codex", credential_id: CREDENTIAL, gateway: "litellm" }] },
+        { ...PLUGIN_WIRE, plugin: "run-analysis" },
+      ]),
+    );
+
+    const [roled, solo] = await fetchPluginSettings();
+
+    expect(roled!.roles).toEqual([{ role: "graph", clis: ["codex"], ...NOTHING, agent: "codex", credentialId: CREDENTIAL, gateway: "litellm" }]);
+    expect(solo!.roles).toEqual([]);
+  });
+
+  it("writes a role's pick under its name, and nothing about roles for a one-pick plugin", async () => {
+    const bodies: unknown[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        bodies.push(JSON.parse(String(init.body)));
+        return Response.json({ ...PLUGIN_WIRE, roles: [] });
+      }),
+    );
+
+    await savePluginSettings("alert-triage", { launch: "admins", ...NOTHING });
+    await savePluginSettings("alert-triage", {
+      launch: "admins",
+      ...NOTHING,
+      rolePicks: { graph: { ...NOTHING, agent: "codex", credentialId: CREDENTIAL } },
+    });
+
+    expect(bodies).toEqual([
+      { launch: "admins", ...PICK_WIRE },
+      { launch: "admins", ...PICK_WIRE, roles: { graph: { ...PICK_WIRE, agent: "codex", credential_id: CREDENTIAL } } },
+    ]);
   });
 });

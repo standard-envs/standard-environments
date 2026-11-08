@@ -36,6 +36,7 @@ from ge_api.db.tables import (
 from ge_api.db.tables.task_qa import TaskQaSession, TaskQaTurn
 from ge_core.models.credential import CredentialKind
 from ge_core.plugin_session import SESSION_ORDER_ENV, SessionOrder
+from ge_core.run_plugins import DEFAULT_ROLE
 from ge_worker import task_qa as task_qa_module
 from ge_worker.activities import JOBS, PLUGIN_RUNS, TASK_QA, JobActivities
 from ge_worker.service import JobService
@@ -1011,5 +1012,5 @@ async def test_each_generation_runs_on_its_own_gateway_key_and_only_the_last_rev
     ((released,),) = [gateway.released]
     assert released.key_alias == f"ge-job-{session_id}"
     async with sessions() as db:
-        route = await db.get(PluginRunGatewayRoute, session_id)
+        route = await db.get(PluginRunGatewayRoute, (session_id, DEFAULT_ROLE))
     assert route is not None and route.released_at is not None

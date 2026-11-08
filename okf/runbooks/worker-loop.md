@@ -1170,7 +1170,11 @@ finish reads the execution state before cleaning files of a deleted analysis. It
 while the execution is still running or the state read fails. A retryable cancellation,
 status, secret-read, rotation, result-read or filing/cleanup failure keeps the secret
 for retry; cleanup removes it only after successful completion. Missing secrets are
-idempotent, while transient secret-read failures propagate. Deleted analyses retain deployment and execution in
+idempotent, while transient secret-read failures propagate. A plugin with roles (2026-11-08) mints a
+gateway key and writes a secret per role at launch, and finish releases each role's route on its own and
+deletes every role's secret (`Launched.extra_secrets` and the run's `analysis_role_picks` name them); a
+failed revoke leaves only that route ended and unreleased, which the batched route reconcile retries
+(its backoff is keyed by `route_id`, one per role). Deleted analyses retain deployment and execution in
 `deleted_analysis_runs`, so a lost launch activity result does not lose shutdown
 authority. A launch completing after deletion commits its handle before requesting
 cancellation; finish can recover that handle even if cancellation fails. If recording

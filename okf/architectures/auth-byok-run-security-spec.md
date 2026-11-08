@@ -650,3 +650,8 @@ any provider the gateway can call and for any CLI whose row takes a key, gets a 
 serving only the CLI's model (`plugin_runs.freeze_gateway_route`, `activate_gateway`), and the
 run is refused where there is no gateway (`gateway_required`, `routed_env`). Only a sign-in, which
 the CLI must hold itself, is still handed to the sandbox as before.
+
+A plugin that declares roles (2026-11-08) spends one saved credential per role, each of which a save
+refuses unless it is the saving admin's own. Each role has its own gateway key and its own secret
+(`ge-plugin-<analysis_id>-<role>` for roles after the first), and revoking any role's credential, or
+suspending its payer, stops the run as the first role's does.

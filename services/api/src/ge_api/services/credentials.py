@@ -44,6 +44,7 @@ from ge_api.adapters.harbor_roster import (
 from ge_api.analysis_targets import AnalysisStatus
 from ge_api.db.tables import (
     Analysis,
+    AnalysisRolePick,
     GatewayLoginModel,
     JobGatewayRoute,
     JobLogRedactionContext,
@@ -1712,7 +1713,14 @@ async def revoke_credential(
     await session.execute(
         sa.update(Analysis)
         .where(
-            Analysis.credential_id == credential_id,
+            sa.or_(
+                Analysis.credential_id == credential_id,
+                Analysis.analysis_id.in_(
+                    sa.select(AnalysisRolePick.analysis_id).where(
+                        AnalysisRolePick.credential_id == credential_id
+                    )
+                ),
+            ),
             Analysis.status == AnalysisStatus.QUEUED,
         )
         .values(status=AnalysisStatus.CANCELLED, ended_at=revoked_at)
