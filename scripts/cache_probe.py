@@ -19,10 +19,9 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
-from inspect import signature
 from ipaddress import ip_address
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 from urllib.parse import urlsplit
 
 from ge_core.models.credential import CredentialProvider
@@ -54,10 +53,10 @@ _Transport = Callable[
     [str, str, dict[str, Any] | None, dict[str, str]], tuple[int, dict[str, Any]]
 ]
 
-_KEYS = {"openrouter": "OPENROUTER_API_KEY", "cheaperinference": "CI_API_KEY"}
-_UPSTREAMS = {
-    "openrouter": CredentialProvider.OPENROUTER,
-    "cheaperinference": CredentialProvider.CHEAPERINFERENCE,
+#: Upstreams whose catalog shape this probe reads; the key env is the registry's.
+_KEYS = {
+    name: PLATFORM_GATEWAY_PROVIDERS[name].api_key_env
+    for name in ("openrouter", "cheaperinference")
 }
 _ADJ = (
     "amber",
@@ -312,14 +311,10 @@ def marker_points(
     vendor: str | None = None,
 ) -> list[dict[str, object]] | None:
     """The live marker predicate for one model, including its catalog vendor."""
-    provider = PROVIDER_UPSTREAMS[_UPSTREAMS[upstream]]
-    method = provider.cache_control_points
-    kwargs: dict[str, Any] = {}
-    if "cache_write_price" in signature(method).parameters:
-        kwargs["cache_write_price"] = write_price
-    if vendor and "vendor" in signature(method).parameters:
-        kwargs["vendor"] = vendor
-    return method(model_id, **kwargs)
+    provider = PROVIDER_UPSTREAMS[CredentialProvider(upstream)]
+    return provider.cache_control_points(
+        model_id, cache_write_price=write_price, vendor=vendor
+    )
 
 
 def make_prefix(nonce: str, lines: int = PREFIX_LINES) -> str:
@@ -399,7 +394,7 @@ def run_probe(
         catalog = record.get("catalog")
         vendor = (vendors or {}).get(str(record.get("model") or ""))
         if isinstance(catalog, dict) and vendor:
-            catalog["vendor"] = vendor
+            catalog["vendor"] = _redact(vendor, key)
         written.append(record)
         _append_jsonl(directory / "results.jsonl", record)
         if cost is None:
@@ -591,9 +586,11 @@ def default_transport(
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect)
     try:
         with opener.open(request, timeout=180) as response:
-            return response.status, cast(
-                dict[str, Any], json.loads(response.read().decode())
-            )
+            parsed = json.loads(response.read().decode())
+            # A body that is not a JSON object fails like one that cannot be read.
+            if not isinstance(parsed, dict):
+                return 0, {"exception": "transport failure"}
+            return response.status, parsed
     except urllib.error.HTTPError as exc:
         raw = exc.read().decode("utf-8", "replace")
         try:
@@ -749,6 +746,8 @@ def _classify_one(model: str, records: list[dict[str, Any]]) -> Classification:
         cls = "neither"
         note = "retest with a longer gap"
     else:
+        # No usable pair lands here. flaky and error both print no row, and a run
+        # cut short says so on the stopped_before_cap line.
         cls = "flaky"
     return Classification(model, cls, None, note, double, write_priced)
 
@@ -927,6 +926,9 @@ def _rows_for(
                 upstream, "cache_marker_models", item.model, evidence, probed_on
             )
         )
+    # ProviderUpstream.cache_marker_points is the reader: cache_control_points()
+    # returns the first matching row and provider_sync hands it to LiteLLM, so a
+    # row pasted from here takes effect with no second reader in this script.
     system_only = [dict(point) for point in _SYSTEM_ONLY]
     if (
         item.cls == "usage-inflated"
@@ -1324,7 +1326,8 @@ def _unpinable(model: str, upstream: str) -> dict[str, Any]:
 
 
 def _via_gaps(records: Sequence[Mapping[str, Any]]) -> list[str]:
-    """Gateway mismatches, and comparisons that did not return prompt tokens."""
+    """Gateway prompt-token mismatches, and comparisons that returned none.
+    Cached shares are not compared; the class rules read the direct calls only."""
     direct: dict[tuple[object, ...], object] = {}
     for record in records:
         if record.get("via") == "litellm":
@@ -1364,6 +1367,8 @@ def _headers(key: str, *, session: str | None = None) -> dict[str, str]:
         "Content-Type": "application/json",
         "User-Agent": "ge-cache-probe/1",
     }
+    # x-ci-prompt-cache-session is the only x-ci control sent. x-ci-model-lock and
+    # x-ci-prompt-cache are not in this repo's contract and have no live probe here.
     if session:
         headers["x-ci-prompt-cache-session"] = session
     return headers
@@ -1600,10 +1605,10 @@ def _author(row: Mapping[str, Any], upstream: str, model_id: str) -> str:
 
 
 def _finite_count(value: object) -> int | float | None:
-    """A finite usage count, or None when the field is missing or not one."""
+    """A finite, non-negative count, or None when missing or not one."""
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return value if math.isfinite(float(value)) else None
+    return value if math.isfinite(float(value)) and value >= 0 else None
 
 
 def _positive(value: object) -> float | None:
@@ -1633,9 +1638,9 @@ def _next_call_estimate(rate: tuple[float, ...] | None) -> float | None:
 
 
 def _call_cost(
-    record: Mapping[str, Any], rate: tuple[float, float] | None
+    record: Mapping[str, Any], rate: tuple[float, ...] | None
 ) -> float | None:
-    """Reported cost, including zero.
+    """Reported cost, else the catalog price with cache writes at their own rate.
     None when the price or the token counts are unknown."""
     usage = record.get("usage_raw")
     if isinstance(usage, dict) and "cost" in usage and usage["cost"] is not None:
@@ -1663,7 +1668,13 @@ def _call_cost(
         or not isinstance(completion, int)
     ):
         return None
-    return prompt * rate[0] + completion * rate[1]
+    # Cache writes bill at the write rate; an unreported count takes the bound.
+    write_rate = max(rate[0], rate[2]) if len(rate) > 2 else rate[0]
+    write = record.get("write")
+    if isinstance(write, bool) or not isinstance(write, int):
+        write = prompt
+    write = min(write, prompt)
+    return (prompt - write) * rate[0] + write * write_rate + completion * rate[1]
 
 
 def _numeric(value: object) -> float:

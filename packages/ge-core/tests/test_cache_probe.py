@@ -827,6 +827,121 @@ def test_a_null_cost_uses_the_catalog_rate() -> None:
     assert probe._call_cost(record, (0.001, 0.002)) == pytest.approx(1.004)
 
 
+def test_a_null_cost_prices_cache_writes_at_the_write_rate() -> None:
+    """The recorded Qwen write call, minus its cost, prices within its output cost."""
+    catalog = json.loads((_FIXTURES / "openrouter-models-2026-11-07.json").read_text())
+    rate = probe.catalog_token_rates(catalog, "openrouter")["qwen/qwen3.7-flash"]
+    written = _records("qwen_default_points.jsonl")[2]
+    assert written["write"] == 6067
+    record = dict(written, completion=0)
+    record["usage_raw"] = {
+        name: value for name, value in written["usage_raw"].items() if name != "cost"
+    }
+    assert probe._call_cost(record, rate) == pytest.approx(written["cost"], rel=0.03)
+
+
+def test_a_null_cost_bounds_unreported_cache_writes_by_the_write_rate() -> None:
+    """With no write count every prompt token takes the higher of the two rates."""
+    rate = (1e-6, 2e-6, 4e-6)
+    base = {"prompt": 1000, "completion": 0, "usage_raw": {"cost": None}}
+    assert probe._call_cost(base, rate) == pytest.approx(0.004)
+    assert probe._call_cost({**base, "write": 0}, rate) == pytest.approx(0.001)
+    assert probe._call_cost({**base, "write": 400}, rate) == pytest.approx(0.0022)
+
+
+def test_negative_usage_counts_are_not_recorded() -> None:
+    """A negative count is a missing one, so it cannot lower spend or fake a miss."""
+    usage = {
+        "prompt_tokens": -5000,
+        "completion_tokens": -1,
+        "prompt_tokens_details": {"cached_tokens": -3, "cache_write_tokens": -2},
+    }
+    record = probe._shape_record(
+        200,
+        {"usage": usage},
+        "openrouter",
+        "acme/m",
+        "unmarked",
+        1,
+        0,
+        "nonce",
+        None,
+        "key",
+        None,
+    )
+    shown = [record[name] for name in ("prompt", "completion", "cached", "write")]
+    assert shown == [None, None, None, None]
+    assert probe._call_cost(record, (1e-6, 2e-6, 3e-6)) is None
+
+
+@pytest.mark.parametrize("raw", [b"[1, 2]", b"null", b"3", b'"ok"'])
+def test_a_successful_non_object_body_is_a_transport_failure(monkeypatch, raw) -> None:
+    """A 200 whose JSON is not an object takes the failure path, not a later crash."""
+
+    class _Response:
+        """A 200 response carrying the parametrized body."""
+
+        status = 200
+
+        def read(self) -> bytes:
+            """The raw body."""
+            return raw
+
+        def __enter__(self):
+            """Context-manager entry."""
+            return self
+
+        def __exit__(self, *exc) -> None:
+            """Context-manager exit; nothing is swallowed."""
+
+    class _Opener:
+        """An opener that never touches the network."""
+
+        def open(self, request, timeout):
+            """Hand back the canned response."""
+            return _Response()
+
+    monkeypatch.setattr(
+        probe.urllib.request, "build_opener", lambda *handlers: _Opener()
+    )
+    sent = probe.default_transport("GET", "https://x.test/models", None, {})
+    assert sent == (0, {"exception": "transport failure"})
+
+
+def test_a_catalog_vendor_that_echoes_the_key_is_not_persisted() -> None:
+    """The catalog vendor is response-derived, so it is redacted like provider is."""
+
+    def transport(method, url, body, headers):
+        """A priced reply that names a provider and carries no secret."""
+        return 200, {
+            "provider": "Test",
+            "usage": {
+                "prompt_tokens": 5000,
+                "completion_tokens": 1,
+                "cost": 0.01,
+                "prompt_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0},
+            },
+        }
+
+    out = _scratch("vendor-echo")
+    try:
+        result = probe.run_probe(
+            upstream="openrouter",
+            models=["acme/m"],
+            key="probe-test-key",
+            budget=5,
+            gap_seconds=0,
+            out=out,
+            vendors={"acme/m": "Acme probe-test-key"},
+            transport=transport,
+        )
+        persisted = (out / "results.jsonl").read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    assert "probe-test-key" not in persisted
+    assert {row["catalog"]["vendor"] for row in result.records} == {"Acme [redacted]"}
+
+
 def test_chat_bodies_mark_only_the_named_placement() -> None:
     """Unmarked has no marker. System marks the prefix. Both marks the user too."""
 
