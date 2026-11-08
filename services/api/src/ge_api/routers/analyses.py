@@ -421,12 +421,12 @@ async def launch_analysis(
     catalogs: ModelCatalogs,
     body: PluginRunLaunch,
 ) -> AnalysisRead:
-    """Queue the analysis for a plugin run on the admin's CLI, model and credential;
-    the same target still queued returns that launch."""
+    """Queue the analysis for a plugin run on the launcher's own pick, or the card's on
+    an Admins-only plugin; the same target still queued returns that launch."""
     # Review (Codex, PR 827), by design: no job, file or byte cap on a launch. The
-    # principal asked that selecting a whole run analyze all of it; the admin who pays
-    # limits use with the launch switch and their ceiling, and the walk is bounded per
-    # trial by its stored manifest.
+    # principal asked that selecting a whole run analyze all of it; whoever pays limits
+    # use with their own credential's ceiling, and the walk is bounded per trial by its
+    # stored manifest.
     spec = _spec(
         body.round_id,
         body.group_id,

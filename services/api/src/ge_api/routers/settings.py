@@ -48,6 +48,7 @@ from ge_api.db.tables import (
     PluginSettings,
     User,
     UserCredential,
+    UserPluginPick,
 )
 from ge_api.db.tables.identity import ApiKey
 from ge_api.deps import (
@@ -79,6 +80,8 @@ from ge_api.schemas import (
     GatewayKeyCredentialOption,
     GatewayKeyRead,
     GatewayKeysRead,
+    PluginOwnPickWrite,
+    PluginPickWrite,
     PluginRoleRead,
     PluginRunRead,
     PluginSettingsRead,
@@ -134,10 +137,13 @@ from ge_api.services.plugin_runs import (
     PluginPick,
     PluginRunRefused,
     load,
+    own_plugin_picks,
     picks_through_gateway,
     plugin_clis,
+    plugin_launch,
     plugin_role_settings,
     plugin_settings,
+    save_own_pick,
     save_settings,
 )
 from ge_api.services.profile import read_profile, save_profile
@@ -171,8 +177,9 @@ from ge_core.ports.gateway_route import (
     GATEWAY_PROTOCOL_DEFINITIONS,
     GatewayRouteLifecycle,
 )
+from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
-from ge_core.run_plugins import Plugin, published_skill_files
+from ge_core.run_plugins import DEFAULT_ROLE, Plugin, published_skill_files
 from ge_core.scrubber import CredentialTooShort, fingerprint, require_credential_shape
 
 logger = logging.getLogger(__name__)
@@ -1230,7 +1237,7 @@ def _role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
 
 def _role_reads(
     found: Plugin,
-    saved: Mapping[str, PluginRoleSettings],
+    saved: Mapping[str, PluginRoleSettings | UserPluginPick],
     credentials: Mapping[UUID, UserCredential],
 ) -> list[PluginRoleRead]:
     """A plugin's declared roles with their saved picks; an unsaved role shows empty."""
@@ -1260,10 +1267,12 @@ def _role_reads(
 def _plugin_read(
     found: Plugin,
     row: PluginSettings | None,
+    picked: PluginSettings | UserPluginPick | None,
     credential: UserCredential | None = None,
     roles: list[PluginRoleRead] | None = None,
 ) -> PluginSettingsRead:
-    """One shipped plugin with its settings; an unsaved one shows the defaults."""
+    """One shipped plugin's card: *row* holds its switch and *picked* its pick; an
+    unsaved plugin shows the defaults."""
     return PluginSettingsRead(
         roles=roles or [],
         plugin=found.name,
@@ -1272,29 +1281,72 @@ def _plugin_read(
         version=found.version,
         description=found.manifest.description,
         targets=[AnalysisTarget(kind) for kind in found.targets],
-        launch=PluginLaunch(row.launch)
-        if row
-        else (
-            PluginLaunch.ADMINS
-            if found.manifest.conversational
-            else PluginLaunch.EVERYONE
-        ),
-        agent=row.agent if row else None,
-        model=row.model if row else None,
-        credential_id=row.credential_id if row else None,
-        agent_options=row.agent_options if row else {},
-        picked_model=row.picked_model if row else None,
+        launch=plugin_launch(found, row),
+        agent=picked.agent if picked else None,
+        model=picked.model if picked else None,
+        credential_id=picked.credential_id if picked else None,
+        agent_options=picked.agent_options if picked else {},
+        picked_model=picked.picked_model if picked else None,
         clis=list(
             plugin_clis(
                 conversational=found.manifest.conversational,
                 skill_files=published_skill_files(found),
             )
         ),
-        updated_at=row.updated_at if row else None,
+        updated_at=picked.updated_at if picked else None,
         gateway="litellm"
-        if row and picks_through_gateway(row.agent, credential)
+        if picked and picks_through_gateway(picked.agent, credential)
         else None,
     )
+
+
+async def _plugin_cards(
+    session: AsyncSession,
+    principal: Principal,
+    found: Sequence[tuple[Plugin, PluginSettings | None]],
+) -> list[PluginSettingsRead]:
+    """Each plugin's card as *principal* sees it: their own pick on a plugin open to
+    everyone, the pick saved on the card otherwise."""
+    names = [item.name for item, _ in found]
+    saved = await plugin_role_settings(session, names)
+    mine = await own_plugin_picks(session, principal.user_id, names)
+    shown: list[
+        tuple[
+            Plugin,
+            PluginSettings | None,
+            Mapping[str, PluginRoleSettings | UserPluginPick],
+            PluginSettings | UserPluginPick | None,
+        ]
+    ] = []
+    for item, row in found:
+        if plugin_launch(item, row) == PluginLaunch.EVERYONE:
+            shown.append(
+                (item, row, mine[item.name], mine[item.name].get(DEFAULT_ROLE))
+            )
+        else:
+            shown.append((item, row, saved[item.name], row))
+    ids = [picked.credential_id for *_, picked in shown if picked]
+    ids += [role.credential_id for _, _, roles, _ in shown for role in roles.values()]
+    credentials = {
+        credential.credential_id: credential
+        for credential in await session.scalars(
+            sa.select(UserCredential).where(
+                UserCredential.credential_id.in_([id_ for id_ in ids if id_])
+            )
+        )
+    }
+    return [
+        _plugin_read(
+            item,
+            row,
+            picked,
+            credentials.get(picked.credential_id)
+            if picked and picked.credential_id
+            else None,
+            _role_reads(item, roles, credentials),
+        )
+        for item, row, roles, picked in shown
+    ]
 
 
 @router.get(
@@ -1306,30 +1358,25 @@ async def list_plugin_settings(
     principal: Admin, session: DbSession, services: CoreServices
 ) -> list[PluginSettingsRead]:
     """Admins only: who may launch each plugin, and its agent, model and credential."""
-    found = await plugin_settings(session)
-    saved = await plugin_role_settings(session, [item.name for item, _ in found])
-    ids = [row.credential_id for _, row in found if row and row.credential_id]
-    ids += [
-        role.credential_id
-        for roles in saved.values()
-        for role in roles.values()
-        if role.credential_id
+    return await _plugin_cards(session, principal, await plugin_settings(session))
+
+
+@router.get(
+    "/plugins/mine",
+    response_model=list[PluginSettingsRead],
+    summary="The plugins open to everyone, with the caller's own pick",
+)
+async def list_own_plugin_picks(
+    principal: CurrentUser, session: DbSession
+) -> list[PluginSettingsRead]:
+    """Any user: the plugins they run on their own credential, and what they picked."""
+    found = [
+        (item, row)
+        for item, row in await plugin_settings(session)
+        if plugin_launch(item, row) == PluginLaunch.EVERYONE
+        and not item.manifest.conversational
     ]
-    credentials = {
-        credential.credential_id: credential
-        for credential in await session.scalars(
-            sa.select(UserCredential).where(UserCredential.credential_id.in_(ids))
-        )
-    }
-    return [
-        _plugin_read(
-            item,
-            row,
-            credentials.get(row.credential_id) if row and row.credential_id else None,
-            _role_reads(item, saved[item.name], credentials),
-        )
-        for item, row in found
-    ]
+    return await _plugin_cards(session, principal, found)
 
 
 def _source_scoped_diagnostics(row: Analysis) -> bool:
@@ -1569,6 +1616,62 @@ async def download_plugin_run_archive(
     )
 
 
+def _plugin_pick(write: PluginPickWrite) -> PluginPick:
+    """The pick a settings body names."""
+    return PluginPick(
+        agent=write.agent,
+        model=write.model,
+        credential_id=write.credential_id,
+        agent_options=write.agent_options,
+        picked_model=write.picked_model,
+    )
+
+
+@contextlib.contextmanager
+def _plugin_save_refusals(*forbidden: str) -> Iterator[None]:
+    """Answer a refused plugin save: 404 for no such plugin, 403 for a *forbidden*
+    refusal code, 422 for any other and for a credential that is not the caller's."""
+    try:
+        yield
+    except PluginRunRefused as exc:
+        code = status.HTTP_422_UNPROCESSABLE_CONTENT
+        if exc.code == "unknown_plugin":
+            code = status.HTTP_404_NOT_FOUND
+        elif exc.code in forbidden:
+            code = status.HTTP_403_FORBIDDEN
+        raise HTTPException(status_code=code, detail=str(exc)) from exc
+    except (CredentialNotFound, CredentialForbidden) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="choose one of your own saved credentials",
+        ) from exc
+
+
+@router.put(
+    "/plugins/mine/{name}",
+    response_model=PluginSettingsRead,
+    summary="Save the caller's own pick for a plugin open to everyone",
+)
+async def put_own_plugin_pick(
+    principal: CurrentUser,
+    session: DbSession,
+    name: str,
+    body: PluginOwnPickWrite,
+) -> PluginSettingsRead:
+    """Any user, on a credential of their own; refused unless the plugin is open to
+    everyone."""
+    with _plugin_save_refusals("off", "admins_only"):
+        await save_own_pick(
+            session,
+            principal,
+            name,
+            pick=_plugin_pick(body),
+            roles={role: _plugin_pick(write) for role, write in body.roles.items()},
+        )
+    row = await session.get(PluginSettings, name)
+    return (await _plugin_cards(session, principal, [(load(name), row)]))[0]
+
+
 @router.put(
     "/plugins/{name}",
     response_model=PluginSettingsRead,
@@ -1583,58 +1686,13 @@ async def put_plugin_settings(
 ) -> PluginSettingsRead:
     """Admins only; the credential must be the admin's own, as runs are submitted as
     its owner."""
-    try:
+    with _plugin_save_refusals():
         row = await save_settings(
             session,
             principal,
             name,
             launch=body.launch,
-            pick=PluginPick(
-                agent=body.agent,
-                model=body.model,
-                credential_id=body.credential_id,
-                agent_options=body.agent_options,
-                picked_model=body.picked_model,
-            ),
-            roles={
-                role: PluginPick(
-                    agent=write.agent,
-                    model=write.model,
-                    credential_id=write.credential_id,
-                    agent_options=write.agent_options,
-                    picked_model=write.picked_model,
-                )
-                for role, write in body.roles.items()
-            },
+            pick=_plugin_pick(body),
+            roles={role: _plugin_pick(write) for role, write in body.roles.items()},
         )
-    except PluginRunRefused as exc:
-        code = (
-            status.HTTP_404_NOT_FOUND
-            if exc.code == "unknown_plugin"
-            else status.HTTP_422_UNPROCESSABLE_CONTENT
-        )
-        raise HTTPException(status_code=code, detail=str(exc)) from exc
-    except (CredentialNotFound, CredentialForbidden) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="choose one of your own saved credentials",
-        ) from exc
-    found = load(name)
-    saved = (await plugin_role_settings(session, [name]))[name]
-    credentials = {
-        credential.credential_id: credential
-        for credential in await session.scalars(
-            sa.select(UserCredential).where(
-                UserCredential.credential_id.in_(
-                    [r.credential_id for r in saved.values() if r.credential_id]
-                    + ([row.credential_id] if row.credential_id else [])
-                )
-            )
-        )
-    }
-    return _plugin_read(
-        found,
-        row,
-        credentials.get(row.credential_id) if row.credential_id else None,
-        _role_reads(found, saved, credentials),
-    )
+    return (await _plugin_cards(session, principal, [(load(name), row)]))[0]

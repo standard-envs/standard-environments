@@ -1,5 +1,5 @@
-"""In-app plugin runs: an admin's settings for each plugin, and the launch that queues
-an analysis for the worker to run in a pinned CLI's own container, with no Harbor."""
+"""In-app plugin runs: who may launch each plugin and whose pick it runs on, and the
+launch that queues an analysis for the worker in a pinned CLI's container, no Harbor."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
@@ -34,6 +35,7 @@ from ge_api.db.tables import (
     PluginSettings,
     SkillOverlay,
     UserCredential,
+    UserPluginPick,
 )
 from ge_api.services.analyses import (
     AnalysisRefused,
@@ -108,7 +110,7 @@ def plugin_clis(
     return conversation_clis() if conversational else plugin_harnesses_for(skill_files)
 
 
-#: A plugin run uses the admin's own sign-in or API key; no platform or OpenRouter
+#: A plugin run uses its picker's own sign-in or API key; no platform or OpenRouter
 #: route. An API key the gateway can call reaches its provider through the gateway.
 PLUGIN_CREDENTIAL_KINDS = (CredentialKind.OAUTH_SUBSCRIPTION, CredentialKind.API_KEY)
 
@@ -145,22 +147,30 @@ def load(name: str) -> Plugin:
         raise PluginRunRefused(str(exc), code="unknown_plugin") from exc
 
 
+def plugin_launch(found: Plugin, row: PluginSettings | None) -> PluginLaunch:
+    """Who may launch *found*: its saved switch, or the default of one never saved."""
+    if row is not None:
+        return PluginLaunch(row.launch)
+    if found.manifest.conversational:
+        return PluginLaunch.ADMINS
+    return PluginLaunch.EVERYONE
+
+
 def _refusal(
-    row: PluginSettings | None,
+    launch: PluginLaunch,
     picks: Mapping[str, PluginPick],
     principal: Principal,
 ) -> str | None:
-    """Why *principal* may not launch under *row* and the plugin's role *picks*; None
-    when they may."""
-    launch = row.launch if row is not None else PluginLaunch.EVERYONE
+    """Why *principal* may not launch under the *launch* switch and the plugin's role
+    *picks*; None when they may."""
     if launch == PluginLaunch.OFF:
         return "off"
     if launch == PluginLaunch.ADMINS and not principal.is_admin:
         return "admins_only"
-    if row is None or not all(
+    if not all(
         pick.agent and pick.model and pick.credential_id for pick in picks.values()
     ):
-        return "not_set_up"
+        return "not_picked" if launch == PluginLaunch.EVERYONE else "not_set_up"
     return None
 
 
@@ -175,6 +185,10 @@ logger = logging.getLogger(__name__)
 
 #: What a launcher hears about an unusable analysis credential they do not own.
 _UNUSABLE = "the analysis credential is not usable; an admin must replace it"
+#: What a launcher hears about their own unusable credential.
+_OWN_UNUSABLE = (
+    "your credential for this plugin is not usable; replace it in Settings, Plugins"
+)
 
 #: Why an API-key run is refused where the deployment cannot route it.
 _NO_GATEWAY = (
@@ -186,6 +200,7 @@ _REFUSALS = {
     "off": "an admin has switched this plugin off",
     "admins_only": "an admin has limited this plugin to admins",
     "not_set_up": "an admin has not chosen this plugin's CLI, model and credential",
+    "not_picked": "choose your own CLI, model and credential in Settings, Plugins",
 }
 
 
@@ -233,17 +248,36 @@ async def queued_run_refusal(
         return "the run's launcher is suspended"
     found = load(name)
     row = await session.get(PluginSettings, name)
-    picks = await saved_picks(session, found, row)
-    refusal = _refusal(row, picks, launcher)
+    launch = plugin_launch(found, row)
+    own = launch == PluginLaunch.EVERYONE
+    queued = await analysis_picks(session, analysis, found)
+    # A person's later change to their own pick is no reason to stop this run; a role
+    # declared since it was queued has no frozen pick, and that is.
+    picks = (
+        {
+            role: PluginPick(frozen.agent, frozen.model, frozen.credential_id)
+            if (frozen := queued.get(role))
+            else PluginPick(None, None, None)
+            for role in found.role_names
+        }
+        if own
+        else await saved_picks(session, found, row)
+    )
+    refusal = _refusal(launch, picks, launcher)
     if refusal is not None:
         return _REFUSALS[refusal]
     if _round_forbidden(analysis.target_kind, launcher):
         return "analyzing a round requires the contributor role"
-    queued = await analysis_picks(session, analysis, found)
     for role, saved in picks.items():
         credential_id = queued[role].credential_id if role in queued else None
         if credential_id is None or saved.credential_id != credential_id:
             return "an admin withdrew the credential this run was queued with"
+        if own:
+            credential = await session.get(UserCredential, credential_id)
+            if credential is None or credential.user_id != launcher.user_id:
+                return (
+                    "this run was queued on someone else's credential; launch it again"
+                )
         refusal = await _override_credential_refusal(
             session, analysis.skill_overlay_id, credential_id
         )
@@ -258,15 +292,14 @@ async def launch_options(
     """The plugin's targets, and why *principal* may not launch it, if they may not."""
     found = load(name)
     row = await session.get(PluginSettings, name)
-    picks = await saved_picks(session, found, row)
-    return LaunchOptions(
-        found.name, found.version, found.targets, _refusal(row, picks, principal)
-    )
+    picks = await launch_picks(session, found, row, principal)
+    refusal = _refusal(plugin_launch(found, row), picks, principal)
+    return LaunchOptions(found.name, found.version, found.targets, refusal)
 
 
 @dataclass(frozen=True)
 class PluginPick:
-    """The CLI, model, credential and options an admin saves for a plugin."""
+    """The CLI, model, credential and options saved for a plugin's runs."""
 
     agent: str | None
     model: str | None
@@ -275,7 +308,9 @@ class PluginPick:
     picked_model: str | None = None
 
 
-def pick_of(row: PluginSettings | PluginRoleSettings | None) -> PluginPick:
+def pick_of(
+    row: PluginSettings | PluginRoleSettings | UserPluginPick | None,
+) -> PluginPick:
     """The pick a settings row saved; a role never saved has an empty one."""
     if row is None:
         return PluginPick(None, None, None)
@@ -302,6 +337,34 @@ async def saved_picks(
         )
     }
     return {name: pick_of(saved.get(name)) for name in found.role_names}
+
+
+async def own_plugin_picks(
+    session: AsyncSession, user_id: str, names: Sequence[str]
+) -> dict[str, dict[str, UserPluginPick]]:
+    """*user_id*'s own saved picks for the named plugins, by plugin and then role."""
+    picks: dict[str, dict[str, UserPluginPick]] = {name: {} for name in names}
+    for row in await session.scalars(
+        sa.select(UserPluginPick).where(
+            UserPluginPick.user_id == user_id, UserPluginPick.plugin.in_(names)
+        )
+    ):
+        picks[row.plugin][row.role] = row
+    return picks
+
+
+async def launch_picks(
+    session: AsyncSession,
+    found: Plugin,
+    row: PluginSettings | None,
+    principal: Principal,
+) -> dict[str, PluginPick]:
+    """The role picks a launch by *principal* runs on, in manifest order: their own on
+    a plugin open to everyone, the card's saved pick otherwise."""
+    if plugin_launch(found, row) != PluginLaunch.EVERYONE:
+        return await saved_picks(session, found, row)
+    own = await own_plugin_picks(session, principal.user_id, [found.name])
+    return {name: pick_of(own[found.name].get(name)) for name in found.role_names}
 
 
 @dataclass(frozen=True)
@@ -475,30 +538,24 @@ def picked_model(
     return PickedModel(named, cli_model, cli_model)
 
 
-async def save_settings(
+async def _checked_picks(
     session: AsyncSession,
     principal: Principal,
-    name: str,
-    *,
-    launch: PluginLaunch,
+    found: Plugin,
     pick: PluginPick,
-    roles: Mapping[str, PluginPick] | None = None,
-) -> PluginSettings:
-    """An admin's settings for *name*; each credential must be their own sign-in or
-    key for the CLI's provider. A plugin with roles takes a *roles* pick for each and
-    none in *pick*; one without takes only *pick*."""
-    found = load(name)
-    if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
-        raise PluginRunRefused(
-            "Conversational plugins are admin-only in this release", code="admins_only"
-        )
+    roles: Mapping[str, PluginPick] | None,
+) -> dict[str, PluginPick]:
+    """The pick a save names for each role, once each credential is *principal*'s own
+    and fits its CLI and role. A plugin with roles takes *roles*; others, *pick*."""
     given = dict(roles or {})
     if unknown := sorted(set(given) - {spec.name for spec in found.manifest.roles}):
-        raise PluginRunRefused(f"{name} has no role {unknown[0]}", code="unknown_role")
+        raise PluginRunRefused(
+            f"{found.name} has no role {unknown[0]}", code="unknown_role"
+        )
     if found.manifest.roles and pick != PluginPick(None, None, None):
-        raise PluginRunRefused(f"{name} is picked role by role", code="role_pick")
-    checked: dict[str, UserCredential | None] = {}
-    for role, saved in (given or {DEFAULT_ROLE: pick}).items():
+        raise PluginRunRefused(f"{found.name} is picked role by role", code="role_pick")
+    given = given or {DEFAULT_ROLE: pick}
+    for role, saved in given.items():
         credential = None
         if saved.credential_id is not None:
             credential = await read_credential(
@@ -511,14 +568,91 @@ async def save_settings(
             skill_files=published_skill_files(found),
         )
         _check_role(found, role, saved.agent)
-        checked[role] = credential
+    return given
+
+
+async def _write_own_picks(
+    session: AsyncSession,
+    user_id: str,
+    found: Plugin,
+    given: Mapping[str, PluginPick],
+) -> None:
+    """Save *given* as *user_id*'s own picks, one row per role of the plugin: an upsert,
+    since two first saves have no row to lock."""
+    moment = datetime.now(UTC)
+    for role in found.role_names:
+        pick = given.get(role, PluginPick(None, None, None))
+        values = {
+            "agent": pick.agent,
+            "model": pick.model,
+            "credential_id": pick.credential_id,
+            "agent_options": dict(pick.agent_options),
+            "picked_model": pick.picked_model,
+            "updated_at": moment,
+        }
+        await session.execute(
+            insert(UserPluginPick)
+            .values(user_id=user_id, plugin=found.name, role=role, **values)
+            .on_conflict_do_update(
+                index_elements=["user_id", "plugin", "role"], set_=values
+            )
+        )
+
+
+async def save_own_pick(
+    session: AsyncSession,
+    principal: Principal,
+    name: str,
+    *,
+    pick: PluginPick,
+    roles: Mapping[str, PluginPick] | None = None,
+) -> None:
+    """Save *principal*'s own pick for a plugin open to everyone, the only kind that
+    takes one; each credential must be their own."""
+    found = load(name)
+    launch = plugin_launch(found, await session.get(PluginSettings, name))
+    if launch != PluginLaunch.EVERYONE:
+        code = "off" if launch == PluginLaunch.OFF else "admins_only"
+        raise PluginRunRefused(_REFUSALS[code], code=code)
+    given = await _checked_picks(session, principal, found, pick, roles)
+    await _write_own_picks(session, principal.user_id, found, given)
+
+
+async def save_settings(
+    session: AsyncSession,
+    principal: Principal,
+    name: str,
+    *,
+    launch: PluginLaunch,
+    pick: PluginPick,
+    roles: Mapping[str, PluginPick] | None = None,
+) -> PluginSettings:
+    """An admin's settings for *name*, on credentials of their own. On Everyone, or
+    leaving it for Off or with no pick, the pick is theirs and the shared one stays."""
+    found = load(name)
+    if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
+        raise PluginRunRefused(
+            "Conversational plugins are admin-only in this release", code="admins_only"
+        )
+    given = await _checked_picks(session, principal, found, pick, roles)
     row = await session.get(PluginSettings, name, with_for_update=True)
+    # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
+    # only an actual pick replaces the shared one the card was not showing.
+    picked = any(item != PluginPick(None, None, None) for item in given.values())
+    own = launch == PluginLaunch.EVERYONE or (
+        plugin_launch(found, row) == PluginLaunch.EVERYONE
+        and (launch == PluginLaunch.OFF or not picked)
+    )
     if row is None:
         row = PluginSettings(plugin=name)
         session.add(row)
     row.launch = launch
     row.updated_by = principal.user_id
     row.updated_at = datetime.now(UTC)
+    await session.flush()
+    if own:
+        await _write_own_picks(session, principal.user_id, found, given)
+        return row
     if not found.manifest.roles:
         _write_pick(row, pick)
     await session.flush()
@@ -613,7 +747,7 @@ async def launch_plugin_run(
     catalogs: ModelCatalogService | None,
     previous_analysis_id: UUID | None = None,
 ) -> Analysis:
-    """Queue one run of plugin *name* over *spec* on the admin's saved pick; the
+    """Queue one run of plugin *name* over *spec* on the pick `launch_picks` names; the
     worker runs it. The caller's run on the same target still queued is returned."""
     found = load(name)
     if found.manifest.conversational:
@@ -626,10 +760,13 @@ async def launch_plugin_run(
             f"{name} does not read a {spec.kind.value}", code="unsupported_target"
         )
     row = await session.get(PluginSettings, name)
-    picks = await saved_picks(session, found, row)
-    refusal = _refusal(row, picks, principal)
+    launch = plugin_launch(found, row)
+    picks = await launch_picks(session, found, row, principal)
+    refusal = _refusal(launch, picks, principal)
     if refusal is not None:
         raise PluginRunRefused(_REFUSALS[refusal], code=refusal)
+    own = launch == PluginLaunch.EVERYONE
+    unusable = _OWN_UNUSABLE if own else _UNUSABLE
     if _round_forbidden(spec.kind, principal):
         raise PluginRunRefused(
             "analyzing a round requires the contributor role", code="forbidden"
@@ -639,17 +776,18 @@ async def launch_plugin_run(
     except AnalysisTargetMissing as exc:
         raise PluginRunRefused(str(exc), code="target_missing") from exc
     credentials: dict[str, UserCredential] = {}
-    # Review (PR 827), by design: saving their own credential is the owner's consent to
-    # sponsor runs, and a role change does not withdraw it; revoking the credential
-    # stops queued and running analyses, and any admin can switch the plugin off.
+    # Review (PR 827), by design: on Admins only, saving their own credential is the
+    # owner's consent to sponsor admins' runs; a role change does not withdraw it, and
+    # revoking the credential stops queued and running analyses.
     for role, saved in picks.items():
         credential = await session.get(UserCredential, saved.credential_id)
         if credential is None:
-            raise PluginRunRefused(_REFUSALS["not_set_up"], code="not_set_up")
+            code = "not_picked" if own else "not_set_up"
+            raise PluginRunRefused(_REFUSALS[code], code=code)
         _check_route(saved.agent, credential, skill_files=published_skill_files(found))
         _check_role(found, role, saved.agent)
         if not await parties_active(session, credential.user_id):
-            raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+            raise PluginRunRefused(unusable, code="credential_unusable")
         credentials[role] = credential
     previous = (
         await session.get(Analysis, previous_analysis_id)
@@ -734,14 +872,14 @@ async def launch_plugin_run(
     except (CredentialUnusable, JobSubmissionRefused) as exc:
         # The launcher may not own the credential: a fixed message, the detail logged.
         logger.warning("plugin run credential check refused: %s", exc)
-        raise PluginRunRefused(_UNUSABLE, code="credential_unusable") from exc
+        raise PluginRunRefused(unusable, code="credential_unusable") from exc
     # As `submit_task_job`: the network checks run unlocked, then a revoke and this
     # queueing serialize; each row is read again under the lock, in id order.
     for item in sorted(distinct.values(), key=lambda item: item.credential_id):
         await lock_credential_admission_scope(session, credential_id=item.credential_id)
         await session.refresh(item)
         if credential_health(item) not in RUNNABLE_HEALTH:
-            raise PluginRunRefused(_UNUSABLE, code="credential_unusable")
+            raise PluginRunRefused(unusable, code="credential_unusable")
         refusal = await _override_credential_refusal(
             session, overlay_id, item.credential_id
         )

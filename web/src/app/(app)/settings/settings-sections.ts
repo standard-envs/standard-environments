@@ -11,7 +11,7 @@ export const SETTINGS_SECTIONS = [
   { id: "organizations", label: "Organizations", audience: "write" },
   { id: "dataset-imports", label: "Dataset imports", audience: "admin" },
   { id: "failed-runs", label: "Failed runs", audience: "admin" },
-  { id: "plugins", label: "Plugins", audience: "admin" },
+  { id: "plugins", label: "Plugins", audience: "all" },
   { id: "skill-revisions", label: "Private skill revisions", audience: "all" },
   { id: "people", label: "People", audience: "owner" },
   { id: "compute-usage", label: "Compute usage", audience: "owner" },

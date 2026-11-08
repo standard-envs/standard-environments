@@ -5184,7 +5184,8 @@ class PluginLaunchOptionsRead(BaseModel):
     version: str
     targets: list[AnalysisTarget]
     refusal: str | None = Field(
-        default=None, description="off, admins_only or not_set_up; null to launch."
+        default=None,
+        description="off, admins_only, not_set_up or not_picked; null to launch.",
     )
 
 
@@ -5204,12 +5205,17 @@ class PluginPickWrite(BaseModel):
     )
 
 
-class PluginSettingsWrite(PluginPickWrite):
+class PluginOwnPickWrite(PluginPickWrite):
+    """A person's own pick for one plugin open to everyone."""
+
+    #: A plugin that declares roles is picked by role name, in `roles` and not above.
+    roles: dict[str, PluginPickWrite] = Field(default_factory=dict)
+
+
+class PluginSettingsWrite(PluginOwnPickWrite):
     """An admin's settings for one plugin: who may launch it, and how it runs."""
 
     launch: PluginLaunch = PluginLaunch.EVERYONE
-    #: A plugin that declares roles is picked by role name, in `roles` and not above.
-    roles: dict[str, PluginPickWrite] = Field(default_factory=dict)
 
 
 class PluginRoleRead(PluginPickWrite):

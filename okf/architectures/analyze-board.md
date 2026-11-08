@@ -744,16 +744,18 @@ takes the trials and runs of the group's stored boards (the judge pairing is the
 group's) and waits if a run is going. A dataset's board stores no run ids, so its trials name the
 runs to wait for. Otherwise it reads `new_trials` as the watcher and starts a
 `jobs` analysis of the trials they may send, unless their digest matches the last one launched.
-The launch runs as the watcher under `launch_plugin_run`'s rules: the admin's saved pick, the
-launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
+The launch runs as the watcher under `launch_plugin_run`'s rules: the watcher's own pick when the
+plugin is open to everyone and the card's saved pick when it is limited to admins, the launch switch, and only runs the watcher submitted, or any an admin may read. An inactive watcher
 starts nothing, and neither does a watcher who could no longer turn watching on (a revoked share,
 or a custom benchmark's watcher moved off the contributor role), nor a group on an
 archived benchmark: the watch stays, so a new grant resumes it. Unless the switch lets everyone
 launch, the analysis sends only the watcher's own runs, because TM-30 accepts another person's run
-files reaching the admin's credential only under that setting. The setting is read when the analysis
-is queued: one queued under everyone still starts if an admin narrows it during the wait (a median
-of 7.6 minutes over 81 production analyses on 2026-11-01). A refusal is logged and stores no
-digest, so the next event tries again. A launch that breaks any other way is logged too, and so is a
+files reaching a credential only under that setting, where it is the watcher's own. The setting is read
+when the analysis is queued and again when it starts: one queued under everyone is refused if an admin
+narrows it during the wait (a median of 7.6 minutes over 81 production analyses on 2026-11-01), unless
+its launcher and credential already meet the narrower rule. A refusal at launch is logged and stores no
+digest, so the next event tries again; a run refused when it starts keeps its digest, so the next event
+skips an unchanged trial set. A launch that breaks any other way is logged too, and so is a
 group whose board still holds a mark, because that board's trials miss what the pass could not
 rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other
 groups are still checked, and then the pass raises so Temporal retries it, because a run asks only
