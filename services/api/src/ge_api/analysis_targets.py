@@ -11,6 +11,8 @@ class AnalysisTarget(StrEnum):
     JOBS = "jobs"
     COMPARISON = "comparison"
     REFINEMENT = "refinement"
+    #: One verified event a plugin's trigger received (an email), keyed once per plugin.
+    EVENT = "event"
 
 
 class IssueState(StrEnum):

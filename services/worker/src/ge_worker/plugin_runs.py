@@ -1121,7 +1121,11 @@ async def _job_ids(session: AsyncSession, analysis: Analysis) -> list[UUID]:
 
 def _target_ids(analysis: Analysis, job_ids: list[UUID]) -> tuple[str, ...]:
     """The ids the plugin's instruction names for *analysis*'s target."""
-    if analysis.target_kind in (AnalysisTarget.COMPARISON, AnalysisTarget.REFINEMENT):
+    if analysis.target_kind in (
+        AnalysisTarget.COMPARISON,
+        AnalysisTarget.REFINEMENT,
+        AnalysisTarget.EVENT,
+    ):
         return (str(analysis.analysis_id),)
     if analysis.round_id is not None:
         return (str(analysis.round_id),)

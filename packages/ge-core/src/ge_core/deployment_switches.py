@@ -189,6 +189,14 @@ DEPLOYMENT_SWITCHES: tuple[DeploymentSwitch, ...] = (
     ),
     DeploymentSwitch(
         "worker",
+        "plugin_trigger_project",
+        "starting plugin runs from their triggers' Pub/Sub messages",
+        SwitchIntent.PROD_ONLY,
+        reason="a laptop pulling production's subscription would take its "
+        "messages and start runs from them; unset, no trigger is consumed",
+    ),
+    DeploymentSwitch(
+        "worker",
         "build_events_recovery_topic",
         "repairing missed runner-build notifications",
         SwitchIntent.PROD_ONLY,

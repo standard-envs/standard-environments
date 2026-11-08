@@ -1,0 +1,102 @@
+"""What a triggered plugin's intake and the worker agree on: the notices it is handed,
+the events it returns, and how the worker finds the intake the manifest names."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any
+
+from ge_core.run_plugins import Plugin, PluginManifestError
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerMessage:
+    """One pulled Pub/Sub message: only a pointer for most sources, so an intake
+    reads its own source to learn what is new."""
+
+    attributes: Mapping[str, str]
+    data: bytes
+
+
+@dataclass(frozen=True, slots=True)
+class StateEntry:
+    """One value the plugin's intake stored, and when the worker last wrote it."""
+
+    value: str
+    updated_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerContext:
+    """What an intake may use: its plugin's stored state, as a snapshot, the project's
+    id and a Google access token of the worker's own account (refreshed per call)."""
+
+    plugin: str
+    project: str
+    state: Mapping[str, StateEntry]
+    token: Callable[[], str]
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerEvent:
+    """One verified event that starts a run: its key is unique within the plugin (a
+    repeat starts nothing), and its verdict is the run's input."""
+
+    key: str
+    verdict: Mapping[str, Any]
+
+
+@dataclass(frozen=True, slots=True)
+class TriggerBatch:
+    """What one intake call returns: the events to launch, and the state to store only
+    once every one of them is launched (a source's cursor, for example)."""
+
+    events: tuple[TriggerEvent, ...] = ()
+    state: Mapping[str, str] = field(default_factory=dict)
+
+
+#: A plain function the worker runs in a thread: it may block on its source.
+Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
+
+
+def subscription_path(project: str, base: str, deployment: str) -> str:
+    """The subscription a deployment pulls for a trigger named *base*."""
+    return f"projects/{project}/subscriptions/{base}-{deployment}"
+
+
+def load_intake(found: Plugin) -> Intake:
+    """The intake function *found*'s manifest names, its package imported from the
+    plugin folder under a name no other plugin's shares."""
+    spec = found.manifest.trigger
+    if spec is None:
+        raise PluginManifestError(f"{found.name}: the plugin has no trigger")
+    package = (found.folder / spec.package).resolve()
+    where = hashlib.sha256(str(package).encode()).hexdigest()[:12]
+    module_name = f"ge_plugin_intake_{found.name.replace('-', '_')}_{where}"
+    module = sys.modules.get(module_name)
+    if module is None:
+        module_spec = importlib.util.spec_from_file_location(
+            module_name,
+            package / "__init__.py",
+            submodule_search_locations=[str(package)],
+        )
+        if module_spec is None or module_spec.loader is None:
+            raise PluginManifestError(f"{found.name}: cannot import {spec.package}")
+        module = importlib.util.module_from_spec(module_spec)
+        sys.modules[module_name] = module
+        try:
+            module_spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[module_name]
+            raise
+    entry = getattr(module, spec.function, None)
+    if not callable(entry):
+        raise PluginManifestError(
+            f"{found.name}: {spec.package} has no function {spec.function}"
+        )
+    return entry

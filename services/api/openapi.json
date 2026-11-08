@@ -1760,7 +1760,8 @@
           "run_group",
           "jobs",
           "comparison",
-          "refinement"
+          "refinement",
+          "event"
         ],
         "title": "AnalysisTarget",
         "type": "string"

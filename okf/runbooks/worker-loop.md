@@ -1218,6 +1218,18 @@ unknown CAS objects, which the sweep deliberately leaves alone.
 
 Comparison analyses wait in staging while a source is queued, without starting a container or holding a timer: the comparison's row records the 24-hour deadline as its `look_at`, and a source's status change sets `look_at` on every comparison that lists it. A failed or cancelled source fails the comparison with a request to retry that source and create a new comparison. After 24 hours still waiting, it fails with a retry instruction. Once sources are ready, the comparison uses its own plugin execution. Round staging preserves a private previous report's visibility restriction.
 
+### Trigger-started runs (2026-11-07)
+
+With `GE_WORKER_PLUGIN_TRIGGER_PROJECT` set (production only; unset, nothing below runs), the control worker starts one consumer per plugin that declares `[trigger]` (`ge_worker.plugin_triggers`, built in `main.py` beside the provider events). Each pulls its own `projects/<project>/subscriptions/<manifest subscription>-<deployment>` as the Batch worker account, so a laptop pulling production's subscription is the reason the project is a switch. A pull that finds nothing returns after 20 s so a stop is noticed; there is no other timer.
+
+A pulled batch is one intake call, since a notice only points at the source. The intake runs in a thread with the plugin's stored state (`plugin_trigger_state`) and returns events and the state to keep. Each event launches in its own commit through `launch_plugin_run` as `plugin_settings.updated_by`, and the state is written after the last one. The batch is acked after that. Outcomes:
+
+- **Off, not set up, or the settings admin inactive:** no intake call, the batch is acked, a line says why. The cursor stays, so switching the plugin on reads what arrived meanwhile.
+- **A refusal at launch** (revoked key, a plugin the admin changed): the earlier events of the batch stay launched, the state is not written, the batch is acked, and the next notice reads the same source again. Nothing is retried on a timer.
+- **Any other failure** (the source is down, the database fails): the batch is nacked and the loop waits 5 s before pulling again. A redelivered event key starts nothing, because `analysis_events(plugin, event_key)` is unique.
+
+An event run reaches `PluginRunWorkflow` like a click's: `dispatch_start_plugin_runs` finds the queued `event` analysis. Its staging reads the verdict from `analysis_events` and publishes it as `event.json` in the inputs folder.
+
 ## Compute usage metering (2026-10-18)
 
 Every Batch, skill2env and Cloud Run attempt is written to the compute usage books before its machine starts, and `_ack_terminal` closes the ones still open; a failed write is logged and never refuses the launch. Where `usage_close_enabled` is set, the `usage-close` sweep runs every 6 hours and closes the open attempts of jobs that finished without the ack; the `ge-billing` Cloud Run job imports the bill and prices the books. The Task QA close runs inside the finish guard so its secret is always deleted (`compute-usage-metering.md`).

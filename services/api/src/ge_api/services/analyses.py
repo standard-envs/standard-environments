@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Iterable, Sequence
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from uuid import UUID
@@ -117,6 +117,9 @@ class AnalysisTargetSpec:
     analysis_ids: tuple[UUID, ...] = ()
     baseline_analysis_id: UUID | None = None
     refinement_id: UUID | None = None
+    #: An event target's key (unique per plugin) and the intake's verdict.
+    event_key: str | None = None
+    event_verdict: Mapping[str, Any] | None = None
 
 
 def recommendation_followup_error(
@@ -214,6 +217,9 @@ async def resolve_target(
         from ge_api.services.skill_refinement import authorized_refinement
 
         await authorized_refinement(session, principal, spec.refinement_id)
+        return []
+    if spec.kind is AnalysisTarget.EVENT:
+        # The intake verified the event; there are no rows for the launcher to read.
         return []
     if spec.kind is AnalysisTarget.COMPARISON:
         sources = list(
