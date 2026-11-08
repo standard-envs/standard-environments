@@ -1037,6 +1037,8 @@ def _gateway_key_read(row: GatewayKey, credential: UserCredential) -> GatewayKey
 def _gateway_base_url(services: Services) -> str | None:
     """The address a gateway key calls: the public name, else the runtime address."""
     meter = services.settings.meter
+    # Review (PR 1650): both are deployment settings we write as bare origins, so no
+    # trailing slash reaches a key's env lines.
     return meter.litellm_public_base_url or meter.litellm_runtime_base_url
 
 

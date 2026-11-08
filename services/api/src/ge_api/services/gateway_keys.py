@@ -99,6 +99,9 @@ async def issue_gateway_key(
                 await lifecycle.replace_gateway_credential(
                     route, api_key, gateway_id=gateway_id
                 )
+        # Review (PR 1650): a replace failing on a kept old gateway, then a cutover,
+        # then a new key would leave that one copy stale. Each of those is rare, and a
+        # revoke still reaches every gateway a key was minted on.
         held.synced_fingerprint = credential.fingerprint
         token_id = await lifecycle.mint_gateway_key(
             route,
@@ -228,6 +231,8 @@ async def _converge(
             .with_for_update()
         )
         # Keys first: a blanked credential behind a live key would still be called.
+        # Review (PR 1650): one pass takes them all so a saved key never sits half
+        # revoked; slowing the sweep would take thousands of keys on one saved key.
         for key in keys.all():
             await lifecycle.revoke_gateway_key(key.token_id, gateway_id=key.gateway_id)
             key.revoked_at = datetime.now(UTC)
