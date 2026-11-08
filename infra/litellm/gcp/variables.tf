@@ -34,7 +34,7 @@ variable "catalog_sync_image" {
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
   type        = string
-  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:b1fa9f479fd2a08523701405db96f862b873235a96533b219c7f8e1e0653d6d7"
+  default     = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:6c7955fddf6a5c12c4dc0912416da55c1bf8bb3c2b87b6d4fc4fccd520359ee6"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."
