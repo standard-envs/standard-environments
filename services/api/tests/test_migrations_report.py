@@ -101,6 +101,7 @@ def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
         "e947f6b8a02d",
         "e947b79d42e8",
         "e947b955d610",
+        "6f1d8a3c2b47",
     ]
 
 
