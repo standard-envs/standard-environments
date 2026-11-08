@@ -661,6 +661,29 @@ async def test_publishing_a_guide_after_update_drafts_takes_its_key(
     assert owners == {"alpha": [], "beta": ["campaigns"]}
 
 
+async def test_publishing_touches_only_pages_holding_its_keys(
+    client, users, monkeypatch
+):
+    """Publishing reads target metadata and rewrites only the page holding the key."""
+    from ge_api.services import docs_pages
+
+    _seed(monkeypatch, _guide("alpha", "campaigns"), _guide("beta"), _guide("gamma"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"), _guide("gamma"))
+    assert (await _update(client, publish=False)).status_code == 200
+    original = docs_pages.retire_published_targets
+    touched = []
+
+    async def spy(session, principal, page, keys):
+        """Record which page the publish rewrites."""
+        touched.append(str(page.id))
+        await original(session, principal, page, keys)
+
+    monkeypatch.setattr(docs_pages, "retire_published_targets", spy)
+    await publish(client, await _draft(client, "beta"))
+    assert touched == [(await _draft(client, "alpha"))["id"]]
+
+
 async def test_update_releases_a_target_held_by_a_page_outside_the_files(
     client, users, monkeypatch
 ):
