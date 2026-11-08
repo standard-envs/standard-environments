@@ -607,6 +607,9 @@ async def test_final_wait_returns_on_durable_signal_with_real_tmux(monkeypatch):
             first = await terminal.execute("(sleep 0.6; exit 3)", duration=0.1)
             second = await terminal.execute("(sleep 0.6; exit 4)", duration=0.1)
             assert first["running"] and second["running"]
+            # tmux keeps a signal sent before any waiter exists. On 3.8 a command done
+            # 1.5 s before the final wait made it return in 0.02 s, so that order needs
+            # no case of its own; this one covers a waiter that is already attached.
             monkeypatch.setattr(asyncio, "sleep", counted_sleep)
             outcomes = await terminal.wait_for_running_actions()
             monkeypatch.setattr(asyncio, "sleep", real_sleep)
