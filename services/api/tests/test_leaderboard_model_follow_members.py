@@ -143,6 +143,65 @@ async def test_a_draft_opened_before_a_new_member_cannot_stop_following(
     assert context.row.definition["follows_members"] is True
 
 
+async def test_a_draft_opened_before_a_member_left_cannot_start_following(
+    session, users
+) -> None:
+    """A stale save of a fixed setup is refused, so it cannot become a follower."""
+    benchmark, tasks = await _benchmark(session, 2)
+    owner = _owner(benchmark)
+    await _save(session, owner, tasks[:1])
+    context = await groups.model_group_context(session, owner)
+    draft = await groups.read_model_settings(session, context)
+
+    await session.execute(
+        sa.delete(CustomBenchmarkTask).where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            CustomBenchmarkTask.task_id == tasks[1].task_id,
+        )
+    )
+
+    context = await groups.model_group_context(session, owner)
+    with pytest.raises(CustomBenchmarkConflict):
+        await groups.write_model_settings(
+            session,
+            context,
+            groups.LeaderboardModelSettingsWrite(
+                version=draft.version, task_ids=draft.task_ids, groups=draft.groups
+            ),
+        )
+
+
+async def test_an_editor_who_cannot_see_a_member_keeps_the_setup_following(
+    session, users
+) -> None:
+    """A save holding every task on offer follows, whatever the editor cannot see."""
+    benchmark, tasks = await _benchmark(session, 2)
+    await _save(session, _owner(benchmark), tasks)
+    hidden = await _add_member(session, benchmark, 2)
+    hidden.visibility = TaskVisibility.PRIVATE
+    for task in tasks:
+        task.visibility = TaskVisibility.BENCHMARK
+    await session.flush()
+    editor = groups.ModelGroupOwner(
+        benchmark.benchmark_id,
+        Principal(user_id=STRANGER, role=Role.CONTRIBUTOR),
+        benchmark,
+    )
+    context = await groups.model_group_context(session, editor)
+    current = await groups.read_model_settings(session, context)
+
+    context = await groups.write_model_settings(
+        session,
+        context,
+        groups.LeaderboardModelSettingsWrite(
+            version=current.version, task_ids=current.task_ids, groups=current.groups
+        ),
+    )
+
+    assert context.row is not None
+    assert context.row.definition.get("follows_members") is True
+
+
 async def test_a_following_setup_is_refreshed_for_any_changed_family(
     session, users
 ) -> None:

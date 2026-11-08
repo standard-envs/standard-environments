@@ -37,3 +37,10 @@
   status: pass
   method: "Re-read the Model groups paragraph against leaderboard_model_groups._version and write_model_settings after the stale-editor fix; the rest of the note was not read."
   details: "A following setup's save token moves with its members."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:27:41Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph against _offered, _version and validate_model_settings after the round-two fix; the rest of the note was not read."
+  details: "Following is decided against the tasks on offer, and a custom benchmark's save token moves with them."

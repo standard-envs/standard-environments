@@ -236,12 +236,17 @@ def _definition(context: ModelGroupContext) -> dict[str, Any]:
     }
 
 
+def _offered(context: ModelGroupContext) -> set[tuple[str, str]]:
+    """The task families this viewer can choose from."""
+    return {(task.org, task.name) for task in context.tasks}
+
+
 def _version(context: ModelGroupContext) -> str:
-    """An independent concurrency token unaffected by legacy leaderboard settings; a
-    following setup's moves with its members, so a stale editor's save is refused."""
+    """An independent concurrency token unaffected by legacy leaderboard settings; on a
+    benchmark it moves with the tasks on offer, so a stale editor's save is refused."""
     definition = _definition(context)
-    if definition.get("follows_members") and context.members is not None:
-        definition["members"] = [list(family) for family in sorted(context.members)]
+    if context.members is not None:
+        definition["offered"] = [list(family) for family in sorted(_offered(context))]
     return canonical_run_group_digest(definition)
 
 
@@ -435,9 +440,9 @@ def validate_model_settings(
             str(tid): [tasks[tid].org, tasks[tid].name] for tid in body.task_ids
         },
     }
-    # Every member means "the whole benchmark", so new members join it; a narrower
+    # Every task on offer means the whole benchmark, so new members join it; a narrower
     # selection, or a Library dataset's, stays the fixed list the editor saved.
-    if selected and selected == context.members:
+    if context.members is not None and selected and selected == _offered(context):
         definition["follows_members"] = True
     return definition
 
