@@ -46,7 +46,9 @@ from ge_api.services.dataset_groups import (
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
     launch_plugin_run,
+    load,
     parties_active,
+    plugin_launch,
 )
 from ge_api.services.run_group_reruns import unsettled
 from ge_api.services.run_group_retries import owner_principal
@@ -240,10 +242,10 @@ async def _launch_group(
         raise RuntimeError("the group's board still holds a mark")
     # TM-30 accepts a planted run reaching the watcher's own credential only when the
     # admin lets everyone launch; otherwise no one else's run files go without a click.
-    # Review (PR 1381), kept: a run queued under everyone still starts if the admin
-    # narrows the switch while it waits. Stopping it needs a stored field and a refusal.
+    # Review (PR 1381), kept: a run queued under everyone keeps its trial set if the
+    # admin narrows the switch while it waits; `queued_run_refusal` reads it again.
     plugin = await session.get(PluginSettings, ANALYZE_PLUGIN)
-    own_only = plugin is None or plugin.launch != PluginLaunch.EVERYONE
+    own_only = plugin_launch(load(ANALYZE_PLUGIN), plugin) != PluginLaunch.EVERYONE
     fresh = await new_trials(session, principal, covered, own_only=own_only)
     trials = fresh["launch_trial_ids"]
     joined = ",".join(map(str, trials))

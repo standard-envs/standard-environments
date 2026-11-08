@@ -62,7 +62,7 @@ The unit of analysis is one problem by one configuration: a problem is the tasks
 
 The launch switch decides this, in one function (`plugin_runs.launch_picks`), for every launch path: the Analyze controls, a watched group's automatic launch, a Task QA refinement and an email-started run.
 
-- **Everyone.** Each launcher runs on their own harness, model and credential, saved per plugin and role in `user_plugin_picks` from Settings → Plugins (`PUT /settings/plugins/mine/{name}`). Someone with no saved pick reads `not_picked` and cannot launch; the Analyze control links them to Settings. An admin's save on an Everyone card writes that admin's own pick and leaves the shared pick unchanged. Migration `b3e7d91f4a26` copied each saved Everyone pick to its credential's owner.
+- **Everyone.** Each launcher runs on their own harness, model and credential, saved per plugin and role in `user_plugin_picks` from Settings → Plugins (`PUT /settings/plugins/mine/{name}`). Someone with no saved pick reads `not_picked` and cannot launch; the Analyze control links them to Settings. An admin's save on an Everyone card writes that admin's own pick and leaves the shared pick unchanged, as does turning the card Off, or moving it to Admins only with nothing picked. Migration `b3e7d91f4a26` copied each saved Everyone pick to its credential's owner.
 - **Admins only.** Admins and devs launch on the pick saved on the plugin's card (`plugin_settings`, `plugin_role_settings`), and everyone else is refused (`admins_only`). Conversational plugins are always in this mode.
 - **Off.** Nobody launches.
 

@@ -753,8 +753,9 @@ launch, the analysis sends only the watcher's own runs, because TM-30 accepts an
 files reaching a credential only under that setting, where it is the watcher's own. The setting is read
 when the analysis is queued and again when it starts: one queued under everyone is refused if an admin
 narrows it during the wait (a median of 7.6 minutes over 81 production analyses on 2026-11-01), unless
-its launcher and credential already meet the narrower rule. A refusal is logged and stores no
-digest, so the next event tries again. A launch that breaks any other way is logged too, and so is a
+its launcher and credential already meet the narrower rule. A refusal at launch is logged and stores no
+digest, so the next event tries again; a run refused when it starts keeps its digest, so the next event
+skips an unchanged trial set. A launch that breaks any other way is logged too, and so is a
 group whose board still holds a mark, because that board's trials miss what the pass could not
 rebuild (production logged one failed board rebuild in the 30 days to 2026-11-01). The owner's other
 groups are still checked, and then the pass raises so Temporal retries it, because a run asks only

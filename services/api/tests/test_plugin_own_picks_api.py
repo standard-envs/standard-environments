@@ -3,11 +3,13 @@ admins runs on the pick saved on its card, and nobody else may launch it."""
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterator
 from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 from test_analyses_api import OWNER, _custom_run_group
 from test_plugin_runs_api import (
     ADMIN,
@@ -29,11 +31,13 @@ from ge_api.db.tables import (
     Analysis,
     PluginRunGatewayRoute,
     PluginSettings,
+    User,
     UserPluginPick,
 )
 from ge_api.services import plugin_runs
 from ge_api.services.credentials import CredentialUnusable
 from ge_api.testing import as_user, temporary_migrated_database
+from ge_core.ports.identity import Role
 from ge_core.run_plugins import DEFAULT_ROLE
 
 DEV = "dev-dev"
@@ -165,6 +169,31 @@ async def test_an_unknown_plugin_takes_no_pick(client, session, users) -> None:
     assert refused.status_code == 404, refused.text
 
 
+async def test_two_first_saves_of_one_pick_both_land(isolated_engine) -> None:
+    """Two tabs' first saves race on a row neither can lock yet: the later one waits
+    for the earlier, overwrites it, and neither fails."""
+    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
+    found = plugin_runs.load("run-analysis")
+    pick = plugin_runs.PluginPick("codex", "openai/gpt-6-luna", None)
+    async with factory() as seed, seed.begin():
+        seed.add(User(user_id=OWNER, role=Role.CONTRIBUTOR))
+
+    async with factory() as first, factory() as second:
+        await plugin_runs._write_own_picks(first, OWNER, found, {DEFAULT_ROLE: pick})
+        racing = asyncio.create_task(
+            plugin_runs._write_own_picks(second, OWNER, found, {DEFAULT_ROLE: pick})
+        )
+        await asyncio.wait({racing}, timeout=0.3)
+        assert not racing.done()
+        await first.commit()
+        await racing
+        await second.commit()
+
+    async with factory() as read:
+        rows = list(await read.scalars(sa.select(UserPluginPick)))
+    assert [(row.user_id, row.agent) for row in rows] == [(OWNER, "codex")]
+
+
 async def test_admins_only_runs_on_the_saved_pick_and_refuses_everyone_else(
     client, session, users
 ) -> None:
@@ -182,6 +211,56 @@ async def test_admins_only_runs_on_the_saved_pick_and_refuses_everyone_else(
     assert await _options(client) == "admins_only"
     assert refused.status_code == 403, refused.text
     assert (str(row.credential_id), row.submitted_by) == (shared, DEV)
+
+
+async def test_turning_an_everyone_plugin_off_keeps_the_shared_pick(
+    client, session, users
+) -> None:
+    """Off from an Everyone card saves the pick it showed as the admin's own, so the
+    pick Admins only runs on is still there when the plugin comes back."""
+    shared = await _credential(client)
+    assert (await _save(client, shared, "admins")).status_code == 200
+    own = await _credential(client, secret=SECOND_OPENAI_KEY)
+    assert (await _save(client, own, "everyone")).status_code == 200
+
+    off = await _save(client, own, "off")
+
+    assert off.status_code == 200, off.text
+    row = await session.get(PluginSettings, "run-analysis")
+    assert row is not None
+    await session.refresh(row)
+    assert (row.launch, str(row.credential_id)) == ("off", shared)
+    mine = await session.get(UserPluginPick, (ADMIN, "run-analysis", DEFAULT_ROLE))
+    assert mine is not None and str(mine.credential_id) == own
+
+
+async def test_leaving_everyone_with_nothing_picked_keeps_the_shared_pick(
+    client, session, users
+) -> None:
+    """An admin with no pick of their own sees an empty Everyone card, so saving Admins
+    only from it leaves alone the pick that card was not showing."""
+    shared = await _credential(client)
+    assert (await _save(client, shared, "admins")).status_code == 200
+    nothing = {
+        "agent": None,
+        "model": None,
+        "credential_id": None,
+        "agent_options": {},
+        "picked_model": None,
+    }
+
+    for launch in ("everyone", "admins"):
+        saved = await client.put(
+            "/settings/plugins/run-analysis",
+            json={"launch": launch, **nothing},
+            headers=as_user(ADMIN),
+        )
+        assert saved.status_code == 200, saved.text
+
+    row = await session.get(PluginSettings, "run-analysis")
+    assert row is not None
+    await session.refresh(row)
+    assert (row.launch, str(row.credential_id)) == ("admins", shared)
 
 
 async def test_changing_your_pick_leaves_your_queued_run_alone(

@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -222,6 +222,33 @@ it("saves Off even when the saved pick is no longer runnable", async () => {
   await user.click(button);
 
   expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
+});
+
+it("reopens the picker on the card's own pick once the switch has moved", async () => {
+  const user = userEvent.setup();
+  const shared: pluginsApi.PluginSettings = {
+    ...UNSET,
+    launch: "admins",
+    agent: "codex",
+    model: "openai/gpt-6-luna",
+    pickedModel: "gpt-6-luna",
+    credentialId: CREDENTIAL_ID,
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValueOnce([UNSET]).mockResolvedValue([shared]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(shared);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
+  await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  // The admin holds no such credential, so a picker reopened on it blocks the save.
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeDisabled());
 });
 
 /** AGY's model, credential and required effort persist through every plugin settings page. */

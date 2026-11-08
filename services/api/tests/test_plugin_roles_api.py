@@ -458,3 +458,38 @@ async def test_on_everyone_each_role_runs_on_the_launchers_own_pick(
     later = await session.get(AnalysisRolePick, (analysis_id, "writer"))
     assert row is not None and str(row.credential_id) == reader
     assert later is not None and str(later.credential_id) == writer
+
+
+async def test_a_queued_run_missing_a_newly_declared_role_is_refused(
+    client, session, users
+) -> None:
+    """A role declared while a run waits has no frozen pick, so the run stops with a
+    refusal the launcher can act on, not an error inside the worker."""
+    reader = await _credential(client, OWNER)
+    writer = await _credential(
+        client, OWNER, provider="anthropic", secret=ANTHROPIC_KEY, kind="api_key"
+    )
+    group_id = (await _custom_run_group(session, OWNER)).group_id
+    saved = await client.put(
+        "/settings/plugins/mine/run-analysis",
+        json={
+            "roles": {
+                "reader": {**CODEX_PICK, "credential_id": reader},
+                "writer": {**CLAUDE_PICK, "credential_id": writer},
+            }
+        },
+        headers=as_user(OWNER),
+    )
+    assert saved.status_code == 200, saved.text
+    launched = await _launch(client, group_id=group_id)
+    assert launched.status_code == 201, launched.text
+    analysis_id = UUID(launched.json()["analysis_id"])
+    row = await session.get(Analysis, analysis_id)
+    later = await session.get(AnalysisRolePick, (analysis_id, "writer"))
+    assert row is not None and later is not None
+    await session.delete(later)
+    await session.flush()
+
+    refusal = await plugin_runs.queued_run_refusal(session, row, "run-analysis")
+
+    assert refusal == plugin_runs._REFUSALS["not_picked"]

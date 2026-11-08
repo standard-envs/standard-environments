@@ -12,6 +12,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
@@ -250,11 +251,14 @@ async def queued_run_refusal(
     launch = plugin_launch(found, row)
     own = launch == PluginLaunch.EVERYONE
     queued = await analysis_picks(session, analysis, found)
-    # A person's later change to their own pick is no reason to stop this run.
+    # A person's later change to their own pick is no reason to stop this run; a role
+    # declared since it was queued has no frozen pick, and that is.
     picks = (
         {
             role: PluginPick(frozen.agent, frozen.model, frozen.credential_id)
-            for role, frozen in queued.items()
+            if (frozen := queued.get(role))
+            else PluginPick(None, None, None)
+            for role in found.role_names
         }
         if own
         else await saved_picks(session, found, row)
@@ -573,18 +577,26 @@ async def _write_own_picks(
     found: Plugin,
     given: Mapping[str, PluginPick],
 ) -> None:
-    """Save *given* as *user_id*'s own picks, one row per role of the plugin."""
+    """Save *given* as *user_id*'s own picks, one row per role of the plugin: an upsert,
+    since two first saves have no row to lock."""
     moment = datetime.now(UTC)
     for role in found.role_names:
-        saved = await session.get(
-            UserPluginPick, (user_id, found.name, role), with_for_update=True
+        pick = given.get(role, PluginPick(None, None, None))
+        values = {
+            "agent": pick.agent,
+            "model": pick.model,
+            "credential_id": pick.credential_id,
+            "agent_options": dict(pick.agent_options),
+            "picked_model": pick.picked_model,
+            "updated_at": moment,
+        }
+        await session.execute(
+            insert(UserPluginPick)
+            .values(user_id=user_id, plugin=found.name, role=role, **values)
+            .on_conflict_do_update(
+                index_elements=["user_id", "plugin", "role"], set_=values
+            )
         )
-        if saved is None:
-            saved = UserPluginPick(user_id=user_id, plugin=found.name, role=role)
-            session.add(saved)
-        _write_pick(saved, given.get(role, PluginPick(None, None, None)))
-        saved.updated_at = moment
-    await session.flush()
 
 
 async def save_own_pick(
@@ -615,9 +627,8 @@ async def save_settings(
     pick: PluginPick,
     roles: Mapping[str, PluginPick] | None = None,
 ) -> PluginSettings:
-    """An admin's settings for *name*; each credential must be their own sign-in or
-    key for the CLI's provider. On Everyone the pick is the saver's own, and the pick
-    Admins only runs on stays as it was."""
+    """An admin's settings for *name*, on credentials of their own. On Everyone, or
+    leaving it for Off or with no pick, the pick is theirs and the shared one stays."""
     found = load(name)
     if found.manifest.conversational and launch == PluginLaunch.EVERYONE:
         raise PluginRunRefused(
@@ -625,6 +636,13 @@ async def save_settings(
         )
     given = await _checked_picks(session, principal, found, pick, roles)
     row = await session.get(PluginSettings, name, with_for_update=True)
+    # An Everyone card shows the saver's own pick: Off saves that pick as theirs, and
+    # only an actual pick replaces the shared one the card was not showing.
+    picked = any(item != PluginPick(None, None, None) for item in given.values())
+    own = launch == PluginLaunch.EVERYONE or (
+        plugin_launch(found, row) == PluginLaunch.EVERYONE
+        and (launch == PluginLaunch.OFF or not picked)
+    )
     if row is None:
         row = PluginSettings(plugin=name)
         session.add(row)
@@ -632,7 +650,7 @@ async def save_settings(
     row.updated_by = principal.user_id
     row.updated_at = datetime.now(UTC)
     await session.flush()
-    if launch == PluginLaunch.EVERYONE:
+    if own:
         await _write_own_picks(session, principal.user_id, found, given)
         return row
     if not found.manifest.roles:
@@ -651,9 +669,7 @@ async def save_settings(
     return row
 
 
-def _write_pick(
-    row: PluginSettings | PluginRoleSettings | UserPluginPick, pick: PluginPick
-) -> None:
+def _write_pick(row: PluginSettings | PluginRoleSettings, pick: PluginPick) -> None:
     """Save *pick* on a settings row."""
     row.agent = pick.agent
     row.model = pick.model

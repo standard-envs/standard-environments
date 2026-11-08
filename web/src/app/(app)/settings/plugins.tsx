@@ -255,10 +255,10 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
         ) : null}
         {roles.length > 0 ? (
           roles.map((role) => (
-            <PickSelector key={role.role} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
+            <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
           ))
         ) : (
-          <PickSelector label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+          <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
         )}
         <div className="flex items-center gap-3 sm:col-span-2">
           {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
