@@ -1,0 +1,32 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:09:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph of custom-benchmarks.md and the Model-group leaderboard refresh section of analyze-board.md against leaderboard_model_groups._families, validate_model_settings and analyze_stats._setup_families on this branch; the rest of each note was not read."
+  details: "A custom-benchmark setup saved with every member stores follows_members and follows them."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:09:47Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Model groups paragraph of custom-benchmarks.md and the Model-group leaderboard refresh section of analyze-board.md against leaderboard_model_groups._families, validate_model_settings and analyze_stats._setup_families on this branch; the rest of each note was not read."
+  details: "A custom-benchmark setup saved with every member stores follows_members and follows them."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:09:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because custom-benchmarks.md changed. Searched the note for model setup, model groups, task_families and fixed list: no matches. The note was not otherwise read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:09:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze_stats.py changed. Read lines 54-89 on how Model groups reads its stored page; the follow change does not touch that read path. The rest of the note was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-model-groups-follow-members"
+  at: "2026-11-08T19:10:10Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because analyze-board.md changed. Searched the note for model setup, follows_members, _setup_families and task_families: no matches. The note was not otherwise read."
