@@ -631,24 +631,21 @@ def _units(source: str) -> dict[str, _Unit] | None:
     return units
 
 
-def _with_public_callers(names: set[str], units: dict[str, _Unit]) -> set[str]:
-    """*names* plus the functions in the file calling a private one among them: a
-    private helper is reached only through those callers."""
+def _with_public_callers(
+    names: set[str], units: dict[str, _Unit], constants: set[str]
+) -> set[str]:
+    """*names* plus the code in the file using a private one or a changed constant: both
+    are reached only through their users. A generic method counts as its class."""
     grown = set(names)
-    pending = [name for name in names if name.startswith("_")]
+    pending = [name for name in names if name.startswith("_") or name in constants]
     while pending:
-        private = pending.pop()
+        used = pending.pop()
         for unit in units.values():
-            caller = unit.function
-            if (
-                caller
-                and private in unit.references
-                and caller not in grown
-                and caller not in GENERIC
-            ):
-                grown.add(caller)
-                if caller.startswith("_"):
-                    pending.append(caller)
+            if unit.function and used in unit.references:
+                for caller in unit.names - grown:
+                    grown.add(caller)
+                    if caller.startswith("_"):
+                        pending.append(caller)
     return grown
 
 
@@ -683,9 +680,18 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     fields = {name for key in moved if old[key].owner for name in old[key].names}
     classes = {old[key].owner for key in moved if old[key].owner}
     classes |= {new[key].owner for key in grown}
+    constants = {
+        name
+        for key in moved
+        if not key.startswith(IMPORT)
+        and not key.endswith("#header")
+        and not old[key].function
+        and not old[key].owner
+        for name in old[key].names
+    }
     return Change(
         path,
-        frozenset(_with_public_callers(names - GENERIC, new or old)),
+        frozenset(_with_public_callers(names - GENERIC, new or old, constants)),
         behaves_differently=True,
         classes=frozenset(classes),
         fields=frozenset(fields),

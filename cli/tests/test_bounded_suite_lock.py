@@ -1149,3 +1149,21 @@ def test_a_child_signal_wakes_a_pidfd_less_wait() -> None:
         os.close(quiet_write)
         os.close(child_read)
         os.close(child_write)
+
+
+def test_a_python_without_pidfd_open_watches_proc_instead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uv's Linux Python lacks `os.pidfd_open`, which counts as a missing syscall."""
+    added: list[str] = []
+    monkeypatch.delattr(suite_lock.os, "pidfd_open", raising=False)
+    monkeypatch.setattr(suite_lock, "_linux_inotify", lambda _path: 99)
+
+    def add(_fd: int, path: str, _mask: int) -> bool:
+        """Record the path instead of watching it."""
+        added.append(path)
+        return True
+
+    monkeypatch.setattr(suite_lock, "_inotify_add", add)
+    assert suite_lock._arm_linux("/stamp", [123]) is not None
+    assert added == ["/proc/123"]

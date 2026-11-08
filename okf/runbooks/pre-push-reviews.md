@@ -139,7 +139,8 @@ Each changed source file is then compared with the push's base. A comment,
 docstring, `__all__`, new function, new constant or new class changes no behaviour
 and selects no test of its own. A field added to an existing class changes how that
 class is built and names the class. A private helper counts as its public callers,
-since no other file names it, and a moved file counts as changed throughout.
+since no other file names it. A changed module constant counts as the code reading it,
+for the same reason, and a moved file counts as changed throughout.
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a

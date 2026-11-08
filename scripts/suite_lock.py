@@ -233,7 +233,10 @@ def _arm_linux(
     try:
         for pid in pids:
             try:
-                watch.pidfds.append(os.pidfd_open(pid))
+                # uv's Linux CPython omits it; treat that as the missing syscall.
+                if (pidfd_open := getattr(os, "pidfd_open", None)) is None:
+                    raise OSError(errno.ENOSYS, "os.pidfd_open is unavailable")
+                watch.pidfds.append(pidfd_open(pid))
             except OSError as exc:
                 if exc.errno != errno.ENOSYS:
                     raise

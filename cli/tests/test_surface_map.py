@@ -242,6 +242,32 @@ def test_an_import_reformatted_or_dropped_changes_nothing(after: str) -> None:
     assert not change.behaves_differently
 
 
+def test_a_changed_constant_names_the_functions_using_it() -> None:
+    """A test reaches a constant through the code reading it, as with a private one."""
+    before = (
+        "LIMIT = 1\n\n\ndef count():\n    return LIMIT\n\n\n"
+        "def other():\n    return 2\n"
+    )
+    change = sm.change_in("scripts/a.py", before, before.replace("= 1", "= 2"))
+    assert change.names == {"LIMIT", "count"}
+
+
+def test_a_changed_constant_read_by_a_generic_method_names_its_class() -> None:
+    """`run` says nothing about which code a test is about; its class does."""
+    before = "LIMIT = 1\n\n\nclass Flow:\n    def run(self):\n        return LIMIT\n"
+    change = sm.change_in("scripts/a.py", before, before.replace("= 1", "= 2"))
+    assert change.names == {"LIMIT", "Flow"}
+
+
+def test_a_changed_class_header_does_not_count_as_a_constant() -> None:
+    """A new base changes the class itself, not every function that names it."""
+    before = "class Flow:\n    pass\n\n\ndef build():\n    return Flow()\n"
+    change = sm.change_in(
+        "scripts/a.py", before, before.replace("Flow:", "Flow(Base):")
+    )
+    assert change.names == {"Flow"}
+
+
 def _chain() -> dict[str, str]:
     """A file imported through two hops, with tests at each distance chosen below."""
     return {
