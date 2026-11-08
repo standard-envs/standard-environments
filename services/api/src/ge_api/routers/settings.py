@@ -1033,10 +1033,8 @@ def _gateway_base_url(services: Services) -> str | None:
     return meter.litellm_public_base_url or meter.litellm_runtime_base_url
 
 
-def _gateway_env(base_url: str | None, key: str) -> list[GatewayEnvLine]:
+def _gateway_env(base_url: str, key: str) -> list[GatewayEnvLine]:
     """What a tool reads to call the gateway, from the protocols it speaks."""
-    if base_url is None:
-        return []
     return [
         GatewayEnvLine(name=name, value=value)
         for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()
@@ -1064,12 +1062,14 @@ async def read_gateway_keys(
     principal: SessionUser, session: DbSession, services: CoreServices
 ) -> GatewayKeysRead:
     """Names and dates only; a key's text is shown once, at creation."""
+    base_url = _gateway_base_url(services)
     return GatewayKeysRead(
         enabled=(
             services.gateway_route_lifecycle is not None
             and services.settings.cheaperinference_byok_enabled
+            and base_url is not None
         ),
-        base_url=_gateway_base_url(services),
+        base_url=base_url,
         credentials=[
             GatewayKeyCredentialOption(
                 credential_id=credential.credential_id,
@@ -1099,11 +1099,19 @@ async def create_gateway_key(
     body: GatewayKeyCreate,
 ) -> GatewayKeyCreated:
     """Session only, so a leaked key mints nothing; the owner's key funds each call."""
+    # Review (PR 1650): no per-user count or rate limit on purpose. The owner's own
+    # provider key funds every call, and we add no cap without a measured problem.
     lifecycle = _gateway(services)
     if not services.settings.cheaperinference_byok_enabled:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="user-funded routing is not enabled",
+        )
+    base_url = _gateway_base_url(services)
+    if base_url is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="this deployment has no address for a gateway key to call",
         )
     try:
         row, credential, key = await issue_gateway_key(
@@ -1139,7 +1147,7 @@ async def create_gateway_key(
     return GatewayKeyCreated(
         key=key,
         gateway_key=_gateway_key_read(row, credential),
-        env=_gateway_env(_gateway_base_url(services), key),
+        env=_gateway_env(base_url, key),
     )
 
 

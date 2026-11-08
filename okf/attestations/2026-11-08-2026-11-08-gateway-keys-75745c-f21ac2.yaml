@@ -1,0 +1,63 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway key, gateway_keys, request body, useVault and invalidatePrivateMetadata; the notes were not re-read."
+  details: "Review round: a gateway_id column on the new gateway_keys table, a 409 on the new Settings route when no address exists, the facade naming the model as the body streams, and the Gateway keys picker refreshing on credential writes; none of the paths these notes describe changed."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat/gateway-keys"
+  at: "2026-11-08T21:19:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Gateway keys section against main.py, gateway_keys.py and the worker sweep after the review round."
+  details: "The facade streams instead of holding a gateway key's body; the sweep runs first in its own transaction, takes every pending row, revokes keys of owners who cannot sign in, and each key records its minting gateway."

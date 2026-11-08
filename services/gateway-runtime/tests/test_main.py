@@ -11,6 +11,7 @@ import httpx
 import pytest
 from ge_gateway_runtime.main import (
     _ALLOWED_EXACT,
+    _EntryNamer,
     _gateway_entry,
     _stream_and_close,
     create_app,
@@ -858,6 +859,92 @@ async def test_other_keys_are_untouched_and_their_bodies_still_stream() -> None:
     assert not isinstance(upstream.content, bytes)
     assert calls[0].content == body
     assert response.content == f"{ENTRY}x".encode()
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_keys_body_goes_on_before_it_has_all_arrived() -> None:
+    """PR 1650 review: a made-up key must not make the facade hold a whole body."""
+    pieces = (b'{"model":"m","messages":[', b'"' + b"x" * 1024 + b'"', b"]}")
+    pulled = 0
+    pulled_at_send: int | None = None
+    forwarded = b""
+
+    async def body() -> AsyncIterator[bytes]:
+        """The caller's body, counted as the facade takes it."""
+        nonlocal pulled
+        for piece in pieces:
+            pulled += 1
+            yield piece
+
+    class Upstream(httpx.AsyncBaseTransport):
+        """Sees the request before reading it, as a real connection does."""
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            """Note how much of the body the facade had taken when the call went out."""
+            nonlocal pulled_at_send, forwarded
+            pulled_at_send = pulled
+            forwarded = await request.aread()
+            return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=Upstream()),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions", headers=_bearer(), content=body()
+        )
+
+    assert response.status_code == 200
+    assert pulled_at_send is not None and pulled_at_send < len(pieces)
+    assert forwarded == b"".join(pieces).replace(b'"m"', f'"{ENTRY}m"'.encode())
+
+
+@pytest.mark.parametrize(
+    ("body", "named"),
+    [
+        (b'{"model":"m"}', b'{"model":"ENTRYm"}'),
+        (
+            b' \n{ "stream" : true ,\t"model" : "m" }',
+            b' \n{ "stream" : true ,\t"model" : "ENTRYm" }',
+        ),
+        (
+            b'{"a":{"model":"no"},"b":["model",":"],"model":"m"}',
+            b'{"a":{"model":"no"},"b":["model",":"],"model":"ENTRYm"}',
+        ),
+        (
+            b'{"a":"\\"model\\":\\"no\\"","model":"m"}',
+            b'{"a":"\\"model\\":\\"no\\"","model":"ENTRYm"}',
+        ),
+        (
+            b'{"modelx":"no","mod":"no","model":"m"}',
+            b'{"modelx":"no","mod":"no","model":"ENTRYm"}',
+        ),
+        (b'{"model":"m","model":"second"}', b'{"model":"ENTRYm","model":"second"}'),
+        (b'{"a":"model","b":"m"}', b'{"a":"model","b":"m"}'),
+        (b'{"mod\\u0065l":"no"}', b'{"mod\\u0065l":"no"}'),
+        (b'{"model":null,"b":"m"}', b'{"model":null,"b":"m"}'),
+        (b'{"a":{}}  {"model":"no"}', b'{"a":{}}  {"model":"no"}'),
+    ],
+)
+def test_the_top_level_model_is_named_wherever_the_body_is_cut(
+    body: bytes, named: bytes
+) -> None:
+    """Chunks end anywhere on the wire, so every cut must give the same bytes."""
+    expected = named.replace(b"ENTRY", ENTRY.encode())
+    for cut in range(len(body) + 1):
+        namer = _EntryNamer(ENTRY)
+        assert namer.feed(body[:cut]) + namer.feed(body[cut:]) == expected, cut
+    namer = _EntryNamer(ENTRY)
+    assert b"".join(namer.feed(body[i : i + 1]) for i in range(len(body))) == expected
 
 
 @pytest.mark.asyncio

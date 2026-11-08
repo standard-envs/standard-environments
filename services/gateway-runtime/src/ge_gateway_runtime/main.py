@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
@@ -70,6 +69,11 @@ _FORWARDED_RESPONSE_HEADERS = frozenset(
 #: A key made in Settings; pinned to `ge_core.models.gateway_keys` by a test, because
 #: this service has no ge-core. A wrong match only reaches LiteLLM's allowlist.
 _GATEWAY_KEY = re.compile(r"sk-ge-gw-([0-9a-f]{32})-[0-9a-f]{64}")
+#: The bytes that can change `_EntryNamer`'s scan outside a string, and inside one.
+_JSON_STRUCTURE = re.compile(rb'[{}\[\]":,]')
+_JSON_STRING_STOP = re.compile(rb'["\\]')
+_JSON_SPACE = b" \t\r\n"
+_MODEL_KEY = b"model"
 
 
 class _AsyncHttpClient(Protocol):
@@ -128,21 +132,111 @@ def _gateway_entry(key: str | None) -> str | None:
     return f"ge-gw-{matched[1]}/" if matched else None
 
 
-def _named_on_entry(body: bytes, entry: str) -> bytes:
-    """A JSON body's model under the entry; anything else goes as sent, for LiteLLM
-    to refuse under the key's allowlist."""
-    try:
-        payload = json.loads(body)
-    except (ValueError, RecursionError):
-        return body
-    if not isinstance(payload, dict) or not isinstance(payload.get("model"), str):
-        return body
-    payload["model"] = f"{entry}{payload['model']}"
-    return json.dumps(payload, ensure_ascii=False).encode()
+class _EntryNamer:
+    """Writes the entry before a JSON body's top-level `model` as the body streams, so
+    no body is held; anything else goes as sent, for LiteLLM's allowlist to refuse."""
+
+    def __init__(self, entry: str) -> None:
+        """Start before the body's first byte."""
+        self._entry = entry.encode()
+        self._finished = False
+        self._depth = 0
+        self._in_string = False
+        self._escaped = False
+        self._expecting_key = False
+        self._key: bytearray | None = None
+        self._value_is_model = False
+
+    def feed(self, chunk: bytes) -> bytes:
+        """The chunk as it should be sent, with the entry added once the model's opening
+        quote arrives; state carries over, so a chunk may end anywhere."""
+        position = self._open(chunk)
+        while position < len(chunk) and not self._finished:
+            if self._escaped:
+                self._escaped = False
+                position += 1
+            elif self._in_string:
+                position = self._through_string(chunk, position)
+            elif not (token := _JSON_STRUCTURE.search(chunk, position)):
+                break
+            else:
+                position = token.end()
+                if self._read(token[0]):
+                    return chunk[:position] + self._entry + chunk[position:]
+        return chunk
+
+    def _open(self, chunk: bytes) -> int:
+        """Where the scan starts in this chunk; a body not opening an object is left."""
+        if self._finished or self._depth:
+            return 0
+        body = chunk.lstrip(_JSON_SPACE)
+        if not body:
+            return len(chunk)
+        if body[:1] != b"{":
+            self._finished = True
+            return len(chunk)
+        self._depth = 1
+        self._expecting_key = True
+        return len(chunk) - len(body) + 1
+
+    def _through_string(self, chunk: bytes, position: int) -> int:
+        """Step over string text, keeping a key only while it could be `model`."""
+        stop = _JSON_STRING_STOP.search(chunk, position)
+        end = stop.start() if stop else len(chunk)
+        if self._key is not None:
+            if len(self._key) + end - position > len(_MODEL_KEY):
+                self._key = None
+            else:
+                self._key += chunk[position:end]
+        if stop is None:
+            return end
+        if stop[0] == b"\\":
+            self._escaped = True
+            self._key = None
+        else:
+            self._in_string = False
+        return stop.end()
+
+    def _read(self, token: bytes) -> bool:
+        """Apply one structural byte; True when it opens the model's value."""
+        if token in (b"{", b"["):
+            self._depth += 1
+            self._value_is_model = False
+        elif token in (b"}", b"]"):
+            self._depth -= 1
+            self._finished = self._depth == 0
+        elif self._depth > 1:
+            self._in_string = token == b'"'
+        elif token == b'"':
+            self._in_string = True
+            self._finished = self._value_is_model
+            self._key = bytearray() if self._expecting_key else None
+            return self._value_is_model
+        elif token == b":":
+            self._expecting_key = False
+            self._value_is_model = self._key == _MODEL_KEY
+            self._key = None
+        else:
+            self._expecting_key = True
+            self._value_is_model = False
+        return False
+
+
+async def _body_on_entry(
+    body: AsyncIterator[bytes], entry: str
+) -> AsyncIterator[bytes]:
+    """A gateway key's request body, passed on chunk by chunk with its model named."""
+    namer = _EntryNamer(entry)
+    async for chunk in body:
+        yield namer.feed(chunk)
 
 
 class _EntryRemover:
     """Takes the entry prefix out of a response, even split across stream chunks."""
+
+    # Review (PR 1650): generated text is covered too, on purpose. LiteLLM writes the
+    # prefix into error text as well as model fields, and it holds a credential id
+    # callers never see in that form, so an answer matches only if someone typed it.
 
     def __init__(self, entry: str) -> None:
         """Start with nothing held back."""
@@ -264,9 +358,8 @@ def create_app(
         entry = _gateway_entry(_presented_key(request.headers))
         try:
             headers["x-serverless-authorization"] = f"Bearer {await identity()}"
-            # Only a gateway key's body is read; every other key still streams.
-            content: AsyncIterator[bytes] | bytes = (
-                _named_on_entry(await request.body(), entry)
+            content = (
+                _body_on_entry(request.stream(), entry)
                 if entry is not None and request.method == "POST"
                 else request.stream()
             )

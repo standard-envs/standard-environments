@@ -6295,7 +6295,18 @@ class JobService:
         await asyncio.gather(*(revoke(route) for route in routes))
         return len(routes)
 
+    async def _sweep_gateway_keys(self) -> None:
+        """Finish saved-key edits in their own transaction, ahead of the route releases,
+        so a failure there can never hold back or undo a revoke."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None:
+            return
+        async with self._sessionmaker() as session:
+            await sweep_gateway_keys(session, lifecycle, self._services.secrets)
+            await session.commit()
+
     async def sweep_gateway_routes(self) -> int:
+        await self._sweep_gateway_keys()
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
             # Both route kinds share one per-tick release budget; job routes go first.
@@ -6306,8 +6317,6 @@ class JobService:
             if lifecycle is not None:
                 # Entries of revoked logins and replaced keys leave the gateway here.
                 await sweep_stale_login_models(session, lifecycle)
-                # A saved key's edit that never reached the gateway is finished here.
-                await sweep_gateway_keys(session, lifecycle, self._services.secrets)
             await session.commit()
             return swept
 

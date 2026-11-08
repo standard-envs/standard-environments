@@ -174,7 +174,9 @@ async def test_replacing_patches_the_credential_and_never_touches_entries(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         await _lifecycle(http, tmp_path).replace_gateway_credential(
-            _route(), SecretStr("sk-ant-saved-key-0002")
+            _route(),
+            SecretStr("sk-ant-saved-key-0002"),
+            gateway_id="https://gateway.test",
         )
 
     assert seen == [
@@ -202,7 +204,9 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).retire_gateway_credential(_route())
+        await _lifecycle(http, tmp_path).retire_gateway_credential(
+            _route(), gateway_id="https://gateway.test"
+        )
 
     assert seen[0][:2] == ("PATCH", f"/credentials/{NAME}")
     assert seen[0][2]["credential_values"] == {"api_key": REVOKED_CREDENTIAL_VALUE}
@@ -262,8 +266,35 @@ async def test_a_failed_credential_write_does_not_echo_the_key(tmp_path: Path) -
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         with pytest.raises(Exception) as caught:
             await _lifecycle(http, tmp_path).replace_gateway_credential(
-                _route(), SecretStr(secret)
+                _route(), SecretStr(secret), gateway_id="https://gateway.test"
             )
 
     assert secret not in str(caught.value)
     assert secret not in str(getattr(caught.value, "detail", ""))
+
+
+async def test_a_revoke_goes_to_the_gateway_that_minted_the_key(tmp_path) -> None:
+    """PR 1650 review: a retired gateway still answers a key it minted."""
+    hosts: list[str] = []
+
+    async def respond(request: httpx.Request) -> httpx.Response:
+        """Note which gateway heard the call."""
+        hosts.append(request.url.host)
+        return httpx.Response(200, json={"deleted_keys": []})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        lifecycle = LiteLlmRouteLifecycle(
+            proxy=LiteLlmProxyClient(
+                base_url="https://new.test", master_key="sk-new", http=http
+            ),
+            retired_proxies=[
+                LiteLlmProxyClient(
+                    base_url="https://old.test", master_key="sk-old", http=http
+                )
+            ],
+            secrets=LocalFileSecretStore(tmp_path / "secrets"),
+        )
+        assert lifecycle.gateway_ids == {"https://new.test", "https://old.test"}
+        await lifecycle.revoke_gateway_key("token", gateway_id="https://old.test")
+
+    assert hosts == ["old.test"]

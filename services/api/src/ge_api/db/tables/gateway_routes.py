@@ -304,6 +304,8 @@ class GatewayKey(Base):
         nullable=False,
         index=True,
     )
+    #: The gateway that minted it, the only one a revoke can reach it on.
+    gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     label: Mapped[str] = mapped_column(sa.Text, nullable=False)
     token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     last_four: Mapped[str] = mapped_column(sa.Text, nullable=False)

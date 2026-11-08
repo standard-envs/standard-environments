@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import GatewayKey, GatewayKeyCredential, UserCredential
+from ge_api.db.tables import GatewayKey, GatewayKeyCredential, User, UserCredential
 from ge_api.services.credentials import (
     credential_health,
     list_credentials,
@@ -22,6 +22,7 @@ from ge_api.services.credentials import (
     read_credential,
     resolve_gateway_api_key,
 )
+from ge_api.services.identity import can_sign_in
 from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.gateway_keys import gateway_key_route, gateway_key_text
 from ge_core.ports.gateway_route import GatewayRouteLifecycle
@@ -39,9 +40,6 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
-
-#: Saved keys one sweep repairs; the rest wait for the next pass.
-_SWEEP_BATCH = 50
 
 
 class GatewayKeyRefused(Exception):
@@ -97,7 +95,9 @@ async def issue_gateway_key(
             held.registered_at = now
             held.gateway_id = lifecycle.gateway_id
         elif held.synced_fingerprint != credential.fingerprint:
-            await lifecycle.replace_gateway_credential(route, api_key)
+            await lifecycle.replace_gateway_credential(
+                route, api_key, gateway_id=held.gateway_id
+            )
         held.synced_fingerprint = credential.fingerprint
         token_id = await lifecycle.mint_gateway_key(
             route,
@@ -108,12 +108,15 @@ async def issue_gateway_key(
         )
     except Exception:
         # The saved key may be on the gateway now: keep the row so a revoke clears it.
+        # Review (PR 1650): a mint that timed out may leave a token with no row, but its
+        # text lived only in this failed call, so nobody can present it, and it expires.
         await session.commit()
         raise
     row = GatewayKey(
         key_id=key_id,
         user_id=user_id,
         credential_id=credential_id,
+        gateway_id=lifecycle.gateway_id,
         label=label,
         token_id=token_id,
         last_four=key[-4:],
@@ -124,7 +127,7 @@ async def issue_gateway_key(
     try:
         await session.flush()
     except BaseException:
-        await lifecycle.revoke_gateway_key(token_id)
+        await lifecycle.revoke_gateway_key(token_id, gateway_id=lifecycle.gateway_id)
         raise
     return row, credential, key
 
@@ -173,7 +176,7 @@ async def revoke_own_gateway_key(
     row = await session.get(GatewayKey, key_id, with_for_update=True)
     if row is None or row.user_id != user_id or row.revoked_at is not None:
         return False
-    await lifecycle.revoke_gateway_key(row.token_id)
+    await lifecycle.revoke_gateway_key(row.token_id, gateway_id=row.gateway_id)
     row.revoked_at = datetime.now(UTC)
     await session.flush()
     return True
@@ -195,7 +198,10 @@ async def _converge(
     route = gateway_key_route(credential.credential_id, credential.provider)
     if route is None:
         raise RuntimeError("gateway key credential names no provider row")
-    if credential.revoked_at is not None:
+    owner_can_sign_in = await session.scalar(
+        sa.select(can_sign_in()).where(User.user_id == credential.user_id)
+    )
+    if credential.revoked_at is not None or not owner_can_sign_in:
         keys = await session.scalars(
             sa.select(GatewayKey)
             .where(
@@ -207,9 +213,10 @@ async def _converge(
         )
         # Keys first: a blanked credential behind a live key would still be called.
         for key in keys.all():
-            await lifecycle.revoke_gateway_key(key.token_id)
+            await lifecycle.revoke_gateway_key(key.token_id, gateway_id=key.gateway_id)
             key.revoked_at = datetime.now(UTC)
-        await lifecycle.retire_gateway_credential(route)
+    if credential.revoked_at is not None:
+        await lifecycle.retire_gateway_credential(route, gateway_id=held.gateway_id)
         held.retired_at = datetime.now(UTC)
     elif held.synced_fingerprint != credential.fingerprint:
         api_key = await resolve_gateway_api_key(
@@ -218,7 +225,9 @@ async def _converge(
             credential_id=credential.credential_id,
             user_id=credential.user_id,
         )
-        await lifecycle.replace_gateway_credential(route, api_key)
+        await lifecycle.replace_gateway_credential(
+            route, api_key, gateway_id=held.gateway_id
+        )
         held.synced_fingerprint = credential.fingerprint
     await session.flush()
 
@@ -250,7 +259,7 @@ async def sync_gateway_credential(
             populate_existing=True,
             with_for_update=True,
         )
-        if held is not None and held.gateway_id == lifecycle.gateway_id:
+        if held is not None and held.gateway_id in lifecycle.gateway_ids:
             await _converge(session, lifecycle, store, held)
         await session.commit()
     except Exception as exc:  # noqa: BLE001 -- the sweep retries; the edit is already saved
@@ -263,24 +272,29 @@ async def sweep_gateway_keys(
     lifecycle: GatewayRouteLifecycle,
     store: SecretStore,
 ) -> int:
-    """Repair saved keys whose edit never reached the gateway; a failed one stays
-    pending for the next pass. Returns how many were brought up to date."""
+    """Repair saved keys whose edit never reached the gateway, and take away the keys of
+    owners who can no longer sign in. Returns how many were brought up to date."""
+    has_live_key = sa.exists().where(
+        GatewayKey.credential_id == GatewayKeyCredential.credential_id,
+        GatewayKey.revoked_at.is_(None),
+    )
     pending = await session.scalars(
         sa.select(GatewayKeyCredential)
         .join(
             UserCredential,
             UserCredential.credential_id == GatewayKeyCredential.credential_id,
         )
+        .join(User, User.user_id == UserCredential.user_id)
         .where(
-            GatewayKeyCredential.gateway_id == lifecycle.gateway_id,
+            GatewayKeyCredential.gateway_id.in_(lifecycle.gateway_ids),
             GatewayKeyCredential.retired_at.is_(None),
             sa.or_(
                 UserCredential.revoked_at.is_not(None),
                 UserCredential.fingerprint != GatewayKeyCredential.synced_fingerprint,
+                sa.and_(~can_sign_in(), has_live_key),
             ),
         )
         .order_by(GatewayKeyCredential.credential_id)
-        .limit(_SWEEP_BATCH)
         .with_for_update(of=GatewayKeyCredential, skip_locked=True)
     )
     repaired = 0
@@ -288,6 +302,8 @@ async def sweep_gateway_keys(
         try:
             await _converge(session, lifecycle, store, held)
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the loop
+            # Review (PR 1650): no savepoint on purpose. A key revoked before this
+            # failure really is gone from the gateway, so its row stays revoked.
             _log_pending(held.credential_id, exc)
             continue
         repaired += 1

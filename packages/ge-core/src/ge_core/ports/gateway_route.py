@@ -317,6 +317,11 @@ class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        ...
+
     def secret_ref(self, job_id: UUID) -> str: ...
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
@@ -336,12 +341,14 @@ class GatewayRouteLifecycle(Protocol):
         ...
 
     async def replace_gateway_credential(
-        self, route: GatewayKeyRoute, api_key: SecretStr
+        self, route: GatewayKeyRoute, api_key: SecretStr, *, gateway_id: str
     ) -> None:
         """Swap the saved key behind existing entries; its gateway keys keep working."""
         ...
 
-    async def retire_gateway_credential(self, route: GatewayKeyRoute) -> None:
+    async def retire_gateway_credential(
+        self, route: GatewayKeyRoute, *, gateway_id: str
+    ) -> None:
         """Overwrite the saved key with a dead value and remove its entries."""
         ...
 
@@ -351,8 +358,8 @@ class GatewayRouteLifecycle(Protocol):
         """Create a key with this text on this saved key; returns its token id."""
         ...
 
-    async def revoke_gateway_key(self, token_id: str) -> None:
-        """Revoke one gateway key; a missing key counts as revoked."""
+    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
+        """Revoke a key where it was minted; a missing key counts as revoked."""
         ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...

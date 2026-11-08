@@ -42,6 +42,11 @@ class LiteLlmRouteLifecycle:
     def gateway_id(self) -> str:
         return self._proxy.base_url
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        return frozenset(self._proxies)
+
     def secret_ref(self, job_id: UUID) -> str:
         return self._secret_ref_for(self.gateway_id, job_id)
 
@@ -143,18 +148,23 @@ class LiteLlmRouteLifecycle:
             )
 
     async def replace_gateway_credential(
-        self, route: GatewayKeyRoute, api_key: SecretStr
+        self, route: GatewayKeyRoute, api_key: SecretStr, *, gateway_id: str
     ) -> None:
         """Overwrite the named credential; the entries already point at it."""
-        await self._proxy.set_named_credential(route.credential_name, api_key)
+        await self._proxy_for(gateway_id).set_named_credential(
+            route.credential_name, api_key
+        )
 
-    async def retire_gateway_credential(self, route: GatewayKeyRoute) -> None:
+    async def retire_gateway_credential(
+        self, route: GatewayKeyRoute, *, gateway_id: str
+    ) -> None:
         """Blank the credential, never delete it, then remove its entries."""
-        await self._proxy.set_named_credential(
+        proxy = self._proxy_for(gateway_id)
+        await proxy.set_named_credential(
             route.credential_name, SecretStr(REVOKED_CREDENTIAL_VALUE)
         )
         for _, entry_id in route.catch_alls():
-            await self._proxy.delete_model(entry_id)
+            await proxy.delete_model(entry_id)
 
     async def mint_gateway_key(
         self, route: GatewayKeyRoute, *, key: str, alias: str, days: int, user_id: str
@@ -173,9 +183,9 @@ class LiteLlmRouteLifecycle:
         )
         return grant.token_id
 
-    async def revoke_gateway_key(self, token_id: str) -> None:
-        """Revoke one gateway key; a missing key is already revoked."""
-        await self._proxy.revoke_virtual_key(token_id)
+    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
+        """Revoke a key where it was minted; a missing key is already revoked."""
+        await self._proxy_for(gateway_id).revoke_virtual_key(token_id)
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         self._validate_route_identity(route)

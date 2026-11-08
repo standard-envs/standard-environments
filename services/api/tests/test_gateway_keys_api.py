@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import pytest
 import sqlalchemy as sa
 
-from ge_api.db.tables import GatewayKey, GatewayKeyCredential
+from ge_api.db.tables import GatewayKey, GatewayKeyCredential, User
 from ge_api.services.gateway_keys import sweep_gateway_keys
 from ge_api.testing import as_user
 
@@ -30,10 +30,22 @@ class _Gateway:
         self.calls: list[tuple] = []
         self.down = False
         self.refuses: str | None = None
+        self.retired: set[str] = set()
+        self.refused_credentials: set[UUID] = set()
+        self.reached: list[tuple[str, str | None]] = []
+
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """This gateway and any retired one this deployment can still reach."""
+        return frozenset({self.gateway_id, *self.retired})
 
     def _say(self, *call: object) -> None:
         """Note one call, or fail as an unreachable gateway would."""
-        if self.down or call[0] == self.refuses:
+        if (
+            self.down
+            or call[0] == self.refuses
+            or (len(call) > 1 and call[1] in self.refused_credentials)
+        ):
             from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 
             raise LiteLlmProxyError("LiteLLM was unreachable")
@@ -47,12 +59,18 @@ class _Gateway:
         """Note a first registration and the key it carried."""
         self._say("register", route.credential_id, api_key.get_secret_value())
 
-    async def replace_gateway_credential(self, route, api_key) -> None:
-        """Note a replacement and the key it carried."""
+    async def replace_gateway_credential(
+        self, route, api_key, *, gateway_id: str | None = None
+    ) -> None:
+        """Note a replacement, where it went and the key it carried."""
+        self.reached.append(("replace", gateway_id))
         self._say("replace", route.credential_id, api_key.get_secret_value())
 
-    async def retire_gateway_credential(self, route) -> None:
-        """Note the credential was blanked."""
+    async def retire_gateway_credential(
+        self, route, *, gateway_id: str | None = None
+    ) -> None:
+        """Note the credential was blanked, and where."""
+        self.reached.append(("retire", gateway_id))
         self._say("retire", route.credential_id)
 
     async def mint_gateway_key(
@@ -62,8 +80,11 @@ class _Gateway:
         self._say("mint", route.credential_id, key, alias, days, user_id)
         return f"token-{key[-8:]}"
 
-    async def revoke_gateway_key(self, token_id: str) -> None:
-        """Note the revoke."""
+    async def revoke_gateway_key(
+        self, token_id: str, *, gateway_id: str | None = None
+    ) -> None:
+        """Note the revoke, and where it went."""
+        self.reached.append(("revoke", gateway_id))
         self._say("revoke", token_id)
 
 
@@ -483,3 +504,103 @@ async def test_a_failed_credential_revoke_is_finished_by_the_sweep(
     assert not await sweep_gateway_keys(
         session, gateway, api_app.state.services.secrets
     )
+
+
+async def test_a_key_is_revoked_on_the_gateway_that_minted_it(client, users, gateway):
+    """PR 1650 review: after a cutover the key still lives on the retired gateway."""
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+    made = (await _make(client, user, credential_id)).json()
+    old = gateway.gateway_id
+    gateway.gateway_id, gateway.retired = "https://new.gateway.test", {old}
+
+    response = await client.delete(
+        f"{KEYS}/{made['gateway_key']['key_id']}", headers=as_user(user)
+    )
+
+    assert response.status_code < 300, response.text
+    assert gateway.reached == [("revoke", old)]
+
+
+async def test_a_saved_key_on_a_retired_gateway_is_retired_there(
+    client, users, gateway
+):
+    """PR 1650 review: a credential revoke reaches the gateway that holds the key."""
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+    assert (await _make(client, user, credential_id)).status_code == 201
+    old = gateway.gateway_id
+    gateway.gateway_id, gateway.retired = "https://new.gateway.test", {old}
+
+    await client.delete(f"/settings/credentials/{credential_id}", headers=as_user(user))
+
+    assert gateway.reached == [("revoke", old), ("retire", old)]
+
+
+async def test_keys_of_an_owner_who_cannot_sign_in_are_revoked_by_the_sweep(
+    client, session, users, gateway, api_app
+):
+    """PR 1650 review: someone removed from the app can no longer revoke their keys."""
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+    key = (await _make(client, user, credential_id)).json()["key"]
+    await session.execute(
+        sa.update(User).where(User.user_id == user).values(is_active=False)
+    )
+    await session.commit()
+    before = len(gateway.calls)
+    secrets = api_app.state.services.secrets
+
+    assert await sweep_gateway_keys(session, gateway, secrets) == 1
+    await session.commit()
+
+    assert gateway.calls[before:] == [("revoke", f"token-{key[-8:]}")]
+    assert not await sweep_gateway_keys(session, gateway, secrets)
+
+
+async def test_saved_keys_that_keep_failing_do_not_hide_the_rest(
+    client, session, users, gateway, api_app
+):
+    """PR 1650 review: a saved key sorted after many failing ones is still repaired."""
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=services.settings.model_copy(update={"max_credentials_per_user": 100}),
+    )
+    user = users["contributor"]
+    saved = [await _saved(client, user, secret=f"{SAVED_KEY}-{n}") for n in range(51)]
+    for credential_id in saved:
+        assert (await _make(client, user, credential_id)).status_code == 201
+    gateway.down = True
+    for credential_id in saved:
+        await client.delete(
+            f"/settings/credentials/{credential_id}", headers=as_user(user)
+        )
+    gateway.down = False
+    last = max(saved)
+    gateway.refused_credentials = set(saved) - {last}
+
+    await sweep_gateway_keys(session, gateway, services.secrets)
+
+    assert ("retire", last) in gateway.calls
+
+
+async def test_no_key_is_made_without_an_address_to_call(
+    client, users, gateway, api_app
+):
+    """PR 1650 review: a key shown once with nowhere to send it is a dead key."""
+    services = api_app.state.services
+    meter = services.settings.meter.model_copy(
+        update={"litellm_public_base_url": None, "litellm_runtime_base_url": None}
+    )
+    api_app.state.services = dataclasses.replace(
+        services, settings=services.settings.model_copy(update={"meter": meter})
+    )
+    user = users["contributor"]
+    credential_id = await _saved(client, user)
+
+    response = await _make(client, user, credential_id)
+
+    assert response.status_code == 409, response.text
+    assert gateway.names() == []
+    assert (await client.get(KEYS, headers=as_user(user))).json()["enabled"] is False
