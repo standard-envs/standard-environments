@@ -634,6 +634,33 @@ async def test_update_moves_a_target_between_guides_in_either_order(
     assert owners == {first: [], second: ["campaigns"]}
 
 
+async def test_update_publishes_the_checked_in_guides(client, users):
+    """The real guide files publish together, then leave nothing to write."""
+    first = await _update(client, publish=True)
+    assert first.status_code == 200, first.text
+    assert len(first.json()["created"]) == len(first.json()["published"]) == GUIDES
+    repeated = (await _update(client, publish=True)).json()
+    assert len(repeated["unchanged"]) == GUIDES
+    assert repeated["published"] == []
+
+
+async def test_import_leaves_a_moved_key_until_update_moves_it(
+    client, users, monkeypatch
+):
+    """Import keeps a key on the guide holding it; only the update hands it over."""
+    _seed(monkeypatch, _guide("alpha", "campaigns"))
+    assert (await _update(client, publish=True)).status_code == 200
+    _seed(monkeypatch, _guide("alpha"), _guide("beta", "campaigns"))
+    imported = await client.post("/docs/seed", headers=ADMIN)
+    assert imported.status_code == 200, imported.text
+    assert (await _draft(client, "beta"))["targets"] == []
+    held = (await _draft(client, "alpha"))["targets"]
+    assert [target["key"] for target in held] == ["campaigns"]
+    assert (await _update(client, publish=True)).status_code == 200
+    moved = (await _draft(client, "beta"))["targets"]
+    assert [target["key"] for target in moved] == ["campaigns"]
+
+
 async def test_update_refuses_one_page_matching_two_guides(client, users, monkeypatch):
     """A page renamed onto another guide's slug stops the update before any write."""
     page = await create(client, slug="alpha", targets=[])

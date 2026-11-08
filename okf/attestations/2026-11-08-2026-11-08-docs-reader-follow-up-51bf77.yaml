@@ -1,0 +1,14 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/docs-reader-follow-up"
+  at: "2026-11-08T22:18:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Starter guides section of in-app-docs.md and the guide import paragraph of docs-authoring.md against import_guides, update_guides and _retire_published_keys_moved_here; the rest of both notes was not re-read."
+  details: "States that publishing rewrites only pages holding a moved key, and that import leaves a key on the guide holding it until Update from repo moves it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-reader-follow-up"
+  at: "2026-11-08T22:18:10Z"
+  kind: reread
+  status: pass
+  method: "Read the Starter guides section of in-app-docs.md and the guide import paragraph of docs-authoring.md against import_guides, update_guides and _retire_published_keys_moved_here; the rest of both notes was not re-read."
+  details: "States that publishing rewrites only pages holding a moved key, and that import leaves a key on the guide holding it until Update from repo moves it."

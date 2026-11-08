@@ -279,9 +279,10 @@ holds target bindings that now belong to a separate starter guide (`tasks`,
 `harnesses`, `runs`, `run-setup`, `review`, `campaigns`, or `benchmarks`), import retires those split target
 bindings from the legacy guide's draft revision. Publishing any guide takes the keys it holds
 off other pages' published revisions; drafts hold a key on one page only, so those pages have
-already given it up.
+already given it up, and only a page whose published copy holds one of those keys is rewritten.
 Other existing contextual bindings remain with their owners; conflicting preset
-bindings are omitted. One page matching multiple starter slugs causes a conflict
+bindings are omitted, so a key an existing guide still holds keeps working there until
+`POST /docs/seed/update` moves it. One page matching multiple starter slugs causes a conflict
 response before any guide is created. Its response identifies created and existing pages.
 
 `POST /docs/seed/update` is the operator's way to move edited files onto existing pages: it

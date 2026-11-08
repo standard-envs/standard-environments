@@ -4,9 +4,9 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { ApiRequestError } from "@/data/client";
 import { DocsReader, fetchDocsTree } from "./docs-reader";
 
-const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), updateFromRepo: vi.fn(), page: vi.fn(), admin: false, canWrite: true, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
+const state = vi.hoisted(/** Create the pages test state. */ () => ({ pages: vi.fn(), updateFromRepo: vi.fn(), page: vi.fn(), admin: false, owner: false, canWrite: true, request: vi.fn(), search: vi.fn(), select: vi.fn(), showInApp: vi.fn(), currentSlug: "guide", pathname: "/benchmarks", follow: false, blockId: undefined as string | undefined, contextTarget: undefined as string | undefined, followedTarget: undefined as { key: string; source: string; arrived: boolean } | undefined, clearFollowedTarget: vi.fn() }));
 vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ usePathname: /** Return the mocked pathname. */ () => state.pathname, useSearchParams: /** Return the current query parameters. */ () => new URLSearchParams(window.location.search) }));
-vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin, canWrite: state.canWrite } }) }));
+vi.mock("@/lib/identity", /** Provide the identity test mock. */ () => ({ useIdentity: /** Return the mocked identity. */ () => ({ identity: { userId: "reader" }, capabilities: { isAdmin: state.admin, isOwner: state.owner, canWrite: state.canWrite } }) }));
 vi.mock("@/lib/live-events", /** Provide the live events test mock. */ () => ({ useLiveSubjects: vi.fn() }));
 vi.mock("@/lib/docs-context", /** Provide the docs context test mock. */ () => ({ useDocs: /** Return the mocked docs. */ () => ({ slug: state.currentSlug, blockId: state.blockId, select: state.select, follow: state.follow, contextTarget: state.contextTarget, followedTarget: state.followedTarget, clearFollowedTarget: state.clearFollowedTarget, showInApp: state.showInApp }) }));
 vi.mock("@/data/docs-client", /** Provide the docs client test mock. */ async (original) => ({ ...await original<typeof import("@/data/docs-client")>(), updateDocsFromRepo: state.updateFromRepo, fetchDocsPages: state.pages, fetchDocsPage: state.page, docsRequest: state.request, searchDocs: state.search }));
@@ -14,7 +14,7 @@ const summary = { id: "page", slug: "guide", title: "Guide", parent_id: null, po
 /** Mount the reader with retry-free cached queries. */
 function mount() { const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }); return { client, ...render(<QueryClientProvider client={client}><DocsReader slug="guide" /></QueryClientProvider>) }; }
 beforeEach(/** Reset reader fixtures before each test. */ () => {
-  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.canWrite = true; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
+  vi.clearAllMocks(); localStorage.clear(); state.pathname = "/benchmarks"; state.admin = false; state.owner = false; state.canWrite = true; state.follow = false; state.contextTarget = undefined; state.followedTarget = undefined; window.history.replaceState(null, "", "/benchmarks"); state.currentSlug = "guide"; state.blockId = undefined; Element.prototype.scrollIntoView = vi.fn();
   state.pages.mockResolvedValue({ items: [summary], total: 1, offset: 0, limit: 100 });
   state.page.mockResolvedValue({ ...summary, blocks: [{ id: "section", type: "heading", content: [{ type: "text", text: "First section" }] }] });
   state.search.mockResolvedValue({ items: [{ ...summary, excerpt: "Matching content" }], total: 1 });
@@ -473,6 +473,25 @@ it("resolves the nearest lower-level parent heading target and falls back from w
   expect(state.showInApp).toHaveBeenLastCalledWith("settings");
   fireEvent.click(await screen.findByRole("link", { name: "Private skill revisions" }));
   expect(state.showInApp).toHaveBeenLastCalledWith("settings-skill-revisions");
+});
+
+it.each([[true, "settings-people"], [false, "settings"]])("reveals an owner-only section only for an owner (owner: %s)", /** Hold the reader to the registry's owner audience. */ async (owner, revealed) => {
+  state.currentSlug = "settings-admin";
+  state.admin = true;
+  state.owner = owner;
+  const adminSummary = { ...summary, id: "admin", slug: "settings-admin", title: "Admin settings", targets: [{ key: "settings", block_id: "h1-root" }, { key: "settings-people", block_id: "h2-people" }] };
+  state.pages.mockResolvedValue({ items: [adminSummary], total: 1 });
+  state.page.mockResolvedValue({
+    ...adminSummary,
+    blocks: [
+      { id: "h1-root", type: "heading", props: { level: 1 }, content: [{ type: "text", text: "Admin settings" }] },
+      { id: "h2-people", type: "heading", props: { level: 2 }, content: [{ type: "text", text: "People" }] },
+    ],
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><DocsReader slug="settings-admin" /></QueryClientProvider>);
+  fireEvent.click(await screen.findByRole("link", { name: "People" }));
+  expect(state.showInApp).toHaveBeenLastCalledWith(revealed);
 });
 
 it("cancels a deferred cross-guide reveal when history leaves the destination before its blocks load", /** Do not repeat an abandoned cross-guide reveal when Forward returns to that guide. */ async () => {
