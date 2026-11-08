@@ -289,7 +289,8 @@ Publishing gives every signed-in account a View grant on the benchmark, plus lau
 for as long as it is live: `public_benchmark()` in `task_access.py` also requires `archived_at` and
 `deletion_started_at` to be null. An admin's archive, or a delete that ends archived, closes it to everyone
 but its owner, editors and admins while it stays published; Unpublish still reaches it. The archive and the
-start of a delete clear every replica's cached trial-stream grants, as publish and unpublish do.
+start of a delete reach every open trial stream as a `benchmark:<id>` authorization hint, as publish and
+unpublish do: the `custom_benchmarks` trigger watches `archived_at` and `deletion_started_at`.
 
 - **Read**: `benchmark_access(edit=False)` admits it, so its detail, members, leaderboard, Run scores,
   Analyze and Zero leaderboard pages open; `shared_group` opens its ordinary groups, jobs, trials and
