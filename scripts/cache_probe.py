@@ -890,6 +890,8 @@ def _exact_placement(records: Sequence[Mapping[str, Any]]) -> str | None:
 
 def _double_counted(records: Sequence[Mapping[str, Any]]) -> bool:
     """Whether any marked prompt_tokens count is at least 1.5x unmarked."""
+    # Not paired by repeat: recorded drift for one prompt is at most 1.017x, and a
+    # model near 1.5x is already usage-inflated, so pairing would not change a class.
     unmarked = _prompts(records, "unmarked")
     marked = [*_prompts(records, "system"), *_prompts(records, "system-and-last")]
     if not unmarked or not marked:
@@ -1657,6 +1659,8 @@ def _call_cost(
 ) -> float | None:
     """Reported cost, else the catalog price with cache writes at their own rate.
     None when the price or the token counts are unknown."""
+    # A reported zero stands: none of 74 recorded calls reported one with tokens, and
+    # the catalog price would overcount cached calls, which report far less.
     usage = record.get("usage_raw")
     if isinstance(usage, dict) and "cost" in usage and usage["cost"] is not None:
         raw = usage["cost"]
