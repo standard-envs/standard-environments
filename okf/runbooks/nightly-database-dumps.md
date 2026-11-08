@@ -212,6 +212,8 @@ three more steps:
 1. Stop Zero, and ask each contributor with a `developers` row in
    `infra/control-plane/dev/dev.auto.tfvars` to stop their local backend, before the restore. The
    restore's fence revokes only `PUBLIC` and the runtime login, so those logins can reconnect during it.
+   The restore also drops their schema and table grants, so afterwards run `grant_runtime.sql` as the
+   migrator once per contributor, with `runtime_user` set to that contributor's database user.
 2. After the restore, rebuild `ge_zero_display` as the migrator. If the database still has it, run
    `uv run python services/api/scripts/migrate.py`: `restore_database_snapshot.sh` recreates only
    `public`, which leaves the publication empty, and the migrate step's converge adds its tables

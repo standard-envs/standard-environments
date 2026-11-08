@@ -389,6 +389,9 @@ export GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target
 mise run control-plane:db:rollback
 ```
 
+The rollback reapplies grants only for the runtime login, so afterwards run `grant_runtime.sql`
+as the migrator once per contributor, with `runtime_user` set to that contributor's database user.
+
 After any Cloud SQL write is accepted, freeze both databases and export the
 target before deciding a recovery direction. Do not use the rollback command
 or reactivate the local database until those writes are reconciled.

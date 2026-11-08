@@ -45,6 +45,8 @@ run "one_row_gives_a_developer_the_shared_backend_and_nothing_more" {
     error_message = "A developer's database user is an IAM user with no roles; grant_runtime.sql gives it DML."
   }
 
+  # Each prefix expression is one condition block per resource, pinned exactly in main_vm.tftest.hcl;
+  # a row only adds a key to that resource and cannot change its expression.
   assert {
     condition = (
       google_storage_bucket_iam_member.developer_cas["ada"].role == "projects/${var.project_id}/roles/gePocCasRuntime"
