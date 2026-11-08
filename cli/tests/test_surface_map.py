@@ -288,6 +288,24 @@ def test_a_dropped_import_the_file_still_uses_changes_behaviour(tail: str) -> No
     assert change.behaves_differently and "os" in change.names
 
 
+def test_deleting_a_module_of_only_imports_changes_behaviour() -> None:
+    """A re-exporting `__init__.py` leaves its importers with nothing to import."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    change = sm.change_in(package, "from .rows import R\n", None)
+    assert change.behaves_differently and "R" in change.names
+
+
+def test_a_head_route_is_a_route() -> None:
+    """`routers/harnesses.py` serves HEAD handlers its tests call with `client.head`."""
+    source = (
+        'router = APIRouter(prefix="/harnesses")\n\n'
+        '@router.head("/{name}/archive")\n'
+        "async def source_archive_head(name): ...\n"
+    )
+    handlers = sm.extract(source, "ge_api.routers")["handlers"]
+    assert handlers["source_archive_head"]["keys"] == ["/harnesses/archive"]
+
+
 def test_editing_a_property_getter_is_seen_beside_its_setter() -> None:
     """A setter repeats its getter's name; only the setter used to be compared."""
     before = (

@@ -24,7 +24,7 @@ from typing import Any
 
 MAP_NAME = "ge-surface-map.json"
 #: A test is aimed at the few files it links to that the fewest other tests link to.
-#: 3 selected a median of 12 test files over 45 merges when measured on 2026-11-08;
+#: 3 selected a median of 11 test files over 45 merges when measured on 2026-11-08;
 #: that dated figure is the reason for the value, so it stays beside it.
 AIM = 3
 #: A source this many tests link to is scaffolding, unless a test is named after it:
@@ -33,7 +33,9 @@ SCAFFOLD = 100
 #: A file named with at least this many characters can name a test by substring.
 NAME_MINIMUM = 8
 WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{2,}")
-ROUTE_METHODS = frozenset({"get", "post", "put", "patch", "delete"})
+ROUTE_METHODS = frozenset(
+    {"get", "post", "put", "patch", "delete", "head", "options", "trace", "api_route"}
+)
 #: Calls that load or find a module by its dotted name, as tests of plugins do.
 NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
 #: Names too common to say which code a test is about.
@@ -677,6 +679,9 @@ def _units(source: str) -> dict[str, _Unit] | None:
                     for child in ast.walk(node)
                     if isinstance(child, ast.Name) and isinstance(child.ctx, ast.Store)
                 }
+                # A review asked to count this, but it moves only `import *` and
+                # introspection, no production module uses `import *`, and counting
+                # it took the replay's largest selection from 127 test files to 476.
                 if bound == {"__all__"}:
                     continue
                 if not bound and owner:
@@ -728,7 +733,10 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     moved = [
         key
         for key, unit in old.items()
-        if (key not in new and (not key.startswith(IMPORT) or unit.names & used))
+        if (
+            key not in new
+            and (after is None or not key.startswith(IMPORT) or unit.names & used)
+        )
         or (key in new and new[key].shape != unit.shape)
     ]
     # A field, dunder or registered method added to a class that existed changes it.
@@ -741,6 +749,8 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     ]
     if not moved and not grown:
         # New definitions touch nothing existing; a new bare statement runs at import.
+        # Added code selects no test of its own by the gate's approved rule, even where
+        # it runs at import: a new route is the usual case and its tests ship with it.
         runs = any(
             key not in old and not unit.names and not unit.function
             for key, unit in new.items()
