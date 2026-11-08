@@ -10,6 +10,8 @@ related:
 covers:
   - "web/src/data/docs-client.ts"
   - "web/src/components/docs/docs-blocks.tsx"
+  - "web/src/components/docs/docs-code.tsx"
+  - "web/src/lib/code-languages.ts"
   - "web/src/components/docs/docs-diagram.tsx"
   - "web/src/components/docs/docs-editor-image.ts"
   - "web/src/components/docs/docs-reader.tsx"
@@ -39,7 +41,18 @@ authenticated documentation image route. An image with its preview disabled has
 a reveal button and is not fetched until opened. Both revealed and preview images
 share at most two active loads, with three failure-only retries and an explicit retry control after exhaustion. Native editor image previews use the same admission and retry policy and release their slot when removed.
 
-Mermaid diagrams render locally into sanitized SVG images. Configuration
+Code blocks render through `docs-code.tsx`, with names and grammars from the registry in
+`web/src/lib/code-languages.ts` that the editor and `source-code.tsx` also read. A `bash`, `sh`,
+`shell`, `zsh` or `console` block is a terminal window whose `$ ` lines are commands, and Copy
+takes those commands without their prompts. Any other language is a file window, titled by an
+optional first line `# file: name` that stays in the DOM, hidden, so comment offsets do not move.
+Adjacent code blocks form one tabbed group, and a passage link into a hidden tab selects it.
+A quote with a blue, green, yellow or red background is a Note, Tip, Warning or Danger callout,
+and a numbered run with any nested children is drawn as steps. None of these needs a new
+stored block type.
+
+Mermaid diagrams render locally into sanitized SVG images, in a white theme set at
+initialization that a diagram's own directives cannot change. Configuration
 directives, embedded resources and unsafe CSS are rejected; ordinary color rules
 remain supported. Plain diagram labels, including round and diamond nodes, and
 descriptions, sequence messages and notes, and supported state and pie labels may
@@ -88,7 +101,9 @@ passage. Generated selections always carry `docsBlock`; an empty value means
 a whole guide. Direct whole-guide URLs without a fragment gain that empty marker
 before a later workspace fragment is written, so closing Docs preserves output links. App navigation retains a selected guide in the URL,
 including same-route filter changes. Legacy fragment passages are carried into fallback URLs as docsBlock. The reader uses its
-own paper palette and receives published live updates.
+own white paper palette (`docs-surface.module.css`) in both app themes and receives published live updates. Page rows and section
+rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
+settings section it opens, so a reader never gets a control for a section they cannot see.
 
 ## Following app context
 

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronDown, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, CornerDownLeft, Search } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { ApiRequestError } from "@/data/client";
@@ -135,8 +135,8 @@ function DocsOutline({ pageSlug, activeBlockId, blocks, sectionHref, onSelect }:
         const label = headingLabel(block);
         return <li key={block.id}>
           <div className="flex items-center gap-0.5">
-            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
             <a className={`min-w-0 flex-1 block rounded px-2 py-1 ${depth > 0 ? "text-[11.5px]" : "text-xs"} hover:bg-elev hover:text-accent ${activeBlockId === block.id ? "bg-elev text-accent font-medium" : "text-muted"}`} href={sectionHref(pageSlug, block.id)} onClick={/** Select this section without leaving the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (children.length > 0 && !secOpen) toggle(block.id); onSelect(pageSlug, block.id); } }}>{label}</a>
+            {children.length > 0 && <button type="button" aria-expanded={secOpen} aria-label={`${secOpen ? "Collapse" : "Expand"} ${label}`} className="shrink-0 rounded p-0.5 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this section's nested subsections. */ () => toggle(block.id)}>{secOpen ? <ChevronDown aria-hidden="true" size={12} /> : <ChevronRight aria-hidden="true" size={12} />}</button>}
           </div>
           {children.length > 0 && secOpen && renderNodes(children, depth + 1)}
         </li>;
@@ -174,8 +174,8 @@ function DocsTree({ pages, selected, activeBlockId, blocks, sectionHref, onSelec
           const hasChildren = hasChildPages || hasOutline; const isOpen = !collapsed.has(page.id);
           return <li key={page.id}>
             <div className="flex items-center gap-0.5">
-              {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="shrink-0 rounded p-1 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
               <Link href={`/docs/${encodeURIComponent(page.slug)}`} aria-current={isSelected ? "page" : undefined} className={`min-w-0 flex-1 block break-words rounded px-2 py-1 text-[13px] hover:bg-elev ${isSelected ? "bg-elev text-accent" : "text-muted"}`} onClick={/** Select a page without navigating away from the app. */ (event) => { if (ordinaryClick(event)) { event.preventDefault(); if (hasChildren && !isOpen) toggle(page.id); onSelect(page.slug); } }}>{page.title}</Link>
+              {hasChildren && <button type="button" aria-expanded={isOpen} aria-label={`${isOpen ? "Collapse" : "Expand"} ${page.title}`} className="shrink-0 rounded p-1 text-muted hover:bg-elev hover:text-accent" onClick={/** Toggle this parent page's nested subpages. */ () => toggle(page.id)}>{isOpen ? <ChevronDown aria-hidden="true" size={14} /> : <ChevronRight aria-hidden="true" size={14} />}</button>}
             </div>
             {hasOutline && isOpen && <DocsOutline pageSlug={page.slug} activeBlockId={activeBlockId} blocks={blocks} sectionHref={sectionHref} onSelect={onSelect} />}
             {hasChildPages && isOpen && subtree(page.id, new Set([...ancestors, page.id]))}
@@ -194,6 +194,7 @@ export function DocsReader({ slug }: { slug?: string }) {
   const appHash = useSyncExternalStore(subscribeHash, currentHash, serverHash);
   const { identity, capabilities } = useIdentity();
   const isAdmin = capabilities?.isAdmin === true;
+  const isOwner = capabilities?.isOwner === true;
   const canWrite = capabilities?.canWrite !== false;
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
@@ -251,7 +252,7 @@ export function DocsReader({ slug }: { slug?: string }) {
 
   const showInApp = docs.showInApp;
   const revealPageTarget = useCallback(/** Reveal an accessible app target bound to this page or passage. */ (selectedPage: DocsPageSummary, blockId?: string) => {
-    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
+    const bindings = selectedPage.targets.filter(/** Keep registered targets available to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, isOwner, canWrite }));
     const chain = blockId ? [blockId, ...(pageData?.slug === selectedPage.slug ? ancestorHeadingIds(docsOutline(pageData.blocks), blockId) : [])] : [];
     let candidates = blockId ? [] as typeof bindings : bindings;
     for (const id of chain) {
@@ -262,7 +263,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     const target = candidates.find(/** Prefer a binding whose target is currently mounted. */ (binding) => Boolean(document.querySelector(`[data-docs-target="${binding.key}"]`))) ?? candidates[0];
     const registered = DOCS_TARGETS.find(/** Resolve the binding to a registered target. */ (item) => item.key === target?.key);
     if (registered) showInApp(registered.key);
-  }, [showInApp, isAdmin, canWrite, pageData]);
+  }, [showInApp, isAdmin, isOwner, canWrite, pageData]);
   /** Navigate within the reader while preserving the app beneath it. */
   function select(nextSlug: string, blockId?: string) {
     setFeedback(false);
@@ -273,7 +274,7 @@ export function DocsReader({ slug }: { slug?: string }) {
     if (blockId && (nextSlug === selectedSlug || nextSlug === pageData?.slug)) scrollToBlock(blockId);
     docs.select(nextSlug, blockId);
     const selectedPage = (pageData?.slug === nextSlug ? pageData : undefined) ?? tree.data?.find(/** Find the selected guide by slug. */ (item) => item.slug === nextSlug);
-    const accessible = selectedPage?.targets.filter(/** Keep targets accessible to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, canWrite }));
+    const accessible = selectedPage?.targets.filter(/** Keep targets accessible to this reader. */ (binding) => docsTargetAccessible(binding.key, { isAdmin, isOwner, canWrite }));
     const needsPageBlocks = Boolean(blockId && selectedPage && pageData?.slug !== selectedPage.slug && !accessible?.some(/** Check whether the summary already binds this block. */ (binding) => binding.block_id === blockId));
     if (selectedPage && !needsPageBlocks) revealPageTarget(selectedPage, blockId);
     else pendingReveal.current = { slug: nextSlug, blockId, armed: selectedSlug === nextSlug };
@@ -359,8 +360,8 @@ export function DocsReader({ slug }: { slug?: string }) {
       <div id="docs-guide-navigation" className={styles.sidebarContent} hidden={navigationCollapsed}>
       <form className="flex items-center gap-2 rounded-lg border border-border-soft bg-panel px-2.5 py-1.5 focus-within:ring-1 focus-within:ring-accent" role="search" onSubmit={/** Validate and submit the search query. */ (event) => { event.preventDefault(); const value = query.trim(); const length = Array.from(value).length; if (length < 2 || length > 200) { setSearch(""); setSearchError(true); } else { setSearchError(false); setSearch(value); } }}>
         <Search aria-hidden="true" size={15} className="shrink-0 text-muted" />
-        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search documentation…" value={query} onChange={/** Update the query and clear stale search errors. */ (event) => { setQuery(event.target.value); setSearchError(false); if (!event.target.value) setSearch(""); }} />
-        <button type="submit" aria-label="Search" className="rounded px-1 text-xs text-muted hover:text-accent">↵</button>
+        <input aria-label="Search documentation" className="min-w-0 flex-1 bg-transparent text-sm outline-none" placeholder="Search…" value={query} onChange={/** Update the query and clear stale search errors. */ (event) => { setQuery(event.target.value); setSearchError(false); if (!event.target.value) setSearch(""); }} />
+        <button type="submit" aria-label="Search" className="rounded p-0.5 text-muted hover:text-accent"><CornerDownLeft aria-hidden="true" size={13} /></button>
       </form>
       {searchError && <p role="alert" className="text-xs text-err">Enter 2 to 200 characters to search.</p>}
       {search ? <div className="space-y-2" aria-label="Documentation search results">
@@ -397,7 +398,7 @@ export function DocsReader({ slug }: { slug?: string }) {
         {page.error && <p role="alert" className="text-sm text-err">{page.error.message}</p>}
         {!selectedSlug && tree.isSuccess && <p className="text-sm text-muted">No documentation has been published yet.</p>}
         {pageData && <div key={pageData.id} className="space-y-4">
-          <header className="space-y-2"><h1 className="break-words text-2xl font-semibold leading-tight tracking-tight">{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
+          <header className="space-y-2"><h1 className={styles.title}>{pageData.title}</h1><div className="flex flex-wrap items-center gap-4 text-xs text-muted"><p>Updated {new Date(pageData.updated_at).toLocaleDateString()}</p>
             {capabilities.isAdmin && <Link className="hover:text-accent" href={docsEditorHref(`/docs/${encodeURIComponent(pageData.id)}/edit`, editorReturn)}>Edit draft</Link>}
           </div></header>
           <div ref={article} onClick={followArticleLink} onMouseUp={captureSelection} onKeyUp={captureSelection}>

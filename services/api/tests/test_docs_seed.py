@@ -6,6 +6,10 @@ from pathlib import Path
 import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
+from ge_api.services.docs_seed import load_seed_guides
+
+GUIDES = len(load_seed_guides())
+
 
 @pytest.fixture(autouse=True)
 def authenticated_requests_only(api_app, monkeypatch):
@@ -23,17 +27,17 @@ def authenticated_requests_only(api_app, monkeypatch):
 
 
 async def test_import_is_idempotent_and_private(client, users):
-    """Reimport retains all seven draft identities and does not publish them."""
+    """Reimport retains every draft identity and does not publish them."""
     assert (await client.post("/docs/seed", headers=READER)).status_code == 403
     first = await client.post("/docs/seed", headers=ADMIN)
     assert first.status_code == 200, first.text
     created = first.json()["created"]
-    assert len(created) == 7
+    assert len(created) == GUIDES
     edited = await edit(client, created[0], title="Private operator edit")
     repeated = await client.post("/docs/seed", headers=ADMIN)
     assert repeated.json() == {
         "created": [],
-        "skipped": 7,
+        "skipped": GUIDES,
         "existing": [p["id"] for p in created],
     }
     current = await client.get(
@@ -49,10 +53,10 @@ async def test_import_context_targets_point_to_their_named_sections(client, user
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
     expected = {
-        "campaigns": "Campaigns",
+        "campaigns": "Start or join",
         "runs": "Runs and results",
-        "review": "Human review",
-        "task-qa": "Community benchmarks and Task QA",
+        "review": "Review outputs",
+        "task-qa": "Task QA",
     }
     found = {}
     for page in result.json()["created"]:
@@ -134,15 +138,16 @@ async def test_concurrent_first_imports_create_each_guide_once(
             return_exceptions=True,
         )
     assert len(backends) == 2
-    assert len(created["created"]) == 7
+    assert len(created["created"]) == GUIDES
     assert skipped == {
         "created": [],
-        "skipped": 7,
+        "skipped": GUIDES,
         "existing": [page["id"] for page in created["created"]],
     }
     async with factory() as session:
         assert (
-            await session.scalar(sa.select(sa.func.count()).select_from(DocPage)) == 7
+            await session.scalar(sa.select(sa.func.count()).select_from(DocPage))
+            == GUIDES
         )
 
 
@@ -211,7 +216,7 @@ async def test_import_keeps_existing_context_bindings(client, users):
     )
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert len(result.json()["created"]) == 7
+    assert len(result.json()["created"]) == GUIDES
     credentials = next(
         page for page in result.json()["created"] if page["slug"] == "credentials"
     )
@@ -235,15 +240,17 @@ async def test_import_rejects_one_page_consuming_two_seed_slugs(client, users):
     assert pages.json()["total"] == 1
 
 
-async def test_import_does_not_bind_registry_to_unrelated_guidance(client, users):
-    """Registry has no default binding until its own guidance is available."""
+async def test_import_binds_registry_only_to_its_own_guide(client, users):
+    """Registry help opens the Registry guide and no unrelated one."""
     result = await client.post("/docs/seed", headers=ADMIN)
     assert result.status_code == 200, result.text
-    assert all(
-        target["key"] != "registry"
+    holders = [
+        page["slug"]
         for page in result.json()["created"]
         for target in page["targets"]
-    )
+        if target["key"] == "registry"
+    ]
+    assert holders == ["registry"]
 
 
 async def test_import_migrates_legacy_combined_tasks_and_harnesses_guide(client, users):
@@ -463,12 +470,14 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
     assert tasks_after_reimport["revision_id"] == trimmed_tasks["revision_id"]
     assert tasks_after_reimport["targets"] == trimmed_tasks["targets"]
     run_targets = {t["key"]: t["block_id"] for t in created["runs"]["targets"]}
-    assert run_targets == {
-        "runs": "runs-section-0",
-        "review": "runs-section-review",
-        "run-agent": "runs-section-agent",
-        "run-grading": "runs-section-grading",
-        "run-execution": "runs-section-execution",
+    assert run_targets == {"runs": "runs-section-0"}
+    assert {t["key"]: t["block_id"] for t in created["run-setup"]["targets"]} == {
+        "run-agent": "run-setup-agent",
+        "run-grading": "run-setup-grading",
+        "run-execution": "run-setup-execution",
+    }
+    assert {t["key"]: t["block_id"] for t in created["review"]["targets"]} == {
+        "review": "review-review-outputs",
     }
     campaigns_draft = (
         await client.get(
@@ -507,6 +516,8 @@ async def test_import_migrates_legacy_runs_and_campaigns_split_targets(client, u
         "task-qa": None,
     }
     await publish(client, created["runs"])
+    await publish(client, created["run-setup"])
+    await publish(client, created["review"])
     await publish(client, campaigns_draft)
     await publish(client, benchmarks_draft)
     starting_runs_pub = (

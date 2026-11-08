@@ -45,16 +45,21 @@ name and time when present; older decisions without those fields remain unknown.
 
 ## Initial guides
 
-Seven checked-in guides (`getting-started`, `tasks` titled `Evaluations`, `harnesses`,
-`benchmarks`, `runs`, `campaigns`, and `credentials`) distill the cited OKF notes in
-application navigation order and are maintained manually. `Evaluations` (`tasks`) and
-`Harnesses` (`harnesses`) are separate top-level guides with section-level context targets
-across `Evaluations`, `Harnesses`, and `Settings`.
+The checked-in guides, listed parents first in `services/api/src/ge_api/docs_seed.json`,
+distill the cited OKF notes in application navigation order and are maintained manually.
+Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
+is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
+context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
 An operator can import missing guides as private drafts; import never publishes or
-replaces an existing page. When importing onto an installation that still holds a
+replaces an existing page. **Update from repo** (`POST /docs/seed/update`, operators only) is
+the path that does. It creates missing guides, appends a new draft revision where a file differs,
+writes nothing for an unchanged guide, and moves target keys between guides in either manifest
+order, releasing a key held by a page outside the files. **Update and publish** also publishes
+those guides in the same transaction, so one invalid guide changes nothing. Earlier drafts
+stay in History. When importing onto an installation that still holds a
 legacy starter guide (`tasks-and-harnesses`, `starting-runs`, `results`, `benchmarks`,
 or `task-qa`) whose targets moved to a separate starter guide (`tasks`, `harnesses`,
-`runs`, `campaigns`, or `benchmarks`), import retires the split target bindings from the
+`runs`, `run-setup`, `review`, `campaigns`, or `benchmarks`), import retires the split target bindings from the
 legacy guide's draft revision so the new drafts receive their route bindings, and
 publishing a replacement guide transfers its published bindings from the legacy guide's
 published revision.

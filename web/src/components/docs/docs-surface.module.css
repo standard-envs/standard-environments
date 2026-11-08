@@ -75,8 +75,8 @@
 
 .docsSurface [aria-current="page"] {
   background-color: var(--accent-dim);
-  box-shadow: inset 1px 0 0 var(--accent);
   color: var(--accent);
+  font-weight: 500;
 }
 
 .docsSurface ::selection {

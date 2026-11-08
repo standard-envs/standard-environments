@@ -1,0 +1,28 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-reader-rewrite"
+  at: "2026-11-08T20:46:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Reader, Initial guides and Starter guides sections against docs-code.tsx, code-languages.ts, docs-blocks.tsx, docs-diagram.tsx, docs-reader.tsx, docs-targets.ts, docs_seed.py and docs.py, and walked the reader on worktree servers; the Discussions, Proposals and Page and image API sections were not re-read."
+  details: "Added the terminal, file, tab, callout and steps rendering, the white reader palette, the owner audience, and the update-from-repo path; the guide list now names its manifest instead of a count."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-reader-rewrite"
+  at: "2026-11-08T20:46:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Reader, Initial guides and Starter guides sections against docs-code.tsx, code-languages.ts, docs-blocks.tsx, docs-diagram.tsx, docs-reader.tsx, docs-targets.ts, docs_seed.py and docs.py, and walked the reader on worktree servers; the Discussions, Proposals and Page and image API sections were not re-read."
+  details: "Added the terminal, file, tab, callout and steps rendering, the white reader palette, the owner audience, and the update-from-repo path; the guide list now names its manifest instead of a count."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/docs-reader-rewrite"
+  at: "2026-11-08T20:46:11Z"
+  kind: reread
+  status: pass
+  method: "Read the Reader, Initial guides and Starter guides sections against docs-code.tsx, code-languages.ts, docs-blocks.tsx, docs-diagram.tsx, docs-reader.tsx, docs-targets.ts, docs_seed.py and docs.py, and walked the reader on worktree servers; the Discussions, Proposals and Page and image API sections were not re-read."
+  details: "Added the terminal, file, tab, callout and steps rendering, the white reader palette, the owner audience, and the update-from-repo path; the guide list now names its manifest instead of a count."
+- note: "okf/architectures/harness-library.md"
+  by: "claude/docs-reader-rewrite"
+  at: "2026-11-08T20:46:42Z"
+  kind: reread
+  status: pass
+  method: "Read the source viewer sentence against web/src/components/source-code.tsx and web/src/lib/code-languages.ts; the rest of the note was not re-read."
+  details: "The source viewer now reads its languages from the shared registry."
