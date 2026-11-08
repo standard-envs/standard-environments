@@ -343,6 +343,9 @@ async def analysis_picks(
     return picks
 
 
+# Review (PR 1640), shown not to hold: a revoked later-role key stops a launched run.
+# `revoke_credential` cancels every queued analysis naming the key in any role, and a
+# launched run stays `queued` until it files (`test_revoking_a_later_roles_credential`).
 async def extra_role_payers(
     session: AsyncSession, analysis_id: UUID
 ) -> list[str | None]:

@@ -85,6 +85,23 @@ def upgrade() -> None:
     op.add_column(ROUTES, sa.Column("route_id", sa.Uuid(), nullable=True))
     op.execute(f"UPDATE {ROUTES} SET route_id = run_id")
     op.alter_column(ROUTES, "route_id", nullable=False)
+    # The API still running when this lands writes routes with no `route_id`.
+    op.execute(
+        """
+        CREATE FUNCTION plugin_route_id_from_run() RETURNS trigger AS $$
+        BEGIN
+            NEW.route_id := COALESCE(NEW.route_id, NEW.run_id);
+            RETURN NEW;
+        END
+        $$ LANGUAGE plpgsql
+        """
+    )
+    op.execute(
+        f"""
+        CREATE TRIGGER plugin_route_id_from_run BEFORE INSERT ON {ROUTES}
+        FOR EACH ROW EXECUTE FUNCTION plugin_route_id_from_run()
+        """
+    )
     op.create_unique_constraint(
         op.f("uq_plugin_run_gateway_routes_route_id"), ROUTES, ["route_id"]
     )
@@ -96,6 +113,8 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Drop the roles' rows, keep each run's default route, and drop the new tables."""
+    op.execute(f"DROP TRIGGER plugin_route_id_from_run ON {ROUTES}")
+    op.execute("DROP FUNCTION plugin_route_id_from_run()")
     op.execute(f"DELETE FROM {ROUTES} WHERE role <> 'default'")
     op.drop_constraint(op.f("pk_plugin_run_gateway_routes"), ROUTES, type_="primary")
     op.create_primary_key(op.f("pk_plugin_run_gateway_routes"), ROUTES, ["run_id"])

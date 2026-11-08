@@ -26,7 +26,7 @@ import logging
 import time
 import zipfile
 from collections import OrderedDict, deque
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import PurePosixPath
 from typing import Annotated
 from urllib.parse import quote
@@ -145,6 +145,7 @@ from ge_core.models.model_providers import (
     gateway_only_credential_providers,
 )
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
+from ge_core.pinned_clis import pinned_cli
 
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
@@ -1009,6 +1010,21 @@ async def write_own_profile(
     return _own_profile(await save_profile(session, principal.user_id, body))
 
 
+def _role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
+    """What a role may pick: its own harnesses the plugin can run, or all it can."""
+    runnable = plugin_clis(
+        conversational=False, skill_files=published_skill_files(found)
+    )
+    names = {row.name for name in runnable if (row := pinned_cli(name)) is not None}
+    if not harnesses:
+        return list(runnable)
+    return [
+        harness
+        for harness in harnesses
+        if (row := pinned_cli(harness)) is not None and row.name in names
+    ]
+
+
 def _role_reads(
     found: Plugin,
     saved: Mapping[str, PluginRoleSettings],
@@ -1024,12 +1040,7 @@ def _role_reads(
         reads.append(
             PluginRoleRead(
                 role=spec.name,
-                clis=list(
-                    spec.harnesses
-                    or plugin_clis(
-                        conversational=False, skill_files=published_skill_files(found)
-                    )
-                ),
+                clis=_role_clis(found, spec.harnesses),
                 agent=row.agent if row else None,
                 model=row.model if row else None,
                 credential_id=row.credential_id if row else None,

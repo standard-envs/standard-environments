@@ -325,6 +325,57 @@ async def test_revoking_a_later_roles_credential_cancels_the_run(
     assert row is not None and row.status == AnalysisStatus.CANCELLED
 
 
+async def test_a_route_written_with_no_route_id_takes_its_run_id(
+    client, session, users
+) -> None:
+    """Migrations run before the deploy, so the API still serving writes a route with
+    no `route_id`; that row must land, named as a default-role route is."""
+    await _set_up_roles(client)
+    job = await _job(session, OWNER)
+    launched = await _launch(client, job_ids=[job.job_id])
+    assert launched.status_code == 201, launched.text
+    table = PluginRunGatewayRoute.__table__
+    frozen = (await session.execute(sa.select(table).limit(1))).mappings().one()
+    written = {
+        name: getattr(value, "value", value)
+        for name, value in frozen.items()
+        if name != "route_id"
+    }
+    await session.execute(sa.delete(table).where(table.c.run_id == written["run_id"]))
+
+    # Raw SQL: the model's own default would fill the column an old writer leaves out.
+    columns = ", ".join(written)
+    binds = ", ".join(f":{name}" for name in written)
+    await session.execute(
+        sa.text(f"INSERT INTO {table.name} ({columns}) VALUES ({binds})"), written
+    )
+
+    stored = await session.scalar(
+        sa.select(table.c.route_id).where(table.c.run_id == written["run_id"])
+    )
+    assert stored == written["run_id"]
+
+
+async def test_a_role_offers_only_the_harnesses_its_plugin_can_run(
+    client, session, users, tmp_path
+) -> None:
+    """A role naming the graph runner does not offer it when the plugin ships no graph,
+    since saving that pick is refused."""
+    manifest = tmp_path / "plugins" / "run-analysis" / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            'harnesses = ["claude-code", "codex"]',
+            'harnesses = ["langgraph", "claude-code"]',
+        )
+    )
+
+    listed = await client.get("/settings/plugins", headers=as_user(ADMIN))
+
+    assert listed.status_code == 200, listed.text
+    writer = next(r for r in listed.json()[0]["roles"] if r["role"] == "writer")
+    assert writer["clis"] == ["claude-code"]
+
+
 async def test_a_plugin_with_no_roles_keeps_its_one_pick_in_its_settings(
     client, session, users, tmp_path, monkeypatch
 ) -> None:

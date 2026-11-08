@@ -663,6 +663,9 @@ class PluginRunActivities:
                 )
                 # Roles after the first, by the rows a kept run still has and the
                 # secrets its launch named; either may be all there is to go on.
+                # Review (PR 1640), edge case: a run deleted during its launch, whose
+                # launch result is also lost, leaves a later role's secret in our own
+                # vault; that takes a delete and a lost result within one launch.
                 later = await session.scalars(
                     sa.select(AnalysisRolePick.role)
                     .where(AnalysisRolePick.analysis_id == UUID(analysis_id))
