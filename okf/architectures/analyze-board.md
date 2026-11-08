@@ -896,7 +896,7 @@ refuse: the check applies the read's trial-set rule and, on a custom benchmark, 
 rule (`viewer_reads_all`, which the board read and the stored leaderboard page share), so
 a run deleted since the last refresh, whose trials leave every reader's view, withholds its
 boards until the worker recounts them. Public boards and the pairing count only
-public-task trials (`public_task_trial_clause`), which every signed-in viewer may read.
+public-task and returned-fork trials (`public_task_trial_clause`), which every signed-in viewer may read.
 Share viewers read REST: a refresh adds newly scored runs under the same `board_id`, so a
 share viewer allowed it would receive runs the REST read refuses them until the next
 re-check. The endpoint is asked again at every retransform (5 s), so a revocation reaches

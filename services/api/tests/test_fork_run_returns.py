@@ -1,0 +1,346 @@
+"""A returned fork's runs count on the Library benchmark its parent belongs to."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from uuid import UUID, uuid4
+
+import pytest
+import sqlalchemy as sa
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
+from test_dataset_reads_api import (
+    CURATOR,
+    READER,
+    STRANGER,
+    _digest,
+    _member,
+    _publication,
+    _run,
+    _score,
+)
+
+from ge_api.db.tables import JobSubmission, Task, TaskRunReturn, Trial
+from ge_api.services import analyze_stats
+from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
+from ge_api.services.fork_run_returns import ForkRunReturnRefused, _library_parent
+from ge_api.services.run_visibility import (
+    pinned_version_of,
+    run_family,
+    task_graded_counts,
+)
+from ge_api.services.visibility import public_task_trial_clause, runnable_to
+from ge_api.testing import as_user, drain_score_queue
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+
+
+async def _fork(
+    session: AsyncSession, parent: Task, *, seed: str = "fork", version: int = 1
+) -> Task:
+    """A fork as `fork_task` writes it: the owner's private `<parent>-fork`, version 1,
+    with the parent's digest as lineage and the parent's provenance."""
+    fork = Task(
+        org=CURATOR,
+        name=f"{parent.name}-fork",
+        version=version,
+        digest=_digest(seed),
+        archive_digest=_digest(f"{seed}-archive"),
+        contributor_id=CURATOR,
+        title=parent.title,
+        domain=parent.domain,
+        state=ReviewState.DRAFT,
+        provenance=parent.provenance,
+        forked_from_digest=parent.digest,
+    )
+    fork.visibility = TaskVisibility.PRIVATE
+    session.add(fork)
+    await session.flush()
+    return fork
+
+
+async def _scored(session: AsyncSession, task: Task, *, seed: str) -> Trial:
+    """One graded, eligible trial of *task*, launched by a contributor, projected."""
+    job = await _run(session, task, status=RunStatus.SUCCEEDED)
+    trial = await _score(session, job, task, seed=seed, config_version="1.0.0")
+    await drain_score_queue(session)
+    return trial
+
+
+async def _counted(session: AsyncSession, dataset: UUID) -> list[tuple[UUID, int, int]]:
+    """The slot, version and outdated flag of each trial in the dataset's rounds."""
+    eligible = eligible_round_trials(community_scope(dataset))
+    rows = await session.execute(
+        sa.select(eligible.c.task_id, eligible.c.task_version, eligible.c.is_outdated)
+    )
+    return [tuple(row) for row in rows.all()]
+
+
+@pytest.fixture
+async def library(session: AsyncSession, users) -> SimpleNamespace:
+    """A Library benchmark, a fork of its one task, and a scored run on the fork."""
+    dataset = await _publication(session, name="source", seed="source", task_count=1)
+    parent = await _member(session, dataset, ordinal=0, seed="source")
+    fork = await _fork(session, parent)
+    trial = await _scored(session, fork, seed="on-fork")
+    return SimpleNamespace(dataset=dataset, parent=parent, fork=fork, trial=trial)
+
+
+async def test_a_returned_forks_run_counts_on_the_source_benchmark_until_undone(
+    client, session, library
+) -> None:
+    """The run fills the parent's slot once returned, and leaves it on undo."""
+    assert await _counted(session, library.dataset) == []
+
+    returned = await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert returned.status_code == 200, returned.text
+    assert returned.json()["parent_task_id"] == str(library.parent.task_id)
+    assert returned.headers["cache-control"] == "private, no-store"
+    assert await _counted(session, library.dataset) == [(library.parent.task_id, 1, 0)]
+
+    undone = await client.delete(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert undone.status_code == 204, undone.text
+    assert await _counted(session, library.dataset) == []
+
+
+async def test_a_returned_forks_run_reaches_every_read_of_the_source_benchmark(
+    client, session, library
+) -> None:
+    """The catalog count, the Runs list and both families' task counts all see it."""
+    other = await _publication(session, name="other", seed="other", task_count=1)
+    await _member(session, other, ordinal=0, seed="other")
+    reader = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+
+    async def scored_runs() -> dict[str, int]:
+        """Each publication's scored-run count as a stranger reads it."""
+        page = await client.get("/datasets", headers=as_user(STRANGER))
+        assert page.status_code == 200, page.text
+        return {row["name"]: row["scored_run_count"] for row in page.json()["items"]}
+
+    async def listed_runs() -> list[str]:
+        """The job ids a stranger's Runs list holds for the source benchmark."""
+        page = await client.get(
+            "/runs",
+            params={"dataset_id": str(library.dataset)},
+            headers=as_user(STRANGER),
+        )
+        assert page.status_code == 200, page.text
+        return [row["job_id"] for row in page.json()["items"]]
+
+    assert await scored_runs() == {"source": 0, "other": 0}
+    assert await listed_runs() == []
+    assert await task_graded_counts(session, reader, [library.parent]) == {}
+
+    await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+
+    assert await scored_runs() == {"source": 1, "other": 0}
+    assert await listed_runs() == [str(library.trial.job_id)]
+    family = (library.parent.org, library.parent.name)
+    assert await task_graded_counts(session, reader, [library.parent]) == {
+        family: (1, 1)
+    }
+    # The fork's own page keeps its runs too.
+    assert await task_graded_counts(session, reader, [library.fork]) == {
+        (library.fork.org, library.fork.name): (1, 1)
+    }
+
+
+async def test_a_returned_trial_is_readable_as_a_public_tasks_is(
+    client, session, library
+) -> None:
+    """Returning opens the trial; its owner-only flag still holds it back."""
+    public = sa.select(Trial.trial_id).where(public_task_trial_clause())
+    assert (await session.scalars(public)).all() == []
+
+    await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    assert (await session.scalars(public)).all() == [library.trial.trial_id]
+
+    library.trial.owner_only = True
+    await session.flush()
+    assert (await session.scalars(public)).all() == []
+
+
+@pytest.mark.parametrize(("forked_version", "outdated"), [(1, 1), (2, 0)])
+async def test_a_returned_fork_takes_its_parents_version(
+    client, session, users, forked_version: int, outdated: int
+) -> None:
+    """A fork's own version is always 1, so "outdated" reads the version it copied."""
+    dataset = await _publication(session, name="pins-v2", seed="v2", task_count=1)
+    pinned = await _member(session, dataset, ordinal=0, seed="v2")
+    pinned.version = 2
+    older = Task(
+        org=pinned.org,
+        name=pinned.name,
+        version=1,
+        digest=_digest("older"),
+        archive_digest=_digest("older-archive"),
+        contributor_id=CURATOR,
+        title=pinned.title,
+        domain=pinned.domain,
+        state=ReviewState.DRAFT,
+        provenance=pinned.provenance,
+    )
+    older.visibility = TaskVisibility.BENCHMARK
+    session.add(older)
+    await session.flush()
+    fork = await _fork(session, pinned if forked_version == 2 else older)
+    await _scored(session, fork, seed="versioned")
+
+    await client.post(f"/forks/{fork.task_id}/return-runs", headers=as_user(CURATOR))
+
+    assert await _counted(session, dataset) == [
+        (pinned.task_id, forked_version, outdated)
+    ]
+
+
+async def test_returning_twice_keeps_the_first_record(client, session, library) -> None:
+    """A retried return changes nothing and leaves one row."""
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    first = await client.post(url, headers=as_user(CURATOR))
+    second = await client.post(url, headers=as_user(CURATOR))
+    assert second.status_code == 200, second.text
+    assert second.json()["returned_at"] == first.json()["returned_at"]
+    rows = (await session.scalars(sa.select(TaskRunReturn))).all()
+    assert [row.returned_by for row in rows] == [CURATOR]
+
+
+async def test_a_return_and_its_undo_mark_the_parents_boards(
+    client, session, library, monkeypatch
+) -> None:
+    """Each write queues the parent's family, so the source's stored boards rebuild."""
+    marked: list[set[tuple[str, str]]] = []
+    original = analyze_stats.mark_family_boards
+
+    async def spy(active: AsyncSession, families, *args, **kwargs):
+        """Record the families a drain marks, then mark them."""
+        marked.append(set(families))
+        return await original(active, families, *args, **kwargs)
+
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", spy)
+    family = {(library.parent.org, library.parent.name)}
+    url = f"/forks/{library.fork.task_id}/return-runs"
+
+    await client.post(url, headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    assert family in marked
+
+    marked.clear()
+    await client.delete(url, headers=as_user(CURATOR))
+    await drain_score_queue(session)
+    assert family in marked
+
+
+async def test_only_an_unedited_fork_of_a_library_task_can_be_returned(
+    client, session, library
+) -> None:
+    """A task that ran other files, or has no Library parent, is refused."""
+    edited = await _fork(session, library.parent, seed="edited", version=2)
+    private_parent = await _member(session, library.dataset, ordinal=1, seed="private")
+    private_parent.visibility = TaskVisibility.PRIVATE
+    await session.flush()
+    fork_of_private = await _fork(session, private_parent, seed="of-private")
+
+    for task, reason in (
+        (library.parent, "not a fork"),
+        (edited, "was edited"),
+        (fork_of_private, "not a Library task"),
+    ):
+        answer = await client.post(
+            f"/forks/{task.task_id}/return-runs", headers=as_user(CURATOR)
+        )
+        assert answer.status_code == 422, answer.text
+        assert reason in answer.json()["detail"]
+    assert (await session.scalars(sa.select(TaskRunReturn))).all() == []
+
+
+async def test_a_fork_saved_from_a_draft_is_refused(session, library) -> None:
+    """A fork draft's first save is also version 1, but its files were edited."""
+    saved = SimpleNamespace(
+        forked_from_digest=library.parent.digest,
+        version=1,
+        source_draft_revision_id=uuid4(),
+    )
+    with pytest.raises(ForkRunReturnRefused, match="was edited"):
+        await _library_parent(session, saved)  # type: ignore[arg-type]
+
+
+async def test_reading_a_family_stays_on_the_family_indexes(session) -> None:
+    """Both arms reach a pinned family by index, so no read scans all of `tasks`."""
+    for planner_method in ("seqscan", "hashjoin", "mergejoin"):
+        await session.execute(sa.text(f"SET LOCAL enable_{planner_method} = off"))
+    ran = run_family("ran")
+    pinned = aliased(Task)
+    statement = (
+        sa.select(ran.c.task_id)
+        .select_from(pinned)
+        .join(ran, pinned_version_of(ran.c, pinned))
+        .where(pinned.task_id == uuid4())
+    )
+    compiled = statement.compile(
+        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+    )
+    plan = "\n".join((await session.scalars(sa.text(f"EXPLAIN {compiled}"))).all())
+    assert "Seq Scan" not in plan
+    assert "ix_task_run_returns_parent_family" in plan
+
+
+async def test_a_returned_forks_task_page_opens_only_while_it_is_returned(
+    client, session, library
+) -> None:
+    """A returned run's "Open task" link works for any account; no one can run it."""
+    page = f"/tasks/{library.fork.task_id}"
+    assert (await client.get(page, headers=as_user(STRANGER))).status_code == 404
+
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    await client.post(url, headers=as_user(CURATOR))
+    opened = await client.get(page, headers=as_user(STRANGER))
+    assert opened.status_code == 200, opened.text
+    stranger = Principal(user_id=STRANGER, role=Role.CONTRIBUTOR)
+    runnable = await session.scalar(
+        sa.select(Task.task_id).where(
+            Task.task_id == library.fork.task_id, runnable_to(stranger)
+        )
+    )
+    assert runnable is None
+
+    await client.delete(url, headers=as_user(CURATOR))
+    assert (await client.get(page, headers=as_user(STRANGER))).status_code == 404
+
+
+async def test_returning_needs_an_admin_and_a_real_task(client, library) -> None:
+    """A contributor is refused; an admin naming no task gets a 404."""
+    url = f"/forks/{library.fork.task_id}/return-runs"
+    assert (await client.post(url, headers=as_user(READER))).status_code == 403
+    assert (await client.delete(url, headers=as_user(READER))).status_code == 403
+    missing = await client.post(
+        f"/forks/{uuid4()}/return-runs", headers=as_user(CURATOR)
+    )
+    assert missing.status_code == 404, missing.text
+
+
+async def test_a_submitter_keeps_seeing_their_own_run_once_returned(
+    client, session, library
+) -> None:
+    """Returning widens who reads a run and takes it from nobody."""
+    await client.post(
+        f"/forks/{library.fork.task_id}/return-runs", headers=as_user(CURATOR)
+    )
+    job = await session.get(JobSubmission, library.trial.job_id)
+    assert job is not None and job.submitted_by == READER
+    page = await client.get(
+        "/runs",
+        params={"dataset_id": str(library.dataset)},
+        headers=as_user(READER),
+    )
+    assert [row["job_id"] for row in page.json()["items"]] == [str(job.job_id)]

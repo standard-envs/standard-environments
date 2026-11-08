@@ -2525,6 +2525,14 @@ class ForkResult(BaseModel):
     benchmark: CustomBenchmarkRead | None
 
 
+class ForkRunReturnRead(ORMModel):
+    """A fork whose runs count on the Library task it was forked from."""
+
+    fork_task_id: UUID
+    parent_task_id: UUID
+    returned_at: datetime
+
+
 class DatasetPipelineDefinitionRead(ORMModel):
     """A logical portfolio row; worker checkout paths are intentionally absent."""
 

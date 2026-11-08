@@ -13,7 +13,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
-from ge_api.db.tables import JobSubmission, Task, Trial
+from ge_api.db.tables import JobSubmission, Task, TaskRunReturn, Trial
 from ge_api.db.tables.skill2env import Skill2EnvTaskOrigin
 from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.benchmark_access import shared_job
@@ -26,6 +26,7 @@ from ge_api.services.visibility import (
     job_evidence_allowed,
     public_task_trial_clause,
     ran_a_draft,
+    returned_fork,
     trial_visible_to,
 )
 from ge_core.models.review import ReviewState
@@ -53,7 +54,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
             sa.exists()
             .where(
                 Task.task_id == JobSubmission.task_id,
-                Task.visibility == TaskVisibility.BENCHMARK,
+                sa.or_(Task.visibility == TaskVisibility.BENCHMARK, returned_fork()),
             )
             .correlate(JobSubmission),
             completed_graded_run(),
@@ -78,6 +79,7 @@ def job_visible_to(principal: Principal | None) -> sa.ColumnElement[bool]:
                         Task.visibility == TaskVisibility.LISTED,
                         Task.state == ReviewState.ACCEPTED,
                     ),
+                    returned_fork(),
                 ),
             )
         )
@@ -117,28 +119,58 @@ def pinned_version_of(ran: Any, pinned: Any) -> sa.ColumnElement[bool]:
     )
 
 
+def run_family(name: str) -> sa.Subquery:
+    """One row per task and the family its runs count under, for `pinned_version_of`;
+    a returned fork gets a second row as its parent, at the parent's version."""
+    # Keep this a union of two plain tables. A COALESCE over an outer join hid the
+    # family index on `tasks` and made production boards three to seven times slower.
+    return sa.union_all(
+        sa.select(Task.task_id, Task.digest, Task.org, Task.name, Task.version),
+        sa.select(
+            TaskRunReturn.fork_task_id,
+            TaskRunReturn.fork_digest,
+            TaskRunReturn.parent_org,
+            TaskRunReturn.parent_name,
+            TaskRunReturn.parent_version,
+        ),
+    ).subquery(name)
+
+
 async def task_graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[Task]
 ) -> dict[tuple[str, str], tuple[int, int]]:
     """Visible completed graded runs and their authoritative trials per `org/name`, on
-    any version, in one statement; a family with no run is absent."""
+    any version or returned fork, in one statement; a family with no run is absent."""
     families = sorted({(task.org, task.name) for task in tasks})
     if not families:
         return {}
     version = aliased(Task)
-    jobs = (
+    graded = (
+        JobSubmission.kind == HARBOR_RUN_KIND,
+        completed_graded_run(),
+        JobSubmission.purged_at.is_(None),
+        job_visible_to(principal),
+        ~replaced_by_retry(),
+    )
+    jobs = sa.union_all(
         sa.select(version.org, version.name, JobSubmission.job_id)
         .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
-        .where(
-            sa.tuple_(version.org, version.name).in_(families),
-            JobSubmission.kind == HARBOR_RUN_KIND,
-            completed_graded_run(),
-            JobSubmission.purged_at.is_(None),
-            job_visible_to(principal),
-            ~replaced_by_retry(),
+        .where(sa.tuple_(version.org, version.name).in_(families), *graded),
+        sa.select(
+            TaskRunReturn.parent_org, TaskRunReturn.parent_name, JobSubmission.job_id
         )
-        .cte("graded_jobs")
-    )
+        .join_from(
+            TaskRunReturn,
+            JobSubmission,
+            JobSubmission.task_id == TaskRunReturn.fork_task_id,
+        )
+        .where(
+            sa.tuple_(TaskRunReturn.parent_org, TaskRunReturn.parent_name).in_(
+                families
+            ),
+            *graded,
+        ),
+    ).cte("graded_jobs")
     family = (jobs.c.org, jobs.c.name)
     runs = (
         sa.select(*family, sa.func.count(jobs.c.job_id).label("counted"))

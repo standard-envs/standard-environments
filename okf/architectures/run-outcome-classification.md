@@ -1188,7 +1188,9 @@ The round computation is scope-parameterised (`RoundScope` in `dataset_leaderboa
 clause, the `community` pool). It is version-based (2026-10-12): a trial fills a dataset
 task when its own indexed task row (`Trial.task_id` with `Trial.task_digest` equal to that
 row's digest) is a version of the member's `org/name` that is not newer than the version the
-dataset pins, so a republish with changed bytes keeps earlier runs. A run attached by name
+dataset pins, so a republish with changed bytes keeps earlier runs. A fork whose runs an admin
+returned counts as a version of its parent (`run_family`; "Returning a fork's runs" in
+`okf/datasets/custom-benchmarks.md`). A run attached by name
 carries bytes no task row names, has no version to show, and stays off. Rounds number runs
 per task, configuration and task version by time; in round n a task is represented by its
 highest-version trial that has an nth run, so a rerun on the newer version replaces the

@@ -91,6 +91,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     job_visible_to,
     pinned_version_of,
+    run_family,
     task_versions,
 )
 from ge_api.services.sandbox_stage import sandbox_stage
@@ -556,21 +557,21 @@ def _membership(task_ids: Select[tuple[UUID | None]] | None = None) -> sa.Subque
     """One canonical dataset per task version, as a joinable subquery: the lowest id
     of the publications pinning that version or a newer one (`dataset_run_filter`)."""
     pinned = sa.orm.aliased(Task)
-    ran = sa.orm.aliased(Task)
+    ran = run_family("ran")
     statement = (
         sa.select(
-            ran.task_id.label("task_id"),
-            ran.digest.label("task_digest"),
+            ran.c.task_id.label("task_id"),
+            ran.c.digest.label("task_digest"),
             CanonicalDatasetTask.dataset_id.label("dataset_id"),
         )
         .select_from(CanonicalDatasetTask)
         .join(pinned, pinned.task_id == CanonicalDatasetTask.task_id)
-        .join(ran, pinned_version_of(ran, pinned))
-        .distinct(ran.task_id, ran.digest)
-        .order_by(ran.task_id, ran.digest, CanonicalDatasetTask.dataset_id)
+        .join(ran, pinned_version_of(ran.c, pinned))
+        .distinct(ran.c.task_id, ran.c.digest)
+        .order_by(ran.c.task_id, ran.c.digest, CanonicalDatasetTask.dataset_id)
     )
     if task_ids is not None:
-        statement = statement.where(ran.task_id.in_(task_ids))
+        statement = statement.where(ran.c.task_id.in_(task_ids))
     return statement.subquery()
 
 

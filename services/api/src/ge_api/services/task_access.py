@@ -6,7 +6,7 @@ from typing import Any
 
 import sqlalchemy as sa
 
-from ge_api.db.tables import Task, TaskShare
+from ge_api.db.tables import Task, TaskRunReturn, TaskShare
 from ge_api.db.tables.custom_benchmarks import (
     CustomBenchmark,
     CustomBenchmarkShare,
@@ -58,6 +58,11 @@ def unapproved_origin(task_id: Any) -> sa.ColumnElement[bool]:
         .correlate_except(Skill2EnvTaskOrigin)
         .exists()
     )
+
+
+def returned_fork() -> sa.ColumnElement[bool]:
+    """Whether `Task` is a fork whose runs an admin returned to its public parent."""
+    return sa.exists().where(TaskRunReturn.fork_task_id == Task.task_id).correlate(Task)
 
 
 def public_member(task_id: Any = Task.task_id) -> sa.ColumnElement[bool]:
@@ -149,4 +154,6 @@ def _task_access(
         shared,
         shared_task(principal, edit=benchmark_edit),
         public_member(),
+        # Reading only: a returned run's page links here, but the fork stays unrunnable.
+        sa.false() if benchmark_edit else returned_fork(),
     )

@@ -2132,7 +2132,9 @@ summary that cannot establish the oversized inventory’s completeness.
 A task row tracks its task across versions (2026-10-12): the graded-run count
 (`task_graded_counts`), `POST /runs/by-tasks` and `GET /runs?task_id=&all_versions=true`
 read the runs of every `tasks` row sharing the asked task's `org/name`, so a re-imported
-version still shows the earlier versions' scores. Each run is still filtered by
+version still shows the earlier versions' scores. The graded-run count also adds the runs of
+forks returned to that task ("Returning a fork's runs" in `okf/datasets/custom-benchmarks.md`).
+Each run is still filtered by
 `job_visible_to` against its own version, so another user's private version contributes
 nothing, and an asked id resolves to its family only when the caller can see that task
 (`visibility.visible_to`), so a hidden id reads nothing. The batch reads each family's
