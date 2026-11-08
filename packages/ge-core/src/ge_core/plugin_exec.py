@@ -1328,6 +1328,7 @@ class _Role:
     logs: Path
     conversions: dict[tuple[int, int], Converted] = field(default_factory=dict)
     exited: _Exited | None = None
+    checked: tempfile.TemporaryDirectory[str] | None = None
 
 
 @dataclass(frozen=True)
@@ -1646,6 +1647,7 @@ async def _finish_role(
             isolated = tempfile.TemporaryDirectory(
                 prefix="ge-plugin-verified-", dir=job.work
             )
+            role.checked = isolated  # later readers get what was checked and filed
             check_home = Path(isolated.name)
             check_out = check_home / found.report.folder
             copy_check_report(found, exited.out, check_out, material)
@@ -1697,13 +1699,19 @@ async def _finish_role(
         return _Finished(0, error, tuple(files))
     except (ReportTooLarge, ReportWithheld) as exc:
         return _Finished(0, str(exc))
-    finally:
-        if isolated is not None:
-            isolated.cleanup()
+
+
+def _report_tree(found: Plugin, role: _Role) -> Path:
+    """*role*'s report folder as checked: a prepare check's copy, if it made one."""
+    if role.checked is not None:
+        return Path(role.checked.name) / found.report.folder
+    return cast(_Exited, role.exited).out
 
 
 def _discard(role: _Role) -> None:
-    """Remove a role's HOME and logs and the folders of the trajectories made of it."""
+    """Remove a role's HOME, logs, checked report and the trajectories made of it."""
+    if role.checked is not None:
+        role.checked.cleanup()
     for converted in role.conversions.values():
         if converted.trajectory is not None:
             shutil.rmtree(converted.trajectory.parent, ignore_errors=True)
@@ -1795,7 +1803,7 @@ async def run_plugin(
                     if spec.prompt_file is not None:
                         try:
                             prompt = _prompt_text(
-                                cast(_Exited, roles[-1].exited).out,
+                                _report_tree(found, roles[-1]),
                                 spec.prompt_file,
                                 cast(_Exited, roles[-1].exited).material,
                             )
@@ -1845,7 +1853,6 @@ async def run_plugin(
                 finished = await _finish_role(
                     job, role, first=index == 0, input_digest=input_digest
                 )
-                exited = role.exited
                 ok = finished.exit_code == 0 and finished.error is None
                 if index == 0 and not finished.files:
                     ok = False
@@ -1856,7 +1863,7 @@ async def run_plugin(
                     error=finished.error
                     or (None if ok else "the role wrote no report"),
                     # Only a report that passed its checks reaches the trusted step.
-                    report=exited.out if ok else None,
+                    report=_report_tree(found, role) if ok else None,
                     scanned=frozenset(entry.path for entry in finished.files)
                     if ok
                     else frozenset(),

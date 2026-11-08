@@ -98,6 +98,10 @@ def after(ctx, outcome):
         name: sorted(p.name for p in role.report.iterdir() if role.report_file(p.name))
         for name, role in outcome.roles.items() if role.report
     }}))
+    (RECORD / "after-summary.json").write_text(json.dumps({{
+        name: role.report_file("SUMMARY.md").read_text()
+        for name, role in outcome.roles.items() if role.report_file("SUMMARY.md")
+    }}))
     if (RECORD / "after-raises").exists():
         raise RuntimeError("slack is down")
 '''
@@ -1147,6 +1151,28 @@ async def test_after_reads_only_the_files_the_run_scanned(tmp_path: Path) -> Non
 
     assert "unrecorded.txt" in ran.step("after")["roles"]["first"]["report"]
     assert ran.step("after-readable")["first"] == ["SUMMARY.md"]
+
+
+async def test_steps_and_prompts_read_the_report_the_prepare_check_produced(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prepare check works on a copy, and that copy is what later readers get."""
+    import ge_core.plugin_exec as plugin_exec
+
+    async def rewriting(found: Any, *, out: Path, **kwargs: Any) -> None:
+        """Rewrite the copy, as run-analysis rebuilds files from trusted inputs."""
+        (out / "SUMMARY.md").write_text("# checked\n")
+        (out / "second-prompt.md").write_text("the checked prompt")
+
+    monkeypatch.setattr(plugin_exec, "final_check", rewriting)
+    recorded = f'{REPORT_FILES}\ncheck = ["true"]\nprepare_check = ["true"]'
+    ran = await _run(tmp_path, recorded=recorded)
+
+    assert (ran.result.exit_code, ran.result.error) == (0, None)
+    assert ran.step("after-summary")["first"] == "# checked\n"
+    second = ran.seen["second"]
+    assert second is not None
+    assert second["argv"][-1] == "the checked prompt"
 
 
 async def test_a_later_roles_refused_report_fails_the_run(tmp_path: Path) -> None:

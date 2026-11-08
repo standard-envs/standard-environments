@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read the roles and trusted-step sections against plugin_exec.run_plugin, _finish_role and RoleOutcome.report_file after merging main; not the rest of the note."
   details: "A later role's refused report fails the run nonzero; report_file returns only scanned files; merged main's Everyone-mode credential check."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/plugin-steps-and-roles"
+  at: "2026-11-08T22:34:55Z"
+  kind: reread
+  status: pass
+  method: "Re-read the after-step bullet and the prompt-file text against _finish_role, _report_tree and run_plugin; not the rest of the note."
+  details: "A prepare check's copy is kept until the run ends and is what after and the next prompt read."
