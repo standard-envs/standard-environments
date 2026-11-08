@@ -71,8 +71,10 @@ matches and not the newest ingest. A session's id is the default seed.
 
 The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). A `q`
 also matches `search_text`, but only in a field's value: every document has a `software` line, so
-matching line names would return them all for that word. `search_benchmarks` asks for the same match through `search_metadata`, so its counts
-agree with a task search; the dataset listing page leaves that flag off and is unchanged. `grep_tasks`
+matching line names would return them all for that word. `search_benchmarks` asks for the same match through `search_metadata`, so a metadata-only match
+counts there too. Benchmark counts do not apply admission, for column matches either, so one can
+exceed what a default `search_tasks` returns when a member fails admission. The dataset listing page
+leaves that flag off and is unchanged. `grep_tasks`
 adds `patterns` to the same filters: each is a case-insensitive regular expression run newline-sensitive,
 so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` and `\B` are rewritten to
 Postgres's `\y` and `\Y`, because Postgres reads them as a backspace and a backslash and the usual
