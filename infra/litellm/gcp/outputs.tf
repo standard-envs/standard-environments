@@ -8,6 +8,11 @@ output "runtime_gateway_url" {
   value       = google_cloud_run_v2_service.runtime_proxy.uri
 }
 
+output "runtime_public_domain_records" {
+  description = "DNS records the facade's public name needs."
+  value       = try(google_cloud_run_domain_mapping.runtime_proxy[0].status[0].resource_records, null)
+}
+
 output "management_client_service_account" {
   description = "Canonical API/worker identity for LiteLLM management calls."
   value       = google_service_account.control_plane.email

@@ -106,6 +106,7 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.gateway_keys import sweep_gateway_keys
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
     sweep_stale_login_models,
@@ -6305,6 +6306,8 @@ class JobService:
             if lifecycle is not None:
                 # Entries of revoked logins and replaced keys leave the gateway here.
                 await sweep_stale_login_models(session, lifecycle)
+                # A saved key's edit that never reached the gateway is finished here.
+                await sweep_gateway_keys(session, lifecycle, self._services.secrets)
             await session.commit()
             return swept
 

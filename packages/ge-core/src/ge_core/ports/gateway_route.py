@@ -7,10 +7,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 from pydantic import SecretStr
+
+if TYPE_CHECKING:
+    from ge_core.models.gateway_keys import GatewayKeyRoute
 
 
 class GatewayProtocol(StrEnum):
@@ -324,6 +327,32 @@ class GatewayRouteLifecycle(Protocol):
 
     async def forget_login_model(self, alias: str) -> None:
         """Remove one login's entry; a missing entry counts as removed."""
+        ...
+
+    async def register_gateway_credential(
+        self, route: GatewayKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Hold this saved key on the gateway and point its catch-all entries at it."""
+        ...
+
+    async def replace_gateway_credential(
+        self, route: GatewayKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Swap the saved key behind existing entries; its gateway keys keep working."""
+        ...
+
+    async def retire_gateway_credential(self, route: GatewayKeyRoute) -> None:
+        """Overwrite the saved key with a dead value and remove its entries."""
+        ...
+
+    async def mint_gateway_key(
+        self, route: GatewayKeyRoute, *, key: str, alias: str, days: int, user_id: str
+    ) -> str:
+        """Create a key with this text on this saved key; returns its token id."""
+        ...
+
+    async def revoke_gateway_key(self, token_id: str) -> None:
+        """Revoke one gateway key; a missing key counts as revoked."""
         ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...

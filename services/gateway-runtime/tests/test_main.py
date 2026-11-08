@@ -5,14 +5,19 @@ import hashlib
 import json
 import logging
 from collections.abc import AsyncIterator
+from uuid import UUID
 
 import httpx
 import pytest
 from ge_gateway_runtime.main import (
+    _ALLOWED_EXACT,
+    _gateway_entry,
     _stream_and_close,
     create_app,
     runtime_route_allowed,
 )
+
+from ge_core.models.gateway_keys import gateway_key_credential, gateway_key_text
 
 
 class ByteStream(httpx.AsyncByteStream):
@@ -707,3 +712,291 @@ async def test_compressed_upstream_response_is_decoded_when_encoding_is_filtered
 
     assert response.content == content
     assert "content-encoding" not in response.headers
+
+
+CREDENTIAL = UUID("0123456789abcdef0123456789abcdef")
+GATEWAY_KEY = f"sk-ge-gw-{CREDENTIAL.hex}-{'a' * 64}"
+ENTRY = f"ge-gw-{CREDENTIAL.hex}/"
+
+
+class _RecordingClient:
+    """An upstream client that keeps what the facade handed `build_request`."""
+
+    def __init__(self, handler) -> None:
+        """Serve every call from *handler*."""
+        self._http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        self.content: object = None
+
+    def build_request(self, *args: object, **kwargs: object) -> httpx.Request:
+        """Keep the body as handed over, before httpx reads it."""
+        self.content = kwargs.get("content")
+        return self._http.build_request(*args, **kwargs)
+
+    async def send(
+        self, request: httpx.Request, *, stream: bool = False
+    ) -> httpx.Response:
+        """Send through the mock transport."""
+        return await self._http.send(request, stream=stream)
+
+
+async def _facade(handler, **call):
+    """One call through the facade to *handler*; returns the response."""
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        return await client.request(**call)
+
+
+def _bearer(key: str = GATEWAY_KEY) -> dict[str, str]:
+    """The header an OpenAI-style tool sends."""
+    return {"Authorization": f"Bearer {key}"}
+
+
+def test_facade_and_core_read_a_gateway_key_the_same_way() -> None:
+    """The facade has its own parser so it needs no ge-core; this pins the two."""
+    key = gateway_key_text(CREDENTIAL)
+    assert _gateway_entry(key) == f"ge-gw-{gateway_key_credential(key)}/"
+    for other in ("", "ge-sk-abc.def", f"sk-ge-gw-{CREDENTIAL.hex}-short", None):
+        assert _gateway_entry(other) is None
+        assert other is None or gateway_key_credential(other) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "path",
+    sorted(path for path, methods in _ALLOWED_EXACT.items() if "POST" in methods),
+)
+async def test_a_gateway_key_names_its_entry_on_every_model_carrying_route(
+    path: str,
+) -> None:
+    """The caller writes a real model name; the gateway sees the entry-qualified one."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        seen.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url=path,
+        headers=_bearer(),
+        json={"model": "claude-opus-5-5", "messages": [], "stream": True},
+    )
+
+    assert response.status_code == 200
+    assert json.loads(seen[0].content) == {
+        "model": f"{ENTRY}claude-opus-5-5",
+        "messages": [],
+        "stream": True,
+    }
+    assert seen[0].headers["authorization"] == f"Bearer {GATEWAY_KEY}"
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_key_in_x_api_key_is_read_too() -> None:
+    """Anthropic-style tools send the key in x-api-key."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        seen.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    await _facade(
+        handler,
+        method="POST",
+        url="/v1/messages",
+        headers={"x-api-key": GATEWAY_KEY},
+        json={"model": "anthropic/claude-opus-5-5", "messages": []},
+    )
+
+    assert json.loads(seen[0].content)["model"] == f"{ENTRY}anthropic/claude-opus-5-5"
+
+
+@pytest.mark.asyncio
+async def test_other_keys_are_untouched_and_their_bodies_still_stream() -> None:
+    """Job and platform keys keep the streamed, unread request body."""
+    calls: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        calls.append(request)
+        return httpx.Response(200, stream=ByteStream(f"{ENTRY}x".encode()))
+
+    async def identity() -> str:
+        """The Cloud Run identity token the facade attaches."""
+        return "trusted-id-token"
+
+    upstream = _RecordingClient(handler)
+    app = create_app(
+        upstream_base_url="https://litellm-admin.example",
+        upstream_audience="https://litellm-admin.example",
+        token_provider=identity,
+        http=upstream,
+    )
+    body = b'{"model": "job-model"}'
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://runtime"
+    ) as client:
+        response = await client.post(
+            "/v1/chat/completions", headers=_bearer("job-virtual-key"), content=body
+        )
+
+    assert not isinstance(upstream.content, bytes)
+    assert calls[0].content == body
+    assert response.content == f"{ENTRY}x".encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "body",
+    [
+        b"not json at all",
+        b"\xff\xfe binary",
+        b'["model", "x"]',
+        b'{"messages": []}',
+        b'{"model": 7}',
+        gzip.compress(b'{"model": "x"}'),
+    ],
+)
+async def test_a_body_with_no_model_to_name_goes_as_sent(body: bytes) -> None:
+    """LiteLLM refuses it under the key's allowlist; the facade decides nothing."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        seen.append(request)
+        return httpx.Response(403, stream=ByteStream(b"{}"))
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url="/v1/chat/completions",
+        headers=_bearer(),
+        content=body,
+    )
+
+    assert response.status_code == 403
+    assert seen[0].content == body
+
+
+@pytest.mark.asyncio
+async def test_a_gateway_keys_response_shows_only_real_model_names() -> None:
+    """LiteLLM echoes the entry-qualified name; the caller never sees it."""
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """Echo the name as LiteLLM does."""
+        return httpx.Response(
+            200,
+            headers={"content-type": "application/json"},
+            stream=ByteStream(f'{{"model":"{ENTRY}claude-opus-5-5"}}'.encode()),
+        )
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url="/v1/chat/completions",
+        headers=_bearer(),
+        json={"model": "claude-opus-5-5"},
+    )
+
+    assert response.json() == {"model": "claude-opus-5-5"}
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_shows_only_real_model_names_too() -> None:
+    """An allowlist refusal quotes the entry name, which means nothing to the caller."""
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """Refuse as LiteLLM does, quoting the key's allowed models."""
+        return httpx.Response(
+            403, stream=ByteStream(f"key may only call ['{ENTRY}*']".encode())
+        )
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url="/v1/chat/completions",
+        headers=_bearer(),
+        json={"model": "x"},
+    )
+
+    assert response.status_code == 403
+    assert ENTRY not in response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("split", range(1, len(ENTRY)))
+async def test_a_name_split_across_stream_chunks_is_still_removed(split: int) -> None:
+    """Chunks fall anywhere, including inside the prefix."""
+    whole = f'data: {{"model":"{ENTRY}gpt-6"}}\n\n'.encode()
+    start = whole.index(ENTRY.encode()) + split
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """Stream the event in two pieces cut inside the prefix."""
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=ByteStream(whole[:start], whole[start:]),
+        )
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url="/v1/responses",
+        headers=_bearer(),
+        json={"model": "gpt-6", "stream": True},
+    )
+
+    assert response.content == b'data: {"model":"gpt-6"}\n\n'
+
+
+@pytest.mark.asyncio
+async def test_a_stream_ending_on_a_partial_prefix_keeps_those_bytes() -> None:
+    """Text that only looks like the start of the prefix is not lost."""
+    tail = ENTRY[:5].encode()
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """End the stream on the first few bytes of the prefix."""
+        return httpx.Response(200, stream=ByteStream(b"answer ", tail))
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url="/v1/responses",
+        headers=_bearer(),
+        json={"model": "gpt-6"},
+    )
+
+    assert response.content == b"answer " + tail
+
+
+@pytest.mark.asyncio
+async def test_a_model_list_call_is_not_read_but_its_names_are_cleaned() -> None:
+    """`GET /v1/models` has no body to name an entry in."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """List one model under the entry, as LiteLLM does."""
+        seen.append(request)
+        return httpx.Response(
+            200, stream=ByteStream(f'{{"data":[{{"id":"{ENTRY}gpt-6"}}]}}'.encode())
+        )
+
+    response = await _facade(handler, method="GET", url="/v1/models", headers=_bearer())
+
+    assert seen[0].content == b""
+    assert response.json() == {"data": [{"id": "gpt-6"}]}

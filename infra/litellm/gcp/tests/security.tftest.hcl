@@ -157,6 +157,47 @@ run "catalog_sync_is_scheduled_and_least_privilege" {
   }
 }
 
+run "gateway_database_has_backups_and_point_in_time_recovery" {
+  command = plan
+
+  assert {
+    condition = (
+      google_sql_database_instance.litellm.settings[0].backup_configuration[0].enabled &&
+      google_sql_database_instance.litellm.settings[0].backup_configuration[0].point_in_time_recovery_enabled
+    )
+    error_message = "The gateway database holds users' saved keys for gateway keys and must be recoverable."
+  }
+}
+
+run "public_domain_is_mapped_only_when_named_and_only_to_the_facade" {
+  command = plan
+
+  variables {
+    runtime_public_domain = "gateway.example.com"
+  }
+
+  assert {
+    condition = (
+      one(google_cloud_run_domain_mapping.runtime_proxy[*].name) == "gateway.example.com" &&
+      one(google_cloud_run_domain_mapping.runtime_proxy[*].spec[0].route_name) == google_cloud_run_v2_service.runtime_proxy.name
+    )
+    error_message = "The public name must point at the inference facade, never the management origin."
+  }
+}
+
+run "no_public_domain_when_none_is_named" {
+  command = plan
+
+  variables {
+    runtime_public_domain = ""
+  }
+
+  assert {
+    condition     = length(google_cloud_run_domain_mapping.runtime_proxy) == 0
+    error_message = "An empty domain must map nothing."
+  }
+}
+
 run "database_transport_and_deletion_protection" {
   command = plan
 

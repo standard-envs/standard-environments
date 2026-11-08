@@ -41,6 +41,12 @@ variable "runtime_proxy_image" {
   }
 }
 
+variable "runtime_public_domain" {
+  description = "Public name for the inference facade; empty maps no domain."
+  type        = string
+  default     = ""
+}
+
 variable "management_invoker_members" {
   description = "Additional IAM members allowed to call LiteLLM management directly."
   type        = set(string)
