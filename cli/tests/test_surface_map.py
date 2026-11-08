@@ -91,6 +91,12 @@ def test_a_new_bare_statement_runs_at_import() -> None:
     assert sm.change_in(SOURCE, "A = 1\n", "A = 1\nprint(A)\n").behaves_differently
 
 
+def test_a_new_function_with_a_generic_name_runs_nothing_at_import() -> None:
+    """`main` names no code a test is about, but defining it is still only new code."""
+    after = "A = 1\n\n\ndef main():\n    return A\n"
+    assert not sm.change_in(SOURCE, "A = 1\n", after).behaves_differently
+
+
 @pytest.mark.parametrize("text", ["def broken(:\n", None])
 def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
     """A syntax error or a deletion selects tests instead of hiding the change."""
@@ -280,6 +286,71 @@ def test_a_dropped_import_the_file_still_uses_changes_behaviour(tail: str) -> No
     """A name still in use now resolves to something else, or to nothing."""
     change = sm.change_in("scripts/a.py", f"import os\n\n{tail}", f"\n\n{tail}")
     assert change.behaves_differently and "os" in change.names
+
+
+def test_editing_a_property_getter_is_seen_beside_its_setter() -> None:
+    """A setter repeats its getter's name; only the setter used to be compared."""
+    before = (
+        "class Endpoint:\n"
+        "    @property\n    def sampling(self):\n        return self._s\n\n"
+        "    @sampling.setter\n    def sampling(self, value):\n"
+        "        self._s = value\n"
+    )
+    change = sm.change_in(SOURCE, before, before.replace("return self._s", "return 1"))
+    assert change.behaves_differently and "sampling" in change.names
+
+
+def test_editing_the_first_of_two_statements_binding_one_name_is_seen() -> None:
+    """Two top-level loops over `item` are two statements, not one."""
+    before = "for item in A:\n    first(item)\n\nfor item in B:\n    second(item)\n"
+    change = sm.change_in(SOURCE, before, before.replace("first", "changed"))
+    assert change.behaves_differently
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "    def __init__(self):\n        self.ready = True\n",
+        "    def __enter__(self):\n        return self\n",
+        "    @field_validator('name')\n    def clean(cls, value):\n        return 1\n",
+    ],
+)
+def test_a_method_existing_code_reaches_unnamed_changes_its_class(added: str) -> None:
+    """Python calls a dunder and a decorator registers a validator, with no caller."""
+    before = "class Model(BaseModel):\n    name: str\n"
+    change = sm.change_in(SOURCE, before, f"{before}\n{added}")
+    assert change.behaves_differently
+    assert "Model" in change.names and change.classes == {"Model"}
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "    def describe(self):\n        return 1\n",
+        "    @staticmethod\n    def build():\n        return 1\n",
+        "    @cached_property\n    def size(self):\n        return 1\n",
+    ],
+)
+def test_a_new_method_nothing_existing_can_reach_changes_nothing(added: str) -> None:
+    """Only a caller written in this change, or later, reaches these."""
+    before = "class Model(BaseModel):\n    name: str\n"
+    assert not sm.change_in(SOURCE, before, f"{before}\n{added}").behaves_differently
+
+
+def test_each_router_in_a_file_keeps_its_own_prefix() -> None:
+    """`routers/analyses.py`: one handler serves `/analyses` and `/round-analyses`."""
+    source = (
+        'router = APIRouter(prefix="/analyses")\n'
+        'legacy_router: APIRouter = APIRouter(prefix="/round-analyses")\n\n'
+        '@router.get("/{analysis_id}")\n'
+        '@legacy_router.get("/{analysis_id}")\n'
+        "async def read(analysis_id): ...\n\n"
+        '@router.post("/{analysis_id}/operator-cancel")\n'
+        "async def cancel(analysis_id): ...\n"
+    )
+    handlers = sm.extract(source, "ge_api.routers")["handlers"]
+    assert handlers["read"]["keys"] == ["/analyses", "/round-analyses"]
+    assert handlers["cancel"]["keys"] == ["/analyses/operator-cancel"]
 
 
 def _chain() -> dict[str, str]:

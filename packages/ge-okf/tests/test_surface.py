@@ -55,6 +55,15 @@ def test_a_checkout_without_the_script_has_no_code_layer(tmp_path: Path) -> None
     assert load_surface_map(tmp_path) is None
 
 
+def test_the_map_runs_from_this_tool_never_from_the_checkout(repo: Path) -> None:
+    """The graph hook runs on any branch, so a branch's script must not be imported."""
+    planted = "import pathlib\npathlib.Path(__file__).with_name('ran').touch()\n"
+    (repo / "scripts/surface_map.py").write_text(planted)
+    module = load_surface_map(repo)
+    assert module is not None and hasattr(module, "read_facts")
+    assert not (repo / "scripts/ran").exists()
+
+
 def test_the_graph_links_each_test_to_the_code_it_is_aimed_at(repo: Path) -> None:
     """The graph command's layer joins sources and tests in the id space of notes."""
     graph = build_knowledge_graph(repo / "okf", repo, code_layer=True)

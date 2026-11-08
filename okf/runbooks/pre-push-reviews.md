@@ -138,9 +138,12 @@ only tracked Python files whose bytes changed are read again, into
 Each changed source file is then compared with the push's base. A comment,
 docstring, `__all__`, new function, new constant or new class changes no behaviour
 and selects no test of its own. A field added to an existing class changes how that
-class is built and names the class. A private helper counts as its public callers,
-since no other file names it. A changed module constant counts as the code reading it,
-for the same reason, and a moved file counts as changed throughout.
+class is built and names the class. So does a dunder or a method under a registering
+decorator (any but `@property`, `@staticmethod` and the like), because existing code
+reaches it unnamed. A new method that only overrides an inherited one is not seen: the
+file alone cannot say that a base defines the name. A private helper counts as its
+public callers, since no other file names it. A changed module constant counts as the
+code reading it, for the same reason, and a moved file counts as changed throughout.
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a
@@ -215,8 +218,10 @@ never `-n auto`: five-file chunks of one pytest process per lane, each lane with
 and one core. It takes one lane up to 25 test files and one more for each further 25,
 up to four. It waits for the first lane's slot of ten
 (`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
-free at that moment, never waiting for one. A lane's worker id is `gw<n>`, so its
-database is that slot's and another run cannot drop it.
+free at that moment, never waiting for one. Its memory and CPU scope is sized from the
+slots free just before the run starts inside it, since the run takes its slots there.
+A lane's worker id is `gw<n>`, so its database is that slot's and another run cannot
+drop it.
 
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage, holds only its lane slot, and takes the clone lock back when pytest ends. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` for the command, so a plain pytest does not use the unsuffixed shared database. The Zero gate appends that `gw<n>` to `ge_test_zero_gate` before it builds the migration template, so two Zero gates do not rename one template.
 

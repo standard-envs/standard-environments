@@ -350,6 +350,27 @@ class HeldSlots:
             os.close(fd)
 
 
+def free_slots() -> int:
+    """How many lane slots nobody holds now, which can be stale at once. The admission
+    lock keeps a run's scan from reading this look as a holder it must wait on."""
+    directory = _directory()
+    admit = _open(os.path.join(directory, "ge-lane-admit.lock"))
+    free = 0
+    try:
+        fcntl.flock(admit, fcntl.LOCK_EX)
+        for index in range(SLOT_COUNT):
+            slot = _open(os.path.join(directory, f"ge-lane-{index}.lock"))
+            try:
+                with suppress(BlockingIOError):
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    free += 1
+            finally:
+                os.close(slot)
+    finally:
+        os.close(admit)
+    return free
+
+
 def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
     """Take `count` lane slots, waiting for a release or a holder's exit if it must, and
     any others up to `up_to` that are free now. Indexes are the `gw<n>` identities."""

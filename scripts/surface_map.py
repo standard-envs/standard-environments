@@ -61,6 +61,21 @@ GENERIC = frozenset(
         "result",
     }
 )
+#: Decorators that only say how a method is read; any other may register it.
+PLAIN_DECORATORS = frozenset(
+    {
+        "property",
+        "cached_property",
+        "staticmethod",
+        "classmethod",
+        "abstractmethod",
+        "override",
+        "overload",
+        "setter",
+        "getter",
+        "deleter",
+    }
+)
 EMPTY: dict[str, Any] = {"imports": [], "words": [], "paths": [], "handlers": {}}
 TEST_TREES = frozenset({"cli", "packages", "services"})
 IMPORT = "import:"
@@ -113,10 +128,16 @@ def _absolute(name: str, call: ast.Call) -> str:
     return name
 
 
+def _name_of(node: ast.expr) -> str:
+    """The last name of a `name` or `a.b.name` expression, `""` for anything else."""
+    if isinstance(node, ast.Attribute):
+        return node.attr
+    return node.id if isinstance(node, ast.Name) else ""
+
+
 def _loads_by_name(func: ast.expr) -> bool:
     """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
-    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-    return name in NAME_LOADERS
+    return _name_of(func) in NAME_LOADERS
 
 
 def imported(module: ast.Module, package: str) -> set[str]:
@@ -163,19 +184,33 @@ def _references(node: ast.AST) -> set[str]:
     return found
 
 
-def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
-    """Each route handler of a router module: its `/a/b` keys and the names it uses."""
-    prefix: str | None = None
+def _router_prefixes(module: ast.Module) -> dict[str, str]:
+    """Each `APIRouter` variable of *module* and its literal prefix, or `""`."""
+    found: dict[str, str] = {}
     for node in ast.walk(module):
         if (
-            isinstance(node, ast.Call)
-            and getattr(node.func, "id", getattr(node.func, "attr", "")) == "APIRouter"
+            isinstance(node, ast.Assign | ast.AnnAssign)
+            and isinstance(node.value, ast.Call)
+            and _name_of(node.value.func) == "APIRouter"
         ):
-            prefix = prefix or ""
-            for keyword in node.keywords:
-                if keyword.arg == "prefix" and isinstance(keyword.value, ast.Constant):
-                    prefix = str(keyword.value.value)
-    if prefix is None:
+            prefix = next(
+                (
+                    str(keyword.value.value)
+                    for keyword in node.value.keywords
+                    if keyword.arg == "prefix"
+                    and isinstance(keyword.value, ast.Constant)
+                ),
+                "",
+            )
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found.update({_name_of(target): prefix for target in targets})
+    return found
+
+
+def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
+    """Each route handler of a router module: its `/a/b` keys and the names it uses."""
+    prefixes = _router_prefixes(module)
+    if not prefixes:
         return {}
     handlers: dict[str, dict[str, list[str]]] = {}
     for node in ast.walk(module):
@@ -190,10 +225,12 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
             )
             if (
                 isinstance(decorator, ast.Call)
-                and getattr(decorator.func, "attr", "") in ROUTE_METHODS
+                and isinstance(decorator.func, ast.Attribute)
+                and decorator.func.attr in ROUTE_METHODS
                 and isinstance(first, ast.Constant)
                 and isinstance(first.value, str)
             ):
+                prefix = prefixes.get(_name_of(decorator.func.value), "")
                 literal = [
                     p for p in (prefix + first.value).split("/") if p and p[0] != "{"
                 ]
@@ -552,21 +589,31 @@ def _without_docstrings(module: ast.Module) -> ast.Module:
 
 def _typing_only(node: ast.stmt) -> bool:
     """Whether *node* is an `if TYPE_CHECKING:` block, which never runs."""
-    return (
-        isinstance(node, ast.If)
-        and getattr(node.test, "id", getattr(node.test, "attr", "")) == "TYPE_CHECKING"
+    return isinstance(node, ast.If) and _name_of(node.test) == "TYPE_CHECKING"
+
+
+def _reached_unnamed(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether existing code can reach this new method unnamed: Python calls a dunder,
+    and a decorator that is not a plain one can register it, as a validator's does."""
+    dunder = node.name.startswith("__") and node.name.endswith("__")
+    return dunder or any(
+        _name_of(item.func if isinstance(item, ast.Call) else item)
+        not in PLAIN_DECORATORS
+        for item in node.decorator_list
     )
 
 
 @dataclass(frozen=True)
 class _Unit:
-    """One function, class header or top-level statement of a file."""
+    """One function, class header or top-level statement of a file; *reached* is the
+    class of a method that existing code would call without naming it."""
 
     shape: str
     names: frozenset[str]
     function: str
     references: frozenset[str]
     owner: str = ""
+    reached: str = ""
 
 
 def _units(source: str) -> dict[str, _Unit] | None:
@@ -577,6 +624,14 @@ def _units(source: str) -> dict[str, _Unit] | None:
         return None
     units: dict[str, _Unit] = {}
 
+    def free(key: str) -> str:
+        """*key*, numbered when an earlier piece has it: a setter repeats its getter."""
+        count, found = 1, key
+        while found in units:
+            count += 1
+            found = f"{key}@{count}"
+        return found
+
     def add(prefix: str, body: list[ast.stmt], owner: str | None) -> None:
         """Record the pieces of *body*, a class's methods under the class's name."""
         for node in body:
@@ -584,11 +639,12 @@ def _units(source: str) -> dict[str, _Unit] | None:
                 own = {node.name} if node.name not in GENERIC else set()
                 if not own and owner:
                     own = {owner}
-                units[prefix + node.name] = _Unit(
+                units[free(prefix + node.name)] = _Unit(
                     ast.dump(node),
                     frozenset(own),
                     node.name,
                     frozenset(_references(node)),
+                    reached=owner if owner and _reached_unnamed(node) else "",
                 )
             elif isinstance(node, ast.ClassDef):
                 header = ast.ClassDef(
@@ -626,7 +682,7 @@ def _units(source: str) -> dict[str, _Unit] | None:
                     bound = {owner}
                 digest = hashlib.blake2b(ast.dump(node).encode(), digest_size=8)
                 label = ",".join(sorted(bound)) or f"statement:{digest.hexdigest()}"
-                units[prefix + label] = _Unit(
+                units[free(prefix + label)] = _Unit(
                     ast.dump(node),
                     frozenset(bound),
                     "",
@@ -672,22 +728,28 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         if (key not in new and (not key.startswith(IMPORT) or unit.names & used))
         or (key in new and new[key].shape != unit.shape)
     ]
-    # A field added to a class that existed changes how that class is built.
+    # A field, dunder or registered method added to a class that existed changes it.
     grown = [
         key
         for key, unit in new.items()
-        if key not in old and unit.owner and f"{key.rpartition('.')[0]}#header" in old
+        if key not in old
+        and (unit.owner or unit.reached)
+        and f"{key.rpartition('.')[0]}#header" in old
     ]
     if not moved and not grown:
         # New definitions touch nothing existing; a new bare statement runs at import.
-        runs = any(key not in old and not unit.names for key, unit in new.items())
+        runs = any(
+            key not in old and not unit.names and not unit.function
+            for key, unit in new.items()
+        )
         return Change(path, frozenset(), behaves_differently=runs)
-    names: set[str] = {new[key].owner for key in grown}
+    added = {new[key].owner or new[key].reached for key in grown}
+    names: set[str] = set(added)
     for key in moved:
         names |= old[key].names
     fields = {name for key in moved if old[key].owner for name in old[key].names}
     classes = {old[key].owner for key in moved if old[key].owner}
-    classes |= {new[key].owner for key in grown}
+    classes |= added
     constants = {
         name
         for key in moved

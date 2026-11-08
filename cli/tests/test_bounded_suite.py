@@ -234,6 +234,22 @@ def test_only_the_lanes_free_now_are_used_and_the_run_says_so(
     assert "1 of 3 lanes free" in capsys.readouterr().out
 
 
+def test_a_capped_scope_holds_only_the_lanes_free_when_it_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A gate sized for four lanes with one free gets one lane's memory and core."""
+    monkeypatch.setattr(bounded_suite, "capped", lambda: True)
+    monkeypatch.setattr(bounded_suite, "free_slots", lambda: 1, raising=False)
+    started: list[list[str]] = []
+    monkeypatch.setattr(bounded_suite.os, "execvp", lambda f, a: started.append(a))
+    for name in (bounded_suite.INSIDE, "GE_TEST_MAX_LANES"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
+    bounded_suite.enter(bounded_suite.sized_budget(GATE, 100))
+    assert {"MemoryMax=1024M", "CPUQuota=100%"} <= set(started[0])
+    assert os.environ["GE_TEST_MAX_LANES"] == "1"
+
+
 def test_an_uncapped_gate_runs_at_a_lower_priority_with_pools_held_to_a_lane(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

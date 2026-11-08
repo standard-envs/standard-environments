@@ -109,6 +109,18 @@ def test_extra_lanes_come_only_from_free_slots(
         taken.close()
 
 
+def test_free_slots_counts_what_nobody_holds_and_keeps_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Looking takes no slot, so a second look and the next run find the same ones."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    held = suite_lock.acquire_slots(1, up_to=3)
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT - 3
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT - 3
+    held.close()
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT
+
+
 def test_two_runs_take_different_slots_and_a_full_pool_waits(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

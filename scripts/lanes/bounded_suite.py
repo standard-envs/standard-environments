@@ -28,6 +28,7 @@ if __package__ != "scripts.lanes":
 from scripts.suite_lock import (
     CloneLease,
     acquire_slots,
+    free_slots,
     make_gate_temp_dir,
     note_holder,
     serial_options,
@@ -56,6 +57,8 @@ MOST_LANES = 4
 #: Thread pools that size themselves by core count, held to a lane's cores where
 #: no cgroup holds the tree to its cores.
 POOLS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
+#: Lowers a run's lanes; a run sets it for the copy of itself its scope restarts.
+LANE_LIMIT = "GE_TEST_MAX_LANES"
 #: Set on a process already inside its budget, naming that budget.
 INSIDE = "GE_BOUNDED_SUITE"
 #: A lane's share of the budget in MB, which `rss_budget` holds where no cap does.
@@ -103,7 +106,7 @@ def sized_budget(budget: Budget, files: int) -> Budget:
 
 def limited_budget(budget: Budget) -> Budget:
     """Cap concurrent lanes while retaining each lane's memory and CPU allowance."""
-    value = os.environ.get("GE_TEST_MAX_LANES")
+    value = os.environ.get(LANE_LIMIT)
     if value is None:
         return budget
     try:
@@ -155,12 +158,22 @@ def wrapper(budget: Budget) -> list[str]:
     return prefix
 
 
+def held_to_free_lanes(budget: Budget) -> Budget:
+    """*budget* cut to the slots free now: the run takes its slots inside the scope this
+    sizes, so it looks first and leaves the restarted run the same lane count."""
+    if budget.lanes == 1 or (lanes := max(1, free_slots())) >= budget.lanes:
+        return budget
+    os.environ[LANE_LIMIT] = str(lanes)
+    return limited_budget(budget)
+
+
 def enter(budget: Budget) -> None:
     """Run this process again inside *budget* unless it already is; without a cap,
     each lane gets an even share that `rss_budget` holds it to."""
     if os.environ.get(INSIDE) == budget.name:
         return
     os.environ[INSIDE] = budget.name
+    budget = held_to_free_lanes(budget)
     if not capped():
         os.environ[SHARE] = str(budget.memory_mb // budget.lanes)
         for pool in POOLS:

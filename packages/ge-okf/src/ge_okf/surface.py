@@ -26,10 +26,13 @@ _MODULE_NAME = "ge_okf_surface_map"
 
 
 def load_surface_map(root: Path) -> ModuleType | None:
-    """The repository's surface map module, or `None` in a checkout without one."""
-    path = root / "scripts" / "surface_map.py"
+    """This tool's own map module, or `None` when *root* has no map script: the graph
+    hook runs on any checked-out branch, so the branch's copy is never imported."""
+    path = Path(__file__).resolve().parents[4] / "scripts" / "surface_map.py"
     spec = importlib.util.spec_from_file_location(_MODULE_NAME, path)
-    if not path.is_file() or spec is None or spec.loader is None:
+    if not (root / "scripts" / "surface_map.py").is_file() or not path.is_file():
+        return None
+    if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
     sys.modules[_MODULE_NAME] = module
