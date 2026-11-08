@@ -1042,8 +1042,8 @@ class PostgresDatasetPublisher:
         # `_upload_file` without ever acquiring the adapter's `_object_uploads`
         # semaphore, so these are bounded by the adapter's API-call bound
         # (`http_pool_size`, 10,000) -- *not* by `upload_concurrency`, which
-        # governs `put_dir_layered`, not `put_file`. The fan-out here is one
-        # coroutine per object with no cap of its own.
+        # governs `put_dir_layered` and the presence check, not `put_file`. The
+        # fan-out here is one coroutine per object with no cap of its own.
         #
         # `TaskGroup` rather than `gather`: `gather` hands the first exception
         # to its awaiter and leaves every sibling *running*, so a publication
