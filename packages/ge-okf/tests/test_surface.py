@@ -95,6 +95,25 @@ def test_surface_draws_the_change_its_tests_and_what_was_left_out(
     assert "services/api/tests: left out" in page
 
 
+def test_surface_ignores_commits_the_base_gained_since_the_branch_left_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A base that moved on still compares from where the branch left it."""
+    _git(repo, "branch", "main-line")
+    (repo / SOURCE).write_text("def count():\n    return 2\n")
+    _git(repo, "commit", "-qam", "branch change")
+    _git(repo, "checkout", "-q", "main-line")
+    (repo / "scripts/later.py").write_text("LATER = 1\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "landed after the branch left")
+    _git(repo, "checkout", "-q", "-")
+    monkeypatch.chdir(repo)
+    result = runner.invoke(app, ["surface", "main-line", "-o", "drawn.html"])
+    assert result.exit_code == 0, result.output
+    assert f"{SOURCE}  [count]  -> 1 tests" in result.output
+    assert "later.py" not in result.output
+
+
 def test_surface_refuses_a_base_git_does_not_know(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

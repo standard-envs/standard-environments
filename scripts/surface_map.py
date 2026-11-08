@@ -874,15 +874,21 @@ def explain(picked: Picked) -> str:
 
 
 def main() -> int:
-    """`--explain BASE HEAD` prints the selection; no arguments refreshes the map."""
+    """`--explain BASE` prints HEAD's selection; no arguments refreshes the map."""
     parser = argparse.ArgumentParser()
-    parser.add_argument("--explain", nargs=2, metavar=("BASE", "HEAD"))
+    parser.add_argument("--explain", metavar="BASE")
     args = parser.parse_args()
     tree = Path.cwd()
     if args.explain:
-        base, head = args.explain
+        git = ["git", "-C", str(tree)]
+        base = subprocess.run(
+            [*git, "merge-base", args.explain, "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         names = subprocess.run(
-            ["git", "-C", str(tree), "diff", "--name-only", base, head],
+            [*git, "diff", "--name-only", base, "HEAD"],
             check=True,
             capture_output=True,
             text=True,

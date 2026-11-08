@@ -78,6 +78,17 @@ def add_code_layer(builder: KnowledgeGraphBuilder, root: Path) -> None:
             builder._add_edge(_aimed_at(test, source, "aimed"))
 
 
+def branch_point(root: Path, base: str) -> str:
+    """The commit where the checkout left *base*, so later commits on it don't count."""
+    found = subprocess.run(
+        ["git", "-C", str(root), "merge-base", base, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return found.stdout.strip()
+
+
 def changed_paths(root: Path, base: str) -> list[str]:
     """The files that differ between *base* and the checked-out commit."""
     listed = subprocess.run(

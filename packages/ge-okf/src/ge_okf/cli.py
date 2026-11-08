@@ -35,7 +35,12 @@ from ge_okf.graph import (
 )
 from ge_okf.impact import ImpactConfigurationError, check_impact
 from ge_okf.parser import OKFParser
-from ge_okf.surface import changed_paths, draw_surface, load_surface_map
+from ge_okf.surface import (
+    branch_point,
+    changed_paths,
+    draw_surface,
+    load_surface_map,
+)
 from ge_okf.validator import (
     ValidationProfile,
     find_repo_root,
@@ -560,11 +565,12 @@ def surface_cmd(
         err_console.print("[bold red]error:[/bold red] no scripts/surface_map.py here.")
         raise typer.Exit(code=2)
     try:
-        paths = changed_paths(root, base)
+        start = branch_point(root, base)
+        paths = changed_paths(root, start)
     except subprocess.CalledProcessError as exc:
         err_console.print(f"[bold red]error:[/bold red] {exc.stderr.strip()}")
         raise typer.Exit(code=2) from exc
-    picked = module.pick(root, base, paths)
+    picked = module.pick(root, start, paths)
     builder = KnowledgeGraphBuilder(workspace_root=root, name=f"surface of {base}")
     draw_surface(builder, module, picked)
     builder.export_html(output, hidden_domains=[])
