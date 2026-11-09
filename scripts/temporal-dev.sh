@@ -41,7 +41,7 @@ if [[ ! -f "${ARCHIVE}" ]] \
   TEMPORAL_TMP="$(mktemp -d "${STAGING_ROOT}/download.XXXXXX")"
   readonly TEMPORAL_TMP
   trap 'rm -rf -- "${TEMPORAL_TMP}"' EXIT
-  curl --fail --location --proto '=https' --tlsv1.2 \
+  curl --fail --location --retry 5 --retry-delay 2 --proto '=https' --tlsv1.2 \
     "https://github.com/temporalio/cli/releases/download/v${VERSION}/temporal_cli_${VERSION}_${OS}_${ARCH}.tar.gz" \
     --output "${TEMPORAL_TMP}/temporal.tar.gz"
   printf '%s  %s\n' "${EXPECTED}" "${TEMPORAL_TMP}/temporal.tar.gz" \
