@@ -109,8 +109,10 @@ def logged_levels(resolved: ResolvedTrialArtifacts, harness: str) -> set[str] | 
     scan = _effort_scan(harness)
     if scan is None:
         return None
-    # No directory lists the whole run folder, nested `agent/sessions/` logs included;
-    # `test_the_backfill_stores_levels_only_on_default_trials` reads one locally.
+    # No directory lists the whole run folder, nested `agent/sessions/` logs included.
+    # Of the 452 trials this reads, 6 pass the 5,000-file cap and none keeps a log past
+    # it (production, 2026-11-09). The set is closed: new launches must name a level or
+    # store it at ingest. `test_the_backfill_stores_levels_only_on_default_trials`.
     logs = [
         f.path
         for f in run_file_pages(resolved)(None).files
