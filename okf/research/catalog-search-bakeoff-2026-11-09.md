@@ -34,7 +34,7 @@ generated:
 
 # Catalog search bake-off
 
-Tantivy won. On the real public catalog its slowest search took 142 ms one at a time and 1.44 s with 200 searches running at once, and it did no database work. No production code changed in this work, and the build is planned separately.
+Tantivy won. On the real public catalog, excluding full-sentence queries, its slowest search took 142 ms one at a time and 1.44 s with 200 searches running at once, and it did no database work. Sentences reached 986 ms one at a time. No production code changed in this work, and the build is planned separately.
 
 ## Why this was measured
 
@@ -46,7 +46,7 @@ The cost comes from how the statement is written, so it applies to any term:
 - The `OR` spans two tables, which makes it a join filter that neither table's index can serve.
 - Six task columns are matched with unindexed `ILIKE`.
 - One term reached three text sources across two statements in `services/api/src/ge_api/services/dataset_reads.py`.
-- `Broker.post` in `packages/ge-core/src/ge_core/plugin_session.py` retried the timed-out call up to five times, and the database kept working after each caller left. Five orphaned queries ran 32 to 40 minutes before they were cancelled.
+- `Broker.post` in `packages/ge-core/src/ge_core/plugin_session.py` treats its 120 s request timeout as the API being away and retries until the runtime's idle time runs out. This call was sent five times, and the database kept working after each caller left. The five orphaned queries ran 32 to 40 minutes before they were cancelled.
 
 The principal required a design that works for any term, looks each term up once, and adds no database load.
 
@@ -54,7 +54,7 @@ The principal required a design that works for any term, looks each term up once
 
 - **Data.** One read-only production export, 18.7 s: 169,620 public tasks, 169,615 with generated metadata, and 287 benchmarks. Each task's text is its searchable columns plus its generated `search_text` lines. The vocabulary is 515,617 tokens.
 - **Queries.** One fixed set of 969 from the real vocabulary, drawn with a fixed seed and run once per measurement: 600 single words (100 from each of six frequency bands), 100 substrings, 100 two-word, 50 three-word, 30 with punctuation (`c++`, `node.js`, `.net`), 30 with no match, 28 taxonomy labels, 20 short (`ai`, `go`, `r`) and 11 full-sentence asks from the builder eval cases.
-- **Answer key.** A full scan where every query word must appear as a case-insensitive substring, the meaning `ILIKE` has today. It covers the 958 queries that are not sentences.
+- **Answer key.** A full scan where every query word must appear as a case-insensitive substring. Today's search matches the whole query as one phrase within a field, so all-words matching is a planned change and these totals do not show unchanged results for multi-word queries. The key covers the 958 queries that are not sentences.
 - **What a search returned.** The matching set, per-benchmark counts and a fair-sample first page of 100. File candidates did the counting outside the index, and their times include it.
 - **Machine.** Apple M5 Max, 18 cores, 128 GB. Local Postgres 18.6 with 128 MB `shared_buffers`, shared with other sessions. Production is Postgres 18.4 with about 4.3 GB. Page counts are `EXPLAIN (ANALYZE, BUFFERS)` hits plus reads, which count pages touched whatever the buffer size.
 - **Not judged.** Index build time, because the index is rebuilt only when the catalog changes.
