@@ -3881,6 +3881,54 @@ def test_a_saved_key_judge_reaches_the_gateway_on_its_own_key(
     assert "sk-judge-runtime" not in agent.env.values()
 
 
+def test_a_verifier_allowlist_gains_the_judges_gateway_host(tmp_path: Path) -> None:
+    """A task cannot name this deployment's gateway, so the run adds its host."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        harbor_job_config={"verifier": {"env": {"KEEP": "1"}}},
+        extra_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+        judge_gateway_runtime=GatewayRuntime(
+            key="sk-judge-runtime", base_url="https://gw.test:4000"
+        ),
+    )
+
+    config = LocalHarborRunner(tmp_path, harbor_bin="true")._render_config(spec)
+
+    assert config["verifier"] == {
+        "env": {"KEEP": "1"},
+        "extra_allowed_hosts": ["gw.test"],
+    }
+
+
+def test_a_judge_on_the_agents_gateway_gets_the_same_host(tmp_path: Path) -> None:
+    """Self-hosted and platform judges share the agent's gateway key and its host."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        extra_env={"REWARDKIT_JUDGE": "openai/sh-1a2b3c4d-llama"},
+        gateway_runtime=GatewayRuntime(key="sk-run", base_url="https://gw.test"),
+    )
+
+    config = LocalHarborRunner(tmp_path, harbor_bin="true")._render_config(spec)
+
+    assert config["verifier"]["extra_allowed_hosts"] == ["gw.test"]
+
+
+def test_a_cli_judge_adds_no_verifier_host(tmp_path: Path) -> None:
+    """A CLI judge reaches vendor hosts its task already lists."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        extra_env={"REWARDKIT_JUDGE": "claude-code"},
+        gateway_runtime=GatewayRuntime(key="sk-run", base_url="https://gw.test"),
+    )
+
+    config = LocalHarborRunner(tmp_path, harbor_bin="true")._render_config(spec)
+
+    assert "extra_allowed_hosts" not in (config.get("verifier") or {})
+
+
 def test_a_saved_key_judge_refuses_to_carry_the_raw_key_too(tmp_path: Path) -> None:
     from ge_core.ports.gateway_route import GatewayRuntime
 

@@ -737,6 +737,10 @@ def _safe_options(
         verifier_controls = {
             name: value for name, value in verifier.items() if name != "env"
         }
+        hosts = verifier_controls.get("extra_allowed_hosts")
+        # The runner adds the one gateway host a gateway judge calls.
+        if verifier_channel is not None and type(hosts) is list and len(hosts) == 1:
+            del verifier_controls["extra_allowed_hosts"]
         if not _uses_only_defaults(verifier_controls, _VERIFIER_CONTROL_DEFAULTS) or (
             "env" in verifier
             and not _safe_retained_env(

@@ -48,6 +48,7 @@ from functools import partial
 from itertools import islice
 from pathlib import Path
 from typing import Any, cast
+from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
 import yaml
@@ -338,6 +339,22 @@ def _admit_harness_version(harness: str, kwargs: dict[str, Any]) -> dict[str, st
             )
         pins[release.digests_kwarg] = str(digests)
     return pins
+
+
+def _judge_on_agent_gateway(spec: JobSpec) -> bool:
+    """Whether this job's judge calls the gateway on the agent's key."""
+    route = spec.extra_env.get("REWARDKIT_JUDGE", "")
+    return spec.gateway_runtime is not None and (
+        is_self_hosted_judge_route(route) or is_cheaperinference_judge_route(route)
+    )
+
+
+def _judge_gateway_host(spec: JobSpec) -> str | None:
+    """The gateway host this job's judge calls; None when it calls no gateway."""
+    runtime = spec.judge_gateway_runtime or (
+        spec.gateway_runtime if _judge_on_agent_gateway(spec) else None
+    )
+    return urlparse(runtime.base_url).hostname if runtime is not None else None
 
 
 def _continuation_applied(config: dict[str, Any]) -> frozenset[str]:
@@ -687,6 +704,13 @@ class LocalHarborRunner:
         # One environment serves every agent: no agent's model host is a setup host.
         setup_hosts = [host for host in setup_hosts if host not in model_hosts]
         environment["extra_allowed_hosts"] = list(dict.fromkeys(setup_hosts))
+        if (judge_host := _judge_gateway_host(spec)) is not None:
+            # A task cannot name this deployment's gateway. Harbor merges the host into
+            # an allowlist only, so public and offline verifiers keep their policy.
+            config["verifier"] = {
+                **(config.get("verifier") or {}),
+                "extra_allowed_hosts": [judge_host],
+            }
         if source_image_builds:
             build_state = self._work_dir / ".image-builds" / str(spec.job_id)
             build_state.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -967,11 +991,7 @@ class LocalHarborRunner:
             agent_platform_env = platform_env
         agent_env = dict(agent_platform_env)
         verifier_env = dict(platform_env)
-        _judge_route = spec.extra_env.get("REWARDKIT_JUDGE", "")
-        _judge_on_gateway = spec.gateway_runtime is not None and (
-            is_self_hosted_judge_route(_judge_route)
-            or is_cheaperinference_judge_route(_judge_route)
-        )
+        _judge_on_gateway = _judge_on_agent_gateway(spec)
         if _judge_on_gateway and spec.judge_credential is not None:
             # Applying it would replace the gateway environment and spend
             # outside the gateway's accounting (CodeRabbit, PR 431).

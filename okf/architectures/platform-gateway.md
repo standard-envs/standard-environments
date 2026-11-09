@@ -718,6 +718,9 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   `activate_gateway`. The grader gets its own virtual key (`JobSpec.judge_gateway_runtime`,
   `SecretPayload`, scrubbed like the agent's), whatever the agent runs on, so agent and judge
   spend stay apart. The launch does not resolve the JUDGE binding into the grader's environment.
+  A task cannot name this deployment's gateway, so `local_runner` writes its host to Harbor's
+  `verifier.extra_allowed_hosts` for every judge that calls the gateway; Harbor merges it into a
+  verifier allowlist only, and public and offline verifiers keep their policy.
   When the job ends the worker marks the route ended, and the reconcile that revokes plugin
   keys revokes this one. Because the launch does this, fresh runs, retries, regrades, rounds
   and added judges share one path. A new provider becomes a judge with an upstream row alone,
