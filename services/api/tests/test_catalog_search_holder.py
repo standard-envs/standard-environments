@@ -140,6 +140,38 @@ async def test_leftovers_are_gone_before_any_notice_can_start_a_load(tmp_path) -
     assert not leftover.exists()
 
 
+async def test_a_slow_first_load_cannot_replace_a_newer_version(parts) -> None:
+    """A ready notice during the first download must leave the newest one served."""
+    holder, sessions, storage, _ = parts
+    storage.version("sha256:old", 1)
+    storage.version("sha256:new", 2)
+    sessions.digest = "sha256:old"
+    arrived, release = asyncio.Event(), asyncio.Event()
+    extract = storage.extract_dir
+
+    async def slow_old_version(digest: str, target: Path) -> None:
+        """Hold the old version's download open until the newer one has had its turn."""
+        if digest == "sha256:old":
+            arrived.set()
+            await release.wait()
+        await extract(digest, target)
+
+    storage.extract_dir = slow_old_version
+    starting = asyncio.create_task(holder.start())
+    await arrived.wait()
+    sessions.digest = "sha256:new"
+    holder.receive_ready(None, 0, "", "")
+    for _ in range(200):
+        if holder.index is not None:
+            break
+        await asyncio.sleep(0.005)
+    release.set()
+    await starting
+    await _settled(holder)
+
+    assert holder.index.digest == "sha256:new"
+
+
 async def test_no_holder_at_all_is_unavailable() -> None:
     """A process that never started serving answers the same way."""
     set_catalog_search(None)

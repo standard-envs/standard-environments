@@ -85,6 +85,9 @@ class CatalogSearchUnavailable(HTTPException):
 def split_words(q: str) -> tuple[str, ...]:
     """The lowercase words of *q*, each a substring a task must hold; one too long for
     one regex becomes consecutive pieces, each of which must appear."""
+    # Review: a word past 100 characters can match text holding only its pieces, so it
+    # may return extra rows and never misses one. Checking the whole word would need
+    # the text, which the index does not store.
     return tuple(
         dict.fromkeys(
             word[start : start + _CHUNK_CHARACTERS]
@@ -372,6 +375,7 @@ class CatalogSearchHolder:
         self._storage = storage
         self._root = root
         self.index: CatalogIndex | None = None
+        self._loading = asyncio.Lock()
         self._loader = _OnePass(self._load, "loading the index")
         self._asker = _OnePass(ask_for_build, "asking for a build")
 
@@ -403,6 +407,11 @@ class CatalogSearchHolder:
         self._asker.wake()
 
     async def _load(self) -> None:
+        """One load at a time, so a slow one cannot put an older version back."""
+        async with self._loading:
+            await self._load_newest()
+
+    async def _load_newest(self) -> None:
         """Extract and open the newest version unless this process already serves it."""
         async with self._sessionmaker() as session:
             digest = await session.scalar(

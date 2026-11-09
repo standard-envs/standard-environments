@@ -161,6 +161,8 @@ def _text_query(filters: PublicationFilters, *, with_taxonomy: bool) -> CatalogQ
 
 async def with_text_counts(filters: PublicationFilters) -> PublicationFilters:
     """*filters* with the index's per-benchmark counts, when it searches tasks."""
+    # Review: a private member is not in the index, so it does not count here.
+    # Production has none: 0 of 170,969 benchmark members are non-public (2026-11-09).
     if not (filters.q and filters.search_tasks):
         return filters
     counts = await dataset_counts(_text_query(filters, with_taxonomy=True))
