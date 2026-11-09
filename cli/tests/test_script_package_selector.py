@@ -4,7 +4,6 @@ import subprocess
 
 import pytest
 
-from scripts import coverage_map
 from scripts import run_touched_tests as gate
 
 
@@ -95,7 +94,6 @@ def test_comma_separated_plugin_string_selects_each_reader(
         target.write_text(source)
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     path = f"scripts/lanes/{name}.py"
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", path], check=True)
@@ -154,146 +152,36 @@ def test_nested_package_keeps_direct_relative_and_new_test_readers(
         cwd=tmp_path,
         check=True,
     )
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-    ).stdout.strip()
     monkeypatch.chdir(tmp_path)
-    recorded = coverage_map.CoverageMap(
-        commit=commit,
-        recorded="2026-11-06T00:00:00+00:00",
-        files={
-            "scripts/example_package/consumer.py": (
-                "services/worker/tests/test_relative.py",
-            )
-        },
-    )
-    readers = gate._readers_by_import("scripts/example_package/python.py", recorded)
-    assert set(readers) == {
+    module = "scripts/example_package/python.py"
+    assert gate.touched_surfaces([module])[0] == [
+        gate.TEMP_GUARD,
         "cli/tests/test_direct.py",
-        "services/worker/tests/test_relative.py",
-    }
-    package_readers = gate._readers_by_import(
-        "scripts/example_package/__init__.py", recorded
-    )
+    ]
+    package = gate.touched_surfaces(["scripts/example_package/__init__.py"])[0]
     assert {
         "cli/tests/test_direct.py",
         "services/worker/tests/test_relative.py",
-    } <= set(package_readers)
-    assert "cli/tests/test_unrelated.py" not in package_readers
+    } <= set(package)
+    assert "cli/tests/test_unrelated.py" not in package
 
     new = tmp_path / "services/worker/tests/test_new.py"
     new.write_text("from scripts.example_package.python import VALUE\n")
     subprocess.run(["git", "add", str(new)], cwd=tmp_path, check=True)
     gate._suite_texts.cache_clear()
-    gate._tracked_python_files.cache_clear()
-    gate._module_files.cache_clear()
-    gate._package_map.cache_clear()
-    gate._test_module_imports.cache_clear()
-    gate._module_importers.cache_clear()
-    gate._import_names.cache_clear()
-    gate._importers.cache_clear()
-    readers = gate._readers_by_import("scripts/example_package/python.py", recorded)
-    assert "services/worker/tests/test_new.py" in readers
-    monkeypatch.setattr(gate, "coverage_map", lambda: recorded)
-    mapped = gate.mapped_readers(
-        "scripts/example_package/python.py",
-        reader_lookup=lambda _: ["cli/tests/test_direct.py"],
-    )
-    assert mapped == ["cli/tests/test_direct.py", "services/worker/tests/test_new.py"]
+    assert gate.touched_surfaces([module])[0] == [
+        gate.TEMP_GUARD,
+        "cli/tests/test_direct.py",
+        "services/worker/tests/test_new.py",
+    ]
 
 
-def test_nested_pytest_plugin_selects_direct_and_runner_readers(tmp_path, monkeypatch):
-    """Literal pytest plugin arguments link nested plugin modules to their readers."""
-    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
-    files = {
-        "scripts/lanes/rss_budget.py": "VALUE = 1\n",
-        "scripts/lanes/coverage_calls.py": "VALUE = 1\n",
-        "scripts/lanes/dotted_plugin.py": "VALUE = 1\n",
-        "scripts/lanes/attached_plugin.py": "VALUE = 1\n",
-        "scripts/lanes/runner.py": 'args = ["-p", "rss_budget"]\n',
-        "packages/x/src/pkg/scripts/run.py": "VALUE = 1\n",
-        "cli/tests/test_runner.py": "from scripts.lanes.runner import args\n",
-        "cli/tests/test_plugin.py": 'args = ["-p", "coverage_calls"]\n',
-        "cli/tests/test_package.py": "from pkg.scripts.run import VALUE\n",
-        "services/worker/tests/test_dotted.py": (
-            'args = ["-p", "scripts.lanes.dotted_plugin"]\n'
-        ),
-        "services/api/tests/test_attached.py": 'args = ["-pattached_plugin"]\n',
-        "cli/tests/test_unrelated.py": 'value = "rss_budget"\n',
-    }
-    for name, content in files.items():
-        target = tmp_path / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content)
-    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-    monkeypatch.chdir(tmp_path)
-    assert gate.import_readers("scripts/lanes/rss_budget.py") == [
-        "cli/tests/test_runner.py"
-    ]
-    assert gate.import_readers("scripts/lanes/coverage_calls.py") == [
-        "cli/tests/test_plugin.py"
-    ]
-    assert gate.import_readers("packages/x/src/pkg/scripts/run.py") == [
-        "cli/tests/test_package.py"
-    ]
-    assert gate.import_readers("scripts/lanes/dotted_plugin.py") == [
-        "services/worker/tests/test_dotted.py"
-    ]
-    assert gate.import_readers("scripts/lanes/attached_plugin.py") == [
-        "services/api/tests/test_attached.py"
-    ]
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
-    assert (
-        "cli/tests/test_runner.py"
-        in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
-    )
-    subprocess.run(
-        ["git", "rm", "-q", "-f", "scripts/lanes/attached_plugin.py"], check=True
-    )
-    gate._tracked_python_files.cache_clear()
-    gate._module_files.cache_clear()
-    gate._package_map.cache_clear()
-    gate._import_names.cache_clear()
-    gate._importers.cache_clear()
-    gate._pytest_plugin_importers.cache_clear()
-    gate._launcher_reads.cache_clear()
-    assert (
-        "services/api/tests/test_attached.py"
-        in gate.touched_surfaces(["scripts/lanes/attached_plugin.py"])[0]
-    )
-    assert (
-        "cli/tests/test_plugin.py"
-        in gate.touched_surfaces(["scripts/lanes/coverage_calls.py"])[0]
-    )
-    subprocess.run(
-        ["git", "rm", "-q", "-f", "scripts/lanes/rss_budget.py"],
-        cwd=tmp_path,
-        check=True,
-    )
-    gate._tracked_python_files.cache_clear()
-    gate._module_files.cache_clear()
-    gate._package_map.cache_clear()
-    gate._import_names.cache_clear()
-    gate._importers.cache_clear()
-    gate._pytest_plugin_importers.cache_clear()
-    gate._launcher_reads.cache_clear()
-    assert (
-        "cli/tests/test_runner.py"
-        in gate.touched_surfaces(["scripts/lanes/rss_budget.py"])[0]
-    )
-
-
-@pytest.mark.parametrize("map_mode", ["none", "has_target", "missing_target"])
 @pytest.mark.parametrize("initializer", [False, True])
 @pytest.mark.parametrize("deleted", [False, True])
 def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
-    tmp_path, monkeypatch, map_mode, initializer, deleted
+    tmp_path, monkeypatch, initializer, deleted
 ):
-    """Package plugins reach declaring suites with or without a coverage map."""
+    """Package plugins reach the suites declaring them, even once deleted."""
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     plugin = "packages/example/src/example/pytest_plugin.py"
     target = "packages/example/src/example/__init__.py" if initializer else plugin
@@ -330,24 +218,7 @@ def test_package_pytest_plugin_selects_cross_suite_readers_when_deleted(
         cwd=tmp_path,
         check=True,
     )
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     monkeypatch.chdir(tmp_path)
-    recorded = coverage_map.CoverageMap(
-        commit,
-        "2026-11-06T00:00:00+00:00",
-        {target: ("packages/example/tests/test_owner.py",)}
-        if map_mode == "has_target"
-        else {},
-    )
-    monkeypatch.setattr(
-        gate, "coverage_map", lambda: None if map_mode == "none" else recorded
-    )
     if deleted:
         subprocess.run(["git", "rm", "-q", target], check=True)
     roots, _, unknown = gate.touched_surfaces([target])
@@ -375,7 +246,6 @@ def test_root_conftest_plugin_selects_all_test_roots(tmp_path, monkeypatch, trac
     if tracked:
         subprocess.run(["git", "add", "conftest.py"], cwd=tmp_path, check=True)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     plugin = "scripts/lanes/example_plugin.py"
     for deleted in (False, True):
         if deleted:
@@ -419,7 +289,6 @@ def test_no_map_selects_nested_script_import_reader(tmp_path, monkeypatch, delet
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", path], check=True)
     roots, _, _ = gate.touched_surfaces([path])
@@ -452,7 +321,6 @@ def test_literal_child_script_reference_selects_its_launcher(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", path], check=True)
     roots, _, _ = gate.touched_surfaces([path])
@@ -495,7 +363,6 @@ def test_literal_child_script_after_interpreter_options(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", path], check=True)
     roots, _, _ = gate.touched_surfaces([path])
@@ -523,7 +390,6 @@ def test_literal_augmented_pytest_plugin_declaration_selects_reader(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     roots, _, _ = gate.touched_surfaces([path])
     assert suite in roots
     assert not gate._pytest_plugins("pytest_plugins += dynamic\n")
@@ -547,7 +413,6 @@ def test_changed_runnable_pytest_plugin_selects_declaring_tests(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     calls = []
     monkeypatch.setattr(gate, "run", lambda command: calls.append(command))
     if deleted:
@@ -579,7 +444,6 @@ def test_non_src_script_initializer_keeps_canonical_import_readers(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", initializer], check=True)
     roots, _, unknown = gate.touched_surfaces([initializer])
@@ -590,10 +454,9 @@ def test_non_src_script_initializer_keeps_canonical_import_readers(
 
 
 @pytest.mark.parametrize("plugin_kind", ["script", "package"])
-@pytest.mark.parametrize("mapped", [False, True])
 @pytest.mark.parametrize("deleted", [False, True])
 def test_launched_plugin_runner_selects_its_test_reader(
-    tmp_path, monkeypatch, plugin_kind, mapped, deleted
+    tmp_path, monkeypatch, plugin_kind, deleted
 ):
     """Literal plugin runners retain their launched readers, even after deletion."""
     plugin = (
@@ -635,16 +498,7 @@ def test_launched_plugin_runner_selects_its_test_reader(
         cwd=tmp_path,
         check=True,
     )
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     monkeypatch.chdir(tmp_path)
-    recorded = coverage_map.CoverageMap(commit, "2026-11-06T00:00:00+00:00", {})
-    monkeypatch.setattr(gate, "coverage_map", lambda: recorded if mapped else None)
     if deleted:
         subprocess.run(["git", "rm", "-q", plugin], check=True)
     assert reader in gate.launchers_reading(runner)
@@ -687,13 +541,6 @@ def test_plugin_only_launcher_admits_a_package_plugin_rename(tmp_path, monkeypat
         cwd=tmp_path,
         check=True,
     )
-    commit = subprocess.run(
-        ["git", "rev-parse", "HEAD"],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.strip()
     subprocess.run(["git", "mv", old, new], cwd=tmp_path, check=True)
     rename = subprocess.run(
         ["git", "diff", "--cached", "--name-status", "-M"],
@@ -705,11 +552,6 @@ def test_plugin_only_launcher_admits_a_package_plugin_rename(tmp_path, monkeypat
     assert rename == f"R100\t{old}\t{new}"
     (tmp_path / runner).write_text('args = ["-p", "example.new"]\n')
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(
-        gate,
-        "coverage_map",
-        lambda: coverage_map.CoverageMap(commit, "2026-11-06T00:00:00+00:00", {}),
-    )
     roots, _, unknown = gate.touched_surfaces(
         [old, new, runner], changes=(("R100", old, new),)
     )
@@ -741,7 +583,6 @@ def test_tracked_root_pyproject_addopts_selects_plugin_readers(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     if deleted:
         subprocess.run(["git", "rm", "-q", "-f", plugin], check=True)
     roots, _, unknown = gate.touched_surfaces([plugin])
@@ -766,7 +607,6 @@ def test_pyproject_addopts_does_not_treat_quoted_flag_text_as_plugin(
         },
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     assert "services/worker/tests" not in gate.touched_surfaces([plugin])[0]
 
 
@@ -784,5 +624,4 @@ def test_untracked_root_pyproject_does_not_add_plugin_readers(tmp_path, monkeypa
         '[tool.pytest.ini_options]\naddopts = "-p example.plugin"\n'
     )
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(gate, "coverage_map", lambda: None)
     assert "services/worker/tests" not in gate.touched_surfaces([plugin])[0]

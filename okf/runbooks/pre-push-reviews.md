@@ -15,12 +15,13 @@ sources:
   - "scripts/run_zero_tests.py"
   - "cli/tests/test_zero_node_checks.py"
   - "scripts/import_cache.py"
-  - "scripts/coverage_map.py"
+  - "scripts/surface_map.py"
+  - "packages/ge-okf/src/ge_okf/surface.py"
   - "scripts/lanes/bounded_suite.py"
   - "cli/tests/test_bounded_suite.py"
   - "cli/tests/test_bounded_suite_cleanup.py"
   - "cli/tests/test_bounded_suite_lock.py"
-  - "cli/tests/test_coverage_map.py"
+  - "cli/tests/test_surface_map.py"
   - "cli/tests/test_prepush_scope.py"
   - "cli/tests/test_script_package_selector.py"
   - ".githooks/pre-push"
@@ -129,42 +130,72 @@ Check the transcript for the plugin reads before claiming a toolkit review.
 
 Verification covers changed files and directly affected behavior, plus relevant
 shared contracts and static checks. Package ownership alone does not authorize
-running every API, worker or web test. Push through the hook: it selects the
-changed tests, the tests that name each changed path, the tests the coverage map
-recorded calling each changed source file, and the tests whose child Python processes
-import it, and its printed selection, including the map's commit and age, is the
-record. A source file no recorded test called selects the tests naming or importing
-it and the recorded readers of immediate importers. Only when those readers
-are absent do transitive imports and reached conftest folders supply readers. A package
-initializer includes tests importing that package or its submodules. With a usable
-map, a source change must have at least one confirmed reader: a recorded test,
-a test importing or naming it, a selected test reached through its conftest,
-or a test whose child Python imports it. Support-file launches count only when
-a runnable test reaches that helper. Generic
-guards and tests added only because they changed since the map do not supply that
-link. A file under a `GENERATED_TREES` row (the run-analysis eval
-tasks `generate.py` writes) is owned by the test that rebuilds that tree and compares
-it, so a new eval case's copied scripts are not refused; the next generator is a row. These static import, named-path and launcher links are conservative candidates,
-not proof that the source executed; dead or type-only imports can still select a
-test. The map records historical execution; this dependency-link gate does not
-prove current runtime coverage of every changed file. A missing link stops the
+running every API, worker or web test. Push through the hook. Before any test runs it
+remaps the pushed tree from the code (`scripts/surface_map.py`, under a second warm):
+only tracked Python files whose bytes changed are read again, into
+`ge-surface-map.json` in the git common directory.
+
+Each changed source file is then compared with the push's base. A comment,
+docstring, `__all__`, new function, new constant or new class changes no behaviour
+and selects no test of its own. A new `__init__.py` selects the tests importing its
+folder, which now run it first, and a deleted file selects every test still importing it. A field added to an existing class changes how that
+class is built and names the class. So does a dunder or a method under a registering
+decorator (any but `@property`, `@staticmethod` and the like), because existing code
+reaches it unnamed. A new method that only overrides an inherited one is not seen: the
+file alone cannot say that a base defines the name. A private helper counts as its
+public callers, since no other file names it. A changed module constant counts as the
+code and constants built from it, for the same reason, and a moved file counts as changed throughout.
+
+The hook selects the changed tests, the tests that name each changed path, and the
+tests whose child Python starts the file: its `-m` target, a script it runs, or what a
+`-c` snippet imports. A child importing the file further down only passes through it,
+unless the file was deleted, which crashes every child importing it. The hook prints
+the tests these rules add after the map's own selection. From the map, a file whose
+behaviour changed adds:
+
+1. Tests calling a route whose handler uses a changed name.
+2. Tests aimed at the file. A test is aimed at the three files it links to that the
+   fewest other tests link to, leaving out any file 100 or more tests link to unless
+   the test is named after it. A test that only imports the file must also mention a
+   changed name.
+3. For a package initializer, tests importing anything from that package.
+4. Only if those find nothing: tests aimed at a file importing it that uses a changed
+   name, then any test linking to it, then the nearest importer with tests, one hop
+   at a time, stopping at the first hop that has any. A nested `conftest.py` importing
+   the file runs its folder; a test root's own conftest does not run the root.
+
+`ge-okf surface <base>` draws the same selection as graph nodes (`okf/surface.html`),
+and `ge-okf graph` adds a layer linking each test to the files it is aimed at. The
+hook prints what the push touched, what moved in each file, the tests chosen and how
+many tests only pass through the code, and that printed selection is the record.
+A bug visible only in a test that merely passes through the changed code is not caught
+before the push, and no other automatic run covers those tests. When one gets past,
+its real diff becomes a test in `cli/tests/test_surface_map.py` and the rule is fixed.
+
+A source change must have at least one test reaching it: a link in the map, a test
+importing or naming it, a nested conftest importing it, or a test whose child Python
+imports it. The full import walk answers only that yes-or-no question, since from a
+hub file it reaches 600 tests. Support-file launches count only when a runnable test
+reaches that helper. Generic guards do not supply that link. A missing link stops the
 push before checks start; add an affected test that imports or reads the source.
-Empty initializers also require links: adding or
-removing one can change package resolution.
+A file under an `OWNED_TREES` row is owned by that row's test: the run-analysis eval
+tasks by the test that rebuilds and compares them, migrations by
+`services/api/tests/test_migrations.py`. Any other Python file a plugin's tests cannot
+import runs that plugin's own suite; the next tree is a row. These static links are
+candidates, not proof that the source executed. Empty initializers also require
+links: adding or removing one can change package resolution.
 
 Version-2 push manifests retain the base/head commits, Git status and paired
 rename paths; legacy manifests remain accepted without inferred rename identity.
 Both names keep their normal readers, and every reader supporting rename admission
 is included in the selected execution. Python tooling includes named, child-Python
-and recorded/import readers; the CLI suite is its fallback when none are found.
+and map readers; the CLI suite is its fallback when no test links to it.
 Nested script packages use their full import names rather than generic basenames;
 non-src `scripts` initializers keep the canonical package name.
 Literal child Python filenames select same-named scripts without resolving a dynamic
-working directory. Without a map, nested script imports also select their readers.
-Literal pytest plugin declarations and `-p` arguments select script and package
-module readers, including tests launching a declaring helper, even when the plugin
-was deleted; those readers also admit a source
-without a recorded map entry. A tracked root conftest or literal root pyproject
+working directory. Literal pytest plugin declarations and `-p` arguments select script
+and package module readers, including tests launching a declaring helper, even when
+the plugin was deleted. A tracked root conftest or literal root pyproject
 pytest `addopts` selects every affected test root. Other pytest configuration
 sources, dynamic options and pytest entry-point aliases require manual review.
 A bare plugin declaration string may contain comma-separated names; literal
@@ -179,29 +210,24 @@ true deletions, test/document destinations and unlinked replacements supply no
 such proof. Exact Git path spellings preserve case-only renames on case-insensitive
 filesystems while retaining old-name import readers.
 
-With no map, or one
-from a commit this clone lacks, a source file selects its owning suite and every test whose imports reach
-it through any chain of first-party modules and helpers (a literal
-`importlib.import_module` counts as an import), a reached `conftest.py` selecting
-its folder, and always its owning suite, since a computed loader
-is invisible to the scan. On ten
-merged PRs that import graph missed none of the map's tests but picked about 600
-test files a PR against the map's 190 (2026-11-04), so the map stays. The hook also
-prints how many tests the last recording found red and which are newly red, so a
-test the selection skipped still surfaces. Push with `--no-verify` only when another
-session holds the gate lock, a test outside the change is red, or Git rule 10
-exempts the change (docs, rules files, prompt text), and name which in the PR body.
-Necessary language checks such as `tsc` may still require project context; state
-that scope separately from test selection. The hook runs its selection through its
-own `scripts/lanes/bounded_suite.py` on the gate budget, never `-n auto`: five-file chunks
-of one pytest process on one lane within 1 GB and one core. The process holds one
-slot of ten (`~/.cache/ge-gate/ge-lane-<n>.lock`) and its worker id is `gw<n>`, so
-its database is that slot's and another run cannot drop it.
+Push with `--no-verify` only when another session holds the gate lock, a test outside
+the change is red, or Git rule 10 exempts the change (docs, rules files, prompt text),
+and name which in the PR body. Necessary language checks such as `tsc` may still
+require project context; state that scope separately from test selection. The hook
+runs its selection through its own `scripts/lanes/bounded_suite.py` on the gate budget,
+never `-n auto`: five-file chunks of one pytest process per lane, each lane within 1 GB
+and one core. It takes one lane up to 25 test files and one more for each further 25,
+up to four. It waits for the first lane's slot of ten
+(`~/.cache/ge-gate/ge-lane-<n>.lock`) as before and takes the others only if they are
+free at that moment, never waiting for one. Its memory and CPU scope is sized from the
+slots free just before the run starts inside it, since the run takes its slots there.
+A lane's worker id is `gw<n>`, so its database is that slot's and another run cannot
+drop it.
 
 Pushes in one clone queue on a kernel lock through `scripts/suite_lock.py` on Mac and Linux. A contended push prints one waiting message and blocks without polling; it keeps its collected outbound SHA, which the classifier rechecks after admission. A waiter checks its parent once after admission and skips execution if that hook has exited. A gate already verifying retains the lock if its hook shell exits. Updated hooks serialize on `ge-prepush.lock.queue` in the clone git directory, then acquire `ge-prepush.lock` for compatibility with an already-running legacy gate. Both descriptors remain open through verification. The queue inode is retained, so delayed legacy cleanup of the compatibility path cannot split updated gates. A live owner left by the older macOS `shlock` backend is refused until it exits; a stale PID does not block admission. Pytest does not keep that clone lock. It releases the lock for the whole pytest stage, holds only its lane slot, and takes the clone lock back when pytest ends. Contract, static and web stages keep the clone for their whole command. Two worktrees can therefore run pytest at once, on different slots. An eleventh run blocks until a slot is released or its holder exits, and that wake reaches every waiter, so a run that needs two slots cannot leave a free slot with a one-slot run still asleep. A killed holder wakes those waiters too, because the wait watches the holder's exit and not only a byte the holder would have written. The runner names itself the holder before it cleans an exited lane, so a waiter never watches the unreaped leader, whose exit is already readable. A queued run treats `SIGTERM` and `SIGHUP` as a stop and reaps its lock helpers first, except a `SIGHUP` the caller ignores. A new run holds the legacy suite lock shared for the whole lane, so an older exclusive run and a new lane do not use one worker database. It does not poll. `suite_lock.py --` takes one slot and exports that `gw<n>` for the command, so a plain pytest does not use the unsuffixed shared database. The Zero gate appends that `gw<n>` to `ge_test_zero_gate` before it builds the migration template, so two Zero gates do not rename one template.
 
-An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise the gate above one lane or the pool above ten.
-`GE_TEST_MAX_LANES=1` leaves the gate at its one lane, 1 GB and one core; the recording drops from two lanes to one.
+An optional positive `GE_TEST_MAX_LANES` lowers a run's lanes and cannot raise them above what its test files ask for or the pool above ten.
+`GE_TEST_MAX_LANES=1` holds a gate to one lane, 1 GB and one core.
 Invalid caps fail before execution.
 The bounded runner takes its slots after resource setup and target expansion, including `make test-py`, `test-api`, `test-worker`, `test-orchestrator`, `test-cli` and the current Makefile's `contracts-temp` guard. A run holds its slot until the run ends, rather than handing it over between chunks.
 `clone_gate` leaves its queue and lock descriptors open and puts their numbers in `GE_PRE_PUSH_CLONE_FDS`. The classifier passes them to its one `bounded_suite.py gate --suite-lock --clone-lock PATH` child, which checks that they still name the files at PATH. A push queued behind the clone lock, during contracts or static checks, holds `ge-prepush.lock.turn` while it waits. The pytest child releases that clone lock before it waits for a slot. It stops with "push again" if the lock file was replaced or a legacy gate now owns it when pytest takes the lock back.
@@ -240,9 +266,9 @@ surface. Repository-wide test runs remain disabled.
 
 The [Pants pilot](pants-pilot.md) stopped at native consumption of the unchanged
 workspace `uv.lock`; it supplies no replacement selector or test result cache.
-The hook and coverage map described here remain the authoritative gate.
+The hook and surface map described here remain the authoritative gate.
 
-Parsed imports are cached in `ge-import-cache.json` beside the coverage map. The
+Parsed imports are cached in `ge-import-cache.json` beside the surface map. The
 key includes the exact source text, relative-import package, Python version and
 selector contents. Source or parser-rule changes require fresh parsing. Missing,
 malformed or unreadable cache data uses the parser; failed writes leave the
@@ -251,7 +277,7 @@ set through a private file and atomic replacement. Unchanged hits leave the file
 intact, preserving broader-scan reuse without accumulating source history. Concurrent
 writers can lose reuse but cannot expose a partial file. Selections that need no
 imports do no cache I/O.
-This cache records no test results and does not refresh or replace the coverage map.
+This cache records no test results and does not refresh or replace the surface map.
 
 The selector retains all shared contracts and Python static checks when it changes;
 web checks run only for web inputs or Makefile changes. Makefile changes still
@@ -271,49 +297,6 @@ recipe takes no lane slot, while the shared recipe runs the bounded slot runner.
 Older Makefiles without the completion signal may conservatively repeat the
 guard. Standalone current Make invocations still execute the guard; only that
 gate invocation reuses its completion path.
-
-## Recording the coverage map
-
-Only `make coverage-map` records the map (`scripts/coverage_map.py record`, from
-`origin/main`, so fetch first); no hook or timer starts one. It runs every test root
-in five-file chunks on two lanes inside the recording budget of 2 GB and two cores:
-on Linux a `systemd-run --user` scope with `MemoryMax=2048M`, `MemorySwapMax=0` and
-`CPUQuota=200%` at `nice 19` and `ionice` idle; on macOS `nice 19` and
-`taskpolicy -b`, with `scripts/lanes/rss_budget.py` and the runner ending any lane whose process
-tree passes 1 GB while a test runs, as the runner reads the process table once a
-second (`/proc` on Linux, one `ps` on macOS) and kills only that lane's tree, and
-after each test its peak with its largest finished child. A chunk over its share runs
-again a file at a time; one the cap kills, or a single file over its share, ends
-the recording and leaves the last map. On beast
-on 2026-11-04 a full recording ran 24,323 tests in 2 h 4 m and peaked at 1.62 GB. It
-takes two lane slots for the whole recording and does not hold the clone lock, so a
-push's pytest uses another slot. Each process records,
-through `sys.monitoring`, which source files' functions each test file started,
-its collection included, so a function run while a test file is collected counts
-that file as a reader.
-
-An interrupted recording resumes. Each chunk that passes saves what its test files called
-in a file of its own under `ge-coverage-map-resume/` beside the map. A saved file is used only
-for the same commit, platform, Python, `pyproject.toml`, `uv.lock` and recorder code, and the
-next `record` deletes any other. It skips the test files already saved. The map (format
-version 2, with the recording's provenance; a version-1 reader refuses it) is written once,
-after the whole plan, so an interrupted run leaves the last map unchanged.
-
-A machine that should refresh its map on a schedule installs a timer itself. On
-Linux, a user service running `sh -c 'git -C <clone> fetch origin main && make -C <clone>
-coverage-map'` (the recording reads `origin/main`, which only a fetch moves, and a
-failed fetch skips the run) and a timer with
-`OnCalendar=*-*-* 03:00` and `Persistent=true`, enabled with
-`systemctl --user enable --now <name>.timer`; on macOS, a LaunchAgent with
-`StartCalendarInterval` running the same command, loaded with `launchctl bootstrap
-gui/$(id -u) <plist>`. Neither ships with the repository.
-
-For performance work, apply the Evidence rules in `CLAUDE.md` before implementation
-and retain the baseline, trace, acceptance target and isolated experiment results
-in the PR evidence.
-Verification requires a comparable before/after run of the reported flow, including
-data parity and live updates where applicable; unavailable runtime evidence remains
-unverified even when focused tests and reviews pass.
 
 ## Quiet Codex PR watcher
 

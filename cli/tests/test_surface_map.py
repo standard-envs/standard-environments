@@ -1,0 +1,738 @@
+"""The map from code to tests, on shapes taken from real merged diffs."""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from scripts import surface_map as sm
+
+SOURCE = "services/api/src/ge_api/visibility.py"
+
+# PR 1641, ports/storage.py: a property added to a protocol nothing yet calls.
+STORAGE = (
+    "class ObjectStorage(Protocol):\n"
+    "    async def extract(self, digest, target):\n"
+    '        """Unpack a stored archive into `target`."""\n'
+    "        ...\n\n"
+    "    async def exists(self, digest): ...\n"
+)
+STORAGE_ADDED = STORAGE.replace(
+    "    async def exists",
+    "    @property\n    def upload_concurrency(self):\n"
+    '        """How many objects may be in flight."""\n'
+    "        ...\n\n    async def exists",
+)
+# PR 1641, config.py: the default of an existing settings field moved.
+SETTINGS = "class StorageSettings(BaseModel):\n    upload_concurrency: int = 32\n"
+# 074e827a1, run_visibility.py: a private helper changed, its public callers did not.
+VISIBILITY = (
+    "def _task_graded_job_conditions(principal):\n"
+    "    return [job_visible_to(principal)]\n\n\n"
+    "def task_graded_run_count(principal):\n"
+    "    return select(_task_graded_job_conditions(principal))\n"
+)
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (STORAGE, STORAGE_ADDED),
+        ("UPLOAD = 8\n", "UPLOAD = 8\nDEFAULT_UPLOAD_CONCURRENCY = 32\n"),
+        ("def f():\n    return 1\n", "def f():\n    # why\n    return 1\n"),
+        (
+            'def f():\n    """Old."""\n    return 1\n',
+            'def f():\n    """New."""\n    return 1\n',
+        ),
+        ('__all__ = ["a"]\n', '__all__ = ["a", "b"]\n'),
+        (None, "def brand_new():\n    return 1\n"),
+        ("A = 1\n", "A = 1\n\n\nclass Col:\n    width: int\n"),
+    ],
+)
+def test_added_code_and_comments_change_no_behaviour(
+    before: str | None, after: str
+) -> None:
+    """New code nothing calls and edits a test cannot see select no tests."""
+    assert sm.change_in(SOURCE, before, after).behaves_differently is False
+
+
+def test_a_changed_field_names_itself_and_its_class() -> None:
+    """A route is matched by the class, since field names repeat across schemas."""
+    change = sm.change_in(
+        SOURCE,
+        SETTINGS,
+        SETTINGS.replace("= 32", "= Field(default=DEFAULT, gt=0)"),
+    )
+    assert change.names == {"upload_concurrency"}
+    assert change.classes == {"StorageSettings"}
+    assert change.fields == {"upload_concurrency"}
+
+
+def test_a_field_added_to_an_existing_class_names_the_class() -> None:
+    """A new field changes how the class is built, unlike a new method."""
+    after = SETTINGS + "    chunk_bytes: int = 8\n"
+    change = sm.change_in(SOURCE, SETTINGS, after)
+    assert change.behaves_differently is True
+    assert change.names == {"StorageSettings"}
+
+
+def test_a_private_helper_reaches_the_public_functions_calling_it() -> None:
+    """No other file names a private helper, so its callers carry the change."""
+    change = sm.change_in(
+        SOURCE,
+        VISIBILITY,
+        VISIBILITY.replace("[job_visible_to(principal)]", "[~replaced_by_retry()]"),
+    )
+    assert "task_graded_run_count" in change.names
+
+
+def test_a_new_bare_statement_runs_at_import() -> None:
+    """An added statement that binds nothing still runs for every importer."""
+    assert sm.change_in(SOURCE, "A = 1\n", "A = 1\nprint(A)\n").behaves_differently
+
+
+def test_a_new_function_with_a_generic_name_runs_nothing_at_import() -> None:
+    """`main` names no code a test is about, but defining it is still only new code."""
+    after = "A = 1\n\n\ndef main():\n    return A\n"
+    assert not sm.change_in(SOURCE, "A = 1\n", after).behaves_differently
+
+
+@pytest.mark.parametrize("text", ["def broken(:\n", None])
+def test_a_file_that_cannot_be_compared_counts_as_changed(text: str | None) -> None:
+    """A syntax error or a deletion selects tests instead of hiding the change."""
+    assert sm.change_in(SOURCE, "A = 1\n", text).behaves_differently is True
+
+
+def _map(sources: dict[str, str], tests: dict[str, str]) -> sm.SurfaceMap:
+    """The map of a tree holding *sources* and *tests*."""
+    files = {
+        path: sm.extract(text, sm.package_of(path))
+        for path, text in {**sources, **tests}.items()
+    }
+    return sm.build(files)
+
+
+def _chosen(current: sm.SurfaceMap, change: sm.Change) -> set[str]:
+    """The tests *change* selects from *current*."""
+    return set(sm.select(current, [change])[change.path])
+
+
+def _names(*names: str) -> sm.Change:
+    """A behaviour change to `SOURCE` touching *names*."""
+    return sm.Change(SOURCE, frozenset(names), behaves_differently=True)
+
+
+def test_an_importing_test_must_mention_a_changed_name() -> None:
+    """Importing a file to build a fixture is not being aimed at the changed code."""
+    current = _map(
+        {SOURCE: "def count(): ...\n"},
+        {
+            "services/api/tests/test_a.py": "from ge_api.visibility import count\n",
+            "services/api/tests/test_b.py": "from ge_api import visibility\n",
+        },
+    )
+    assert _chosen(current, _names("count")) == {"services/api/tests/test_a.py"}
+
+
+def test_a_test_named_after_the_file_runs_whatever_it_mentions() -> None:
+    """A file's own test is aimed at it even when it never spells the changed name."""
+    test = "services/api/tests/test_visibility.py"
+    current = _map({SOURCE: "def count(): ...\n"}, {test: "def test_it(): ...\n"})
+    assert _chosen(current, _names("count")) == {test}
+
+
+def test_a_test_is_aimed_only_at_its_three_rarest_links() -> None:
+    """One test linking to many files is aimed at the few only it and others share."""
+    modules = {
+        f"services/api/src/ge_api/m{index}.py": "VALUE = 1\n" for index in range(5)
+    }
+    imports = "".join(f"from ge_api.m{index} import VALUE\n" for index in range(5))
+    tests = {"services/api/tests/test_wide.py": imports}
+    # m0 and m1 are also imported elsewhere, so they are the common links.
+    tests["services/api/tests/test_common.py"] = (
+        "from ge_api.m0 import VALUE\nfrom ge_api.m1 import VALUE\n"
+    )
+    current = _map(modules, tests)
+    aimed = current.aimed()["services/api/tests/test_wide.py"]
+    assert aimed == {
+        "services/api/src/ge_api/m2.py",
+        "services/api/src/ge_api/m3.py",
+        "services/api/src/ge_api/m4.py",
+    }
+
+
+def test_a_file_most_tests_link_to_is_scaffolding_unless_a_test_is_named_for_it() -> (
+    None
+):
+    """Config-style files are read by nearly every test and aimed at by few."""
+    hub = "services/api/src/ge_api/settings.py"
+    tests = {
+        f"services/api/tests/test_t{index}.py": "from ge_api.settings import VALUE\n"
+        for index in range(sm.SCAFFOLD)
+    }
+    tests["services/api/tests/test_settings.py"] = "def test_it(): ...\n"
+    current = _map({hub: "VALUE = 1\n"}, tests)
+    change = sm.Change(hub, frozenset({"VALUE"}), behaves_differently=True)
+    assert _chosen(current, change) == {"services/api/tests/test_settings.py"}
+
+
+def test_a_changed_name_used_by_a_route_handler_runs_the_tests_calling_it() -> None:
+    """074e827a1's shape: the fix is proven by a test calling the route."""
+    router = "services/api/src/ge_api/routers/runs.py"
+    current = _map(
+        {
+            SOURCE: "def task_graded_run_count(): ...\n",
+            router: (
+                "from ge_api.visibility import task_graded_run_count\n\n"
+                "router = APIRouter()\n\n\n"
+                '@router.get("/runs/{run_id}/rounds")\n'
+                "def rounds(run_id):\n"
+                "    return task_graded_run_count()\n"
+            ),
+        },
+        {"services/api/tests/test_rounds_api.py": 'URL = "/runs/1/rounds"\n'},
+    )
+    assert _chosen(current, _names("task_graded_run_count")) == {
+        "services/api/tests/test_rounds_api.py"
+    }
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        'URL = f"/runs/{run_id}/rounds"\n',
+        'URL = f"{API}/runs/{run_id}/rounds"\n',
+        'URL = "/runs/1/rounds"\n',
+        'URL = "/runs/{run_id}/rounds"\n',
+        'URL = f"/runs/{run_id}/rounds?limit=1"\n',
+    ],
+)
+def test_a_route_with_an_id_in_the_middle_matches_how_tests_spell_it(call: str) -> None:
+    """A route's key drops `{id}`, so a URL's own id has to be dropped to match it."""
+    tokens = sm.extract(call, "")["paths"]
+    assert "/runs/rounds" in tokens
+
+
+def test_an_added_import_leaves_an_unchanged_bare_statement_alone() -> None:
+    """A new import above a bare statement moves its position, not its behaviour."""
+    change = sm.change_in(
+        "scripts/a.py", 'import a\n\nprint("x")\n', 'import a\nimport b\n\nprint("x")\n'
+    )
+    assert not change.behaves_differently
+
+
+def test_a_type_checking_block_changes_nothing() -> None:
+    """An `if TYPE_CHECKING:` block never runs, so editing it runs no tests."""
+    head = "from typing import TYPE_CHECKING\n\nif TYPE_CHECKING:\n"
+    change = sm.change_in(
+        "scripts/a.py", f"{head}    import a\n", f"{head}    import b\n"
+    )
+    assert not change.behaves_differently
+
+
+def test_taking_a_name_from_another_module_names_it() -> None:
+    """The same name imported from elsewhere is different code at every use."""
+    change = sm.change_in(
+        "scripts/a.py", "from a import thing\n", "from b import thing\n"
+    )
+    assert change.behaves_differently and change.names == {"thing"}
+
+
+@pytest.mark.parametrize(
+    "after",
+    ["from a import (\n    other,\n    thing,\n)\n", "from a import other\n"],
+)
+def test_an_import_reformatted_or_dropped_changes_nothing(after: str) -> None:
+    """A dropped import only matters where its use changed, which shows on its own."""
+    change = sm.change_in("scripts/a.py", "from a import thing, other\n", after)
+    assert not change.behaves_differently
+
+
+def test_a_changed_constant_names_the_functions_using_it() -> None:
+    """A test reaches a constant through the code reading it, as with a private one."""
+    before = (
+        "LIMIT = 1\n\n\ndef count():\n    return LIMIT\n\n\n"
+        "def other():\n    return 2\n"
+    )
+    change = sm.change_in("scripts/a.py", before, before.replace("= 1", "= 2"))
+    assert change.names == {"LIMIT", "count"}
+
+
+def test_a_changed_constant_read_by_a_generic_method_names_its_class() -> None:
+    """`run` says nothing about which code a test is about; its class does."""
+    before = "LIMIT = 1\n\n\nclass Flow:\n    def run(self):\n        return LIMIT\n"
+    change = sm.change_in("scripts/a.py", before, before.replace("= 1", "= 2"))
+    assert change.names == {"LIMIT", "Flow"}
+
+
+def test_a_changed_class_header_does_not_count_as_a_constant() -> None:
+    """A new base changes the class itself, not every function that names it."""
+    before = "class Flow:\n    pass\n\n\ndef build():\n    return Flow()\n"
+    change = sm.change_in(
+        "scripts/a.py", before, before.replace("Flow:", "Flow(Base):")
+    )
+    assert change.names == {"Flow"}
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "def where():\n    return os.getcwd()\n",
+        "HOME = os.environ\n",
+        "class Spot(os.PathLike):\n    pass\n",
+    ],
+)
+def test_a_dropped_import_the_file_still_uses_changes_behaviour(tail: str) -> None:
+    """A name still in use now resolves to something else, or to nothing."""
+    change = sm.change_in("scripts/a.py", f"import os\n\n{tail}", f"\n\n{tail}")
+    assert change.behaves_differently and "os" in change.names
+
+
+def test_deleting_a_module_of_only_imports_changes_behaviour() -> None:
+    """A re-exporting `__init__.py` leaves its importers with nothing to import."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    change = sm.change_in(package, "from .rows import R\n", None)
+    assert change.behaves_differently and "R" in change.names
+
+
+def test_a_head_route_is_a_route() -> None:
+    """`routers/harnesses.py` serves HEAD handlers its tests call with `client.head`."""
+    source = (
+        'router = APIRouter(prefix="/harnesses")\n\n'
+        '@router.head("/{name}/archive")\n'
+        "async def source_archive_head(name): ...\n"
+    )
+    handlers = sm.extract(source, "ge_api.routers")["handlers"]
+    assert handlers["source_archive_head"]["keys"] == ["/harnesses/archive"]
+
+
+def test_a_route_handler_using_an_imported_alias_uses_the_original_name() -> None:
+    """`routers/studio_control.py` imports `progress as studio_progress`."""
+    source = (
+        "from ge_core.control import progress as studio_progress\n\n"
+        'router = APIRouter(prefix="/studio")\n\n'
+        '@router.get("/status")\n'
+        "async def status():\n    return studio_progress()\n"
+    )
+    uses = sm.extract(source, "ge_api.routers")["handlers"]["status"]["uses"]
+    assert {"progress", "studio_progress"} <= set(uses)
+
+
+def test_deleting_a_module_selects_every_test_still_importing_it() -> None:
+    """Each of them now fails to collect, whether or not it is aimed at the module."""
+    path = "services/api/src/ge_api/widget.py"
+    tests = {
+        "services/api/tests/test_widget.py": (
+            "import ge_api.widget\n\nge_api.widget.Widget\n"
+        ),
+        "services/api/tests/test_other.py": "import ge_api.widget\n",
+    }
+    current = sm.build(
+        {name: sm.extract(text, sm.package_of(name)) for name, text in tests.items()},
+        [path],
+    )
+    change = sm.change_in(path, "class Widget:\n    pass\n", None)
+    assert set(sm.select(current, [change])[path]) == set(tests)
+
+
+def test_a_removed_package_re_export_changes_behaviour() -> None:
+    """`from ge_core.models import TaskRecord` fails once the initializer drops it."""
+    package = "packages/ge-core/src/ge_core/models/__init__.py"
+    before = "from .rows import Row\nfrom .tasks import TaskRecord\n"
+    change = sm.change_in(package, before, "from .rows import Row\n")
+    assert change.behaves_differently and "TaskRecord" in change.names
+
+
+def test_a_route_that_moved_still_selects_the_tests_calling_its_old_url() -> None:
+    """The old URL now returns 404, and only the base version says who served it."""
+    router = "services/api/src/ge_api/routers/authoring.py"
+    caller = "services/api/tests/test_caller.py"
+    before = (
+        'router = APIRouter(prefix="/tasks")\n\n'
+        '@router.get("/{task_id}/workspace")\n'
+        "async def read_task_workspace(task_id): ...\n"
+    )
+    after = before.replace("/workspace", "/files")
+    current = _map(
+        {router: after},
+        {caller: 'def test_it(client):\n    client.get(f"/tasks/{t}/workspace")\n'},
+    )
+    assert caller in _chosen(current, sm.change_in(router, before, after))
+
+
+def test_every_copy_of_a_module_name_stays_a_source() -> None:
+    """Baked copies of a script share its name; the graph draws a node for each."""
+    first = "packages/plugins/x/evals/one/skills/y/scripts/tool.py"
+    second = "packages/plugins/x/evals/two/skills/y/scripts/tool.py"
+    assert {first, second} <= _map({first: "a = 1\n", second: "a = 1\n"}, {}).sources
+
+
+@pytest.mark.parametrize(
+    ("old_text", "new_text"),
+    [
+        ("/archive", "/download"),
+        ('get("/versions/{version}/archive', 'post("/versions/{version}/archive'),
+    ],
+)
+def test_a_moved_route_is_found_when_a_sibling_keeps_its_key(
+    old_text: str, new_text: str
+) -> None:
+    """Two-segment keys repeat, so routes are compared whole before being reduced."""
+    router = "services/api/src/ge_api/routers/harnesses.py"
+    caller = "services/api/tests/test_caller.py"
+    before = (
+        'router = APIRouter(prefix="/harnesses")\n\n'
+        '@router.get("/versions/{version}/archive")\n'
+        "async def read_archive(version): ...\n\n"
+        '@router.get("/versions/{version}/file")\n'
+        "async def read_file(version): ...\n"
+    )
+    after = before.replace(old_text, new_text)
+
+    def call(leaf: str) -> str:
+        """A test calling one route under the shared key."""
+        url = f"/harnesses/versions/{{v}}/{leaf}"
+        return f'def test_it(client):\n    client.get(f"{url}")\n'
+
+    rare = {f"services/api/src/ge_api/rare_{n}.py": "x = 1\n" for n in range(3)}
+    imports = "".join(f"from ge_api import rare_{n}\n" for n in range(3))
+    current = _map(
+        {router: after, **rare},
+        {
+            caller: imports + call("archive"),
+            "services/api/tests/test_one.py": call("file"),
+            "services/api/tests/test_two.py": call("file"),
+        },
+    )
+    assert router not in current.aimed()[caller]
+    assert caller in _chosen(current, sm.change_in(router, before, after))
+
+
+def test_swapping_registered_definitions_changes_behaviour() -> None:
+    """A decorator runs where it is written, so route order picks the handler."""
+    latest = '@router.get("/runs/latest")\ndef latest(): ...\n\n'
+    one = '@router.get("/runs/{run_id}")\ndef one(run_id): ...\n\n'
+    change = sm.change_in(SOURCE, latest + one, one + latest)
+    assert change.behaves_differently and {"latest", "one"} <= change.names
+
+
+def test_swapping_plain_definitions_changes_nothing() -> None:
+    """Nothing runs when a plain function or a property is merely written elsewhere."""
+    first = "@property\ndef first(self): ...\n\n"
+    second = "def second(): ...\n\n"
+    assert not sm.change_in(SOURCE, first + second, second + first).behaves_differently
+
+
+def test_a_constant_behind_a_class_field_counts_as_changing_the_class() -> None:
+    """A route naming the class serves the new default as surely as an edited field."""
+    before = "LIMIT = 100\n\nclass Choices(Model):\n    limit: int = LIMIT\n"
+    change = sm.change_in(SOURCE, before, before.replace("100", "200"))
+    assert "Choices" in change.classes
+
+
+def test_deleting_an_empty_module_changes_behaviour() -> None:
+    """A test importing it now fails to collect, so it has to run."""
+    assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently
+
+
+def test_a_changed_constant_reaches_the_constants_built_from_it() -> None:
+    """`FINAL` is what a test reads; `BASE` is only how it is built."""
+    before = "BASE = 1\nDERIVED = BASE + 1\nFINAL = DERIVED * 2\n"
+    after = before.replace("BASE = 1", "BASE = 2")
+    assert {"BASE", "DERIVED", "FINAL"} <= sm.change_in(SOURCE, before, after).names
+
+
+def test_a_script_under_src_is_importable_by_its_bare_name() -> None:
+    """The run-analysis tests put `src/scripts` on `sys.path` and `import ra_check`."""
+    real = "packages/plugins/run-analysis/src/scripts/ra_check.py"
+    assert sm.dotted_names(real) == ["ra_check", "scripts.ra_check"]
+
+
+def test_reordering_statements_changes_behaviour() -> None:
+    """`include_router` calls and model fields take effect in the order written."""
+    before = "app.include_router(a)\napp.include_router(b)\n"
+    after = "app.include_router(b)\napp.include_router(a)\n"
+    assert sm.change_in(SOURCE, before, after).behaves_differently
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "def a():\n    return 1\n\n\ndef b():\n    return 2\n",
+            "def b():\n    return 2\n\n\ndef a():\n    return 1\n",
+        ),
+        (
+            "class A:\n    x: int\n\n\nclass B:\n    y: int\n",
+            "class B:\n    y: int\n\n\nclass A:\n    x: int\n",
+        ),
+        ("import a\nimport b\n", "import b\nimport a\n"),
+    ],
+)
+def test_reordering_definitions_changes_nothing(before: str, after: str) -> None:
+    """Function, class and import order does not change what a test sees."""
+    assert not sm.change_in(SOURCE, before, after).behaves_differently
+
+
+def test_editing_a_property_getter_is_seen_beside_its_setter() -> None:
+    """A setter repeats its getter's name; only the setter used to be compared."""
+    before = (
+        "class Endpoint:\n"
+        "    @property\n    def sampling(self):\n        return self._s\n\n"
+        "    @sampling.setter\n    def sampling(self, value):\n"
+        "        self._s = value\n"
+    )
+    change = sm.change_in(SOURCE, before, before.replace("return self._s", "return 1"))
+    assert change.behaves_differently and "sampling" in change.names
+
+
+def test_editing_the_first_of_two_statements_binding_one_name_is_seen() -> None:
+    """Two top-level loops over `item` are two statements, not one."""
+    before = "for item in A:\n    first(item)\n\nfor item in B:\n    second(item)\n"
+    change = sm.change_in(SOURCE, before, before.replace("first", "changed"))
+    assert change.behaves_differently
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "    def __init__(self):\n        self.ready = True\n",
+        "    def __enter__(self):\n        return self\n",
+        "    @field_validator('name')\n    def clean(cls, value):\n        return 1\n",
+    ],
+)
+def test_a_method_existing_code_reaches_unnamed_changes_its_class(added: str) -> None:
+    """Python calls a dunder and a decorator registers a validator, with no caller."""
+    before = "class Model(BaseModel):\n    name: str\n"
+    change = sm.change_in(SOURCE, before, f"{before}\n{added}")
+    assert change.behaves_differently
+    assert "Model" in change.names and change.classes == {"Model"}
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "    def describe(self):\n        return 1\n",
+        "    @staticmethod\n    def build():\n        return 1\n",
+        "    @cached_property\n    def size(self):\n        return 1\n",
+    ],
+)
+def test_a_new_method_nothing_existing_can_reach_changes_nothing(added: str) -> None:
+    """Only a caller written in this change, or later, reaches these."""
+    before = "class Model(BaseModel):\n    name: str\n"
+    assert not sm.change_in(SOURCE, before, f"{before}\n{added}").behaves_differently
+
+
+def test_each_router_in_a_file_keeps_its_own_prefix() -> None:
+    """`routers/analyses.py`: one handler serves `/analyses` and `/round-analyses`."""
+    source = (
+        'router = APIRouter(prefix="/analyses")\n'
+        'legacy_router: APIRouter = APIRouter(prefix="/round-analyses")\n\n'
+        '@router.get("/{analysis_id}")\n'
+        '@legacy_router.get("/{analysis_id}")\n'
+        "async def read(analysis_id): ...\n\n"
+        '@router.post("/{analysis_id}/operator-cancel")\n'
+        "async def cancel(analysis_id): ...\n"
+    )
+    handlers = sm.extract(source, "ge_api.routers")["handlers"]
+    assert handlers["read"]["keys"] == ["/analyses", "/round-analyses"]
+    assert handlers["cancel"]["keys"] == ["/analyses/operator-cancel"]
+
+
+def _chain() -> dict[str, str]:
+    """A file imported through two hops, with tests at each distance chosen below."""
+    return {
+        "services/api/src/ge_api/base.py": "VALUE = 1\n",
+        "services/api/src/ge_api/mid.py": "from ge_api.base import VALUE\n",
+        "services/api/src/ge_api/top.py": "from ge_api.mid import VALUE\n",
+    }
+
+
+def test_a_file_no_test_links_to_selects_the_nearest_tests() -> None:
+    """The search goes up one importer at a time and stops at the first with tests."""
+    current = _map(
+        _chain(),
+        {
+            "services/api/tests/test_mid.py": "from ge_api.mid import VALUE\n",
+            "services/api/tests/test_top.py": "from ge_api.top import VALUE\n",
+        },
+    )
+    change = sm.Change(
+        "services/api/src/ge_api/base.py", frozenset(), behaves_differently=True
+    )
+    assert _chosen(current, change) == {"services/api/tests/test_mid.py"}
+
+
+def test_a_nested_conftest_importing_the_file_runs_its_folder() -> None:
+    """A conftest applies to its folder, which no test's imports would show."""
+    folder = "services/worker/tests/flows"
+    current = _map(
+        {SOURCE: "VALUE = 1\n"},
+        {
+            f"{folder}/conftest.py": "from ge_api.visibility import VALUE\n",
+            f"{folder}/test_flow.py": "def test_flow(): ...\n",
+        },
+    )
+    assert _chosen(current, _names("VALUE")) == {folder}
+
+
+def test_a_root_conftest_does_not_select_its_whole_suite() -> None:
+    """Running a suite whole because its conftest imports a file is the old fan-out."""
+    current = _map(
+        {SOURCE: "VALUE = 1\n"},
+        {
+            "services/worker/tests/conftest.py": (
+                "from ge_api.visibility import VALUE\n"
+            ),
+            "services/worker/tests/test_flow.py": "def test_flow(): ...\n",
+        },
+    )
+    assert _chosen(current, _names("VALUE")) == set()
+
+
+def test_a_changed_initializer_reaches_tests_importing_its_submodules() -> None:
+    """Importing `pkg.mod` runs `pkg/__init__.py` first."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    current = _map(
+        {package: "READY = 1\n", "services/api/src/ge_api/db/rows.py": "R = 1\n"},
+        {
+            "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
+            "services/api/tests/test_other.py": "import json\n",
+        },
+    )
+    change = sm.Change(package, frozenset({"READY"}), behaves_differently=True)
+    assert _chosen(current, change) == {"services/api/tests/test_rows.py"}
+
+
+def test_a_changed_initializer_reaches_a_test_importing_exactly_its_package() -> None:
+    """`import pkg` runs `pkg/__init__.py` as much as `import pkg.mod` does."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    current = _map(
+        {package: "READY = 1\n", "services/api/src/ge_api/db/rows.py": "R = 1\n"},
+        {
+            "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
+            "services/api/tests/test_package.py": "import ge_api.db\n",
+        },
+    )
+    change = sm.Change(package, frozenset({"READY"}), behaves_differently=True)
+    assert "services/api/tests/test_package.py" in _chosen(current, change)
+
+
+def test_a_new_initializer_selects_the_tests_importing_its_folder() -> None:
+    """Existing tests of `pkg.mod` now run the new `pkg/__init__.py` first."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    change = sm.change_in(package, None, "register()\n")
+    assert change.behaves_differently
+    current = _map(
+        {package: "register()\n", "services/api/src/ge_api/db/rows.py": "R = 1\n"},
+        {"services/api/tests/test_rows.py": "from ge_api.db.rows import R\n"},
+    )
+    assert _chosen(current, change) == {"services/api/tests/test_rows.py"}
+
+
+def _commit(repo: Path, files: dict[str, str]) -> str:
+    """Write *files* into *repo*, commit them and return the commit."""
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text)
+    git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example"]
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run(
+        [*git, "-c", "commit.gpgsign=false", "commit", "-qm", "c"], check=True
+    )
+    done = [*git, "rev-parse", "HEAD"]
+    return subprocess.run(
+        done, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A git repository holding one source file and the test aimed at it."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return tmp_path
+
+
+TEST = "services/api/tests/test_a.py"
+IMPORTS = "from ge_api.visibility import count\n"
+
+
+def test_only_python_files_are_sources() -> None:
+    """A TypeScript or JSON file under `src/` has no imports for the map to read."""
+    assert sm.is_source("web/src/data/analyses-client.ts") is False
+    assert sm.is_source("services/api/src/ge_api/docs_seed/results.json") is False
+    assert sm.is_source(SOURCE) is True
+
+
+def test_a_moved_file_counts_as_changed_throughout(repo: Path) -> None:
+    """Moving a module changes the import path of everything using it."""
+    base = _commit(
+        repo,
+        {
+            "services/api/src/ge_api/old.py": "def count(): ...\n",
+            TEST: "from ge_api.old import count\n",
+        },
+    )
+    (repo / "services/api/src/ge_api/old.py").unlink()
+    _commit(
+        repo,
+        {SOURCE: "def count(): ...\n", TEST: IMPORTS},
+    )
+    picked = sm.pick(repo, base, [SOURCE], moved=[SOURCE])
+    assert picked.chosen[SOURCE] == {TEST: "import"}
+    assert sm.pick(repo, base, [SOURCE]).chosen[SOURCE] == {}
+
+
+def test_a_push_of_no_source_files_builds_no_map(tmp_path: Path) -> None:
+    """A docs-only push asks git for nothing, even outside a repository."""
+    picked = sm.pick(tmp_path, None, ["README.md"])
+    assert (picked.changes, picked.chosen) == ([], {})
+
+
+def test_a_tracked_symlink_is_never_read(repo: Path) -> None:
+    """A link can point at `/dev/zero`, and the graph hook runs on any branch."""
+    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
+    (repo / "scripts").mkdir()
+    (repo / "scripts/linked.py").symlink_to(repo / SOURCE)
+    _commit(repo, {})
+    files, _parsed = sm.read_facts(repo, repo / ".git" / sm.MAP_NAME)
+    assert "scripts/linked.py" not in files
+
+
+def test_only_changed_files_are_read_again(repo: Path) -> None:
+    """The map stays current on every push because unchanged text is reused."""
+    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
+    cache = repo / ".git" / sm.MAP_NAME
+    assert sm.read_facts(repo, cache)[1] == 2
+    assert sm.read_facts(repo, cache)[1] == 0
+    (repo / SOURCE).write_text("A = 2\n")
+    assert sm.read_facts(repo, cache)[1] == 1
+
+
+def test_a_damaged_cache_is_rebuilt(repo: Path) -> None:
+    """A lost write costs a reparse and never a wrong map."""
+    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
+    cache = repo / ".git" / sm.MAP_NAME
+    cache.write_text("{not json")
+    files, parsed = sm.read_facts(repo, cache)
+    assert (parsed, sorted(files)) == (2, sorted([SOURCE, TEST]))
+
+
+def test_the_picture_names_what_changed_chosen_and_left_out(repo: Path) -> None:
+    """Every push prints this, so a wrong selection can be read before it runs."""
+    base = _commit(
+        repo,
+        {
+            SOURCE: "def count():\n    return 1\n\n\ndef other():\n    return 2\n",
+            TEST: IMPORTS,
+            "services/api/tests/test_b.py": "from ge_api.visibility import other\n",
+        },
+    )
+    _commit(
+        repo, {SOURCE: "def count():\n    return 3\n\n\ndef other():\n    return 2\n"}
+    )
+    text = sm.explain(sm.pick(repo, base, [SOURCE]))
+    assert f"{SOURCE}  [count]  -> 1 tests" in text
+    assert f"import           {TEST}" in text
+    assert "1 test files chosen in services/api/tests (1)" in text
+    assert "1 tests only pass through this code: left out" in text

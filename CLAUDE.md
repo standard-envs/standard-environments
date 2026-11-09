@@ -24,7 +24,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 4. Never weaken an assertion to go green.
 5. Use your own test database: `postgresql+asyncpg://ge:ge@localhost:5432/ge_test_<ticket>` in `GE_API_TEST_DATABASE_URL`.
 6. Before blaming a change for a red test, re-run it alone on a freshly created test database.
-7. Run each test suite and gate on one lane, at most ten at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
+7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, each on its slot's worker database, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 
 ## Evidence
 
@@ -93,7 +93,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 8. Validate every review finding against the code first: a valid one is fixed in the PR that raised it with a test that fails before the fix and passes after, an invalid one is answered with the evidence, gets that note at the flagged code so later reviews read it instead of raising it again, and is resolved; nothing is parked in an unapplied-findings list.
 9. GitHub Actions runs no tests: the recorded affected-surface verification is the test record, CI on `main` only marks the merge that `build-images.yml` follows, and every merge then runs `migrate-database.yml` and `deploy.yml` in turn.
 10. Run a check only where it has something to judge: a code review, gate or suite is skipped for a change it cannot assess (prompt, skill or brief text, docs, rules files like this one, a version bump), the push goes up with `--no-verify` when the hook would demand it, and the PR body names what was skipped and why.
-11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/coverage_map.py` recorded running each changed source file, whatever changed in it), and its printed selection is the record; `--no-verify` is only for a held gate lock, a red test outside the change, or a change rule 10 exempts, named in the PR body.
+11. Push through the pre-push hook, which selects the tests itself from the complete PR diff (the changed tests, every test that names a changed path, and the tests `scripts/surface_map.py` finds aimed at the code that changed, remapped before every push), and its printed selection is the record; `--no-verify` is only for a held gate lock, a red test outside the change, or a change rule 10 exempts, named in the PR body.
 12. Review bots read the diff statically and are not always right about what runs, so check each finding against running behavior (its failing test, production data, or the page) before acting on it, and after any review round that changes what a page shows, walk that page again on worktree servers before calling the PR ready.
 
 ## After merge

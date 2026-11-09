@@ -57,7 +57,7 @@ Concepts whose `stale_after` precedes that timestamp serialize with
 
 `trust_tier` is `deprecated` for a note whose status is deprecated, superseded or archived; otherwise `human_reviewed` or `machine_confirmed` when a `verified` entry or an attestation record naming the note (`okf/attestations/*.yaml`) has status `pass` or `warning` (`human_reviewed` when its `by` starts `human:` or its `method` starts `manual-`), and `unverified` when it has none, since an `unknown` or `fail` entry confirms nothing. A note's `timestamp` is its own or its latest attestation record's, whichever is later.
 
-`GraphEdge` carries `source` and `target` node IDs, a `relation` (`RelationType`: `depends_on`, `references`, `implements`, `supersedes`, `sources_from`, `contains`, `related_to` or `implements_resource`), a `confidence` (`EXTRACTED`, `INFERRED` or `AMBIGUOUS`) with its numeric `confidence_score`, `provenance`, `weight` and `metadata`.
+`GraphEdge` carries `source` and `target` node IDs, a `relation` (`RelationType`: `depends_on`, `references`, `implements`, `supersedes`, `sources_from`, `contains`, `related_to`, `implements_resource` or `aimed_at`), a `confidence` (`EXTRACTED`, `INFERRED` or `AMBIGUOUS`) with its numeric `confidence_score`, `provenance`, `weight` and `metadata`.
 
 `KnowledgeGraph` holds a `graph` block (`KnowledgeGraphMetadata`: name, version, `extracted_at`, `root_path`, node and edge counts, density, `is_dag`, connected-component count and domains), the `nodes` and `edges` lists, and a `metadata` dict.
 
@@ -82,5 +82,7 @@ committed. The shared git hooks rebuild them in the background after every pull,
 The viewer assigns graph strings through `textContent` and native DOM insertion; record strings are not parsed as HTML.
 
 `--format html` has to be named. `--format all` and the git hooks write only the first four files. `okf/graph.html` is git-ignored like them. A dated copy is committed at [`okf/diagrams/graph.html`](../diagrams/graph.html). Its header shows the extraction date, and `uv run ge-okf graph okf/ -o okf/diagrams --format html` refreshes it by hand.
+
+`ge-okf graph` also adds the code layer (`surface.py`): a node for every importable source file and every test file, in the `codebase` and `tests` domains the viewer starts hidden, and an `aimed_at` edge from each test to the files it is aimed at, read by `ge-okf`'s own checkout's `scripts/surface_map.py`, never the checked-out branch's copy, since the git hooks run this on any branch. A bundle outside this repository has no such script and no layer, and a copy without git metadata skips it. Other commands build the graph without it, so note impact stays about notes. `ge-okf surface <base>` draws one change as its own small graph in `okf/surface.html`, also git-ignored: the changed files, the tests chosen for each, and the tests that only pass through, counted by area.
 
 The formats are the rows of `GRAPH_EXPORTS` in `graph.py`: key, aliases, file name, exporter, and whether `all` includes it. `export_all`, the CLI's accepted `--format` values and the ignore test all read that table.

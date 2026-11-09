@@ -16,12 +16,6 @@ from scripts.ci_test_plan import plan
 ROOT = Path(__file__).resolve().parents[2]
 
 
-@pytest.fixture(autouse=True)
-def _no_recorded_map(monkeypatch: pytest.MonkeyPatch) -> None:
-    """CI has no coverage map, so its plan must not read the one this clone holds."""
-    monkeypatch.setattr(run_touched_tests, "coverage_map", lambda: None)
-
-
 def workflow():
     return yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
 
@@ -300,11 +294,11 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
 @pytest.mark.parametrize(
     ("paths", "surfaces", "web"),
     # This file names these paths as data, so its `tools` shard reads them; `core`'s
-    # storage guard reads API and worker sources, and with no map the importers run too.
+    # storage guard reads API and worker sources; the map adds the tests aimed at them.
     [
         (
             ["services/api/src/ge_api/main.py"],
-            {"api-1", "api-2", "api-3", "core", "tools", "worker"},
+            {"api-1", "api-2", "api-3", "core", "tools"},
             False,
         ),
         (
@@ -326,7 +320,7 @@ def test_aggregate_rejects_failed_prerequisite(dependency):
         (["web/src/components/example.tsx"], {"tools"}, True),
         (
             ["services/api/src/ge_api/main.py", "web/src/example.test.ts"],
-            {"api-1", "api-2", "api-3", "core", "tools", "worker"},
+            {"api-1", "api-2", "api-3", "core", "tools"},
             True,
         ),
         (["cli/src/ge_cli/main.py"], {"api-1", "api-2", "api-3", "tools"}, False),

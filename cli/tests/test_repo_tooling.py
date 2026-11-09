@@ -24,11 +24,13 @@ import pytest
 import yaml
 
 from ge_okf.graph import GRAPH_EXPORTS
+from scripts import run_touched_tests
+from scripts.surface_map import dotted_names, is_source
 
 #: Tooling files shared by every synthetic pre-push repository.
 HOOK_TOOLING_FILES = (
     "run_touched_tests.py",
-    "coverage_map.py",
+    "surface_map.py",
     "import_cache.py",
     "review_receipt.py",
     "suite_lock.py",
@@ -725,6 +727,13 @@ def _without_guard_completion(command: list[str]) -> list[str]:
     return [arg for arg in command if arg not in assignments]
 
 
+def _linked_test(source: str) -> str:
+    """The test the fake repository links to *source*, so the map has one to choose."""
+    return (
+        f"{run_touched_tests.python_surface(source)}/test_linked_{Path(source).stem}.py"
+    )
+
+
 def _hook_make_calls_for_change(
     tmp_path: Path,
     relative_paths: str | tuple[str, ...],
@@ -779,6 +788,15 @@ def _hook_make_calls_for_change(
         changed_file.parent.mkdir(parents=True, exist_ok=True)
         if relative_path not in append_paths:
             changed_file.write_text("VALUE = 1\n", encoding="utf-8")
+    linked = [path for path in (*paths, earlier_pr_path) if path and is_source(path)]
+    for source in linked:
+        reader = repo / _linked_test(source)
+        reader.parent.mkdir(parents=True, exist_ok=True)
+        module = dotted_names(source)[-1]
+        reader.write_text(f"from {module} import VALUE\n", encoding="utf-8")
+    if earlier_pr_path:
+        (repo / earlier_pr_path).parent.mkdir(parents=True, exist_ok=True)
+        (repo / earlier_pr_path).write_text("VALUE = 1\n", encoding="utf-8")
     for path in extra_base_paths:
         changed_file = repo / path
         changed_file.parent.mkdir(parents=True, exist_ok=True)
@@ -799,7 +817,7 @@ def _hook_make_calls_for_change(
     if earlier_pr_path:
         earlier_file = repo / earlier_pr_path
         earlier_file.parent.mkdir(parents=True, exist_ok=True)
-        earlier_file.write_text("EARLIER = 1\n", encoding="utf-8")
+        earlier_file.write_text("VALUE = 2\n", encoding="utf-8")
         subprocess.run(["git", "add", "."], cwd=repo, check=True)
         subprocess.run(
             ["git", "commit", "-qm", "earlier PR change"], cwd=repo, check=True
@@ -1050,8 +1068,8 @@ def test_pre_push_keeps_the_source_surface_for_source_to_test_rename(
         calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py>"
     )
-    assert "<packages/ge-core/tests>" in calls[-1]
-    assert "<packages/ge-core/tests/test_legacy.py>" not in calls[-1]
+    assert "<packages/ge-core/tests/test_linked_legacy.py>" in calls[-1]
+    assert "<packages/ge-core/tests/test_legacy.py>" in calls[-1]
     assert "packages/ge-core/tests" in output
 
 
@@ -1077,9 +1095,35 @@ def test_pre_push_mixed_production_and_tests_runs_the_union(tmp_path: Path):
         "<contracts-schema> <lint-py> <type-py>"
     )
     assert calls[-1] == _gate_run(
-        tmp_path, "services/api/tests", "packages/ge-core/tests/test_models.py"
+        tmp_path,
+        _linked_test("services/api/src/ge_api/routers/tasks.py"),
+        "packages/ge-core/tests/test_models.py",
     )
     assert "services/worker/tests" not in output
+
+
+def test_pre_push_prints_the_tests_the_map_did_not_choose(tmp_path: Path):
+    """The printed selection also names what the rules beside the map added."""
+    _calls, output = _hook_make_calls_for_change(
+        tmp_path,
+        "services/api/src/ge_api/routers/tasks.py",
+        extra_base_paths=("services/worker/tests/test_names_it.py",),
+        base_file_text={
+            "services/worker/tests/test_names_it.py": (
+                "PATH = 'services/api/src/ge_api/routers/tasks.py'\n"
+            )
+        },
+        capture_all=True,
+    )
+    assert "pre-push: 1 test files chosen" in output
+    assert (
+        "pre-push: 1 more by other rules (shared guards, tests naming a changed "
+        "file): services/worker/tests/test_names_it.py" in output
+    )
+    assert (
+        "pre-push: 2 test targets in all: services/worker/tests/test_names_it.py, "
+        "services/api/tests/test_linked_tasks.py" in output
+    )
 
 
 @pytest.mark.parametrize(
@@ -1240,7 +1284,7 @@ def test_pre_push_runs_only_the_owning_python_surface(
     )
     assert calls == [
         f"make <contracts-okf> <contracts-temp>{contract} <lint-py> <type-py>",
-        _gate_run(tmp_path, root),
+        _gate_run(tmp_path, _linked_test(path)),
     ]
 
 
@@ -1303,13 +1347,16 @@ def test_pre_push_combines_python_roots_and_deduplicates_contained_tests(
         (
             "services/api/src/ge_api/main.py",
             "services/worker/src/ge_worker/service.py",
+            "services/api/tests/conftest.py",
             "services/api/tests/test_tasks.py",
         ),
         capture_all=True,
     )
     assert len(calls) == 2
     assert calls[-1] == _gate_run(
-        tmp_path, "services/api/tests", "services/worker/tests"
+        tmp_path,
+        "services/worker/tests/test_linked_service.py",
+        "services/api/tests",
     )
 
 
@@ -1328,7 +1375,7 @@ def test_pre_push_combines_python_and_web_surfaces(tmp_path: Path):
         "<contracts-schema> <lint-py> <type-py> <lint-web>"
     )
     assert len([call for call in calls if "bounded_suite.py>" in call]) == 1
-    assert "<services/api/tests>" in calls[-2]
+    assert f"<{_linked_test('services/api/src/ge_api/main.py')}>" in calls[-2]
     assert calls[-1] == "pnpm <--dir> <web> <exec> <vitest> <run>"
 
 
@@ -1445,7 +1492,10 @@ def test_pre_push_mixed_support_file_uses_its_owner_alongside_production(
         capture_all=True,
         extra_base_paths=("services/api/tests/test_owner.py",),
     )
-    assert "<services/worker/tests> <services/api/tests>" in calls[-1]
+    assert (
+        "<services/worker/tests/test_linked_service.py> <services/api/tests>"
+        in calls[-1]
+    )
     assert "<services/api/tests/helpers.py>" not in calls[-1]
 
 
@@ -1475,7 +1525,10 @@ def test_pre_push_uses_the_entire_pr_not_only_the_latest_push(tmp_path: Path):
         calls[0] == "make <contracts-okf> <contracts-temp> <contracts-openapi> "
         "<contracts-schema> <lint-py> <type-py>"
     )
-    assert "<services/api/tests> <cli/tests/test_changed.py>" in calls[-1]
+    assert (
+        "<services/api/tests/test_linked_main.py> <cli/tests/test_changed.py>"
+        in calls[-1]
+    )
 
 
 @pytest.mark.parametrize(

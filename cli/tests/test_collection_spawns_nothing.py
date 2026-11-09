@@ -9,7 +9,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-from scripts import coverage_map
+from scripts import surface_map
 
 REPO = Path(__file__).resolve().parents[2]
 #: Calls that start a process: `subprocess.<name>` and `os.<name>`.
@@ -53,7 +53,7 @@ def _import_time_calls(module: ast.Module) -> list[ast.Call]:
 def _collected_files() -> list[Path]:
     """Every test module and conftest pytest imports for the gate's test roots."""
     files = [REPO / "conftest.py"]
-    for root in coverage_map.test_roots(REPO):
+    for root in surface_map.test_roots(REPO):
         files.extend(
             path
             for path in sorted(root.rglob("*.py"))

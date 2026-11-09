@@ -28,7 +28,7 @@ def lock_path(*, uid: int | None = None) -> str:
     return os.path.join(LOCK_DIRECTORY, f"ge-full-suite-{owner}.lock")
 
 
-#: How many runs may hold a lane at once. A gate takes one; a recording takes two.
+#: How many lanes may run at once. A gate takes one, and more when they are free.
 SLOT_COUNT = 10
 
 
@@ -233,7 +233,10 @@ def _arm_linux(
     try:
         for pid in pids:
             try:
-                watch.pidfds.append(os.pidfd_open(pid))
+                # uv's Linux CPython omits it; treat that as the missing syscall.
+                if (pidfd_open := getattr(os, "pidfd_open", None)) is None:
+                    raise OSError(errno.ENOSYS, "os.pidfd_open is unavailable")
+                watch.pidfds.append(pidfd_open(pid))
             except OSError as exc:
                 if exc.errno != errno.ENOSYS:
                     raise
@@ -347,11 +350,33 @@ class HeldSlots:
             os.close(fd)
 
 
-def acquire_slots(count: int) -> HeldSlots:
-    """Take `count` lane slots, or wait until a release or a holder exits.
-    The indexes are the `gw<n>` identities, and two runs never share one."""
+def free_slots() -> int:
+    """How many lane slots nobody holds now, which can be stale at once. The admission
+    lock keeps a run's scan from reading this look as a holder it must wait on."""
+    directory = _directory()
+    admit = _open(os.path.join(directory, "ge-lane-admit.lock"))
+    free = 0
+    try:
+        fcntl.flock(admit, fcntl.LOCK_EX)
+        for index in range(SLOT_COUNT):
+            slot = _open(os.path.join(directory, f"ge-lane-{index}.lock"))
+            try:
+                with suppress(BlockingIOError):
+                    fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    free += 1
+            finally:
+                os.close(slot)
+    finally:
+        os.close(admit)
+    return free
+
+
+def acquire_slots(count: int, *, up_to: int = 0) -> HeldSlots:
+    """Take `count` lane slots, waiting for a release or a holder's exit if it must, and
+    any others up to `up_to` that are free now. Indexes are the `gw<n>` identities."""
     if not 1 <= count <= SLOT_COUNT:
         raise ValueError(f"lane slots are 1..{SLOT_COUNT}")
+    most = min(max(count, up_to), SLOT_COUNT)
     directory = _directory()
     os.makedirs(directory, mode=0o700, exist_ok=True)
     os.chmod(directory, 0o700)
@@ -403,22 +428,24 @@ def acquire_slots(count: int) -> HeldSlots:
                         except BlockingIOError:
                             continue
                         got.append(index)
-                        if len(got) == count:
-                            for held in got:
-                                _claim(slot_fds[held])
-                            holding = False
-                            fcntl.flock(admit, fcntl.LOCK_UN)
-                            _reap(waiters, set())
-                            for unused, open_fd in enumerate(slot_fds):
-                                if unused not in got:
-                                    os.close(open_fd)
-                            return HeldSlots(
-                                got,
-                                [slot_fds[index] for index in got],
-                                admit,
-                                wake,
-                                legacy,
-                            )
+                        if len(got) == most:
+                            break
+                    if len(got) >= count:
+                        for held in got:
+                            _claim(slot_fds[held])
+                        holding = False
+                        fcntl.flock(admit, fcntl.LOCK_UN)
+                        _reap(waiters, set())
+                        for unused, open_fd in enumerate(slot_fds):
+                            if unused not in got:
+                                os.close(open_fd)
+                        return HeldSlots(
+                            got,
+                            [slot_fds[index] for index in got],
+                            admit,
+                            wake,
+                            legacy,
+                        )
                     for index in got:
                         fcntl.flock(slot_fds[index], fcntl.LOCK_UN)
                     busy = [fd for index, fd in enumerate(slot_fds) if index not in got]

@@ -5,9 +5,7 @@ from __future__ import annotations
 
 import argparse
 import ast
-import contextlib
 import functools
-import importlib.util
 import json
 import os
 import re
@@ -18,28 +16,23 @@ import tomllib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Any
 
 # Run as a script the sibling is importable; as `scripts.run_touched_tests` it is not.
 try:
-    from coverage_map import CoverageMap, load, load_failures, map_path, test_roots
+    import surface_map
     from import_cache import ImportCache, cached_imports
     from lanes.bounded_suite import test_files
     from suite_lock import clone_handoff, make_gate_temp_dir
+    from surface_map import test_roots
 except ModuleNotFoundError:
-    from scripts.coverage_map import (
-        CoverageMap,
-        load,
-        load_failures,
-        map_path,
-        test_roots,
-    )
+    from scripts import surface_map
     from scripts.import_cache import ImportCache, cached_imports
     from scripts.lanes.bounded_suite import test_files
     from scripts.suite_lock import clone_handoff, make_gate_temp_dir
+    from scripts.surface_map import test_roots
 
 PYTHON_TEST_ROOTS = (
     "packages/",
@@ -96,7 +89,7 @@ SHARED_GUARD_INPUTS = {
         "packages/plugins/run-analysis/plugin.toml",
         "packages/plugins/run-analysis/src/*",
     ),
-    # These parse every production module as text, so the coverage map names neither.
+    # These parse every production module as text, so the map links neither.
     "services/api/tests/test_r4b_trust_ingest_boundary.py": (
         "packages/ge-core/src/*",
         "packages/ge-criteria/src/*",
@@ -217,8 +210,8 @@ def python_test_role(path: str) -> str | None:
 
 
 def python_test_root(path: str) -> str:
-    prefix, _separator, _remainder = path.partition("/tests/")
-    return f"{prefix}/tests"
+    """The tests folder holding *path*."""
+    return surface_map.test_root(path)
 
 
 def root_has_runnable_tests(root: str) -> bool:
@@ -481,25 +474,7 @@ def _suites_naming(path: str) -> list[str]:
 
 def _dotted_names(path: str) -> list[str]:
     """Resolve src modules and scripts packages; only direct scripts have bare names."""
-    parts = Path(path).with_suffix("").parts
-    script = len(parts) >= 2 and parts[0] == "scripts"
-    script_package = (
-        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
-    )
-    direct_script = script_package and parts[-1] != "__init__"
-    if script:
-        dotted = parts
-    elif "src" in parts[:-1]:
-        dotted = parts[parts.index("src") + 1 :]
-    elif script_package:
-        dotted = parts[-2:]
-    else:
-        return []
-    dotted = dotted[:-1] if dotted[-1] == "__init__" else dotted
-    return [
-        *([parts[-1]] if direct_script else []),
-        *([".".join(dotted)] if dotted else []),
-    ]
+    return surface_map.dotted_names(path)
 
 
 @functools.cache
@@ -540,59 +515,17 @@ def _package_map(tree: str) -> dict[str, str]:
 
 @functools.cache
 def _imported(source: str, package: str) -> frozenset[str]:
-    """Dotted names *source* imports anywhere, a `from` naming its submodules and a
-    literal `import_module` its module, relative ones resolved against *package*."""
+    """Dotted names *source* imports anywhere, relative to *package* where relative."""
     try:
         module = ast.parse(source)
     except (SyntaxError, ValueError):
         return frozenset()
-    names: set[str] = set()
-    for node in ast.walk(module):
-        if isinstance(node, ast.Import):
-            names.update(alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = package.split(".")[: len(package.split(".")) - node.level + 1]
-            parts = [*(base if node.level else []), *(node.module or "").split(".")]
-            stem = ".".join(part for part in parts if part)
-            names.add(stem)
-            names.update(f"{stem}.{alias.name}".lstrip(".") for alias in node.names)
-        elif isinstance(node, ast.Call) and _loads_by_name(node.func):
-            first = node.args[0] if node.args else None
-            if isinstance(first, ast.Constant) and isinstance(first.value, str):
-                names.add(_absolute(first.value, node))
-    return frozenset(names)
+    return frozenset(surface_map.imported(module, package))
 
 
 def _imports_for(source: str, package: str) -> frozenset[str]:
     """Reuse pure extraction through the active selection's persistent cache."""
     return cached_imports(source, package, _imported)
-
-
-def _absolute(name: str, call: ast.Call) -> str:
-    """*name* as a loader finds it: a relative one resolved against the literal
-    package argument, left as written when there is none."""
-    anchor = call.args[1] if len(call.args) > 1 else None
-    anchor = anchor or next(
-        (k.value for k in call.keywords if k.arg == "package"), None
-    )
-    if name.startswith(".") and isinstance(anchor, ast.Constant):
-        if not isinstance(anchor.value, str):
-            return name
-        try:
-            return importlib.util.resolve_name(name, anchor.value)
-        except (ImportError, TypeError, ValueError):
-            return name
-    return name
-
-
-#: Calls that load or find a module by its dotted name, as tests of plugins do.
-NAME_LOADERS = frozenset({"import_module", "__import__", "find_spec"})
-
-
-def _loads_by_name(func: ast.expr) -> bool:
-    """Whether *func* is `importlib.import_module`, `__import__` or `find_spec`."""
-    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-    return name in NAME_LOADERS
 
 
 def _payload_text(node: ast.expr) -> tuple[str, bool]:
@@ -698,12 +631,14 @@ def _package(package: dict[str, str], path: str) -> str:
 
 
 @functools.cache
-def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Each test file that starts a child Python, with the first-party files its child
-    imports; coverage in the test's own process cannot see that code run."""
+def _launcher_reads(
+    tree: str,
+) -> tuple[tuple[str, frozenset[str], frozenset[str]], ...]:
+    """Each test file that starts a child Python, with every first-party file its child
+    imports and the ones it starts by name; a scan of the test's file sees neither."""
     modules = _module_files(tree)
     package = _package_map(tree)
-    reached: dict[str, frozenset[str]] = {}
+    reached: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
     imports: dict[str, frozenset[str]] = {}
 
     def closure(entries: set[str]) -> frozenset[str]:
@@ -731,22 +666,43 @@ def _launcher_reads(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
                     pending.extend(imports[path])
         return frozenset(files)
 
+    def started(entries: set[str]) -> frozenset[str]:
+        """The file each of the *entries* names, without the packages above it."""
+        files: set[str] = set()
+        for name in entries:
+            if name.endswith(".*"):
+                files.update(
+                    path
+                    for module, paths in modules.items()
+                    if module.startswith(name[:-1])
+                    for path in paths
+                )
+                continue
+            parts = name.split(".")
+            for end in range(len(parts), 0, -1):
+                if found := modules.get(".".join(parts[:end])):
+                    files.update(found)
+                    break
+        return frozenset(files)
+
     for test, text in _suite_texts(tree):
         if "sys.executable" in text:
             entries = _child_entries(text)
-            reached[test] = closure(entries) | frozenset(
-                entry for entry in entries if entry.startswith("@script:")
-            )
-    return tuple((test, files) for test, files in reached.items() if files)
+            scripts = frozenset(e for e in entries if e.startswith("@script:"))
+            reached[test] = (closure(entries) | scripts, started(entries) | scripts)
+    return tuple(
+        (test, files, named) for test, (files, named) in reached.items() if files
+    )
 
 
-def launchers_reading(path: str) -> list[str]:
-    """Test files whose child Python processes import *path*."""
+def _launchers(path: str, *, started_only: bool) -> list[str]:
+    """Tests whose child Python imports *path*, or with *started_only* starts it."""
     marker = f"@script:{Path(path).name}" if path.startswith("scripts/") else None
     found = [
         reader
-        for test, files in _launcher_reads(str(Path.cwd()))
-        if path in files or (marker is not None and marker in files)
+        for test, files, named in _launcher_reads(str(Path.cwd()))
+        if path in (named if started_only else files)
+        or (marker is not None and marker in files)
         for reader in (
             [test] if python_test_role(test) == "runnable" else helper_readers(test)
         )
@@ -754,27 +710,14 @@ def launchers_reading(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-@functools.cache
-def coverage_map() -> CoverageMap | None:
-    """This clone's recorded map, or `None` before one is recorded."""
-    try:
-        return load(map_path())
-    except (OSError, subprocess.CalledProcessError):
-        return None
+def launchers_reading(path: str) -> list[str]:
+    """Test files whose child Python processes import *path*, however far down."""
+    return _launchers(path, started_only=False)
 
 
-@functools.cache
-def _tests_changed_since(commit: str, tree: str) -> tuple[str, ...] | None:
-    """Runnable test files that differ between *commit* and *tree*'s HEAD, or `None`
-    when this clone lacks that commit."""
-    try:
-        names = _git_output(
-            ["git", "-C", tree, "diff", "--name-only", "--diff-filter=d", "-z", commit]
-        )
-    except subprocess.CalledProcessError:
-        return None
-    paths = (os.fsdecode(name) for name in names.split(b"\0") if name)
-    return tuple(path for path in paths if python_test_role(path) == "runnable")
+def launchers_starting(path: str) -> list[str]:
+    """Test files whose child Python starts *path*; the rest only pass through it."""
+    return _launchers(path, started_only=True)
 
 
 def tests_reaching(path: str) -> list[str]:
@@ -829,13 +772,6 @@ def helper_readers(path: str) -> list[str]:
             else:
                 needles.append(candidate.stem)
     return list(dict.fromkeys(found))
-
-
-def recorded_readers(path: str) -> list[str]:
-    """The test files the map recorded running *path*, whether or not they narrow it."""
-    current = coverage_map()
-    files = current.files.get(path, ()) if current is not None else ()
-    return [test for test in files if Path(test).is_file()]
 
 
 @functools.cache
@@ -1078,131 +1014,6 @@ def import_readers(path: str) -> list[str]:
     return list(dict.fromkeys(found))
 
 
-@functools.cache
-def _test_module_imports(tree: str) -> tuple[tuple[str, frozenset[str]], ...]:
-    """Each test file and helper, conftests aside, with the dotted names it imports."""
-    return tuple(
-        (test, frozenset(_imports_for(text, "")))
-        for test, text in _suite_texts(tree)
-        if Path(test).name != "conftest.py"
-    )
-
-
-@functools.cache
-def _module_importers(tree: str) -> dict[str, tuple[str, ...]]:
-    """Each dotted name with the first-party source files importing it."""
-    package = _package_map(tree)
-    importers: dict[str, list[str]] = {}
-    for path in package:
-        for name in _imports_for(_read(tree, path), _package(package, path)):
-            importers.setdefault(name, []).append(path)
-    return {name: tuple(paths) for name, paths in importers.items()}
-
-
-def _readers_by_import(path: str, current: CoverageMap) -> list[str]:
-    """Test files importing *path*'s module, directly or through a helper, and the
-    recorded readers of source files importing it, including package initializers."""
-    tree = str(Path.cwd())
-    names = {name for name, paths in _module_files(tree).items() if path in paths}
-    if not names and path.endswith(".py") and not _module_present(tree, path):
-        names = set(_dotted_names(path))
-    initializer = Path(path).name == "__init__.py"
-
-    def imports_module(imported: frozenset[str] | set[str]) -> bool:
-        """Submodule imports also run their package's initializer."""
-        return bool(names & imported) or (
-            initializer
-            and any(
-                name.startswith(f"{package}.") for name in imported for package in names
-            )
-        )
-
-    found = [
-        reached
-        for test, imported in _test_module_imports(tree)
-        if imports_module(imported)
-        for reached in (
-            [test] if python_test_role(test) == "runnable" else helper_readers(test)
-        )
-        if Path(reached).is_file()
-    ]
-    importers = _module_importers(tree)
-    sources = {
-        source
-        for name, files in importers.items()
-        if imports_module({name})
-        for source in files
-    }
-    narrowed = found or any(
-        Path(test).is_file()
-        for source in sources
-        for test in current.files.get(source, ())
-    )
-    pending = [] if narrowed else list(sources)
-    production = _package_map(tree)
-    reverse = _importers(tree) if pending else {}
-    while pending:
-        for source in reverse.get(pending.pop(), ()):
-            if source in production and source not in sources:
-                sources.add(source)
-                pending.append(source)
-    found.extend(
-        test
-        for source in sorted(sources)
-        for test in current.files.get(source, ())
-        if Path(test).is_file()
-    )
-    return list(dict.fromkeys(found))
-
-
-def _mapped_source_readers(path: str) -> list[str]:
-    """Recorded or static source links, before newer tests expand the selection."""
-    # Static imports and named paths are dependency candidates, not execution proof.
-    # Only coverage-map entries record execution; admission does not attest it.
-    current = coverage_map()
-    if current is None:
-        return []
-    # Recorded readers intentionally stay narrower than all imports;
-    # unchanged helper imports elsewhere do not override the chosen map policy.
-    return (
-        recorded_readers(path)
-        or _readers_by_import(path, current)
-        or import_readers(path)
-    )
-
-
-def mapped_readers(
-    path: str, *, reader_lookup: Callable[[str], list[str]] | None = None
-) -> list[str] | None:
-    """The test files the map says ran *path* (none when no test did) and any test in
-    their suites changed since; `None`, its owning suite, when there is no map."""
-    current = coverage_map()
-    if current is None:
-        return None
-    changed = _tests_changed_since(current.commit, str(Path.cwd()))
-    if changed is None:
-        return None
-    # Whatever changed in the file, its readers run, as testmon does: a test that only
-    # reads a constant at import is missed here and reported by the next recording.
-    # Review (#1297): the principal chose this over the owning-suite fallback, which
-    # ran on most pushes and made a small PR run thousands of tests.
-    # A module of models or constants has no function for the map to credit, so its
-    # readers come through imports; 131 of 787 source files had no other (2026-10-30).
-    readers = (reader_lookup or _mapped_source_readers)(path)
-    roots = {python_test_root(test) for test in readers} | {python_surface(path)}
-    newer = [test for test in changed if python_test_root(test) in roots]
-    # The map is only as new as its last recording, so a newer test elsewhere that
-    # imports the file runs too.
-    if elsewhere := {test for test in changed if test not in newer}:
-        reached = import_readers(path)
-        newer += [
-            test
-            for test in sorted(elsewhere)
-            if any(Path(test).is_relative_to(reader) for reader in reached)
-        ]
-    return list(dict.fromkeys([*readers, *newer]))
-
-
 def _run_shared_contracts(completion: Path | None = None) -> None:
     """Supplement older Makefiles, sharing only this invocation's guard completion."""
     local = Path("Makefile")
@@ -1215,22 +1026,31 @@ def _run_shared_contracts(completion: Path | None = None) -> None:
         )
 
 
-# A generator's output tree and the test that rebuilds it and compares; a file under the
-# tree is owned by that test, since no test names a generated file. The next is a row.
-GENERATED_TREES = {
+# Trees of files no test imports and the test that runs them: a generator's output,
+# rebuilt and compared, or migrations, applied and reversed. The next is a row.
+OWNED_TREES = {
     "packages/plugins/run-analysis/evals/tasks/": (
         "packages/plugins/run-analysis/tests/test_eval_generator.py"
     ),
+    "services/api/migrations/": "services/api/tests/test_migrations.py",
 }
 
 
-def _generator_owners(path: str) -> list[str]:
-    """The existing test that rebuilds the generated tree holding *path*, if any."""
-    return [
+def _tree_owners(path: str) -> list[str]:
+    """The test owning a file no test imports, else a plugin file's own suite."""
+    owners = [
         test
-        for tree, test in GENERATED_TREES.items()
+        for tree, test in OWNED_TREES.items()
         if path.startswith(tree) and Path(test).is_file()
     ]
+    if (
+        owners
+        or not (path.startswith("packages/plugins/") and path.endswith(".py"))
+        or "/tests/" in path
+    ):
+        return owners
+    root = python_surface(path)
+    return [root] if root and not surface_map.is_source(path) else []
 
 
 def _shared_guard_readers(path: str) -> list[str]:
@@ -1301,29 +1121,40 @@ def run_node_packages(paths: list[str]) -> None:
 
 
 def touched_surfaces(
-    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+    paths: list[str],
+    *,
+    changes: tuple[tuple[str, ...], ...] = (),
+    base: str | None = None,
+    report: Callable[[surface_map.Picked], None] | None = None,
 ) -> tuple[list[str], bool, list[str]]:
     """Select affected surfaces within one lazy persistent import-cache scope."""
     with ImportCache(
-        lambda: map_path().with_name("ge-import-cache.json"),
-        lambda: Path(__file__).read_bytes(),
+        lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
+        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
     ):
-        return (
-            _touched_surfaces(paths, changes=changes)
-            if changes
-            else _touched_surfaces(paths)
-        )
+        return _touched_surfaces(paths, changes=changes, base=base, report=report)
 
 
 def _touched_surfaces(
-    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+    paths: list[str],
+    *,
+    changes: tuple[tuple[str, ...], ...] = (),
+    base: str | None = None,
+    report: Callable[[surface_map.Picked], None] | None = None,
 ) -> tuple[list[str], bool, list[str]]:
     """Select owning application suites and individual shared-file readers."""
+    picked = surface_map.pick(
+        Path.cwd(),
+        base,
+        paths,
+        [change[2] for change in changes if change[0].startswith("R")],
+    )
+    if report is not None:
+        report(picked)
 
-    @functools.cache
-    def confirmed_readers(path: str) -> list[str]:
-        """Discover a source's readers once for this selection only."""
-        return _mapped_source_readers(path)
+    def map_readers(path: str) -> list[str]:
+        """The tests this change chose from the map for *path*."""
+        return sorted(picked.chosen.get(path, ()))
 
     @functools.cache
     def plugin_readers(path: str) -> list[str]:
@@ -1335,19 +1166,17 @@ def _touched_surfaces(
             return _pytest_plugin_readers(path)
         return []
 
-    @functools.cache
-    def admitted_readers(path: str) -> list[str]:
-        """Use the same concrete reader evidence for source and rename admission."""
-        return list(
-            dict.fromkeys(
-                [
-                    *_suites_naming(path),
-                    *launchers_reading(path),
-                    *plugin_readers(path),
-                    *_generator_owners(path),
-                    *confirmed_readers(path),
-                ]
-            )
+    def admitted(path: str) -> bool:
+        """Whether any test reaches *path*, whatever this change chose from it; the
+        import walk only answers yes or no, since it reaches 600 tests from a hub."""
+        return bool(
+            picked.chosen.get(path)
+            or surface_map.linked(picked.current, path)
+            or _suites_naming(path)
+            or launchers_reading(path)
+            or plugin_readers(path)
+            or _tree_owners(path)
+            or import_readers(path)
         )
 
     python_roots: list[str] = []
@@ -1362,7 +1191,7 @@ def _touched_surfaces(
             python_roots.append("cli/tests/test_repo_tooling.py")
         guards = _shared_guard_readers(path)
         python_roots.extend(guards)
-        owners = _generator_owners(path)
+        owners = _tree_owners(path)
         python_roots.extend(owners)
         if path.endswith(".md"):
             # The temp-folder guard in cli/tests reads a doc's code blocks; a doc in
@@ -1391,16 +1220,18 @@ def _touched_surfaces(
                 python_roots.append("packages/ge-okf/tests")
             readers = _suites_naming(path)
             if path.endswith(".py"):
-                readers += launchers_reading(path) + confirmed_readers(path)
+                readers += launchers_starting(path) + map_readers(path)
                 plugin = path in _pytest_plugin_importers(str(Path.cwd()))
-                if coverage_map() is None or plugin:
+                if plugin:
                     readers += import_readers(path)
                 if plugin or (
                     path.startswith("scripts/")
                     and not _module_present(str(Path.cwd()), path)
                 ):
                     readers += _pytest_plugin_readers(path)
-            python_roots.extend(readers or ["cli/tests"])
+            if not (readers or surface_map.linked(picked.current, path)):
+                readers = ["cli/tests"]
+            python_roots.extend(readers)
         elif path.startswith(tuple(NODE_PACKAGES)):
             python_roots.extend(_suites_naming(path))
         elif path.startswith("infra/"):
@@ -1416,21 +1247,18 @@ def _touched_surfaces(
             python_roots.extend(_suites_naming(path))
         elif "/tests/" in path and path.startswith(PYTHON_TEST_ROOTS):
             python_roots.extend(tests_reaching(path))
-        elif root := python_surface(path):
+        elif python_surface(path):
             # A file deleted or edited here may be read by a test in another package.
             named = _suites_naming(path)
-            launchers = launchers_reading(path)
+            # A deleted module crashes every child importing it, however far down.
+            present = _module_present(str(Path.cwd()), path)
+            launchers = (launchers_starting if present else launchers_reading)(path)
             python_roots.extend(named)
             python_roots.extend(launchers)
             python_roots.extend(plugin_readers(path))
-            mapped = mapped_readers(path, reader_lookup=confirmed_readers)
-            if mapped is None:
-                # With no map, the owning suite and every test whose imports reach the
-                # file run; a computed loader no import scan sees stays in the suite.
-                mapped = [*import_readers(path), *recorded_readers(path), root]
-            elif not admitted_readers(path):
+            python_roots.extend(map_readers(path))
+            if not admitted(path):
                 unknown.append(path)
-            python_roots.extend(mapped)
         else:
             unknown.append(path)
     renamed = {
@@ -1448,62 +1276,13 @@ def _touched_surfaces(
         and not _module_present(str(Path.cwd()), change[1])
         and _module_present(str(Path.cwd()), change[2])
         and change[2] not in unknown
-        and admitted_readers(change[2])
+        and admitted(change[2])
     }
     return (
         list(dict.fromkeys(python_roots)),
         web,
         [path for path in unknown if path not in renamed],
     )
-
-
-def coverage_map_note(paths: list[str]) -> str | None:
-    """Which map chose the tests for changed source files, and which it could not."""
-    sources = [
-        path
-        for path in paths
-        if test_kind(path) is None
-        and not path.endswith(".md")
-        and not path.startswith("infra/")
-        and python_surface(path)
-    ]
-    if not sources:
-        return None
-    current = coverage_map()
-    if current is None:
-        return (
-            "no coverage map recorded (`make coverage-map` records one); source "
-            "files select their owning suite and every test whose imports reach them"
-        )
-    note = f"coverage map {current.commit[:9]} recorded {current.recorded}"
-    with contextlib.suppress(ValueError):
-        age = datetime.now(UTC) - datetime.fromisoformat(current.recorded)
-        note += (
-            f" ({age.days} days old)"
-            if age.days
-            else f" ({age.seconds // 3600} hours old)"
-        )
-    if unmapped := [path for path in sources if path not in current.files]:
-        note += f"; no recorded test ran {unmapped!r}, so tests naming them run"
-    return note
-
-
-def red_tests_note() -> str | None:
-    """The tests the last recording saw fail, naming the newly red ones, since a test
-    the narrow selection skips is caught there."""
-    try:
-        failures = load_failures(map_path())
-    except (OSError, subprocess.CalledProcessError):
-        return None
-    if not failures or not failures["failed"]:
-        return None
-    note = f"main at {failures['commit'][:9]} fails {len(failures['failed'])} tests"
-    if not failures["previous"]:
-        note += "; no earlier list to compare"
-    elif failures["new"]:
-        note += f"; {len(failures['new'])} newly red since "
-        note += f"{failures['previous'][:9]}: {', '.join(failures['new'])}"
-    return note
 
 
 def test_label(paths: list[str]) -> str:
@@ -1635,6 +1414,11 @@ def execute(
             )
         )
     if pytest_targets:
+        print(
+            f"pre-push: {len(pytest_targets)} test targets in all: "
+            f"{', '.join(pytest_targets)}",
+            flush=True,
+        )
         # The hook's own runner and lock, so an older pushed tree gets the same bounds;
         # the clone lock goes with it, so the runner can yield it between chunks.
         clone_args, clone_fds = clone_handoff()
@@ -1663,12 +1447,32 @@ def execute(
 
 
 def execute_gate(
-    paths: list[str], *, changes: tuple[tuple[str, ...], ...] = ()
+    paths: list[str],
+    *,
+    changes: tuple[tuple[str, ...], ...] = (),
+    base: str | None = None,
 ) -> None:
     """Run affected contracts, language checks and behavioral tests for one tree."""
-    roots, web, unknown = (
-        touched_surfaces(paths, changes=changes) if changes else touched_surfaces(paths)
+
+    chosen: set[str] = set()
+
+    def show(picked: surface_map.Picked) -> None:
+        """Print what the push touched, what was chosen and what was left out."""
+        for tests in picked.chosen.values():
+            chosen.update(tests)
+        if picked.changes:
+            for line in surface_map.explain(picked).splitlines():
+                print(f"pre-push: {line}", flush=True)
+
+    roots, web, unknown = touched_surfaces(
+        paths, changes=changes, base=base, report=show
     )
+    if others := [root for root in roots if root not in chosen]:
+        print(
+            f"pre-push: {len(others)} more by other rules (shared guards, tests "
+            f"naming a changed file): {', '.join(others)}",
+            flush=True,
+        )
     unmapped_code = [path for path in unknown if Path(path).suffix in CODE_SUFFIXES]
     # Scoped-only verification was explicitly requested with the display-read work.
     # Keep unknown code fail-closed until its owning surface is registered.
@@ -1731,10 +1535,6 @@ def execute_gate(
             f"pre-push: testing PR surfaces: {surfaces}",
             flush=True,
         )
-    if note := coverage_map_note(paths):
-        print(f"pre-push: {note}", flush=True)
-    if note := red_tests_note():
-        print(f"pre-push: {note}", flush=True)
     if label := test_label(paths):
         print(f"pre-push: running {label}", flush=True)
     static_targets = targets.split()
@@ -1758,11 +1558,13 @@ def execute_groups(
     """Execute each revision with only the change identities collected for its tree."""
 
     def execute_current(
-        current: list[str], changes: tuple[tuple[str, ...], ...] = ()
+        current: list[str],
+        changes: tuple[tuple[str, ...], ...] = (),
+        base: str | None = None,
     ) -> None:
         """Keep legacy calls unchanged when no structured provenance is available."""
         if gate:
-            execute_gate(current, changes=changes) if changes else execute_gate(current)
+            execute_gate(current, changes=changes, base=base)
         else:
             execute(current)
 
@@ -1778,7 +1580,7 @@ def execute_groups(
             renames = tuple(
                 change for change in group.changes if change[0].startswith("R")
             )
-            execute_current(group.paths, renames)
+            execute_current(group.paths, renames, group.base)
 
 
 def main() -> int:

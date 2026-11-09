@@ -34,9 +34,10 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
     class Slots:
         """A slot double that records ownership and never locks the machine."""
 
-        def __init__(self, count: int) -> None:
+        def __init__(self, count: int, *, up_to: int = 0) -> None:
             """One gate asks for one slot, after the temp directory exists."""
-            assert count == 1 and os.environ["TMPDIR"] == str(tmp_path)
+            assert (count, up_to) == (1, 1)
+            assert os.environ["TMPDIR"] == str(tmp_path)
             self.indexes = [3]
             self.inherited: tuple[int, ...] = ()
             events.append("acquire")
@@ -89,7 +90,35 @@ def test_main_holds_one_lane_slot_for_the_whole_run(
             bounded_suite.main()
     else:
         assert bounded_suite.main() == outcome
-    assert events == ["enter", "chunks", "temp", "acquire", "run", "close"]
+    assert events == ["chunks", "enter", "temp", "acquire", "run", "close"]
+
+
+def test_extra_lanes_come_only_from_free_slots(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run asking for one slot and up to three more takes what is free now."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    held = [suite_lock.acquire_slots(1) for _ in range(suite_lock.SLOT_COUNT - 2)]
+    slots = suite_lock.acquire_slots(1, up_to=4)
+    assert len(slots.indexes) == 2
+    slots.close()
+    roomy = suite_lock.acquire_slots(1, up_to=2)
+    assert len(roomy.indexes) == 2
+    roomy.close()
+    for taken in held:
+        taken.close()
+
+
+def test_free_slots_counts_what_nobody_holds_and_keeps_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Looking takes no slot, so a second look and the next run find the same ones."""
+    monkeypatch.setattr(suite_lock, "LOCK_DIRECTORY", str(tmp_path / "locks"))
+    held = suite_lock.acquire_slots(1, up_to=3)
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT - 3
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT - 3
+    held.close()
+    assert suite_lock.free_slots() == suite_lock.SLOT_COUNT
 
 
 def test_two_runs_take_different_slots_and_a_full_pool_waits(
@@ -221,7 +250,7 @@ def _exited(pid: int) -> None:
     """Block until `pid` exits. An already-gone pid returns at once."""
     if sys.platform == "linux":
         try:
-            handle = os.pidfd_open(pid)
+            handle = bounded_suite._open_pidfd(pid)
         except OSError as exc:
             if exc.errno == errno.ESRCH:
                 return
@@ -450,7 +479,7 @@ def test_a_bounded_run_child_keeps_the_slot_after_the_runner_dies(
         "suite_lock.LOCK_DIRECTORY = os.environ['LOCKS']\n"
         "slots = suite_lock.acquire_slots(1)\n"
         "print(slots.indexes[0], flush=True)\n"
-        "budget = bounded_suite.Budget('t', 1, 512, 1, background=False)\n"
+        "budget = bounded_suite.Budget('t', 1, 512, 1)\n"
         "bounded_suite.run([sys.argv[2:]], budget, [], cwd=sys.argv[1],\n"
         "    workers=slots.indexes, slot_fds=slots.inherited,\n"
         "    holders=dict(zip(slots.indexes, slots.inherited, strict=False)))\n"
@@ -1132,3 +1161,21 @@ def test_a_child_signal_wakes_a_pidfd_less_wait() -> None:
         os.close(quiet_write)
         os.close(child_read)
         os.close(child_write)
+
+
+def test_a_python_without_pidfd_open_watches_proc_instead(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uv's Linux Python lacks `os.pidfd_open`, which counts as a missing syscall."""
+    added: list[str] = []
+    monkeypatch.delattr(suite_lock.os, "pidfd_open", raising=False)
+    monkeypatch.setattr(suite_lock, "_linux_inotify", lambda _path: 99)
+
+    def add(_fd: int, path: str, _mask: int) -> bool:
+        """Record the path instead of watching it."""
+        added.append(path)
+        return True
+
+    monkeypatch.setattr(suite_lock, "_inotify_add", add)
+    assert suite_lock._arm_linux("/stamp", [123]) is not None
+    assert added == ["/proc/123"]

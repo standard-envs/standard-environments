@@ -26,6 +26,7 @@ from ge_okf.freshness import check_freshness
 from ge_okf.freshness_diff import compare_freshness
 from ge_okf.graph import (
     GRAPH_EXPORTS,
+    KnowledgeGraphBuilder,
     _write_output,
     build_knowledge_graph,
     export_all,
@@ -34,6 +35,10 @@ from ge_okf.graph import (
 )
 from ge_okf.impact import ImpactConfigurationError, check_impact
 from ge_okf.parser import OKFParser
+from ge_okf.surface import (
+    draw_surface,
+    load_surface_map,
+)
 from ge_okf.validator import (
     ValidationProfile,
     find_repo_root,
@@ -476,7 +481,7 @@ def graph_cmd(
         raise typer.Exit(code=2)
 
     try:
-        kg = build_knowledge_graph(target, graph_name=name)
+        kg = build_knowledge_graph(target, graph_name=name, code_layer=True)
     except Exception as exc:
         err_console.print(
             f"[bold red]error:[/bold red] failed to extract knowledge graph: {exc}"
@@ -541,6 +546,33 @@ def graph_cmd(
             )
         console.print(file_table)
         console.print()
+
+
+@app.command("surface")
+def surface_cmd(
+    base: Annotated[str, typer.Argument(help="Commit to compare the checkout with.")],
+    output: Annotated[
+        Path,
+        typer.Option("--output", "-o", help="Graph page to write."),
+    ] = Path("okf/surface.html"),
+) -> None:
+    """Draw what a change touched, the tests it chose and those left out."""
+    root = find_repo_root(Path.cwd())
+    module = load_surface_map(root)
+    if module is None:
+        err_console.print("[bold red]error:[/bold red] no scripts/surface_map.py here.")
+        raise typer.Exit(code=2)
+    try:
+        start, paths, moved = module.changed_since(root, base)
+    except subprocess.CalledProcessError as exc:
+        err_console.print(f"[bold red]error:[/bold red] {exc.stderr.strip()}")
+        raise typer.Exit(code=2) from exc
+    picked = module.pick(root, start, paths, moved)
+    builder = KnowledgeGraphBuilder(workspace_root=root, name=f"surface of {base}")
+    draw_surface(builder, module, picked)
+    builder.export_html(output, hidden_domains=[])
+    typer.echo(module.explain(picked))
+    typer.echo(f"graph: {output}")
 
 
 @app.command("freshness")
