@@ -22,6 +22,15 @@ def test_developer_grant_never_revokes() -> None:
     assert "REVOKE" not in "\n".join(statements).upper()
 
 
+def test_developer_terraform_never_points_at_the_revoking_grant() -> None:
+    """The developer Terraform and its tests must not name the runtime's script."""
+    for path in (
+        "infra/control-plane/dev/developers.tf",
+        "infra/control-plane/dev/tests/developers.tftest.hcl",
+    ):
+        assert "grant_runtime.sql" not in (ROOT / path).read_text(), path
+
+
 def test_contributor_instructions_name_the_additive_grant() -> None:
     """Every contributor-grant instruction names the script and its variable."""
     for path in INSTRUCTIONS:
