@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-OPENED = "triage/pr"
-NO_ACTION = "triage/no-action"
-NEEDS_YOU = "triage/needs-you"
+from ..intake.labels import NEEDS_YOU, NO_ACTION, OPENED
+
+__all__ = ["NEEDS_YOU", "NO_ACTION", "OPENED", "Published"]
 
 
 @dataclass(frozen=True)

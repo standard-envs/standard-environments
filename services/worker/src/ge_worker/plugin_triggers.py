@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from ge_api.db.tables import Analysis
 from ge_api.services.plugin_events import (
     event_launcher,
+    load_issue_records,
     load_trigger_state,
     store_trigger_state,
 )
@@ -100,6 +101,9 @@ class TriggerConsumer:
             state = (
                 await load_trigger_state(session, trigger.plugin) if launcher else {}
             )
+            issues = (
+                await load_issue_records(session, trigger.plugin) if launcher else {}
+            )
         if launcher is None:
             logger.info("%s trigger not read: %s", trigger.plugin, why)
             await trigger.subscription.ack(ack_ids)
@@ -107,7 +111,9 @@ class TriggerConsumer:
         try:
             result = await asyncio.to_thread(
                 trigger.intake,
-                TriggerContext(trigger.plugin, self._project, state, self._token),
+                TriggerContext(
+                    trigger.plugin, self._project, state, self._token, issues
+                ),
                 [TriggerMessage(m.attributes, m.data) for m in batch],
             )
             launched = await self._launch_all(trigger.plugin, result.events)

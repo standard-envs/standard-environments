@@ -11,12 +11,14 @@ variable "plugin_triggers" {
   }))
   default = {
     # Gmail's watch topic and the Desktop client and refresh token alert triage's intake trades
-    # for mailbox access; deep-alert-triage's Terraform owns the topic and both secrets.
+    # for mailbox access, and the App key it mints a read token from to see a recorded pull
+    # request's state; deep-alert-triage's Terraform owns the topic and the secrets.
     "alert-triage-gmail" = {
       topic = "alert-triage-gmail"
       secrets = [
         "alert-triage-gmail-oauth-client",
         "alert-triage-gmail-refresh-token",
+        "alert-triage-github-app",
       ]
     }
   }

@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from ge_core.plugin_trigger import TriggerBatch, TriggerContext, TriggerEvent, TriggerMessage
 
 from .gmail import GmailClient, HistoryExpired, MessageGone
 from .gmail.mailbox import gmail_client
+from .labels import NO_ACTION
+from .record import PullStates, no_run_reason, past_attempts
 from .secret_store import SecretStore
-from .senders import Sender, alert_ref, check, load_senders
+from .senders import Sender, alert_ref, check, issue_of, load_senders
 
 logger = logging.getLogger(__name__)
 
@@ -51,6 +53,14 @@ def _added(gmail: GmailClient, cursor: int, read_at: datetime, label_ids: Sequen
     return list(ids), min((history.history_id for history in histories), default=cursor)
 
 
+def _label(gmail: GmailClient, message_id: str) -> None:
+    """Mark mail that starts no run; a failed label must not hold up the alerts behind it."""
+    try:
+        gmail.label(message_id, NO_ACTION)
+    except Exception as error:
+        logger.warning("labeling alert mail %s failed: %s", message_id, type(error).__name__)
+
+
 def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> TriggerBatch:
     """Handle one batch of notices (pointers, so their bodies are ignored); any failure leaves the stored
     cursor alone, so Pub/Sub's redelivery retries it."""
@@ -65,6 +75,9 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
             return TriggerBatch(state={key: str(gmail.history_id())})
         ids, next_cursor = _added(gmail, int(stored.value), stored.updated_at, label_ids)
         events = []
+        started: set[str] = set()
+        pull_state = PullStates(secrets)
+        now = datetime.now(UTC)
         for message_id in ids:
             try:
                 message = gmail.message(message_id)
@@ -80,6 +93,21 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
                     "alert mail %s from %s failed DMARC: %s", message_id, verdict.sender.address, verdict.auth_result
                 )
                 continue
+            ref = alert_ref(message, verdict.sender)
+            issue = issue_of(message, verdict.sender, ref)
+            record = context.issues.get(issue) if issue else None
+            if record is not None and record.event_key == message_id:
+                # A refused launch leaves the cursor behind; launching this again only returns its old run.
+                logger.info("alert mail %s already started its run", message_id)
+                continue
+            why = "another email in this batch names it" if issue in started else None
+            why = why or no_run_reason(record, verdict.sender, pull_state, now)
+            if why:
+                logger.info("alert mail %s starts no run: %s", message_id, why)
+                _label(gmail, message_id)
+                continue
+            if issue:
+                started.add(issue)
             events.append(
                 TriggerEvent(
                     message_id,
@@ -89,12 +117,14 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
                         "sender": verdict.sender.address,
                         "auth_result": verdict.auth_result,
                         "source": verdict.sender.source,
-                        "source_ref": alert_ref(message, verdict.sender),
+                        "source_ref": ref,
+                        **({"history": earlier} if (earlier := past_attempts(record)) else {}),
                         "subject": message.headers.get("subject", ""),
                         "received_at": message.received_at.isoformat(),
                         "text": message.text,
                         "links": message.links,
                     },
+                    issue,
                 )
             )
     # The cursor never moves back: the standalone store keeps the greater of the two.

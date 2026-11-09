@@ -1,0 +1,165 @@
+"""An "already handled" verdict stands only with proof in code; otherwise the alert goes on to a fix."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from alert_triage.triage.decision import TriageDecision
+from alert_triage.triage.proof import settle
+from langchain_core.tools import StructuredTool
+
+REF = "52083655"
+ALERT_TEXT = "A new critical open-source issue was detected in undici that affects general-environments."
+BASE = {"severity": "high", "level": "L0", "signals": ["package absent"], "affected": [], "reason": "It is handled."}
+
+
+def pull_tool(body: dict | None):
+    """The GitHub server's pull request read tool, answering with *body* as it does: text content."""
+
+    def read(method: str, owner: str, repo: str, pullNumber: int) -> str:  # noqa: N803
+        """Return the recorded pull request, or fail as the server does for an unknown one."""
+        if body is None:
+            raise ValueError("not found")
+        return json.dumps(body)
+
+    return StructuredTool.from_function(read, name="pull_request_read", description="read a pull request")
+
+
+def decide(tmp_path, tool_body: dict | None, alert: str = ALERT_TEXT, **fields) -> TriageDecision:
+    """Settle a decision over a run folder and a GitHub tool answering *tool_body*."""
+    decision = TriageDecision(**{**BASE, "packages": [], **fields})
+    (tmp_path / "decision.json").write_text(decision.model_dump_json())
+    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF, alert))
+    assert settled is not None
+    return settled
+
+
+def test_a_real_verdict_is_left_alone(tmp_path) -> None:
+    """Nothing needs proving when the alert goes on to a fix."""
+    assert decide(tmp_path, None, verdict="real").verdict == "real"
+
+
+def test_a_duplicate_with_no_pull_request_named_is_treated_as_real(tmp_path) -> None:
+    """The model's word alone never closes an alert, and the file the closing step reads says so."""
+    settled = decide(tmp_path, None, verdict="duplicate")
+    assert settled.verdict == "real" and json.loads((tmp_path / "decision.json").read_text())["verdict"] == "real"
+
+
+def test_a_duplicate_stands_on_an_open_pull_request_naming_this_alert(tmp_path) -> None:
+    """Open, and about this alert, is the proof."""
+    body = {"state": "open", "title": "Fix", "body": f"Aikido issue {REF}", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "duplicate"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"state": "closed", "title": REF, "body": "", "head": {"ref": "x"}},
+        {"state": "open", "title": "Other", "body": "", "head": {"ref": "x"}},
+    ],
+)
+def test_a_duplicate_on_a_closed_or_unrelated_pull_request_is_treated_as_real(tmp_path, body) -> None:
+    """Naming any pull request is not proof: it must be open and about this alert."""
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
+
+
+def test_a_larger_number_containing_the_alert_id_is_not_this_alert(tmp_path) -> None:
+    """Aikido ids are bare numbers, so one inside a longer number names some other thing."""
+    body = {"state": "open", "title": f"Bump build 1{REF}0", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
+
+
+def test_the_bots_own_branch_names_this_alert(tmp_path) -> None:
+    """`branch_name` puts the id after a hyphen, and that must still count as naming it."""
+    body = {"state": "open", "title": "Fix", "body": "", "head": {"ref": f"alert-triage/aikido-{REF}"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "duplicate"
+
+
+def test_already_fixed_stands_on_a_merged_pull_request_naming_this_alert(tmp_path) -> None:
+    """Merged, and about this alert, is the proof."""
+    body = {"merged": True, "title": f"Fix Aikido {REF}", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "already_fixed"
+
+
+def test_already_fixed_on_an_unrelated_merged_pull_request_is_treated_as_real(tmp_path) -> None:
+    """Any merged number proves nothing: it must be about this alert, or the scan must be clean."""
+    body = {"merged": True, "title": "Unrelated", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "real"
+
+
+def test_already_fixed_on_an_unmerged_pull_request_is_treated_as_real(tmp_path) -> None:
+    """An unmerged change has fixed nothing."""
+    body = {"merged": False, "title": REF, "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "real"
+
+
+def scan(tmp_path, rows: dict) -> None:
+    """Write the locked-copies evidence the scan tool leaves."""
+    (tmp_path / "evidence").mkdir()
+    (tmp_path / "evidence" / "locked-copies.json").write_text(json.dumps(rows))
+
+
+def test_already_fixed_stands_on_a_full_scan_with_no_vulnerable_copy(tmp_path) -> None:
+    """The package the alert names was scanned and no copy of it is vulnerable."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": False}]})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "already_fixed"
+
+
+@pytest.mark.parametrize(
+    ("package", "named"),
+    [("request", "requests"), ("lodash", "lodash-es"), ("next", "@next/swc"), ("swc", "@next/swc")],
+)
+def test_a_clean_scan_of_a_shorter_name_proves_nothing(tmp_path, package, named) -> None:
+    """`request` has no copies to find, and that says nothing about the `requests` the alert is about."""
+    scan(tmp_path, {package: []})
+    alert = f"A new critical open-source issue was detected in {named} that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=[package]).verdict == "real"
+
+
+def test_a_scoped_package_named_in_full_is_named(tmp_path) -> None:
+    """Refusing a part of a scoped name must not refuse the whole of it."""
+    scan(tmp_path, {"@next/swc": []})
+    alert = "A new critical open-source issue was detected in @next/swc that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=["@next/swc"]).verdict == "already_fixed"
+
+
+def test_a_display_name_still_names_its_package(tmp_path) -> None:
+    """Aikido wrote `Next.js` for the npm package `next` on 2026-09-29."""
+    scan(tmp_path, {"next": []})
+    alert = "A new critical open-source issue was detected in Next.js that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=["next"]).verdict == "already_fixed"
+
+
+def test_a_clean_scan_of_a_package_the_alert_does_not_name_proves_nothing(tmp_path) -> None:
+    """Scanning some other name, by mistake or steered by the alert's text, must not close the alert."""
+    scan(tmp_path, {"lodash": []})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["lodash"]).verdict == "real"
+
+
+def test_already_fixed_with_a_vulnerable_copy_left_is_treated_as_real(tmp_path) -> None:
+    """One vulnerable copy is the alert still standing."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": True}]})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "real"
+
+
+def test_already_fixed_with_a_package_not_scanned_is_treated_as_real(tmp_path) -> None:
+    """A scan that skipped the named package proves nothing about it."""
+    scan(tmp_path, {})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "real"
+
+
+def test_already_fixed_naming_no_package_and_no_pull_request_is_treated_as_real(tmp_path) -> None:
+    """An empty package list used to pass the scan by default."""
+    scan(tmp_path, {})
+    assert decide(tmp_path, None, verdict="already_fixed").verdict == "real"
+
+
+def test_a_clean_scan_does_not_keep_a_pull_request_that_proved_nothing(tmp_path) -> None:
+    """The log follows a recorded pull request, so one the scan had to overrule must not be recorded."""
+    scan(tmp_path, {"undici": []})
+    body = {"merged": False, "title": "Unrelated", "body": "", "head": {"ref": "x"}}
+    settled = decide(tmp_path, body, verdict="already_fixed", packages=["undici"], covered_by=7)
+    assert (settled.verdict, settled.covered_by) == ("already_fixed", None)
+    assert json.loads((tmp_path / "decision.json").read_text())["covered_by"] is None

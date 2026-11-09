@@ -12,7 +12,12 @@ import pytest
 import sqlalchemy as sa
 
 from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget
-from ge_api.db.tables import Analysis, AnalysisUsageFinalization, DeletedAnalysisTree
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisEvent,
+    AnalysisUsageFinalization,
+    DeletedAnalysisTree,
+)
 from ge_api.services.plugin_results import file_plugin_result
 from ge_core import plugin_exec
 from ge_core.adapters.cloud_run_jobs import ExecutionState
@@ -658,3 +663,29 @@ async def test_the_readable_check_cancels_reads_in_flight_when_one_is_refused(
 
     assert started
     assert sorted(cancelled) == sorted(started)
+
+
+async def test_what_a_run_reports_at_its_end_is_kept_on_its_event(
+    session, api_app, users
+) -> None:  # noqa: ANN001
+    """The closing step's outcome lands on the event row, for the next alert to read."""
+    analysis = await _queued(session)
+    event = AnalysisEvent(
+        analysis_id=analysis.analysis_id,
+        plugin="alert-triage",
+        event_key="m1",
+        verdict={},
+    )
+    session.add(event)
+    await session.flush()
+    reported = {"label": "triage/pr", "pr_url": "https://github.com/o/r/pull/20"}
+
+    await _file(
+        session,
+        api_app,
+        analysis.analysis_id,
+        result=PluginResult(exit_code=0, outcome=reported),
+    )
+
+    await session.refresh(event)
+    assert event.outcome == reported

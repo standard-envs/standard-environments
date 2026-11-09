@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.analysis_targets import AnalysisStatus
-from ge_api.db.tables import Analysis
+from ge_api.db.tables import Analysis, AnalysisEvent
 from ge_api.services.analyses import (
     ENTRY_FILE,
     check_report_readable,
@@ -79,6 +79,12 @@ async def file_plugin_result(
     analysis.manifest_digest = outcome.manifest_digest
     analysis.file_count = outcome.file_count
     analysis.unpacked_bytes = outcome.unpacked_bytes
+    if result is not None and result.outcome:
+        await session.execute(
+            sa.update(AnalysisEvent)
+            .where(AnalysisEvent.analysis_id == analysis_id)
+            .values(outcome=result.outcome)
+        )
     await session.flush()
     await record_analysis_files(session, analysis.analysis_id, outcome.files)
     return analysis

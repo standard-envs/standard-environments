@@ -12,7 +12,8 @@ on your decision, picked by code from your decision, not by you.
 2. Read `/policy/complexity.toml`. Place the alert on exactly one level and copy the signals that
    placed it there word for word into `signals`.
 3. Before calling an alert `real`, search pull requests for its policy name, package or issue ID.
-   A merged fix makes it `already_fixed`; an open pull request for it makes it `duplicate`.
+   A merged fix makes it `already_fixed`; an open pull request for it makes it `duplicate`. Put that
+   pull request's number in `covered_by`: without proof in code the alert is treated as `real`.
 4. `affected` lists the repository paths a fix would change, relative to `/repo/`
    (for example `infra/control-plane/dev/main.tf`). Leave it empty when nothing should change.
 5. `packages` lists every package the alert names, each one checked with `locked_copies`. Leave it
