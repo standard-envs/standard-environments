@@ -309,6 +309,28 @@ def test_a_deepseek_credential_is_api_key_only() -> None:
         )
 
 
+def test_a_pasted_token_is_saved_without_any_whitespace() -> None:
+    """A stray newline reaches the provider as a forbidden header character."""
+    from ge_api.schemas import UserCredentialCreate, UserCredentialUpdate
+
+    wrapped_by_a_terminal = "\n  sk-ant-api03-A9x_\nKd3Qw8-AAAA\r\n"
+    created = UserCredentialCreate(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=wrapped_by_a_terminal,
+    )
+    assert created.secret == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
+    assert UserCredentialUpdate(secret=wrapped_by_a_terminal).secret == created.secret
+
+
+def test_a_pasted_auth_json_keeps_the_whitespace_inside_it() -> None:
+    """A sign-in blob is parsed as JSON, so only its ends are tidied."""
+    from ge_api.schemas import UserCredentialUpdate
+
+    blob = '{"tokens": {"access_token": "abc def"}}'
+    assert UserCredentialUpdate(secret=f"\n {blob}\n").secret == blob
+
+
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"

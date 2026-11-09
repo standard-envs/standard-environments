@@ -3447,6 +3447,19 @@ class StudioLoadStatus(BaseModel):
 # --------------------------------------------------------------------------
 
 
+def _without_paste_whitespace(secret: str) -> str:
+    """Drop a paste's whitespace: all of it in a token, the ends of a JSON blob."""
+    trimmed = secret.strip()
+    return trimmed if trimmed.startswith("{") else "".join(trimmed.split())
+
+
+#: A saved secret as its provider issued it: a line break left in a key reaches the
+#: auth header, and the request to the provider is refused.
+CredentialSecret = Annotated[
+    str, Field(min_length=1), AfterValidator(_without_paste_whitespace)
+]
+
+
 class UserCredentialCreate(BaseModel):
     """Register one provider credential.
 
@@ -3473,7 +3486,7 @@ class UserCredentialCreate(BaseModel):
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
-    secret: str = Field(min_length=1)
+    secret: CredentialSecret
     #: When the provider says it stops working, if known. Stored, surfaced, and
     #: enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
@@ -3584,7 +3597,7 @@ class UserCredentialUpdate(BaseModel):
     label: (
         Annotated[str, Field(min_length=1, max_length=120)] | SkipJsonSchema[None]
     ) = None
-    secret: Annotated[str, Field(min_length=1)] | SkipJsonSchema[None] = None
+    secret: CredentialSecret | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
