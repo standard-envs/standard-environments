@@ -69,7 +69,7 @@ def no_run_reason(record: IssueRecord | None, sender: Sender, pull_state: PullSt
     if record.running:
         return "a run for this issue is in progress"
     outcome = record.outcome or {}
-    if outcome.get("label") == NO_ACTION:
+    if outcome.get("label") == NO_ACTION and sender.merged_is_handled:
         return "this issue was already handled"
     url = outcome.get("pr_url")
     if url:
@@ -78,7 +78,7 @@ def no_run_reason(record: IssueRecord | None, sender: Sender, pull_state: PullSt
             return f"its pull request is {state}: {url}"
         return None
     if record.ended_at is not None and now - record.ended_at < RETRY_AFTER:
-        return "its last run failed less than a day ago"
+        return "its last run ended less than a day ago"
     return None
 
 

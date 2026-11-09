@@ -392,3 +392,16 @@ def test_a_retry_tells_triage_how_the_last_attempt_ended(ingest, mailbox) -> Non
     batch = ingest(_context(issues={AIKIDO_ISSUE: record}), [NOTICE])
 
     assert "triage/needs-you: the gate failed" in batch.events[0].verdict["history"]
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
+def test_a_google_policy_closed_as_handled_can_fire_again_the_next_day(ingest, mailbox, ago, runs) -> None:
+    """A policy is not a one-time issue: being handled once must not silence it for good."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1"]}
+    mailbox.messages = {"m-1": _recorded("message-google-cloud-error-messages.json")}
+    mailbox.header("m-1", "subject", GCP_SUBJECT)
+    record = _ended(pr=None, label="triage/no-action", ago=ago)
+
+    batch = ingest(_context(issues={GCP_POLICY: record}), [NOTICE])
+
+    assert bool(batch.events) is runs

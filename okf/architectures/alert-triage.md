@@ -93,7 +93,7 @@ Alerts repeat: Google gives each firing a new incident id, and Aikido sends an o
 | --- | --- |
 | nothing yet | starts a run |
 | a run is in progress, or another email in this batch names the issue | is labeled `triage/no-action` |
-| the last run ended `triage/no-action` | is labeled `triage/no-action` |
+| the last run ended `triage/no-action` | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run once a day, since a policy can fire again |
 | its pull request is open | is labeled `triage/no-action` |
 | its pull request merged | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run, since a policy firing after its fix merged is a new problem (`merged_is_handled`) |
 | its pull request closed unmerged, or GitHub cannot say | starts a run |
