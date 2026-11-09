@@ -244,6 +244,7 @@ def _step_scoped(task_dir):
 
 
 def test_a_step_scoped_task_needs_no_root_tests_or_solution(task_dir):
+    """Tests and solutions inside each step satisfy the structure check."""
     _step_scoped(task_dir)
 
     findings = _profile.check_structure(task_dir)
@@ -252,6 +253,7 @@ def test_a_step_scoped_task_needs_no_root_tests_or_solution(task_dir):
 
 
 def test_a_step_with_no_tests_anywhere_is_caught(task_dir):
+    """A step with no tests of its own or at the root fails."""
     _step_scoped(task_dir)
     (task_dir / "steps" / "turn2" / "tests").rmdir()
 
@@ -259,6 +261,7 @@ def test_a_step_with_no_tests_anywhere_is_caught(task_dir):
 
 
 def test_a_step_with_no_solution_anywhere_is_caught(task_dir):
+    """A step with no solution of its own or at the root fails."""
     _step_scoped(task_dir)
     (task_dir / "steps" / "turn1" / "solution" / "solve.sh").unlink()
     (task_dir / "steps" / "turn1" / "solution").rmdir()
@@ -267,6 +270,7 @@ def test_a_step_with_no_solution_anywhere_is_caught(task_dir):
 
 
 def test_a_step_whose_solve_is_only_comments_is_caught(task_dir):
+    """A solve script holding only comments cannot pass the oracle."""
     _step_scoped(task_dir)
     (task_dir / "steps" / "turn1" / "solution" / "solve.sh").write_text("#!/bin/bash\n")
 
@@ -274,6 +278,7 @@ def test_a_step_whose_solve_is_only_comments_is_caught(task_dir):
 
 
 def test_root_tests_and_solution_still_cover_steps_without_their_own(task_dir):
+    """Root tests and solution stand in for steps without their own."""
     _multi_step(task_dir)
 
     findings = _profile.check_structure(task_dir)
@@ -338,6 +343,7 @@ def _step_verifiers(
 
 
 def test_a_floating_step_verifier_image_fails_the_profile(task_dir):
+    """A step verifier on a floating tag is not reproducible."""
     _step_verifiers(task_dir, dockerfile="FROM ge-verifier:latest\n")
     finding = _by_name(_profile.check_profile(task_dir), "step turn1 verifier image")
     assert not finding.ok
@@ -345,6 +351,7 @@ def test_a_floating_step_verifier_image_fails_the_profile(task_dir):
 
 
 def test_a_separate_step_with_no_dockerfile_fails_the_profile(task_dir):
+    """A separate step verifier needs a Dockerfile to build from."""
     _step_verifiers(task_dir, dockerfile=None)
     finding = _by_name(_profile.check_profile(task_dir), "step turn2 verifier image")
     assert not finding.ok
@@ -352,6 +359,7 @@ def test_a_separate_step_with_no_dockerfile_fails_the_profile(task_dir):
 
 
 def test_pinned_step_verifiers_need_no_root_tests_folder(task_dir):
+    """Pinned Dockerfiles in each step pass without a root tests folder."""
     _step_verifiers(task_dir, step_table="[steps.verifier.environment]\ncpus = 1\n")
     for name in ("turn1", "turn2"):
         finding = _by_name(
@@ -361,6 +369,7 @@ def test_pinned_step_verifiers_need_no_root_tests_folder(task_dir):
 
 
 def test_a_step_set_to_shared_needs_no_image_despite_a_task_level_environment(task_dir):
+    """An explicit shared step mode outranks the task's environment."""
     _step_verifiers(
         task_dir,
         dockerfile=None,
@@ -377,6 +386,7 @@ def test_a_step_set_to_shared_needs_no_image_despite_a_task_level_environment(ta
 
 
 def test_a_step_falls_back_to_the_dockerfile_at_the_task_root(task_dir):
+    """A step with no Dockerfile uses the one at the task root."""
     _step_verifiers(task_dir, dockerfile=None)
     (task_dir / "tests").mkdir()
     (task_dir / "tests" / "Dockerfile").write_text("FROM ge-verifier:0.4.6\n")
@@ -384,6 +394,7 @@ def test_a_step_falls_back_to_the_dockerfile_at_the_task_root(task_dir):
 
 
 def test_validate_reports_each_steps_verifier_image(task_dir):
+    """The command prints a verifier image line for each step."""
     _step_verifiers(task_dir)
     result = CliRunner().invoke(
         app, ["task", "validate", str(task_dir), "--skip-run", "--skip-quality"]
