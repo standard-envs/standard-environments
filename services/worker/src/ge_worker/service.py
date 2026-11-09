@@ -979,6 +979,7 @@ class JobService:
             sa.update(PluginRunGatewayRoute)
             .where(
                 PluginRunGatewayRoute.run_id == job_id,
+                PluginRunGatewayRoute.role == JUDGE_ROLE,
                 PluginRunGatewayRoute.ended_at.is_(None),
                 PluginRunGatewayRoute.released_at.is_(None),
             )

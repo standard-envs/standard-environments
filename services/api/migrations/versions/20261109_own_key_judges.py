@@ -113,6 +113,8 @@ def downgrade() -> None:
         END $$
         """
     )
+    # A group row this upgrade newly admits fails the older CHECK below, and Postgres
+    # rolls the whole downgrade back, so no table is left half restored.
     _replace_check("job_env", _CHECK_BEFORE)
     _replace_check("run_group_env", _RUN_GROUP_CHECK_BEFORE)
     op.drop_column("gateway_login_models", "drop_params")

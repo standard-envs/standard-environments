@@ -158,6 +158,8 @@ class JobSpec(BaseModel):
             return CredentialSource.PLATFORM
         if self.judge_credential is not None:
             return self.judge_credential.source
+        if self.judge_gateway_runtime is not None:
+            return CredentialSource.BYO_API_KEY
         return CredentialSource.UNKNOWN
 
 

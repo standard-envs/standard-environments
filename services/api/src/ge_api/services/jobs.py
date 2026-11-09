@@ -130,7 +130,7 @@ from ge_core.bundle import (
     task_reference,
     task_reference_digest,
 )
-from ge_core.config import retired_lane_refusal
+from ge_core.config import get_settings, retired_lane_refusal
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE, TASK_PATH_SCHEME
 from ge_core.gcp_batch.shape import phase_seconds, trial_waves
 from ge_core.harbor.batch_evidence import strict_tree_digest
@@ -561,6 +561,11 @@ def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
         if provider is not None and judge_billed_by_platform_gateway(provider)
         else None
     )
+
+
+def _own_key_routing(lifecycle: GatewayRouteLifecycle | None) -> bool:
+    """Whether this deployment can carry a judge's saved key through its gateway."""
+    return lifecycle is not None and get_settings().cheaperinference_byok_enabled
 
 
 def _judge_key_through_gateway(
@@ -1745,6 +1750,8 @@ async def retry_agent_job(
         # A platform proxy key is plaintext execution material. The retry
         # re-resolves durable credential ids and never replays this legacy field.
         credentials=bindings,
+        # An own-key judge whose gateway was switched off since is refused at launch
+        # by `freeze_judge_route` with its reason; production keeps it on.
         env=_copy_job_env(source.env),
         model_route=route_row,
         sandbox_images=images,
@@ -1910,7 +1917,7 @@ async def retry_grading_job(
     env = _judge_key_through_gateway(
         dict(env) if env is not None else None,
         judge_credential_id=judge_credential_id,
-        gateway_on=gateway_route_lifecycle is not None,
+        gateway_on=_own_key_routing(gateway_route_lifecycle),
     )
     env_rows = regrade_env(grading.env if inherits else [], env)
     if purpose == ADDITIONAL_GRADING:
@@ -2073,7 +2080,9 @@ async def retry_grading_job(
     selected_judge_id = (
         None if routed_judge is not None else judge_credential_id or own_source_judge
     )
-    if own_key_judge_row(judge_selector or "") and gateway_route_lifecycle is None:
+    if own_key_judge_row(judge_selector or "") and not _own_key_routing(
+        gateway_route_lifecycle
+    ):
         raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     judge_row = judge_provider_for_selector(judge_selector)
     if (

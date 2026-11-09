@@ -738,7 +738,8 @@ def _safe_options(
             name: value for name, value in verifier.items() if name != "env"
         }
         hosts = verifier_controls.get("extra_allowed_hosts")
-        # The runner adds the one gateway host a gateway judge calls.
+        # The runner adds the one gateway host a gateway judge calls. Read as that
+        # host uncompared: only the runner writes it; no task or request can set it.
         if verifier_channel is not None and type(hosts) is list and len(hosts) == 1:
             del verifier_controls["extra_allowed_hosts"]
         if not _uses_only_defaults(verifier_controls, _VERIFIER_CONTROL_DEFAULTS) or (

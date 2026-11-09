@@ -4376,12 +4376,58 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     assert job.gateway_route.released_at is not None
 
 
+def _judge_route_row(lifecycle, job, credential, *, role: str = JUDGE_ROLE):
+    """A frozen judge route for *job*, as `freeze_judge_route` stores it."""
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    return PluginRunGatewayRoute(
+        run_id=job.job_id,
+        role=role,
+        gateway_id=lifecycle.gateway_id,
+        key_alias=f"ge-job-{role}-{job.job_id}",
+        model="anthropic/claude-opus-5-5",
+        cli_model="byok/anthropic/claude-opus-5-5",
+        protocol=job.gateway_route.protocol,
+        secret_ref=f"{role}-key:{job.job_id}",
+        credential_id=credential.credential_id,
+        credential_secret_ref=credential.secret_ref,
+        provider=credential.provider,
+        upstream_model="anthropic/claude-opus-5-5",
+        deployment_alias="judge-sweep-entry",
+        input_cost_per_token=1e-6,
+        output_cost_per_token=5e-6,
+        catalog_observed_at=datetime.now(UTC),
+        minted_at=datetime.now(UTC),
+    )
+
+
+async def test_ending_a_judge_route_leaves_another_role_alone(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """Only the judge role belongs to the job's finish step."""
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-role"
+    )
+    job = _own_key_job(lifecycle, credential)
+    session.add(job)
+    await session.flush()
+    judge = _judge_route_row(lifecycle, job, credential)
+    other = _judge_route_row(lifecycle, job, credential, role="analyst")
+    session.add_all([judge, other])
+    await session.flush()
+
+    await service._end_judge_route(session, job.job_id)
+
+    await session.refresh(judge)
+    await session.refresh(other)
+    assert judge.ended_at is not None
+    assert other.ended_at is None
+
+
 async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
     session, users, bundle_storage, tmp_path
 ) -> None:
     """A job whose finish step never ran still gets its judge's key revoked."""
-    from ge_api.db.tables import PluginRunGatewayRoute
-
     lifecycle, service, credential = await _own_key_service(
         session, bundle_storage, tmp_path, "judge-sweep"
     )
@@ -4392,25 +4438,7 @@ async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
         job.status = status
         session.add(job)
         await session.flush()
-        routes[status] = PluginRunGatewayRoute(
-            run_id=job.job_id,
-            role=JUDGE_ROLE,
-            gateway_id=lifecycle.gateway_id,
-            key_alias=f"ge-job-judge-{job.job_id}",
-            model="anthropic/claude-opus-5-5",
-            cli_model="byok/anthropic/claude-opus-5-5",
-            protocol=job.gateway_route.protocol,
-            secret_ref=f"judge-key:{job.job_id}",
-            credential_id=credential.credential_id,
-            credential_secret_ref=credential.secret_ref,
-            provider=credential.provider,
-            upstream_model="anthropic/claude-opus-5-5",
-            deployment_alias="judge-sweep-entry",
-            input_cost_per_token=1e-6,
-            output_cost_per_token=5e-6,
-            catalog_observed_at=datetime.now(UTC),
-            minted_at=datetime.now(UTC),
-        )
+        routes[status] = _judge_route_row(lifecycle, job, credential)
         session.add(routes[status])
     await session.commit()
 

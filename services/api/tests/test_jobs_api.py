@@ -5469,6 +5469,28 @@ async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
     )
 
 
+async def test_a_regrade_to_an_own_key_judge_needs_own_key_routing_on(
+    client, api_app, session, users, task, tmp_path
+) -> None:
+    """A gateway alone is not enough: the launch also needs own-key routing on."""
+    _, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="ci-own-key-off"
+    )
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={"env": {"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"}},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 409, response.text
+    assert "needs the gateway" in response.json()["detail"]
+
+
 async def test_a_regrade_to_a_gateway_judge_refuses_a_judge_credential(
     client, api_app, session, users, task, tmp_path
 ) -> None:

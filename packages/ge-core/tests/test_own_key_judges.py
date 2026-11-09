@@ -95,3 +95,21 @@ def test_the_judge_key_travels_in_the_private_payload_only() -> None:
     assert "sk-judge" not in repr(payload)
     restored = SecretPayload.model_validate_json(payload.model_dump_json())
     assert restored.judge_gateway_runtime == payload.judge_gateway_runtime
+
+
+def test_a_run_whose_only_key_is_its_judges_stays_attributed() -> None:
+    """The judge's saved key is off the spec, so the gateway key speaks for it."""
+    from uuid import uuid4
+
+    from ge_core.models.market import CredentialSource
+    from ge_core.ports.runner import JobSpec
+
+    spec = JobSpec(
+        job_id=uuid4(),
+        harbor_job_config={},
+        judge_gateway_runtime=GatewayRuntime(
+            key="sk-judge-0123456789abcdefghijklmnop", base_url="https://gw.example"
+        ),
+    )
+
+    assert spec.credential_source is CredentialSource.BYO_API_KEY
