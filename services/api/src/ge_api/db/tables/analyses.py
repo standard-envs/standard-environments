@@ -318,7 +318,10 @@ class AnalysisEvent(Base):
     delivered twice starts one run."""
 
     __tablename__ = "analysis_events"
-    __table_args__ = (sa.UniqueConstraint("plugin", "event_key"),)
+    __table_args__ = (
+        sa.UniqueConstraint("plugin", "event_key"),
+        sa.Index("ix_analysis_events_plugin_issue", "plugin", "issue"),
+    )
 
     # Review (PR 1643), by design: deleting a report takes its event row, as a delete
     # takes its children. That key can then run again only if its mail is read a second
@@ -332,6 +335,10 @@ class AnalysisEvent(Base):
     #: The source's own id for the event (a Gmail message id).
     event_key: Mapped[str] = mapped_column(sa.Text, nullable=False)
     verdict: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    #: What several events about one problem share; None when the source names none.
+    issue: Mapped[str | None] = mapped_column(sa.Text)
+    #: What the plugin's `after` step reported for this run.
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSONB)
     created_at: Mapped[datetime] = created_at()
 
 

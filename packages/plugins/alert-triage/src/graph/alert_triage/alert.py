@@ -23,4 +23,5 @@ def alert_for(event: Mapping[str, Any]) -> Alert:
     headers = [f"From: {event.get('sender', '')}", f"Subject: {event.get('subject', '')}"]
     links = [link for link in event.get("links", []) if ref in link]
     text = "\n".join([*headers, f"Date: {event.get('received_at', '')}", "", str(event.get("text", ""))])
-    return Alert(message_id, redact("\n".join([text, *links])), ref)
+    earlier = [str(event["history"])] if event.get("history") else []
+    return Alert(message_id, redact("\n".join([text, *links, *earlier])), ref)

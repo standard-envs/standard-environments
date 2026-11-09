@@ -89,7 +89,8 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     if chosen.needs_you:
         return done(NEEDS_YOU, chosen.why)
     if chosen.actor == "label":
-        return done(NO_ACTION, chosen.why)
+        covered = f"https://github.com/{target.repo}/pull/{decision.covered_by}" if decision.covered_by else None
+        return done(NO_ACTION, chosen.why, covered)
     actor = ROLE_EXECUTOR if chosen.actor == "executor" else ROLE_TRIAGE
     role = outcome.roles.get(actor)
     if (failed := unfinished(role, actor)) is not None or role is None:
@@ -118,7 +119,7 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     token = GithubApp(read_secret(ctx, GITHUB_APP_SECRET)).token(target.repo, WRITE)
     already = asyncio.run(pull_requests(target, token, lambda host: host.find_open(alert.ref)))
     if already:
-        return done(NO_ACTION, f"already in {already}")
+        return done(NO_ACTION, f"already in {already}", already)
     if failed_push := push(clone_dir, head, branch, target, token, ctx.work):
         return done(NEEDS_YOU, f"the push failed: {redact(failed_push)}")
     body = pr_body(

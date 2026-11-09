@@ -121,6 +121,7 @@ class AnalysisTargetSpec:
     #: An event target's key (unique per plugin) and the intake's verdict.
     event_key: str | None = None
     event_verdict: Mapping[str, Any] | None = None
+    event_issue: str | None = None
 
 
 def recommendation_followup_error(

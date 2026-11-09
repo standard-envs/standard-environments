@@ -4,7 +4,7 @@ A saved-key judge calls the LiteLLM gateway on its own job-scoped key. A group c
 its first job's selectors, so both tables take this CHECK; logins record dropped fields.
 
 Revision ID: 7c1e4a9d2b60
-Revises: e8b4d17f3a26
+Revises: b7e3a91c4d20
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision: str = "7c1e4a9d2b60"
-down_revision: str | None = "e8b4d17f3a26"
+down_revision: str | None = "b7e3a91c4d20"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

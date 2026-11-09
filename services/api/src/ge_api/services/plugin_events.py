@@ -9,8 +9,13 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
-from ge_api.db.tables import Analysis, PluginSettings, PluginTriggerState
+from ge_api.analysis_targets import AnalysisStatus, AnalysisTarget, PluginLaunch
+from ge_api.db.tables import (
+    Analysis,
+    AnalysisEvent,
+    PluginSettings,
+    PluginTriggerState,
+)
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.services.plugin_runs import (
     PluginRunRefused,
@@ -22,7 +27,7 @@ from ge_api.services.run_group_retries import owner_principal
 from ge_api.settings import ApiSettings
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
-from ge_core.plugin_trigger import StateEntry, TriggerEvent
+from ge_core.plugin_trigger import IssueRecord, StateEntry, TriggerEvent
 from ge_core.ports.identity import Principal
 
 
@@ -65,6 +70,7 @@ async def launch_event(
         kind=AnalysisTarget.EVENT,
         event_key=event.key,
         event_verdict=dict(event.verdict),
+        event_issue=event.issue,
     )
     return await launch_plugin_run(
         session, services, api, spec, principal, name, catalogs=catalogs
@@ -81,6 +87,29 @@ async def load_trigger_state(session: AsyncSession, name: str) -> dict[str, Stat
         ).where(PluginTriggerState.plugin == name)
     )
     return {key: StateEntry(value, at) for key, value, at in rows.all()}
+
+
+async def load_issue_records(
+    session: AsyncSession, name: str
+) -> dict[str, IssueRecord]:
+    """The latest run for each issue *name*'s events have named."""
+    rows = await session.execute(
+        sa.select(
+            AnalysisEvent.issue,
+            Analysis.status,
+            Analysis.ended_at,
+            AnalysisEvent.outcome,
+            AnalysisEvent.event_key,
+        )
+        .join(Analysis, Analysis.analysis_id == AnalysisEvent.analysis_id)
+        .where(AnalysisEvent.plugin == name, AnalysisEvent.issue.is_not(None))
+        .distinct(AnalysisEvent.issue)
+        .order_by(AnalysisEvent.issue, AnalysisEvent.created_at.desc())
+    )
+    return {
+        issue: IssueRecord(status == AnalysisStatus.QUEUED, ended_at, outcome, key)
+        for issue, status, ended_at, outcome, key in rows.all()
+    }
 
 
 async def store_trigger_state(
@@ -100,6 +129,7 @@ async def store_trigger_state(
 __all__ = [
     "event_launcher",
     "launch_event",
+    "load_issue_records",
     "load_trigger_state",
     "store_trigger_state",
 ]

@@ -15,3 +15,7 @@ label = "Google Cloud Error Messages"
 # incident cleared: its firing email already started the run.
 ignored_subjects = ["alert-triage:", "[RESOLVED"]
 ref_pattern = 'monitoring/alerting/alerts/([\w.]+)'
+# Each firing gets a new incident id, so the issue is the policy the subject names. A policy
+# firing again after its fix merged is a new problem.
+issue_pattern = '^\[[^\]]*\]\s*(.+)$'
+merged_is_handled = false

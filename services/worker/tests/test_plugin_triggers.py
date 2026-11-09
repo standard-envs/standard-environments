@@ -24,6 +24,7 @@ from ge_api.testing import (
     write_triggered_plugin,
 )
 from ge_core.plugin_trigger import (
+    IssueRecord,
     TriggerBatch,
     TriggerContext,
     TriggerEvent,
@@ -128,6 +129,24 @@ async def test_one_message_starts_one_run_and_keeps_the_intakes_state(
     state = await load_trigger_state(session, PLUGIN)
     assert {key: entry.value for key, entry in state.items()} == {"cursor": "7"}
     assert (sub.acked, sub.nacked) == (["a1"], [])
+
+
+async def test_the_intake_is_handed_the_log_of_past_runs(
+    client, api_app, session, users
+) -> None:
+    """An issue launched by one message is in the log the next intake reads."""
+    await save_triggered_plugin_settings(client, PLUGIN)
+    sub = FakeSubscription()
+    intake = FakeIntake(TriggerEvent("m1", VERDICT, "aikido:1"))
+    consumer = _consumer(api_app, session, intake, sub)
+
+    await consumer.handle(Trigger(PLUGIN, intake, sub), _batch("a1"))
+    await consumer.handle(Trigger(PLUGIN, intake, sub), _batch("a2"))
+
+    assert intake.calls[0][0].issues == {}
+    assert intake.calls[1][0].issues == {
+        "aikido:1": IssueRecord(True, None, None, "m1")
+    }
 
 
 async def test_a_redelivered_message_starts_no_second_run(

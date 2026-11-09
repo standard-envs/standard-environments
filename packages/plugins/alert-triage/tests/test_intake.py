@@ -15,6 +15,7 @@ import pytest
 
 from ge_api.testing import write_triggered_plugin
 from ge_core.plugin_trigger import (
+    IssueRecord,
     StateEntry,
     TriggerBatch,
     TriggerContext,
@@ -48,6 +49,7 @@ class Mailbox:
         self.down = False
         self.requests: list[httpx.Request] = []
         self.secrets: Any = None
+        self.modified: list[str] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one Gmail call the way the API did when it was recorded."""
@@ -56,6 +58,8 @@ class Mailbox:
             raise httpx.ConnectError("gmail is down")
         path = request.url.path.removeprefix("/gmail/v1/users/me")
         if path == "/labels":
+            if request.method == "POST":
+                return httpx.Response(200, json={"id": "Label_created", **json.loads(request.content)})
             return httpx.Response(200, json=_recorded("labels.json"))
         if path == "/profile":
             return httpx.Response(200, json=_recorded("profile.json"))
@@ -73,6 +77,9 @@ class Mailbox:
             label = request.url.params["labelIds"]
             return httpx.Response(200, json={"messages": [{"id": i} for i in self.added[label]]})
         mail_id = path.removeprefix("/messages/")
+        if mail_id.endswith("/modify"):
+            self.modified.append(mail_id.removesuffix("/modify"))
+            return httpx.Response(200, json={})
         if mail_id not in self.messages:
             error = {"code": 404, "message": "Requested entity was not found."}
             return httpx.Response(404, json={"error": error})
@@ -119,10 +126,10 @@ def ingest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  
     return function
 
 
-def _context(cursor: int | None = 3862249, *, age: timedelta = timedelta(minutes=5)):  # noqa: ANN202
-    """The worker's context: a stored cursor written *age* ago, or none."""
+def _context(cursor: int | None = 3862249, *, age: timedelta = timedelta(minutes=5), issues: dict | None = None):  # noqa: ANN202
+    """The worker's context: a stored cursor written *age* ago, or none, and the log of runs."""
     state = {CURSOR_KEY: StateEntry(str(cursor), datetime.now(UTC) - age)} if cursor is not None else {}
-    return TriggerContext("alert-triage", "proj", state, lambda: "tok")
+    return TriggerContext("alert-triage", "proj", state, lambda: "tok", issues or {})
 
 
 def test_the_first_notice_only_sets_where_the_cursor_starts(ingest, mailbox) -> None:
@@ -291,3 +298,183 @@ def test_the_secret_reader_is_closed_when_the_read_ends(ingest, mailbox, down: b
         ingest(_context(), [NOTICE])
 
     assert mailbox.secrets._http.is_closed
+
+
+AIKIDO_ISSUE = "aikido:52083655"
+GCP_POLICY = "gcp:Failed jobs by kind and reason on general-envs-poc-20260824 ge-dev-main"
+RECORDED_PR = "https://github.com/o/r/pull/20"
+GCP_SUBJECT = "[ALERT - No severity] Failed jobs by kind and reason on general-envs-poc-20260824 ge-dev-main"
+
+
+def _ended(
+    *, pr: str | None = RECORDED_PR, label: str = "triage/pr", ago: timedelta = timedelta(hours=2)
+) -> IssueRecord:
+    """A finished run in the log, with what its closing step reported."""
+    return IssueRecord(False, datetime.now(UTC) - ago, {"label": label, "pr_url": pr, "why": "opened"})
+
+
+@pytest.fixture
+def pull_is(ingest, monkeypatch):  # noqa: ANN001, ANN201
+    """Set what GitHub answers about the recorded pull request."""
+
+    def set_state(state: str) -> None:
+        """Make every pull request lookup return *state*."""
+        monkeypatch.setattr(ingest.__globals__["PullStates"], "__call__", lambda self, url: state)
+
+    return set_state
+
+
+def test_several_emails_about_one_policy_start_one_run(ingest, mailbox) -> None:
+    """Google gives each firing a new incident id, so the policy in the subject is the issue."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1", "m-2", "m-3"]}
+    mailbox.messages = {m: _recorded("message-google-cloud-error-messages.json") for m in ("m-1", "m-2", "m-3")}
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [(e.key, e.issue) for e in batch.events] == [("m-1", GCP_POLICY)]
+    assert mailbox.modified == ["m-2", "m-3"]
+
+
+def test_a_fresh_email_starts_the_retry_when_the_launched_one_is_read_again(ingest, mailbox) -> None:
+    """A refused launch can leave the cursor behind an email that did start a run, and launching that one
+    again returns its old run, so it must not take the issue's one start in this read."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-old", "m-new"]}
+    mailbox.messages = {m: _recorded("message-google-cloud-error-messages.json") for m in ("m-old", "m-new")}
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+    record = IssueRecord(False, datetime.now(UTC) - timedelta(days=2), None, "m-old")
+
+    batch = ingest(_context(issues={GCP_POLICY: record}), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-new"] and mailbox.modified == []
+
+
+def test_an_email_read_again_while_its_own_run_goes_is_left_alone(ingest, mailbox) -> None:
+    """It started the run, so it is neither a repeat to label nor a new event."""
+    batch = ingest(_context(issues={AIKIDO_ISSUE: IssueRecord(True, None, None, "m-aikido")}), [NOTICE])
+
+    assert batch.events == () and mailbox.modified == []
+
+
+def test_an_issue_with_a_run_in_progress_starts_no_second_run(ingest, mailbox) -> None:
+    """The first email's run is still going, so a repeat only gets labeled."""
+    batch = ingest(_context(issues={AIKIDO_ISSUE: IssueRecord(True, None, None)}), [NOTICE])
+
+    assert batch.events == () and mailbox.modified == ["m-aikido"]
+
+
+@pytest.mark.parametrize(("state", "runs"), [("open", False), ("merged", False), ("closed", True)])
+def test_an_aikido_issue_follows_its_recorded_pull_request(ingest, mailbox, pull_is, state, runs) -> None:
+    """Open or merged means handled; closed unmerged means it still needs work."""
+    pull_is(state)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended()}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=2), False), (timedelta(hours=25), True)])
+def test_when_github_cannot_say_the_issue_waits_a_day(ingest, mailbox, pull_is, ago, runs) -> None:
+    """A GitHub outage or an unreadable key must not turn every repeat email into a paid run."""
+    pull_is("unknown")
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(ago=ago)}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+def test_a_google_policy_firing_again_after_its_fix_merged_is_a_new_problem(ingest, mailbox, pull_is) -> None:
+    """Unlike an Aikido issue, a merged fix does not end a policy that fires again."""
+    pull_is("merged")
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1"]}
+    mailbox.messages = {"m-1": _recorded("message-google-cloud-error-messages.json")}
+    mailbox.header("m-1", "subject", GCP_SUBJECT)
+
+    batch = ingest(_context(issues={GCP_POLICY: _ended()}), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-1"]
+
+
+def test_an_issue_already_handled_starts_no_run(ingest, mailbox) -> None:
+    """A run that closed it as handled, with proof, is the end of that issue."""
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(pr=None, label="triage/no-action")}), [NOTICE])
+
+    assert batch.events == ()
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
+def test_a_failed_issue_tries_again_after_a_day(ingest, mailbox, ago, runs) -> None:
+    """Every firing is not a new paid run; the next day's firing is."""
+    record = IssueRecord(False, datetime.now(UTC) - ago, None)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: record}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+def test_a_retry_tells_triage_how_the_last_attempt_ended(ingest, mailbox) -> None:
+    """The run gets the issue's history in its input."""
+    record = IssueRecord(
+        False, datetime.now(UTC) - timedelta(hours=25), {"label": "triage/needs-you", "why": "the gate failed"}
+    )
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: record}), [NOTICE])
+
+    assert "triage/needs-you: the gate failed" in batch.events[0].verdict["history"]
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
+def test_a_google_policy_closed_as_handled_can_fire_again_the_next_day(ingest, mailbox, ago, runs) -> None:
+    """A policy is not a one-time issue: being handled once must not silence it for good."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-1"]}
+    mailbox.messages = {"m-1": _recorded("message-google-cloud-error-messages.json")}
+    mailbox.header("m-1", "subject", GCP_SUBJECT)
+    record = _ended(pr=None, label="triage/no-action", ago=ago)
+
+    batch = ingest(_context(issues={GCP_POLICY: record}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("state", "runs"), [("open", False), ("merged", False), ("closed", True)])
+def test_an_issue_closed_as_covered_by_a_pull_request_follows_that_pull_request(
+    ingest, mailbox, pull_is, state, runs
+) -> None:
+    """Handled because a pull request covers it holds only while that pull request stands."""
+    pull_is(state)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(label="triage/no-action")}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+def test_the_github_client_is_closed_once_the_token_is_minted(ingest, monkeypatch) -> None:
+    """The intake runs in a long-lived worker, so each lookup must give its connections back."""
+    made: list[Any] = []
+
+    class App:
+        """Stands in for the GitHub App client, noting whether it was closed."""
+
+        def __init__(self, credentials: str, *, transport: Any = None) -> None:
+            """Take the same arguments as the real client and start open."""
+            self.closed = False
+            made.append(self)
+
+        def token(self, repo: str, permissions: Any) -> str:
+            """Return a fixed token."""
+            return "tok"
+
+        def close(self) -> None:
+            """Note the close."""
+            self.closed = True
+
+    states = ingest.__globals__["PullStates"]
+    record = states.__call__.__globals__
+    monkeypatch.setitem(record, "GithubApp", App)
+    monkeypatch.setitem(record, "_target_repo", lambda: "o/r")
+    reply = httpx.MockTransport(lambda request: httpx.Response(200, json={"state": "open", "merged": False}))
+
+    assert states(type("Secrets", (), {"read": lambda self, name: "{}"})(), reply)(RECORDED_PR) == "open"
+    assert [app.closed for app in made] == [True]
