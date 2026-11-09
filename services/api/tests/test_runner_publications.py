@@ -5,6 +5,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from runner_receipt_support import (
+    receipt_client,
+    retained_history,
+    workerless_handle,
+)
+from temporalio.converter import DataConverter
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core.config import Settings, TemporalSettings
@@ -38,9 +44,9 @@ async def test_runner_requests_share_production_without_routing_local_jobs(
     )
     digest = request.repository + "@sha256:" + "c" * 64
     receipt = asdict(sign_publication(request, digest, signing_authority))
-    handle = SimpleNamespace(
+    handle = workerless_handle(
+        await retained_history(receipt),
         result=AsyncMock(return_value=receipt),
-        query=AsyncMock(return_value=receipt),
         describe=AsyncMock(
             return_value=SimpleNamespace(status=WorkflowExecutionStatus.COMPLETED)
         ),
@@ -55,6 +61,7 @@ async def test_runner_requests_share_production_without_routing_local_jobs(
             service_client=SimpleNamespace(check_health=AsyncMock(return_value=True)),
             start_workflow=AsyncMock(return_value=handle),
             get_workflow_handle=lambda *args, **kwargs: handle,
+            data_converter=DataConverter.default,
         )
 
     monkeypatch.setattr(temporal_control, "_CLIENTS", {})
@@ -139,7 +146,7 @@ async def test_registry_adoption_requires_the_exact_trusted_receipt(
             "source_commit": "e" * 40,
             "authority": "f" * 64,
         }[change]
-    handle = SimpleNamespace(query=AsyncMock(return_value=receipt))
+    handle = workerless_handle(await retained_history(receipt))
     called = []
 
     def get_handle(workflow_id: str):
@@ -147,17 +154,58 @@ async def test_registry_adoption_requires_the_exact_trusted_receipt(
         called.append(workflow_id)
         return handle
 
-    client = TemporalDatasetWorkflowClient(
-        TemporalSettings(), client=SimpleNamespace(get_workflow_handle=get_handle)
-    )
+    client = receipt_client(get_handle)
     assert await client.trusted_runner_publication(
         request.provider, request.repository, request.contract, digest
     ) is (change == "none")
     assert called == [request.publication_workflow_id]
-    handle.query.assert_awaited_once_with("publication")
+    handle.query.assert_not_awaited()
 
 
-@pytest.mark.parametrize("path", ["query", "completed"])
+async def test_a_receipt_reads_with_no_worker_on_its_queue(signing_authority):
+    """A launch verifies from retained history, so a missing worker cannot hold it."""
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(signing_authority.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "c" * 64
+    receipt = asdict(sign_publication(request, digest, signing_authority))
+    handle = workerless_handle(await retained_history(receipt))
+    client = receipt_client(lambda *args, **kwargs: handle)
+    assert await client.trusted_runner_publication(
+        request.provider, request.repository, request.contract, digest
+    )
+
+
+async def test_history_replays_record_signals_like_the_workflow(signing_authority):
+    """The newest matching record wins; foreign or malformed ones change nothing."""
+    authority = publication_authority(signing_authority.public_key())
+    request = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "a" * 16, "b" * 40, authority
+    )
+    foreign = RunnerImageRequest(
+        "gcpbatch", "registry.test/ge/runner", "e" * 16, "b" * 40, authority
+    )
+    old = request.repository + "@sha256:" + "c" * 64
+    new = request.repository + "@sha256:" + "d" * 64
+    events = await retained_history(
+        asdict(sign_publication(request, old, signing_authority)),
+        asdict(sign_publication(request, new, signing_authority)),
+        asdict(sign_publication(foreign, old, signing_authority)),
+        "not a receipt",
+    )
+    client = receipt_client(lambda *args, **kwargs: workerless_handle(events))
+    trusted = client.trusted_runner_publication
+    assert await trusted(request.provider, request.repository, request.contract, new)
+    assert not await trusted(
+        request.provider, request.repository, request.contract, old
+    )
+
+
+@pytest.mark.parametrize("path", ["history", "completed"])
 async def test_unsigned_namespace_results_cannot_authenticate_publications(
     path, signing_authority
 ):
@@ -173,18 +221,15 @@ async def test_unsigned_namespace_results_cannot_authenticate_publications(
     )
     digest = request.repository + "@sha256:" + "c" * 64
     forged = asdict(RunnerImagePublication(request, digest))
-    handle = SimpleNamespace(
-        query=AsyncMock(return_value=forged),
+    handle = workerless_handle(
+        await retained_history(forged),
         result=AsyncMock(return_value=forged),
         describe=AsyncMock(
             return_value=SimpleNamespace(status=WorkflowExecutionStatus.COMPLETED)
         ),
     )
-    client = TemporalDatasetWorkflowClient(
-        TemporalSettings(),
-        client=SimpleNamespace(get_workflow_handle=lambda *args, **kwargs: handle),
-    )
-    if path == "query":
+    client = receipt_client(lambda *args, **kwargs: handle)
+    if path == "history":
         assert not await client.trusted_runner_publication(
             request.provider, request.repository, request.contract, digest
         )
@@ -238,7 +283,7 @@ async def test_completed_workflow_results_need_a_valid_signature(
             await client.runner_image_result(request.workflow_id, "run")
 
 
-@pytest.mark.parametrize("path", ["start", "running_result", "publication_query"])
+@pytest.mark.parametrize("path", ["start", "running_result", "publication_history"])
 async def test_missing_runtime_trust_refuses_before_temporal_wait(
     signing_authority, monkeypatch, path
 ):

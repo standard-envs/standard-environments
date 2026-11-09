@@ -286,7 +286,8 @@ publisher endpoint or namespace; saved exact runs remain on their original serve
 See [local publisher configuration](../../infra/runner-builder/README.md#local-development-uses-the-production-publisher).
 
 `RunnerPublicationWorkflow` retains the trusted build receipt for each provider,
-repository and contract. Providers query that receipt before adopting a digest;
+repository and contract. Providers read that receipt from the workflow's Temporal
+history before adopting a digest, so verifying one needs no worker polling its queue;
 matching OCI labels alone cannot authorize replacement. The workflow stays
 running so the receipt survives completed-history expiry. The preparation build
 still has its finite deadline, and old unversioned results are not receipts.
@@ -628,8 +629,8 @@ authority before capability probes, without starting a build or workflow.
 `RunnerImageWorkflow` prepares clean committed runner snapshots on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must
 differ from the dataset queue. `RunnerPublicationWorkflow` stays on the dataset
-queue so existing retained receipts remain queryable. Its v2 structured result and the live `RunnerPublicationWorkflow`
-query both require an Ed25519 builder signature verified against a public PEM
+queue, whose only worker is the orchestrator on `beast`. Launches and the builder read its receipt from the workflow's history, which needs only the Temporal server, so a `beast` outage cannot hold a launch. Its v2 structured result and the retained receipt
+both require an Ed25519 builder signature verified against a public PEM
 outside Temporal. A namespace client cannot authenticate a forged receipt.
 Before inspecting a tag, the build activity checks the provider's configured
 repository and its actual request-derived workflow ID. Before source execution, the builder accepts its deployed revision or a revision merged into `main` fetched from its trusted origin into writable scratch; it never advances the read-only release checkout. A matching verified digest and exact publication run survive a new registry hold; assigning a replacement run preserves the hold's original deadline. Active-run transport retries retain their exact identity.

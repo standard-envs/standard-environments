@@ -2512,6 +2512,8 @@ trusted build activity as well as compatible OCI metadata. The receipt binds the
 digest, provider, configured repository, contract and source revision.
 `RunnerPublicationWorkflow` retains it across worker restarts and completed
 build-history expiry, so an unchanged image can be reused without rebuilding.
+A launch reads the receipt from that workflow's Temporal history, so it needs no
+worker on the receipt's queue.
 An old string result or a registry writer's matching labels cannot authorize
 replacement.
 Before registry inspection, the build activity authorizes only the provider's

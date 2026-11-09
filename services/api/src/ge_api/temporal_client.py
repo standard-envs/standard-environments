@@ -9,6 +9,7 @@ import asyncio
 from datetime import timedelta
 from pathlib import Path
 
+from temporalio.api.enums.v1 import EventType
 from temporalio.client import Client
 from temporalio.exceptions import WorkflowAlreadyStartedError
 from temporalio.service import RPCError, TLSConfig
@@ -108,6 +109,40 @@ class RunnerPublicationClient:
             connecting = self._connecting
         return await asyncio.shield(connecting)
 
+    @staticmethod
+    async def _retained_receipt(
+        client: Client, workflow_id: str
+    ) -> RunnerImagePublication | None:
+        """The receipt a publication workflow holds, replayed from its history so
+        reading it needs only the Temporal server, never a worker on its queue."""
+        receipt: RunnerImagePublication | None = None
+        async for event in client.get_workflow_handle(
+            workflow_id
+        ).fetch_history_events():
+            if event.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_STARTED:
+                stored = event.workflow_execution_started_event_attributes.input
+            elif (
+                event.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED
+                and event.workflow_execution_signaled_event_attributes.signal_name
+                == "record"
+            ):
+                stored = event.workflow_execution_signaled_event_attributes.input
+            else:
+                continue
+            try:
+                decoded = await client.data_converter.decode(
+                    list(stored.payloads), [RunnerImagePublication]
+                )
+            except (RuntimeError, TypeError, ValueError):
+                continue
+            candidate = publication_from(decoded[0]) if decoded else None
+            if (
+                candidate is not None
+                and candidate.request.publication_workflow_id == workflow_id
+            ):
+                receipt = candidate
+        return receipt
+
     async def runner_publication(
         self, provider: str, repository: str, contract: str, digest: str
     ) -> RunnerImagePublication | None:
@@ -119,16 +154,15 @@ class RunnerPublicationClient:
         async with asyncio.timeout(10):
             client = await self._client()
             try:
-                value = await client.get_workflow_handle(
-                    request.publication_workflow_id
-                ).query("publication")
+                publication = await self._retained_receipt(
+                    client, request.publication_workflow_id
+                )
             except RPCError as exc:
                 from temporalio.service import RPCStatusCode
 
                 if exc.status == RPCStatusCode.NOT_FOUND:
                     return None
                 raise
-            publication = publication_from(value)
             if (
                 publication is not None
                 and verify_publication(publication, key)

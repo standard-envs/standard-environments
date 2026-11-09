@@ -879,7 +879,7 @@ signer on the existing Temporal VM and configure fresh managed Cloud Build worke
 trust and uses renewable VM/controller credentials; no production service or
 release check may depend on a Mac. See the
 [existing-host setup](../../infra/runner-builder/README.md). For runner preparation, the dataset/catalog
-queue only stores `RunnerPublicationWorkflow` receipts. Apply migration
+queue only stores `RunnerPublicationWorkflow` receipts, and launches read those from Temporal history without its worker. Apply migration
 `b95e8a0c7d21` before starting the updated API and worker; it follows runner
 publication revision `c81a9e20f601`, whose predecessor is `3b8d5f2a0c6e`.
 
