@@ -56,7 +56,7 @@ The agent under test does the reading and the judging. OCR decides which files g
 | Path | What it holds |
 |---|---|
 | `bundle.toml` | Cases (`ge-d04`, `ge-d07`), the `-llm-judge` suffix, the OCR release and fork commit, `timeout_minutes` 30, `session_seconds` 1500, the wrapped CLIs as `[clis.*]` rows, and the source commit |
-| `se.toml` | What the platform reads: `generate.output` (`evals`), `pipeline.digest_command`, and `scan.allow` for the test fixtures inside each `repo.tar.gz` |
+| `se.toml` | What the platform reads: `generate.output` (`evals`), `pipeline.digest_command`, and `scan.allow`, the paths whose credential findings do not refuse an import |
 | `inputs/<case>/` | `repo.tar.gz` with the base and head commits, `grader/recall` and `grader/llm-judge`, `oracle.json`, `review-plan.json`, `intent.md`, and the team task's `task.toml` files and Dockerfile |
 | `generator/import_cases.py` | Copies the inputs from a General Environments checkout and records OCR's plan with `ocr delegate`, which calls no model |
 | `generator/generate.py` | Writes every folder under `evals/`; `--digest` prints the digest that says the output moved |
@@ -83,8 +83,8 @@ The next case costs one word in `cases`, then `import_cases.py` and `generate.py
 
 | Route | How | Result |
 |---|---|---|
-| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` posts to `/uploads` and `_upload_packed` to `/bundles` | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt |
-| Import evals | Settings > Repositories, `repo_sources.py` and `repo_manifest.py` | One task per folder holding a `task.toml` under `generate.output`, and a benchmark ([repository imports](repo-imports.md)) |
+| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` posts to `/uploads` and `_upload_packed` to `/bundles` | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt. The scan opens each `repo.tar.gz`, so `--allow` clears the test fixtures it flags inside one |
+| Import evals | Settings > Repositories, `repo_sources.py` and `repo_manifest.py` | One task per folder holding a `task.toml` under `generate.output`, and a benchmark ([repository imports](repo-imports.md)). The scan does not open archives, so `scan.allow` applies only to the task folder's own files |
 | `harbor run` on beast | `/home/dave/HDD14TB/my-tasks/open-code-review-evals/evals`, jobs under `/mnt/HDD14TB/datasets/jobs/open-code-review/` | Local job folders only: the nop and oracle gates and the Haiku debug runs |
 
 ## The image
