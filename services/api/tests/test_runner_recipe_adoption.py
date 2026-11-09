@@ -2,15 +2,16 @@
 
 import shutil
 from dataclasses import asdict
-from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from runner_receipt_support import (
+    receipt_client,
+    retained_history,
+    workerless_handle,
+)
 
-from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_core import runner_contract
-from ge_core.config import TemporalSettings
 from ge_core.runner_images import RunnerImageRequest
 from ge_core.runner_publications import publication_authority, sign_publication
 
@@ -75,11 +76,8 @@ async def test_reverted_build_source_refuses_its_previously_signed_image(
     )
     digest = request.repository + "@sha256:" + "e" * 64
     receipt = asdict(sign_publication(request, digest, key))
-    handle = SimpleNamespace(query=AsyncMock(return_value=receipt))
-    client = TemporalDatasetWorkflowClient(
-        TemporalSettings(),
-        client=SimpleNamespace(get_workflow_handle=lambda _: handle),
-    )
+    handle = workerless_handle(await retained_history(receipt))
+    client = receipt_client(lambda _: handle)
     assert await client.trusted_runner_publication(
         request.provider,
         request.repository,
