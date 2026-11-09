@@ -584,6 +584,64 @@ async def test_the_pin_keeps_a_stale_judge_reason_from_dockers_merged_output() -
         await Verifier._hold_judge_cli_to_minimum(verifier, None)
 
 
+async def test_the_pin_stages_the_judge_cli_for_a_verifier_with_no_network(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A grader with no network could not fetch its pinned judge CLI and the trial
+    failed `judge_cli_stale`; fail on the pin move instead."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from harbor.environments.base import ExecResult
+    from harbor.models.task.config import TaskOS
+    from harbor.verifier import verifier as verifier_module
+    from harbor.verifier.judge_cli_minimum import STAGED_ENV
+    from harbor.verifier.verifier import Verifier
+
+    from ge_core.pinned_clis import judge_minimum_env
+
+    env = {"REWARDKIT_JUDGE": "claude-code", **judge_minimum_env("claude-code")}
+    checks: list[dict[str, str]] = []
+    uploaded: list[str] = []
+
+    async def offline_exec(
+        command: str, env: dict[str, str] | None = None, **_kwargs: object
+    ) -> ExecResult:
+        """Answer as a grader that cannot download: stale until the copy is staged."""
+        if command == "uname -m":
+            return ExecResult(return_code=0, stdout="x86_64\n", stderr=None)
+        checks.append(env or {})
+        if env and STAGED_ENV in env:
+            return ExecResult(return_code=0, stdout="", stderr=None)
+        said = "judge_cli_stale: claude-code 2.1.265 is below the minimum 2.1.319\n"
+        return ExecResult(return_code=3, stdout=said, stderr=None)
+
+    async def upload_file(_source: Path, target: str) -> None:
+        """Record where the runner copied the artifact."""
+        uploaded.append(target)
+
+    def fetched(_url: str, _digest: str, archive: Path, _staged: str = "") -> None:
+        """Stand in for the runner's digest-checked download."""
+        archive.write_bytes(b"artifact")
+
+    monkeypatch.setattr(verifier_module, "fetch_artifact", fetched)
+    verifier = SimpleNamespace(
+        environment=SimpleNamespace(
+            os=TaskOS.LINUX, exec=offline_exec, upload_file=upload_file
+        ),
+        logger=MagicMock(),
+        _runner_holds_a_judge=lambda: True,
+    )
+    verifier._recheck_with_staged_cli = lambda staged_env: (
+        Verifier._recheck_with_staged_cli(verifier, staged_env)
+    )
+
+    await Verifier._hold_judge_cli_to_minimum(verifier, env)
+
+    assert len(uploaded) == 1
+    assert checks[-1][STAGED_ENV] == uploaded[0]
+
+
 def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay(
     tmp_path: Path,
 ) -> None:

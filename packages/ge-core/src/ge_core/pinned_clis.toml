@@ -116,7 +116,7 @@ session_argv = ["--input-format", "stream-json", "--output-format", "stream-json
 
 [[cli]]
 name = "claude-code"
-version = "2.1.296"
+version = "2.1.319"
 # Harbor uses IS_SANDBOX for Claude running as root inside an isolated container. --print
 # stops background agents 10 minutes after the last turn; 0 waits for them. This opens no new
 # window: a run's own turns already last until the plugin's agent_timeout_sec, which bounds
@@ -124,13 +124,13 @@ version = "2.1.296"
 env = { CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = "1", IS_SANDBOX = "1", CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS = "0" }
 
 [cli.artifacts.linux-x86_64]
-url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.296.tgz"
-digest = "sha512:fa6d35bab81e96723e549c4f68a3c42b4c22c60ab8dae67c3de09a524e6d5fff18a0306f4a60bf4445501b68d07c902bf1dc6e9e98c9eb4d05bcbadc8f55964f"
+url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.319.tgz"
+digest = "sha512:14ee12776dc13b554240f8897b9bc6ddb367995e7e6224dabbba3596a2b716be55944e132dd2a2c98a70411c045cef75904da5d76129da2ec9d7d4fc31dda839"
 member = "package/claude"
 
 [cli.artifacts.linux-arm64]
-url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.296.tgz"
-digest = "sha512:43a421eaa166c2e046f6b40588347a6d8dd79059f04cdf4000fae79c3801bebf6c6e0d50979c2b7f495fa020e2577ebd1141cecf12388b939d1d6f557f6fe878"
+url = "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.319.tgz"
+digest = "sha512:3e5cb16994c0b94d151773ff111178f9d78c4634f9edcafdd121c2ad89acdc74de6ebdde22d116268cf0eb3abd72cf3cb5cf17a05f4448022084a5dfabd1c00a"
 member = "package/claude"
 
 # Claude one-shot inherits Codex's credential/egress exposure, accepted for later CLIs by TM-30

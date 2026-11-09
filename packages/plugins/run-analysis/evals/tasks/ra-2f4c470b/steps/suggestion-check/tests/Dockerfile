@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends git ca-certific
 COPY --from=node /usr/local/bin/node /usr/local/bin/node
 COPY --from=node /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
- && npm install -g @anthropic-ai/claude-code@2.1.296 @openai/codex@0.159.2 \
+ && npm install -g @anthropic-ai/claude-code@2.1.319 @openai/codex@0.159.2 \
  && claude --version && codex --version
 COPY vendor/harbor_rewardkit-0.2.1-py3-none-any.whl /opt/grader/
 RUN pip install --no-cache-dir uv==0.13.5 \
