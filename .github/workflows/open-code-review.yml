@@ -1,0 +1,61 @@
+# Alibaba's Open Code Review on our own pull requests, beside the code-review plugin, so the two
+# can be compared. Off unless the repository variable OPEN_CODE_REVIEW_ENABLED is true.
+name: Open Code Review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  review:
+    # code-review.yml's guards: forks, Dependabot and alert-triage's `bot/` branches get no secrets.
+    if: >-
+      vars.OPEN_CODE_REVIEW_ENABLED == 'true' &&
+      (!github.event.pull_request.draft || github.event.pull_request.head.ref == 'feat/open-code-review-ci') &&
+      !startsWith(github.event.pull_request.head.ref, 'bot/') &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.user.login != 'dependabot[bot]'
+    concurrency:
+      group: open-code-review-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Each model call is one headless session of this command, on the CLI's own subscription
+      # login. The session has a shell, the login and network, which is why the guards above matter.
+      OCR_AGENT_CLI_COMMAND: >-
+        "$HOME/.local/bin/agy" --dangerously-skip-permissions --print-timeout 24h
+        --output-format stream-json --add-dir "$PWD" --model {model} --prompt={prompt} </dev/null
+    steps:
+      - name: Install agy
+        env:
+          AGY_VERSION: 1.5.3
+          AGY_SHA256: 1b4850599cce73a17f94ffb422df3bf9531531b77dbddc40c1a435e0c2c16807
+        run: |
+          archive="$RUNNER_TEMP/agy.tar.gz"
+          curl -fsSL --retry 5 --retry-delay 2 -o "$archive" \
+            "https://github.com/google-antigravity/antigravity-cli/releases/download/$AGY_VERSION/agy_cli_linux_x64.tar.gz"
+          echo "$AGY_SHA256  $archive" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$archive" -O antigravity > "$HOME/.local/bin/agy"
+          chmod 755 "$HOME/.local/bin/agy"
+          "$HOME/.local/bin/agy" --version
+      - name: Sign in agy
+        env:
+          AGY_OAUTH_TOKEN_B64: ${{ secrets.AGY_OAUTH_TOKEN_B64 }}
+        run: |
+          umask 077
+          mkdir -p "$HOME/.gemini/antigravity-cli"
+          printf '%s' "$AGY_OAUTH_TOKEN_B64" | base64 -d > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+      - uses: davidbzyk/open-code-review@bc7b189da8dd3455a2780302840c22cdd474332b # agent-cli-protocol, from v1.13.6
+        with:
+          ocr_version: source
+          llm_protocol: agent-cli
+          llm_model: ${{ vars.OPEN_CODE_REVIEW_MODEL || 'gemini-3.8-flash-low' }}
+          # Seconds for one whole session, which runs many model turns.
+          llm_timeout: "1200"
+          github_token: ${{ github.token }}
