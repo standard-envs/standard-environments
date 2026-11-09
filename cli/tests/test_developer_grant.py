@@ -23,6 +23,8 @@ def test_developer_grant_never_revokes() -> None:
 
 
 def test_contributor_instructions_name_the_additive_grant() -> None:
-    """Every place that tells an operator to grant a contributor names this script."""
+    """Every contributor-grant instruction names the script and its variable."""
     for path in INSTRUCTIONS:
-        assert "grant_developer.sql" in (ROOT / path).read_text(), path
+        text = (ROOT / path).read_text()
+        assert "grant_developer.sql" in text, path
+        assert "developer_user" in text, path
