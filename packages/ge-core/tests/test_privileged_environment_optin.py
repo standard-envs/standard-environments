@@ -134,6 +134,35 @@ def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network
         task_resources(tmp_path)
 
 
+@pytest.mark.parametrize(
+    "environment_class", [GuardedDockerEnvironment, PinnedDockerEnvironment]
+)
+async def test_a_runtime_egress_sidecar_refuses_the_opt_in(
+    tmp_path, monkeypatch, environment_class
+):
+    """A run-level restricted network counts even when task.toml declares public."""
+    from harbor.models.task.config import NetworkMode, NetworkPolicy
+
+    directory = task(tmp_path, OPT_IN)
+    monkeypatch.setattr(
+        DockerEnvironment, "_egress_control_kernel_support", staticmethod(lambda: True)
+    )
+    start = AsyncMock()
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    env = environment_class(
+        environment_dir=directory,
+        environment_name="privileged-optin",
+        session_id="privileged-optin",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(docker_image="task:test"),
+        network_policy=NetworkPolicy(network_mode=NetworkMode.NO_NETWORK),
+    )
+    assert env._enable_egress_control
+    with pytest.raises(ValueError, match="needs a wholly public agent network"):
+        await env.start(False)
+    start.assert_not_awaited()
+
+
 async def test_the_opt_in_opens_only_the_compose_file_harbor_loads(
     tmp_path, monkeypatch
 ):
