@@ -221,8 +221,8 @@ The grader is built from `steps/report/tests/`, so the rubric and known issues n
 | Reward 0.0, `format` 0.0, `findings` 0 | No usable report: the CLI has no row and read the stub, or OCR wrote nothing valid | `steps/report/agent/`, `ocr-stderr.log` |
 | Reward 0.0, `format` 1.0, `findings` 0 | The report was valid and held no comments, so no judge was called | The agent's sessions: its own reasoning for finding nothing |
 | A nonzero reward below 1 | The judge graded the findings | `reward-details.json` |
-| `NonZeroAgentExitCode` | The agent stage failed; the wrapper passes OCR's exit code to Harbor | `ocr-stderr.log`, `harbor.log` |
-| `ApiRateLimit` | The agent's provider refused for quota | `harbor.log` |
+| `NonZeroAgentExitCodeError` | The agent stage failed; the wrapper passes OCR's exit code to Harbor | `ocr-stderr.log`, `harbor.log` |
+| `ApiRateLimitError` | The agent's provider refused for quota | `harbor.log` |
 | `RewardFileNotFoundError` | The judge failed, so no reward was written. An exception, never a 0.0 | `steps/report/verifier/` |
 
 ## The CI path
