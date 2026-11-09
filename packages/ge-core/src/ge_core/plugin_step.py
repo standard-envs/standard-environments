@@ -6,6 +6,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from ge_core.pinned_clis import plain_file
@@ -72,7 +73,8 @@ class StepOutcome:
 #: text, or to a local file or folder that is copied (links in it stay links).
 RoleFiles = Mapping[str, Mapping[str, Path | str]]
 Before = Callable[[StepContext], RoleFiles]
-After = Callable[[StepContext, StepOutcome], None]
+#: What `after` returns is kept on the run's event, for the next intake to read.
+After = Callable[[StepContext, StepOutcome], Mapping[str, Any] | None]
 
 
 def load_step(found: Plugin) -> tuple[Before | None, After | None]:

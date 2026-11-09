@@ -1,0 +1,104 @@
+"""An "already handled" verdict stands only with proof in code; otherwise the alert goes on to a fix."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+from alert_triage.triage.decision import TriageDecision
+from alert_triage.triage.proof import settle
+from langchain_core.tools import StructuredTool
+
+REF = "52083655"
+BASE = {"severity": "high", "level": "L0", "signals": ["package absent"], "affected": [], "reason": "It is handled."}
+
+
+def pull_tool(body: dict | None):
+    """The GitHub server's pull request read tool, answering with *body* as it does: text content."""
+
+    def read(method: str, owner: str, repo: str, pullNumber: int) -> str:  # noqa: N803
+        """Return the recorded pull request, or fail as the server does for an unknown one."""
+        if body is None:
+            raise ValueError("not found")
+        return json.dumps(body)
+
+    return StructuredTool.from_function(read, name="pull_request_read", description="read a pull request")
+
+
+def decide(tmp_path, tool_body: dict | None, **fields) -> TriageDecision:
+    """Settle a decision over a run folder and a GitHub tool answering *tool_body*."""
+    decision = TriageDecision(**{**BASE, "packages": [], **fields})
+    (tmp_path / "decision.json").write_text(decision.model_dump_json())
+    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF))
+    assert settled is not None
+    return settled
+
+
+def test_a_real_verdict_is_left_alone(tmp_path) -> None:
+    """Nothing needs proving when the alert goes on to a fix."""
+    assert decide(tmp_path, None, verdict="real").verdict == "real"
+
+
+def test_a_duplicate_with_no_pull_request_named_is_treated_as_real(tmp_path) -> None:
+    """The model's word alone never closes an alert, and the file the closing step reads says so."""
+    settled = decide(tmp_path, None, verdict="duplicate")
+    assert settled.verdict == "real" and json.loads((tmp_path / "decision.json").read_text())["verdict"] == "real"
+
+
+def test_a_duplicate_stands_on_an_open_pull_request_naming_this_alert(tmp_path) -> None:
+    """Open, and about this alert, is the proof."""
+    body = {"state": "open", "title": "Fix", "body": f"Aikido issue {REF}", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "duplicate"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"state": "closed", "title": REF, "body": "", "head": {"ref": "x"}},
+        {"state": "open", "title": "Other", "body": "", "head": {"ref": "x"}},
+    ],
+)
+def test_a_duplicate_on_a_closed_or_unrelated_pull_request_is_treated_as_real(tmp_path, body) -> None:
+    """Naming any pull request is not proof: it must be open and about this alert."""
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
+
+
+def test_already_fixed_stands_on_a_merged_pull_request(tmp_path) -> None:
+    """A fix made by hand does not name the alert, so merged is enough."""
+    assert decide(tmp_path, {"merged": True}, verdict="already_fixed", covered_by=7).verdict == "already_fixed"
+
+
+def test_already_fixed_on_an_unmerged_pull_request_is_treated_as_real(tmp_path) -> None:
+    """An unmerged change has fixed nothing."""
+    assert decide(tmp_path, {"merged": False}, verdict="already_fixed", covered_by=7).verdict == "real"
+
+
+def scan(tmp_path, rows: dict) -> None:
+    """Write the locked-copies evidence the scan tool leaves."""
+    (tmp_path / "evidence").mkdir()
+    (tmp_path / "evidence" / "locked-copies.json").write_text(json.dumps(rows))
+
+
+def test_already_fixed_stands_on_a_full_scan_with_no_vulnerable_copy(tmp_path) -> None:
+    """Every named package was scanned and none is vulnerable, including one that is absent."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": False}], "qs": []})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici", "qs"]).verdict == "already_fixed"
+
+
+def test_already_fixed_with_a_vulnerable_copy_left_is_treated_as_real(tmp_path) -> None:
+    """One vulnerable copy is the alert still standing."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": True}]})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "real"
+
+
+def test_already_fixed_with_a_package_not_scanned_is_treated_as_real(tmp_path) -> None:
+    """A scan that skipped a named package proves nothing about it."""
+    scan(tmp_path, {"undici": []})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici", "qs"]).verdict == "real"
+
+
+def test_already_fixed_naming_no_package_and_no_pull_request_is_treated_as_real(tmp_path) -> None:
+    """An empty package list used to pass the scan by default."""
+    scan(tmp_path, {})
+    assert decide(tmp_path, None, verdict="already_fixed").verdict == "real"

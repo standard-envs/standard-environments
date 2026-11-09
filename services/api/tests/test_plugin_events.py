@@ -18,13 +18,14 @@ from ge_api.plugin_inputs import EVENT_FILE, record_inputs, staging_target
 from ge_api.services import plugin_runs
 from ge_api.services.plugin_events import (
     launch_event,
+    load_issue_records,
     load_trigger_state,
     store_trigger_state,
 )
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_api.settings import get_api_settings
 from ge_api.testing import save_triggered_plugin_settings, write_triggered_plugin
-from ge_core.plugin_trigger import TriggerEvent
+from ge_core.plugin_trigger import IssueRecord, TriggerEvent
 from ge_core.run_plugins import plugin, plugins_root
 
 ADMIN = "dev-admin"
@@ -42,6 +43,7 @@ VERDICT = {
     "text": "A new critical open-source issue was detected in undici.",
     "links": ["https://app.aikido.dev/issues/52083655/detail?groupId=1"],
 }
+ISSUE = "aikido:52083655"
 
 
 @pytest.fixture(autouse=True)
@@ -134,6 +136,91 @@ async def test_another_event_starts_its_own_run(
 
     assert one.analysis_id != two.analysis_id
     assert await _count(session) == (2, 2)
+
+
+async def test_a_second_email_about_a_running_issue_joins_its_run(
+    client, api_app, session, users
+) -> None:
+    """Alerts repeat: while an issue's run is going, a new email starts nothing."""
+    await _set_up(client)
+    first = await _launch(api_app, session, TriggerEvent("m1", VERDICT, ISSUE))
+
+    again = await _launch(api_app, session, TriggerEvent("m2", VERDICT, ISSUE))
+
+    assert again.analysis_id == first.analysis_id
+    assert await _count(session) == (1, 1)
+    stored = await session.get(AnalysisEvent, first.analysis_id)
+    assert stored.issue == ISSUE
+
+
+async def test_an_issue_whose_run_ended_can_start_another(
+    client, api_app, session, users
+) -> None:
+    """The join covers a running issue only: what happens next is the intake's call."""
+    await _set_up(client)
+    first = await _launch(api_app, session, TriggerEvent("m1", VERDICT, ISSUE))
+    first.status = AnalysisStatus.FAILED
+    await session.flush()
+
+    second = await _launch(api_app, session, TriggerEvent("m2", VERDICT, ISSUE))
+
+    assert second.analysis_id != first.analysis_id
+    assert await _count(session) == (2, 2)
+
+
+async def test_two_notices_about_one_issue_wait_on_one_lock(
+    client, api_app, session, users, monkeypatch
+) -> None:
+    """Emails about one issue queue on the issue, so only one can start a run."""
+    await _set_up(client)
+    scopes: list[str] = []
+    execute = session.execute
+
+    async def spy(statement, params=None, **kwargs):  # noqa: ANN001, ANN202
+        """Note each advisory lock's scope, then run the statement."""
+        if "pg_advisory_xact_lock" in str(statement) and "plugin-run" in str(params):
+            scopes.append(params["scope"])
+        return await execute(statement, params, **kwargs)
+
+    monkeypatch.setattr(session, "execute", spy)
+    await _launch(api_app, session, TriggerEvent("m1", VERDICT, ISSUE))
+    await _launch(api_app, session, TriggerEvent("m2", VERDICT, ISSUE))
+
+    assert set(scopes) == {f"plugin-run:{PLUGIN}:event:{ISSUE}"}
+
+
+async def test_the_log_keeps_the_latest_run_of_each_issue(
+    client, api_app, session, users
+) -> None:
+    """Each issue reads as its newest run; an event with no issue is not in the log."""
+    await _set_up(client)
+    ended = datetime(2026, 11, 9, 12, tzinfo=UTC)
+    outcome = {"label": "triage/pr", "pr_url": "https://github.com/o/r/pull/20"}
+    old = await _launch(
+        api_app, session, TriggerEvent("m1", VERDICT, "gcp:Failed jobs")
+    )
+    old.status = AnalysisStatus.FAILED
+    old.ended_at = ended
+    finished = await _launch(api_app, session, TriggerEvent("m2", VERDICT, ISSUE))
+    finished.status = AnalysisStatus.FAILED
+    finished.ended_at = ended
+    await session.execute(
+        sa.update(AnalysisEvent)
+        .where(AnalysisEvent.analysis_id == finished.analysis_id)
+        .values(outcome=outcome)
+    )
+    old_row = await session.get(AnalysisEvent, old.analysis_id)
+    old_row.created_at = datetime(2026, 11, 1, tzinfo=UTC)
+    await session.flush()
+    await _launch(api_app, session, TriggerEvent("m3", VERDICT, "gcp:Failed jobs"))
+    await _launch(api_app, session, TriggerEvent("m4", VERDICT))
+
+    records = await load_issue_records(session, PLUGIN)
+
+    assert records == {
+        ISSUE: IssueRecord(False, ended, outcome),
+        "gcp:Failed jobs": IssueRecord(True, None, None),
+    }
 
 
 @pytest.mark.parametrize("launch", ["off"])

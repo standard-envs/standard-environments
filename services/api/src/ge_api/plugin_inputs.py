@@ -652,6 +652,7 @@ async def staging_target(session: AsyncSession, analysis: Analysis) -> StagingTa
         baseline_analysis_id=analysis.baseline_analysis_id,
         event_key=event.event_key if event else None,
         event_verdict=event.verdict if event else None,
+        event_issue=event.issue if event else None,
     )
     launcher = analysis.submitted_by
     if launcher is None:

@@ -932,6 +932,7 @@ async def launch_plugin_run(
                 plugin=found.name,
                 event_key=spec.event_key,
                 verdict=dict(spec.event_verdict),
+                issue=spec.event_issue,
             )
         )
     # Review (PR 1614), shown not to fail: a key edited between pricing and the lock
@@ -1088,15 +1089,27 @@ async def _active_launch(
     if spec.kind == AnalysisTarget.EVENT:
         await session.execute(
             sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-            {"scope": f"plugin-run:{name}:event:{spec.event_key}"},
+            {"scope": f"plugin-run:{name}:event:{spec.event_issue or spec.event_key}"},
+        )
+        same_event = sa.and_(
+            AnalysisEvent.plugin == name,
+            AnalysisEvent.event_key == spec.event_key,
+        )
+        same_issue_running = sa.and_(
+            AnalysisEvent.plugin == name,
+            AnalysisEvent.issue == spec.event_issue,
+            Analysis.status == AnalysisStatus.QUEUED,
         )
         return await session.scalar(
             sa.select(Analysis)
             .join(AnalysisEvent, AnalysisEvent.analysis_id == Analysis.analysis_id)
             .where(
-                AnalysisEvent.plugin == name,
-                AnalysisEvent.event_key == spec.event_key,
+                sa.or_(same_event, same_issue_running)
+                if spec.event_issue
+                else same_event
             )
+            .order_by(Analysis.created_at)
+            .limit(1)
         )
     # Review (Sonnet, 2026-10-11), by design: no per-user or global cap on runs. The
     # principal chose uncapped launches; the admin limits use with the launch switch.

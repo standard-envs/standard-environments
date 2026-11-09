@@ -22,6 +22,10 @@ class Sender:
     ref_pattern: str
     label: str
     ignored_subjects: tuple[str, ...] = ()
+    #: Reads the issue from the subject; without one the id in the email's links is the issue.
+    issue_pattern: str | None = None
+    #: Whether a merged pull request ends the issue, or a later alert is a new problem.
+    merged_is_handled: bool = True
 
 
 @dataclass(frozen=True)
@@ -43,6 +47,8 @@ def load_senders(path: Path) -> dict[str, Sender]:
             row["ref_pattern"],
             row["label"],
             tuple(row.get("ignored_subjects", ())),
+            row.get("issue_pattern"),
+            row.get("merged_is_handled", True),
         )
         for row in rows
     }
@@ -67,6 +73,15 @@ def alert_ref(message: Message, sender: Sender) -> str | None:
     """Return the issue or incident id in the email's links, if one is there."""
     found = (re.search(sender.ref_pattern, link) for link in message.links)
     return next((match.group(1) for match in found if match), None)
+
+
+def issue_of(message: Message, sender: Sender, ref: str | None) -> str | None:
+    """The key every alert about one problem shares: its source and the issue it names."""
+    value = ref
+    if sender.issue_pattern:
+        found = re.search(sender.issue_pattern, message.headers.get("subject", ""))
+        value = found.group(1).strip() if found else None
+    return f"{sender.source}:{value}" if value else None
 
 
 def check(message: Message, senders: dict[str, Sender]) -> Verdict:

@@ -172,6 +172,8 @@ class PluginResult(BaseModel):
     report: str | None = None
     usage: dict[str, int] | None = None
     error: str | None = None
+    #: What the plugin's `after` step reported; None when it has none or failed.
+    outcome: dict[str, Any] | None = None
 
 
 def ordered_plugin(order: PluginOrder, root: Path) -> Plugin:
@@ -1904,6 +1906,7 @@ async def run_plugin(
             if not many and before is None and after is None:
                 raise
             failure = failure or (1, f"the report was not stored: {type(exc).__name__}")
+        reported: Mapping[str, Any] | None = None
         if after is not None:
             outcome = StepOutcome(
                 outcomes,
@@ -1912,7 +1915,7 @@ async def run_plugin(
                 else (failure[1] or "the first role wrote no report"),
             )
             try:
-                await asyncio.to_thread(after, context, outcome)
+                reported = await asyncio.to_thread(after, context, outcome)
             except Exception as exc:
                 message = _step_error("after", exc, first_material)
                 failure = (
@@ -1922,10 +1925,19 @@ async def run_plugin(
                 )
         if failure is not None:
             result = PluginResult(
-                exit_code=failure[0], report=stored, usage=usage, error=failure[1]
+                exit_code=failure[0],
+                report=stored,
+                usage=usage,
+                error=failure[1],
+                outcome=dict(reported) if reported else None,
             )
         else:
-            result = PluginResult(exit_code=0, report=stored, usage=usage)
+            result = PluginResult(
+                exit_code=0,
+                report=stored,
+                usage=usage,
+                outcome=dict(reported) if reported else None,
+            )
         if on_result is not None:
             # Written before the traces: their upload is uncapped, and a container
             # killed during it must still leave the result the run is filed from.
@@ -2025,7 +2037,9 @@ def main(argv: list[str] | None = None) -> int:
     async def written(result: PluginResult) -> None:
         """Write the run's result document, which the worker files the run from."""
         await named.write(
-            result_name(order.analysis_id), result.model_dump_json().encode()
+            result_name(order.analysis_id),
+            # An empty field stays out, so a worker older than this image can read it.
+            result.model_dump_json(exclude_none=True).encode(),
         )
 
     async def _run() -> PluginResult:

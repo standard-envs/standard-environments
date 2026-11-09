@@ -39,9 +39,9 @@ def label_email(ctx: StepContext, message_id: str, label: str) -> None:
         gmail.label(message_id, label)
 
 
-def after(ctx: StepContext, outcome: StepOutcome) -> None:
-    """Settle the run from what the roles reported, then tell Slack and label the email.
-    A crash still labels the email and updates Slack, then fails the run so it shows."""
+def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
+    """Settle the run from what the roles reported, tell Slack and label the email, and return
+    what the log keeps. A crash still labels and tells Slack, then fails the run so it shows."""
     settings = load_settings()
     target = load_target(GRAPH / "targets" / f"{settings.target}.toml")
     event = json.loads((ctx.inputs / EVENT).read_text())
@@ -60,3 +60,4 @@ def after(ctx: StepContext, outcome: StepOutcome) -> None:
         logger.warning("gmail label failed: %s", redact(f"{type(error).__name__}: {error}"))
     if crash is not None:
         raise crash
+    return {"label": done.label, "pr_url": done.pr_url, "why": redact(done.why), "verdict": done.verdict}

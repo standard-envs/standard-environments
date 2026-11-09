@@ -19,6 +19,9 @@ class TriageDecision(BaseModel):
     packages: list[str] = Field(description="Every package the alert names, empty if it names none")
     affected: list[str] = Field(description="Repository paths the fix would change")
     reason: str = Field(description="Why this verdict and level, with the evidence found")
+    covered_by: int | None = Field(
+        default=None, description="The pull request that already handles it, for duplicate or already_fixed"
+    )
 
 
 def fix_title(decision: TriageDecision) -> str:

@@ -117,6 +117,20 @@ def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen
     assert "Pull request to approve: https://github.test/pull/7" in seen.slack[0]
 
 
+def test_the_step_returns_how_the_run_ended_for_the_log(world, seen):
+    """The next alert about this issue reads this: the label, the pull request and the verdict."""
+    triage = world.report(
+        "triage",
+        {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)},
+    )
+    reported = step_module("step.closing").after(world.ctx, world.outcome(triage=triage))
+    assert (reported["label"], reported["pr_url"], reported["verdict"]) == (
+        "triage/pr",
+        "https://github.test/pull/7",
+        "real",
+    )
+
+
 def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, seen):
     """L5 goes to the executor and ends in a pull request to approve."""
     triage = good_triage(world, level="L5", signals=["secret or token named"])

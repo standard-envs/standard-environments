@@ -1,0 +1,12 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/alert-triage-record"
+  at: "2026-11-09T14:41:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/analyses.py gains only an optional event_issue field on AnalysisTargetSpec. Searched both notes for AnalysisTargetSpec, analysis_events and event_key: no sentence describes that spec's fields or event runs. The notes were not otherwise re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/alert-triage-record"
+  at: "2026-11-09T14:41:59Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/analyses.py gains only an optional event_issue field on AnalysisTargetSpec. Searched both notes for AnalysisTargetSpec, analysis_events and event_key: no sentence describes that spec's fields or event runs. The notes were not otherwise re-read."

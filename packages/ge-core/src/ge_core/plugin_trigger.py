@@ -32,23 +32,37 @@ class StateEntry:
 
 
 @dataclass(frozen=True, slots=True)
+class IssueRecord:
+    """The latest run for one issue: whether it is unfinished, when it ended, and what
+    its `after` step reported."""
+
+    running: bool
+    ended_at: datetime | None
+    outcome: Mapping[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
 class TriggerContext:
     """What an intake may use: its plugin's stored state, as a snapshot, the project's
-    id and a Google access token of the worker's own account (refreshed per call)."""
+    id, a Google access token of the worker's own account (refreshed per call), and the
+    latest run for each issue its events have named."""
 
     plugin: str
     project: str
     state: Mapping[str, StateEntry]
     token: Callable[[], str]
+    issues: Mapping[str, IssueRecord] = field(default_factory=dict)
 
 
 @dataclass(frozen=True, slots=True)
 class TriggerEvent:
     """One verified event that starts a run: its key is unique within the plugin (a
-    repeat starts nothing), and its verdict is the run's input."""
+    repeat starts nothing), its verdict is the run's input, and its issue, when it has
+    one, is what several events about the same problem share."""
 
     key: str
     verdict: Mapping[str, Any]
+    issue: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

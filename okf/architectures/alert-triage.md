@@ -44,7 +44,7 @@ The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.exc
 
 ## The parts
 
-- **Intake** (`src/intake/`): Gmail notice to verified `event.json`, one run per Gmail message id (`run-analysis-plugin.md`, "Runs a trigger starts").
+- **Intake** (`src/intake/`): Gmail notice to verified `event.json`, at most one run per issue ("One issue, one run" below; `run-analysis-plugin.md`, "Runs a trigger starts").
 - **`before`** (trusted, in the job, outside every sandbox): reads the GitHub App key from Secret Manager, clones the target read-only into the step's work folder, posts the opening Slack message, and returns files per role.
 - **`triage`** (role, LangGraph, no write token): a deep agent reads the alert, the clone and, with short-lived read tokens, GitHub, Cloud Monitoring and Cloud Logging. It writes `SUMMARY.md` and `decision.json`. For a level the policy gives to the fixer it also edits its clone and writes `patch.diff` and `outcome.json`; for a level the policy gives to the executor it writes `executor-prompt.md`.
 - **`executor`** (role, Claude Code, no tokens): runs only if triage wrote `executor-prompt.md` (the `prompt_file` rule in `run-analysis-plugin.md`, "Roles"). It carries out the plan in its own copy of the clone and writes `validation.json`, `outcome.json` and `patch.diff`.
@@ -70,7 +70,7 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 - **The route** is derived again from `decision.json` and `policy/complexity.toml`, not taken from what a role says it did. A verdict other than `real` changes nothing; level 5 routes to the executor (`needs_you` was removed from it in this PR).
 - **The patch** is untrusted bytes. `apply_patch` checks out a fresh branch of the clone, applies the patch with `git apply --index` and reads the paths git staged: it refuses `.git/`, a path outside the repository, and the target's `protected_paths`: `.github/workflows/` and `packages/plugins/code-review/`, the code a same-repository pull request's secret-bearing workflows run from its own head before anyone approves it. The repository's `code-review.yml` also skips `bot/` branches, because that reviewer holds secrets while reading the PR's text; the PR-side review apps still read a bot PR. An alert about one of those files ends as `triage/needs-you`. It commits with the target's identity and `--no-verify`.
 - **No hook runs.** Every git call in `after` sets `core.hooksPath=/dev/null` and `core.fsmonitor=false`, reads no system or user config, and works in the clone `before` made, which no role ever held (each role gets a copy). The push goes from a clean bare repository, with the token only in that one command's environment.
-- **The grader advises and never stops a run** (principal, 2026-11-09). It can send the agent back up to three times, but whatever it says, or if it errors, a `real` decision goes on to its actor, and every verdict is kept in `grades.json`. Every alert is `real` unless a pull request or merged change already covers it (`duplicate`, `already_fixed`), and a `real` alert placed at L0 is raised to the first level that acts. Google's `[RESOLVED` emails start no run (`ignored_subjects` in `senders.toml`). The triage agent cannot write the files that make something act (`executor-prompt.md`, `grades.json`, `outcome.json`, `patch.diff`); only code does.
+- **The grader advises and never stops a run** (principal, 2026-11-09). It can send the agent back up to three times, but whatever it says, or if it errors, a `real` decision goes on to its actor, and every verdict is kept in `grades.json`. Every alert is `real` unless a pull request or merged change already covers it (`duplicate`, `already_fixed`), and code holds that claim to proof (`triage/proof.py`): `duplicate` needs an open pull request naming this alert, `already_fixed` a merged one or a scan with no vulnerable copy of any named package, and without that proof `decision.json` is rewritten as `real`, and a `real` alert placed at L0 is raised to the first level that acts. Google's `[RESOLVED` emails start no run (`ignored_subjects` in `senders.toml`). The triage agent cannot write the files that make something act (`executor-prompt.md`, `grades.json`, `outcome.json`, `patch.diff`); only code does.
 - **The gate result** (the target's pre-push hook, run by the actor in its sandbox) is the actor's own report, when a target names a hook. The pull request body says so; `after` does not rerun it. Both targets name none today (`pre_push_hook = ""`, 2026-11-08): the repository's gate needs Postgres, Node and pnpm, which the plugin image lacks, so a bot pull request says no gate ran and is checked by its review bots and the person who approves it.
 
 ## How a run ends
@@ -78,16 +78,34 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 | Label on the email | When | Pull request |
 | --- | --- | --- |
 | `triage/pr` | a verdict `real` (one placed at the no-action level is raised to the first level that acts), a routed actor finished, the patch applied and pushed | opened ready (not a draft) |
-| `triage/no-action` | a verdict other than `real`, or the alert already has an open pull request | none |
+| `triage/no-action` | a proven verdict other than `real`, an alert that already has an open pull request, or an email that starts no run ("One issue, one run") | none |
 | `triage/needs-you` | a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
 
 A crash in `after` still labels the email and updates Slack, then fails the run.
 
 Slack is notifications only. `before` posts one message per run to the channel in `src/config/settings.toml`; `after` updates it with the verdict, level, summary, the pull request or reason, and a link to the run. Text is masked and escaped so an alert's words cannot mention or link. A Slack failure is logged masked and never fails the run or loses the pull request (`src/step/slack.py`, with the bot token read from `alert-triage-slack-bot-token`).
 
+## One issue, one run
+
+Alerts repeat: Google gives each firing a new incident id, and Aikido sends an open issue again. So a run belongs to an issue, `aikido:<issue id>` from the email's link or `gcp:` plus the subject after its `[ALERT - ...]` tag, which names the policy and where it fired (`issue_pattern` in `senders.toml`). The intake gets the log, the latest run of each issue (`plugin_events.load_issue_records`), and `record.no_run_reason` decides each email in code:
+
+| The log says | The email |
+| --- | --- |
+| nothing yet | starts a run |
+| a run is in progress, or another email in this batch names the issue | is labeled `triage/no-action` |
+| the last run ended `triage/no-action` | is labeled `triage/no-action` |
+| its pull request is open | is labeled `triage/no-action` |
+| its pull request merged | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run, since a policy firing after its fix merged is a new problem (`merged_is_handled`) |
+| its pull request closed unmerged, or GitHub cannot say | starts a run |
+| the last run failed or recorded no outcome | starts a run once a day (`RETRY_AFTER`, chosen 2026-11-09 after two policies started 62 failing runs), and is labeled until then |
+
+A retry's `event.json` carries `history`, how the last attempt ended, and the agent reads it as part of the alert. `after` returns the label, pull request, reason and verdict, stored as `analysis_events.outcome`. Runs from before the log have an issue (the migration fills it) and no outcome, so they count as failed.
+
 ## Infrastructure
 
 `infra/control-plane/dev/alert_triage.tf` grants the plugin job's account `secretAccessor` on four secrets, by name: `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. The secrets are created outside Terraform. It also creates `alert-triage-reader` with `roles/monitoring.viewer` and `roles/logging.viewer` and lets only the job's account mint its tokens. This is the first Terraform grant of a Secret Manager role to the job's account; `test_plugin_run_access.py` allows a secret grant to the job's account only as a per-secret accessor binding in this file, for names starting `alert-triage-`, and fails on any other. `test_infra_names.py` ties the names the code reads to the names Terraform grants.
+
+`infra/control-plane/dev/plugin_trigger.tf` also lets the worker's account read `alert-triage-github-app`, which the intake uses to mint a read token and look up a recorded pull request's state. It is the App's whole key, so the worker can mint a write token too; the intake asks only for read.
 
 `images/plugin-run/Dockerfile` adds `git` and `github-mcp-server` v2.0.3 (SHA-256 pinned; the digest was checked against the release archive on 2026-11-08). The image was not built in this change. Every merge rebuilds this layer, so the download uses `curl --retry 8`, which keeps retrying for about four minutes when GitHub's release host fails.
 

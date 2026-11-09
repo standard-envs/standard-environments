@@ -1259,3 +1259,28 @@ def test_a_role_with_unknown_usage_makes_the_total_unknown() -> None:
 
     assert _sum_usage([{"input_tokens": 5}, None]) is None
     assert _sum_usage([{"input_tokens": 5}, {"input_tokens": 2}]) == {"input_tokens": 7}
+
+
+async def test_what_the_after_step_returns_is_the_runs_outcome(tmp_path: Path) -> None:
+    """A step's return value travels in the result for the platform to keep with the run."""
+    ran = await _run(
+        tmp_path,
+        step='[step]\nafter = "steps:after"\n',
+        source=(
+            "def after(ctx, outcome):\n"
+            '    """Report how the run ended."""\n'
+            '    return {"label": "triage/pr"}\n'
+        ),
+    )
+
+    assert ran.result.outcome == {"label": "triage/pr"}
+
+
+async def test_an_after_step_that_returns_nothing_leaves_no_outcome(
+    tmp_path: Path,
+) -> None:
+    """Every other plugin's step returns nothing, and its result is unchanged."""
+    ran = await _run(tmp_path)
+
+    assert ran.result.outcome is None
+    assert "outcome" not in json.loads(ran.result.model_dump_json(exclude_none=True))
