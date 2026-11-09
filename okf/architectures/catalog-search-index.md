@@ -74,8 +74,8 @@ and membership tables, `datasets` and `skill2env_task_origins` send `catalog_sea
 no other work at commit. The `tasks` trigger names the columns the builder reads, and
 `test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
 
-The API starts `CatalogSearchIndexWorkflow` with a fixed ID and an `ask` signal, so there is one
-builder however many replicas ask. It waits 60 s so a burst shares one snapshot, then the
+The API starts `CatalogSearchIndexWorkflow` with one ID per deployment and an `ask` signal, so there
+is one builder however many replicas ask, and a stack sharing the Temporal namespace cannot join it. It waits 60 s so a burst shares one snapshot, then the
 `catalog_search_build` activity reads one repeatable-read snapshot and writes the index on the worker.
 An ask during a build causes exactly one more pass.
 

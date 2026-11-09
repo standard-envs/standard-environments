@@ -17,6 +17,12 @@ _RUNNING = sa.text(
 )
 
 
+def test_the_tool_route_keeps_its_operation_id(api_app) -> None:
+    """A generated client names its method after this, so the wrapper must not."""
+    path = "/task-qa/runtime/{session_id}/{generation}/tools"
+    assert api_app.openapi()["paths"][path]["post"]["operationId"] == "runtimeTool"
+
+
 class _Request:
     """Stands in for the ASGI request: a disconnect arrives when the test says so."""
 

@@ -430,3 +430,21 @@ async def test_a_repository_import_starts_once_on_the_import_queue() -> None:
             {"id": f"repo-import-{import_id}", "task_queue": "ge-repo-imports.test"},
         )
     ]
+
+
+async def test_the_catalog_search_build_is_one_workflow_per_deployment() -> None:
+    """A stack sharing the namespace must never join this deployment's build."""
+    calls: list[dict] = []
+
+    class Recording:
+        """A Temporal client that records starts."""
+
+        async def start_workflow(self, *_args, **kwargs):  # type: ignore[no-untyped-def]
+            """Record the start."""
+            calls.append(kwargs)
+
+    settings = TemporalSettings().for_deployment("prod")
+    control = TemporalDatasetWorkflowClient(settings, client=Recording())  # type: ignore[arg-type]
+    await control.start_catalog_search_build()
+    assert calls[0]["id"] == "catalog-search-index.prod"
+    assert calls[0]["task_queue"] == settings.control_task_queue

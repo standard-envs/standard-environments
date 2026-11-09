@@ -328,7 +328,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         await client.start_workflow(
             "CatalogSearchIndexWorkflow",
             {},
-            id="catalog-search-index",
+            id=self._settings.catalog_search_workflow_id,
             task_queue=self._settings.control_task_queue,
             id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
             start_signal="ask",

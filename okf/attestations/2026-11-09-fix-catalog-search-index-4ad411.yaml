@@ -162,3 +162,17 @@
   status: pass
   method: "Re-read the Build and Serving sections against catalog_search.py CatalogSearchHolder.__init__, catalog_search_build.publish_catalog_index and workflows/catalog_search.py after the review fixes. The rest of the note was not re-read."
   details: "A failed build retries under RESTART_SAFE; leftovers go before LISTEN; a repeated digest refreshes its row."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T23:07:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow ID sentences against TemporalSettings.for_deployment and temporal_control.start_catalog_search_build. The rest of each note was not re-read."
+  details: "The catalog search build workflow ID is now per deployment."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T23:07:09Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow ID sentences against TemporalSettings.for_deployment and temporal_control.start_catalog_search_build. The rest of each note was not re-read."
+  details: "The catalog search build workflow ID is now per deployment."

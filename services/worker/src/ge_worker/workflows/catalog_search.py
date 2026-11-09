@@ -26,8 +26,8 @@ class CatalogSearchIndexInput:
 
 @workflow.defn(name="CatalogSearchIndexWorkflow")
 class CatalogSearchIndexWorkflow:
-    """A fixed ID makes this the one builder: an ask during a build runs one more
-    pass, and with none the workflow ends until the next catalog change."""
+    """One ID per deployment makes this its one builder: an ask during a build runs
+    one more pass, and with none the workflow ends until the next catalog change."""
 
     def __init__(self) -> None:
         """No ask has arrived yet."""
