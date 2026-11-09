@@ -23,7 +23,9 @@ _NOT_JSON = object()
 # none, as all 14 receipts saved on 2026-10-26 show.
 _PATH = re.compile(r"/[\w.@/-]+")
 # A fence opens and closes on a line of its own, so a ``` inside a string never ends it.
-_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
+_FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
+# The built-in review's array may follow a fence in any language; only it reads these.
+_ANY_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -270,7 +272,7 @@ def _completed(report: dict) -> bool:
 def _findings_array(text: str) -> bool:
     """Whether text is the built-in `/review` report: an array of findings, maybe empty,
     bare or fenced. It has no status or scope, so the receipt's file name binds it."""
-    fences = _FENCE.findall(text)
+    fences = _ANY_FENCE.findall(text)
     try:
         value = json.loads(fences[-1] if fences else text)
     except ValueError:

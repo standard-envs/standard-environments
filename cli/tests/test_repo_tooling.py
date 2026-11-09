@@ -2245,6 +2245,23 @@ def test_review_receipt_refuses_what_is_not_a_built_in_findings_array(
     assert head is None and "not JSON" in refused
 
 
+def test_review_receipt_ignores_a_status_object_in_a_later_tagged_fence(
+    tmp_path: Path,
+) -> None:
+    """Only untagged and json fences hold a report: a later yaml example is not one."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD,
+            BASE,
+            result_prefix="```json\n",
+            result_suffix='\n```\n\n```yaml\n{"status": "failed"}\n```',
+        )
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
 def test_review_receipt_reads_a_bare_report_after_a_prose_line(tmp_path: Path) -> None:
     """A session hook can make the review open with a status line before unfenced
     JSON (receipt e5641c2fa, 2026-09-30); the report after the prose still counts."""
