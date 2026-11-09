@@ -612,7 +612,8 @@ The pickers print the request through the shared label (2026-11-09): a choice st
 `provider_default` reads `default effort`, never the raw word, because identity here is the request
 and no level is looked up for it. A trial's own read carries `effective_reasoning_effort`, the
 level its session log states when it was not asked (Claude Code, Grok Build; Codex and others
-read `default effort`).
+read `default effort`). An Analyze handoff freezes `effective_reasoning_effort` with each row, so
+its selection line reads the level the leaderboard shows; a handoff frozen earlier reads the request.
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible

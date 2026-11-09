@@ -95,9 +95,19 @@ def test_text_columns_compare_version_numbers_as_numbers():
     rows[0].configuration.harness_version = "0.164.0"
     rows[1].configuration.harness_version = "0.99.0"
     assert _names(sort_rows(rows, parse_sort(["harness:asc"]))) == ["b", "a"]
-    rows[0].configuration.reasoning_effort = "Low"
-    rows[1].configuration.reasoning_effort = "high"
+    rows[0].configuration.effective_reasoning_effort = "Low"
+    rows[1].configuration.effective_reasoning_effort = "high"
     assert _names(sort_rows(rows, parse_sort(["reasoning:asc"]))) == ["b", "a"]
+
+
+def test_reasoning_sorts_by_the_level_the_row_prints():
+    """A default that ran at low sorts as low, the way its cell reads."""
+    rows = _rows(a={}, b={}, c={})
+    settings = (("xhigh", "xhigh"), ("medium", "medium"), ("provider_default", "low"))
+    for row, (request, shown) in zip(rows, settings, strict=True):
+        row.configuration.reasoning_effort = request
+        row.configuration.effective_reasoning_effort = shown
+    assert _names(sort_rows(rows, parse_sort(["reasoning:asc"]))) == ["c", "b", "a"]
 
 
 def test_digit_runs_past_the_int_limit_still_sort_by_value():

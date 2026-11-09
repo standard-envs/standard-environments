@@ -1376,12 +1376,7 @@ def progress_configuration(
             {
                 **configuration.model_dump(
                     mode="json",
-                    exclude={
-                        "digest",
-                        "judges",
-                        "credential_source",
-                        "effective_reasoning_effort",
-                    },
+                    exclude={"digest", "judges", "credential_source"},
                 ),
                 "environment": document["environment"],
             }

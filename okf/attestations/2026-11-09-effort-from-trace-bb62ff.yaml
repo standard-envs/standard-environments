@@ -68,3 +68,15 @@
   status: pass
   method: "Read each added passage against services/effective_effort.py, retained_agent_metadata._EffortScan, ModelProvider.effort_log_fields, reasoning_effort_backfill.py, analyze_stats._selection and mark_default_effort_pages, public_benchmarks._public_row, web/src/lib/effort-label.ts, board-model.labelFor, the model-group editor and manager, campaigns-client and standings.tsx, and analysis-stats.judgeName. The rest of each note was not re-read."
   details: "Effort that ran (2026-11-09, issue 1662): a default request shows the level the CLI's own session log states. Each note gains the sentences for the surface it describes; no earlier claim moved."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T14:40:50Z"
+  kind: reread
+  status: pass
+  method: "Read the selection-line and Reasoning-column sentences against task_qa_analyze.py, analyze-selection.tsx, leaderboard_sort.py and evaluation_config.py on this branch."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T14:40:50Z"
+  kind: reread
+  status: pass
+  method: "Read the selection-line and Reasoning-column sentences against task_qa_analyze.py, analyze-selection.tsx, leaderboard_sort.py and evaluation_config.py on this branch."

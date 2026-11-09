@@ -76,6 +76,7 @@ async def _round_source(
     *,
     count: int = 2,
     credential_id: str | None = None,
+    effort: str | None = "high",
 ) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
@@ -88,7 +89,7 @@ async def _round_source(
             "round-source",
             run={
                 "harness_versions": {"codex": "0.155.0"},
-                "agent_options": {"reasoning_effort": "high"},
+                "agent_options": {"reasoning_effort": effort} if effort else {},
                 **({"credential_id": credential_id} if credential_id else {}),
             },
         ),
@@ -97,7 +98,7 @@ async def _round_source(
     assert created.status_code == 202, created.text
     children = await _children(session, created)
     source = children[0]
-    await _score(session, source, harness_version="0.155.0")
+    await _score(session, source, harness_version="0.155.0", effort=effort)
     return UUID(request("unused")["dataset_id"]), children, request
 
 
@@ -108,6 +109,7 @@ async def _score(
     harness_version: str,
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
     digest: str = ROUND_DIGEST,
+    effort: str | None = "high",
 ) -> None:
     """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
@@ -135,8 +137,8 @@ async def _score(
             "model_name": "gpt-5.4-mini",
             "harness": "codex",
             "harness_version": harness_version,
-            "reasoning_effort": "high",
-            "agent_options": {"reasoning_effort": "high"},
+            "reasoning_effort": effort or "provider_default",
+            "agent_options": {"reasoning_effort": effort} if effort else {},
             "credential_source": credential_source.value,
             "environment": {"type": "docker", "source_build": False},
             "judge": {

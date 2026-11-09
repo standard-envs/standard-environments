@@ -996,7 +996,9 @@ The effort column shows the level that ran (2026-11-09). A configuration stored 
 (`effective_reasoning_effort`, decided by `effective_effort`; see
 [run outcome classification](../architectures/run-outcome-classification.md)), `Mixed (a, b)` when
 the digests one row pools differ, and `default effort` when none is known; an explicit request shows
-as sent. Rows still match on `reasoning_effort`, never on the label: a model group saved with
+as sent. The Reasoning column sorts by that label, and no published configuration digest includes it
+(`public_evaluation_configuration_digest` drops it), so a level landing moves no digest. Rows still
+match on `reasoning_effort`, never on the label: a model group saved with
 `provider_default` pools the same trials, its editor option reads `medium (not requested)`, its line
 in the rules list reads the level its row shows, and saving writes only the three identity fields.
 The rounds table, round completion, the public listing's Reasoning column and the judge lines

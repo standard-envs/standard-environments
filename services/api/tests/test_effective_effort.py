@@ -303,6 +303,21 @@ def test_a_level_does_not_move_a_rounds_published_digest() -> None:
     assert asked.digest == ran.digest != stored
 
 
+def test_a_level_does_not_move_a_grouped_rows_published_digest() -> None:
+    """A grouped row hashes its whole configuration; the level shown stays out."""
+    from test_leaderboard_sort import _rows
+
+    from ge_api.services.leaderboard_groups import merge_original_configurations
+
+    digests = set()
+    for level in ("low", "medium"):
+        row = _rows(a={})[0]
+        row.configuration.effective_reasoning_effort = level
+        merge_original_configurations(row, [], {})
+        digests.add(row.configuration.digest)
+    assert len(digests) == 1
+
+
 @pytest.mark.parametrize(("efforts", "shown"), [(("medium",), "medium"), ((), None)])
 async def test_a_trial_read_shows_the_level_its_own_log_stated(
     session, users, efforts, shown

@@ -172,6 +172,7 @@ async def analyze_context(
                         "model_name",
                         "model_provider",
                         "reasoning_effort",
+                        "effective_reasoning_effort",
                         "harness",
                         "harness_version",
                     },

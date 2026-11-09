@@ -151,6 +151,30 @@ async def test_a_convert_on_another_setup_is_refused(
     assert await session.scalar(sa.select(sa.func.count()).select_from(Campaign)) == 0
 
 
+async def test_a_convert_refusal_names_a_default_round_in_words(
+    client, session, users, fake_catalogs
+) -> None:
+    """A default round is refused as `default effort`, never the stored word."""
+    dataset_id, _, _ = await _round_source(client, session, fake_catalogs, effort=None)
+    await _own_api_key(client, session, OTHER)
+    run = await _plan_run(client, _completion_url(dataset_id))
+    run["agent_options"] = {**run.get("agent_options", {}), "reasoning_effort": "low"}
+
+    refused = await client.post(
+        "/campaigns",
+        json=_range(
+            run, 0, 1, "convert", dataset_id=str(dataset_id), round=LIBRARY_ROUND
+        ),
+        headers=as_user(OTHER),
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == (
+        "this round ran gpt-5.4-mini on codex 0.155.0 at default effort; its campaign"
+        " runs the same setup"
+    )
+
+
 async def test_a_convert_with_other_agent_options_is_refused(
     client, session, users, fake_catalogs
 ) -> None:
