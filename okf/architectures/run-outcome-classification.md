@@ -779,6 +779,20 @@ llama.cpp server), still records `provider_default`, and the view then says what
 server stated: `model default: <effort>`, `model default (reasoning)`, or
 `model default`.
 
+Run the backfill repeatedly with the printed `--after` cursor until no next page
+is printed, retaining each report. Then verify `malformed = 0` and reconcile the
+projected plus intentionally unresolved totals against the dry run:
+
+```sql
+SELECT
+  count(*) FILTER (WHERE evaluation_config IS NULL) AS unresolved,
+  count(*) FILTER (WHERE evaluation_config_digest IS NOT NULL) AS projected,
+  count(*) FILTER (
+    WHERE (evaluation_config IS NULL) <> (evaluation_config_digest IS NULL)
+  ) AS malformed
+FROM trials;
+```
+
 A run that sent no effort stores `provider_default`, and since 2026-11-09 no page prints
 that word. The level that ran comes from the CLI's own session log, read at ingestion
 through the provider row's ordered `effort_log_fields` (`<entry type>:<dotted path>`): Claude
@@ -798,20 +812,6 @@ and OpenCode, Pi and trials whose retained files were purged have none to read, 
 reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
 digest rows, then marks every stored page that shows a default effort for a rebuild.
-
-Run the backfill repeatedly with the printed `--after` cursor until no next page
-is printed, retaining each report. Then verify `malformed = 0` and reconcile the
-projected plus intentionally unresolved totals against the dry run:
-
-```sql
-SELECT
-  count(*) FILTER (WHERE evaluation_config IS NULL) AS unresolved,
-  count(*) FILTER (WHERE evaluation_config_digest IS NOT NULL) AS projected,
-  count(*) FILTER (
-    WHERE (evaluation_config IS NULL) <> (evaluation_config_digest IS NULL)
-  ) AS malformed
-FROM trials;
-```
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.
