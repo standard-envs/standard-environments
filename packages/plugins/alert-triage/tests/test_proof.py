@@ -107,12 +107,22 @@ def test_already_fixed_stands_on_a_full_scan_with_no_vulnerable_copy(tmp_path) -
     assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "already_fixed"
 
 
-@pytest.mark.parametrize(("package", "named"), [("request", "requests"), ("lodash", "lodash-es")])
+@pytest.mark.parametrize(
+    ("package", "named"),
+    [("request", "requests"), ("lodash", "lodash-es"), ("next", "@next/swc"), ("swc", "@next/swc")],
+)
 def test_a_clean_scan_of_a_shorter_name_proves_nothing(tmp_path, package, named) -> None:
     """`request` has no copies to find, and that says nothing about the `requests` the alert is about."""
     scan(tmp_path, {package: []})
     alert = f"A new critical open-source issue was detected in {named} that affects general-environments."
     assert decide(tmp_path, None, alert, verdict="already_fixed", packages=[package]).verdict == "real"
+
+
+def test_a_scoped_package_named_in_full_is_named(tmp_path) -> None:
+    """Refusing a part of a scoped name must not refuse the whole of it."""
+    scan(tmp_path, {"@next/swc": []})
+    alert = "A new critical open-source issue was detected in @next/swc that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=["@next/swc"]).verdict == "already_fixed"
 
 
 def test_a_display_name_still_names_its_package(tmp_path) -> None:

@@ -49,7 +49,7 @@ def _scan_is_clean(out: Path, packages: Sequence[str], alert_text: str) -> bool:
     # Aikido emails name one package in one sentence, so a list naming it is the alert's whole list.
     path = out / LOCKED_COPIES_FILE
     text = alert_text.lower()
-    if not packages or not path.exists() or not all(_stands_alone(name.lower(), text, r"\w-") for name in packages):
+    if not packages or not path.exists() or not all(_stands_alone(name.lower(), text, r"\w@/-") for name in packages):
         return False
     # Review (CodeRabbit, 2026-11-09): no guard for a malformed file. Only `locked_copies` writes it, under a lock,
     # and triage is denied writes to this path; if it ever did fail, the run fails and nothing is closed.
