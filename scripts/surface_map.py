@@ -586,6 +586,7 @@ class Change:
     behaves_differently: bool
     classes: frozenset[str] = frozenset()
     fields: frozenset[str] = frozenset()
+    gone: bool = False
 
 
 def _without_docstrings(module: ast.Module) -> ast.Module:
@@ -795,7 +796,7 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
             key not in old and not unit.names and not unit.function
             for key, unit in new.items()
         )
-        return Change(path, frozenset(), behaves_differently=runs)
+        return Change(path, frozenset(), behaves_differently=runs, gone=after is None)
     added = {new[key].owner or new[key].reached for key in grown}
     names: set[str] = set(added)
     for key in moved:
@@ -818,6 +819,7 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         behaves_differently=True,
         classes=frozenset(classes),
         fields=frozenset(fields),
+        gone=after is None,
     )
 
 
@@ -881,6 +883,8 @@ def select(current: SurfaceMap, changes: Iterable[Change]) -> dict[str, dict[str
                 or linked(current, change.path)
                 or _nearest(current, aimed, change.path)
             )
+            if change.gone:
+                found = {**found, **linked(current, change.path)}
         chosen[change.path] = found
     return chosen
 

@@ -60,3 +60,10 @@
   status: pass
   method: "Read the code-layer sentence against is_source and build in scripts/surface_map.py."
   details: "The layer holds importable source files and test files, not every Python file."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-09T00:55:46Z"
+  kind: reread
+  status: pass
+  method: "Read the behaviour-change paragraph against change_in and select in scripts/surface_map.py."
+  details: "A deleted file selects every test still importing it."

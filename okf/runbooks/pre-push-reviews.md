@@ -138,7 +138,7 @@ only tracked Python files whose bytes changed are read again, into
 Each changed source file is then compared with the push's base. A comment,
 docstring, `__all__`, new function, new constant or new class changes no behaviour
 and selects no test of its own. A new `__init__.py` selects the tests importing its
-folder, which now run it first. A field added to an existing class changes how that
+folder, which now run it first, and a deleted file selects every test still importing it. A field added to an existing class changes how that
 class is built and names the class. So does a dunder or a method under a registering
 decorator (any but `@property`, `@staticmethod` and the like), because existing code
 reaches it unnamed. A new method that only overrides an inherited one is not seen: the

@@ -318,6 +318,23 @@ def test_a_route_handler_using_an_imported_alias_uses_the_original_name() -> Non
     assert {"progress", "studio_progress"} <= set(uses)
 
 
+def test_deleting_a_module_selects_every_test_still_importing_it() -> None:
+    """Each of them now fails to collect, whether or not it is aimed at the module."""
+    path = "services/api/src/ge_api/widget.py"
+    tests = {
+        "services/api/tests/test_widget.py": (
+            "import ge_api.widget\n\nge_api.widget.Widget\n"
+        ),
+        "services/api/tests/test_other.py": "import ge_api.widget\n",
+    }
+    current = sm.build(
+        {name: sm.extract(text, sm.package_of(name)) for name, text in tests.items()},
+        [path],
+    )
+    change = sm.change_in(path, "class Widget:\n    pass\n", None)
+    assert set(sm.select(current, [change])[path]) == set(tests)
+
+
 def test_deleting_an_empty_module_changes_behaviour() -> None:
     """A test importing it now fails to collect, so it has to run."""
     assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently
