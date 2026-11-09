@@ -60,7 +60,7 @@ app = typer.Typer(
     name=COMMAND,
     help=(
         "The Standard Environments CLI -- a thin wrapper over `harbor`.\n\n"
-        "Adds the `[ge]` task profile, the submission validity gate, and grading "
+        "Adds the `\\[ge]` task profile, the submission validity gate, and grading "
         "via resilient ge-rewardkit. Execution shells out to harbor, so "
         "a task stays runnable by stock `harbor run`."
     ),
@@ -342,7 +342,7 @@ def task_validate(
         ),
     ),
 ) -> None:
-    """Run the SPEC 3.4 validity gate.
+    """Run the validity gate on a task.
 
     Five checks, all machine-enforced:
 
@@ -352,8 +352,8 @@ def task_validate(
     4. Schema-valid task.toml and ge profile files.
     5. LLM quality check, delegated to `harbor check`.
 
-    Checks 1 and 2 run as a **ladder**, exactly as ticket 010 runs them
-    server-side: nop is free, oracle costs a judge call on any task with a
+    Checks 1 and 2 run as a **ladder**, the same way the platform runs them:
+    nop is free, oracle costs a judge call on any task with a
     rubric, and a task nop already scored is one there is no point paying to
     grade. So oracle runs only behind a clean nop.
 
@@ -557,7 +557,7 @@ def auth(
         False, "--key-stdin", help="Read the API key from stdin instead of a prompt."
     ),
 ) -> None:
-    """Store a platform API key (`ge-sk-...`, issued by an admin) for `se push`."""
+    """Store an API key (`ge-sk-...`, from Settings > API keys) for `se push`."""
     key = (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin
@@ -645,6 +645,20 @@ def push(
         raise typer.Exit(code=1)
 
 
+def _refusal(reasons: _push.Findings) -> _push.PushRefused:
+    """The refusal for *reasons*, printing every flagged path first: `--allow` asks
+    the author to check each one, so none may hide behind a count."""
+    for reason in reasons:
+        typer.secho(f"  found: {reason}", fg=typer.colors.RED, err=True)
+    if reasons.omitted:
+        typer.secho(f"  found: {reasons.omitted} more", fg=typer.colors.RED, err=True)
+    total = len(reasons) + reasons.omitted
+    return _push.PushRefused(
+        f"{total} flagged; fix them, or pass --allow for any you checked hold no "
+        "real credential"
+    )
+
+
 @dataclass(frozen=True)
 class _Judge:
     """The oracle rung's judge as `se push --trust` names it, passed as one value."""
@@ -670,7 +684,7 @@ def _push_one(
     bundle = _push.pack(task_dir)
     reasons = _push.unsafe_reasons(task_dir, bundle, _push.key_prefix(login.key), allow)
     if reasons:
-        raise _push.PushRefused(_push.refusal_summary(reasons))
+        raise _refusal(reasons)
     for reason in reasons.allowed:
         typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
     if reasons.allowed.omitted:
@@ -763,7 +777,7 @@ def skills_push(
             skills_dir, bundle, _push.key_prefix(login.key), allow
         )
         if reasons:
-            raise _push.PushRefused(_push.refusal_summary(reasons))
+            raise _refusal(reasons)
         for reason in reasons.allowed:
             typer.secho(f"  allowed: {reason}", fg=typer.colors.YELLOW)
         if reasons.allowed.omitted:
@@ -932,7 +946,7 @@ def grade(
         None, "--output", "-o", help="Where to write reward.json."
     ),
 ) -> None:
-    """Grade a workspace with ticket 016's resilient Rewardkit runner.
+    """Grade a workspace with the resilient Rewardkit runner.
 
     This is also what a generated `tests/test.sh` calls in-container. Inside the
     platform verifier image it runs preinstalled `ge-rewardkit` with no network
@@ -1011,7 +1025,7 @@ def doctor() -> None:
 
     Harbor is checked against the pin, not merely found. Repo rule 1 pins it
     exactly because `tasks.digest` reimplements Harbor's content-digest
-    algorithm (ticket 002): a Harbor that is not the pinned one can change that
+    algorithm: a Harbor that is not the pinned one can change that
     algorithm and stop trials resolving to tasks *with no error anywhere*. So
     "harbor is installed" is not the useful answer -- "harbor is the one we
     conform to" is.
