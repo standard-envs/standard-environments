@@ -629,7 +629,7 @@ authority before capability probes, without starting a build or workflow.
 `RunnerImageWorkflow` prepares clean committed runner snapshots on
 `GE_TEMPORAL__RUNNER_IMAGE_TASK_QUEUE` (default `ge-runner-images`), which must
 differ from the dataset queue. `RunnerPublicationWorkflow` stays on the dataset
-queue, whose only worker is the orchestrator on `beast`. Launches and the builder read its receipt from the workflow's history, which needs only the Temporal server, so a `beast` outage cannot hold a launch. Its v2 structured result and the retained receipt
+queue, whose only worker is the orchestrator on `beast`. Launches and the builder read its receipt from the workflow's history, which needs only the Temporal server, so a `beast` outage cannot hold a launch at this receipt check. The submit-time image liveness probe, when `api.image_liveness_via_dataset_queue` is on, still runs on that queue and fails open after 30 seconds. Its v2 structured result and the retained receipt
 both require an Ed25519 builder signature verified against a public PEM
 outside Temporal. A namespace client cannot authenticate a forged receipt.
 Before inspecting a tag, the build activity checks the provider's configured

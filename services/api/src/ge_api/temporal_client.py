@@ -136,7 +136,7 @@ class RunnerPublicationClient:
                 decoded = await client.data_converter.decode(
                     list(stored.payloads), [RunnerImagePublication]
                 )
-            except (RuntimeError, TypeError, ValueError):
+            except (KeyError, RuntimeError, TypeError, ValueError):
                 continue
             candidate = publication_from(decoded[0]) if decoded else None
             if (

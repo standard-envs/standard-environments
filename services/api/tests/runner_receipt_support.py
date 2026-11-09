@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock
 
-from temporalio.api.common.v1 import Payloads
+from temporalio.api.common.v1 import Payload, Payloads
 from temporalio.api.enums.v1 import EventType
 from temporalio.api.history.v1 import (
     HistoryEvent,
@@ -46,6 +46,18 @@ async def retained_history(first: Any, *signals: Any) -> list[HistoryEvent]:
             )
         )
     return events
+
+
+def raw_record_signal(payload: Payload) -> HistoryEvent:
+    """A `record` signal carrying a payload the receipt type may not decode."""
+    return HistoryEvent(
+        event_type=EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED,
+        workflow_execution_signaled_event_attributes=(
+            WorkflowExecutionSignaledEventAttributes(
+                signal_name="record", input=Payloads(payloads=[payload])
+            )
+        ),
+    )
 
 
 def workerless_handle(events: list[HistoryEvent], **fields: Any) -> SimpleNamespace:

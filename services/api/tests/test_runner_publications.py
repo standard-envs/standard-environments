@@ -6,10 +6,12 @@ from unittest.mock import AsyncMock
 
 import pytest
 from runner_receipt_support import (
+    raw_record_signal,
     receipt_client,
     retained_history,
     workerless_handle,
 )
+from temporalio.api.common.v1 import Payload
 from temporalio.converter import DataConverter
 
 from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
@@ -202,6 +204,38 @@ async def test_history_replays_record_signals_like_the_workflow(signing_authorit
     assert await trusted(request.provider, request.repository, request.contract, new)
     assert not await trusted(
         request.provider, request.repository, request.contract, old
+    )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        Payload(metadata={"encoding": b"binary/weird"}, data=b"x"),
+        Payload(metadata={"encoding": b"json/plain"}, data=b"{not json"),
+        Payload(
+            metadata={"encoding": b"json/plain"},
+            data=b'{"request": 1, "digest": 2, "version": "x", "signature": 3}',
+        ),
+    ],
+    ids=["unknown-encoding", "not-json", "wrong-field-types"],
+)
+async def test_a_signal_that_cannot_decode_leaves_the_receipt(
+    signing_authority, payload
+):
+    """A malformed signal from a namespace client cannot stop a receipt read."""
+    request = RunnerImageRequest(
+        "gcpbatch",
+        "registry.test/ge/runner",
+        "a" * 16,
+        "b" * 40,
+        publication_authority(signing_authority.public_key()),
+    )
+    digest = request.repository + "@sha256:" + "c" * 64
+    receipt = asdict(sign_publication(request, digest, signing_authority))
+    events = [*await retained_history(receipt), raw_record_signal(payload)]
+    client = receipt_client(lambda *args, **kwargs: workerless_handle(events))
+    assert await client.trusted_runner_publication(
+        request.provider, request.repository, request.contract, digest
     )
 
 
