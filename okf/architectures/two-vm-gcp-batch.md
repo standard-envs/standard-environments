@@ -430,8 +430,10 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    Helpers in their own network namespace may retain `NET_ADMIN`; wholly public environments retain
    privileged dedicated verifiers, while cgroup and stack settings remain permitted.
    A privileged grader has host authority, so the metadata rule does not establish isolation
-   from the runner's identity or shared cloud grants for that grader. Agent full privileges,
-   `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
+   from the runner's identity or shared cloud grants for that grader. Agent full privileges
+   stay refused unless a task sets `[metadata.ge] privileged_environment = true` (2026-11-09):
+   that opens boolean `privileged` in its own `environment/` on a wholly public network only,
+   and such a container controls this VM and its grader (TM-27). `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
    outside the task directory (the Docker socket included) remain refused; the platform's
    log and artifact folders remain allowed (`compose_networks.py`). Task networking stays on bridges the
    rule filters: named networks setting only `internal`, `driver: bridge`, `attachable` or

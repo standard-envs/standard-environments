@@ -55,3 +55,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:31:34Z"
+  kind: reread
+  status: pass
+  method: "Privileged environment opt-in (2026-11-09): read item 4's Compose permission sentences against compose_networks._check_service_shape and privileged_environment_unlocked; the rest of the note was not re-read."
+  details: "Item 4 names the privileged_environment opt-in as the one exception to refused agent privileges, public network only, with its VM authority."
