@@ -107,6 +107,7 @@ def draw_surface(
             )
             builder._add_edge(_aimed_at(test, change.path, kind))
     for change in picked.changes:
+        # Left out means this push does not run it, so a test chosen for any change ran.
         left = Counter(
             module.test_root(test)
             for test in module.linked(picked.current, change.path)

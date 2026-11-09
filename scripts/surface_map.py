@@ -89,7 +89,9 @@ def dotted_names(path: str) -> list[str]:
     parts = Path(path).with_suffix("").parts
     script = len(parts) >= 2 and parts[0] == "scripts"
     script_package = (
-        len(parts) >= 2 and parts[-2] == "scripts" and "src" not in parts[:-1]
+        len(parts) >= 2
+        and parts[-2] == "scripts"
+        and ("src" not in parts[:-1] or parts[-3] == "src")
     )
     direct_script = script_package and parts[-1] != "__init__"
     if script:
@@ -732,6 +734,29 @@ def _with_public_callers(
     return grown
 
 
+def _reordered(old: dict[str, _Unit], new: dict[str, _Unit]) -> list[str]:
+    """Statements that kept their text but moved among the others in their scope."""
+
+    def order(units: dict[str, _Unit], other: dict[str, _Unit]) -> dict[str, list[str]]:
+        """The kept statements of each module or class scope, in written order."""
+        scopes: dict[str, list[str]] = {}
+        for key, unit in units.items():
+            definition = (
+                unit.function or key.startswith(IMPORT) or key.endswith("#header")
+            )
+            if key in other and not definition:
+                scopes.setdefault(key.rpartition(".")[0], []).append(key)
+        return scopes
+
+    then, now = order(old, new), order(new, old)
+    return [
+        key
+        for scope, keys in then.items()
+        for key, written in zip(keys, now.get(scope, keys), strict=False)
+        if key != written
+    ]
+
+
 def change_in(path: str, before: str | None, after: str | None) -> Change:
     """Compare a file's two versions; new code and comment edits change no behaviour."""
     if before is None:
@@ -753,6 +778,7 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         )
         or (key in new and new[key].shape != unit.shape)
     ]
+    moved += _reordered(old, new)
     # A field, dunder or registered method added to a class that existed changes it.
     grown = [
         key

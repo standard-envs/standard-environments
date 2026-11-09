@@ -330,6 +330,38 @@ def test_a_changed_constant_reaches_the_constants_built_from_it() -> None:
     assert {"BASE", "DERIVED", "FINAL"} <= sm.change_in(SOURCE, before, after).names
 
 
+def test_a_script_under_src_is_importable_by_its_bare_name() -> None:
+    """The run-analysis tests put `src/scripts` on `sys.path` and `import ra_check`."""
+    real = "packages/plugins/run-analysis/src/scripts/ra_check.py"
+    assert sm.dotted_names(real) == ["ra_check", "scripts.ra_check"]
+
+
+def test_reordering_statements_changes_behaviour() -> None:
+    """`include_router` calls and model fields take effect in the order written."""
+    before = "app.include_router(a)\napp.include_router(b)\n"
+    after = "app.include_router(b)\napp.include_router(a)\n"
+    assert sm.change_in(SOURCE, before, after).behaves_differently
+
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        (
+            "def a():\n    return 1\n\n\ndef b():\n    return 2\n",
+            "def b():\n    return 2\n\n\ndef a():\n    return 1\n",
+        ),
+        (
+            "class A:\n    x: int\n\n\nclass B:\n    y: int\n",
+            "class B:\n    y: int\n\n\nclass A:\n    x: int\n",
+        ),
+        ("import a\nimport b\n", "import b\nimport a\n"),
+    ],
+)
+def test_reordering_definitions_changes_nothing(before: str, after: str) -> None:
+    """Function, class and import order does not change what a test sees."""
+    assert not sm.change_in(SOURCE, before, after).behaves_differently
+
+
 def test_editing_a_property_getter_is_seen_beside_its_setter() -> None:
     """A setter repeats its getter's name; only the setter used to be compared."""
     before = (

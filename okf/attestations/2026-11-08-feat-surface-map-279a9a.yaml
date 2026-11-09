@@ -53,3 +53,10 @@
   status: pass
   method: "Read the behaviour-change paragraph against _with_public_callers and change_in in scripts/surface_map.py."
   details: "A changed module constant now also reaches the constants built from it."
+- note: "okf/schemas/graphify-knowledge-graph.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-09T00:35:42Z"
+  kind: reread
+  status: pass
+  method: "Read the code-layer sentence against is_source and build in scripts/surface_map.py."
+  details: "The layer holds importable source files and test files, not every Python file."
