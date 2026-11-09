@@ -86,7 +86,9 @@ patterns. Postgres only backtracks on a back-reference, so that is what reaches 
 9.5 s over all 152,842 real records and four passed 30 s, while an ordinary pattern took 0.71 s at most
 with no index. A `q` runs an escaped literal, which holds no back-reference, so it has no limit. The
 page is `PAGE_SIZE` rows, the same as a search's. Both reads use the trigram index on `search_text`,
-because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves.
+because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves. A `q` also
+tests the bare word, which is what the index narrows by: on its own, the field pattern had it return
+163,078 of 163,465 production documents to recheck.
 
 ## The list and the build
 

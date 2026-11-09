@@ -1,0 +1,21 @@
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/fix-builder-keyword-index"
+  at: "2026-11-08T23:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-builder.md and dataset_filters.py changed. Searched both notes for metadata_text_set, search_metadata and the regex form. Did not re-read the rest of either note; the change adds one condition that leaves results the same."
+  details: "metadata_text_set also tests the bare word, so the trigram index can narrow by it."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-builder-keyword-index"
+  at: "2026-11-08T23:53:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because benchmark-builder.md and dataset_filters.py changed. Searched both notes for metadata_text_set, search_metadata and the regex form. Did not re-read the rest of either note; the change adds one condition that leaves results the same."
+  details: "metadata_text_set also tests the bare word, so the trigram index can narrow by it."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-builder-keyword-index"
+  at: "2026-11-08T23:53:20Z"
+  kind: reread
+  status: pass
+  method: "Read the Catalog search passage against metadata_text_set and pattern_match_set in this branch. Did not re-read the build or list sections, which this change does not touch."
+  details: "A q also tests the bare word, which the trigram index narrows by."

@@ -183,10 +183,13 @@ def metadata_text_set(q: str) -> sa.Select[tuple[UUID]]:
     """Tasks whose generated metadata holds *q* in a field's value. A line's name does
     not count, or a search for `software` would be every document."""
     literal = re.sub(r"(\W)", r"\\\1", q)
+    # The bare word is what the trigram index narrows by: the field pattern alone had it
+    # return 163,078 of 163,465 production documents to recheck.
     return sa.select(TaskMetadataDocument.task_id).where(
+        TaskMetadataDocument.search_text.regexp_match(literal, flags="i"),
         TaskMetadataDocument.search_text.regexp_match(
             f"(?n)^[a-z_]+: .*{literal}", flags="i"
-        )
+        ),
     )
 
 
