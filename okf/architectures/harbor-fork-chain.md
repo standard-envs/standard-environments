@@ -240,7 +240,8 @@ forwards a base URL.
 ## 2026-11-09 pin move for offline verifiers
 
 The pin moved from `60847aaa` to `a60b4927`, the head of `patched/v0.24.0` after harbor-patches PR
-80 merged, and `pinned_clis.toml` moved `claude-code` from 2.1.296 to 2.1.319.
+80 merged, and `pinned_clis.toml` moved `claude-code` from 2.1.296 to 2.1.319. The 65 committed
+graders of the code-review, run-analysis and benchmark-builder evals were regenerated at 2.1.319.
 `verifier-judge-cli-minimum`: a grader with no network could not download its pinned judge CLI, so
 trials on images baking an older `claude-code` failed `judge_cli_stale`. When that check says stale,
 the verifier now fetches the same digest-checked artifact on the runner, copies it into the
