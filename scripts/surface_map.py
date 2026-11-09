@@ -587,6 +587,7 @@ class Change:
     classes: frozenset[str] = frozenset()
     fields: frozenset[str] = frozenset()
     gone: bool = False
+    routes: frozenset[str] = frozenset()
 
 
 def _without_docstrings(module: ast.Module) -> ast.Module:
@@ -735,6 +736,15 @@ def _with_public_callers(
     return grown
 
 
+def _route_keys(source: str | None) -> set[str]:
+    """The `/a/b` keys of the routes *source* declares."""
+    try:
+        handlers = _handlers(ast.parse(source or ""))
+    except (SyntaxError, ValueError, RecursionError):
+        return set()
+    return {key for handler in handlers.values() for key in handler["keys"]}
+
+
 def _reordered(old: dict[str, _Unit], new: dict[str, _Unit]) -> list[str]:
     """Statements that kept their text but moved among the others in their scope."""
 
@@ -768,14 +778,20 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
     new = _units(after) if after is not None else {}
     if old is None or new is None:
         return Change(path, frozenset(), behaves_differently=True)
-    # A dropped import matters only if the file still uses the name it bound.
+    # A dropped import matters only if the file still uses the name or re-exports it.
     used = {name for unit in new.values() for name in unit.references}
+    package = Path(path).name == "__init__.py"
     moved = [
         key
         for key, unit in old.items()
         if (
             key not in new
-            and (after is None or not key.startswith(IMPORT) or unit.names & used)
+            and (
+                after is None
+                or package
+                or not key.startswith(IMPORT)
+                or unit.names & used
+            )
         )
         or (key in new and new[key].shape != unit.shape)
     ]
@@ -820,6 +836,7 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         classes=frozenset(classes),
         fields=frozenset(fields),
         gone=after is None,
+        routes=frozenset(_route_keys(before) - _route_keys(after)),
     )
 
 
@@ -924,7 +941,7 @@ def _through_package(current: SurfaceMap, path: str) -> dict[str, str]:
 
 def _through_routes(current: SurfaceMap, change: Change) -> dict[str, str]:
     """Tests calling a route whose handler uses a changed name of a file it imports."""
-    keys: set[str] = set()
+    keys: set[str] = set(change.routes)
     for user in current.importers.get(change.path, ()):
         for handler in current.handlers.get(user, {}).values():
             if ((change.names - change.fields) | change.classes) & set(handler["uses"]):

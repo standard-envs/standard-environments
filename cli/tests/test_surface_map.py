@@ -335,6 +335,31 @@ def test_deleting_a_module_selects_every_test_still_importing_it() -> None:
     assert set(sm.select(current, [change])[path]) == set(tests)
 
 
+def test_a_removed_package_re_export_changes_behaviour() -> None:
+    """`from ge_core.models import TaskRecord` fails once the initializer drops it."""
+    package = "packages/ge-core/src/ge_core/models/__init__.py"
+    before = "from .rows import Row\nfrom .tasks import TaskRecord\n"
+    change = sm.change_in(package, before, "from .rows import Row\n")
+    assert change.behaves_differently and "TaskRecord" in change.names
+
+
+def test_a_route_that_moved_still_selects_the_tests_calling_its_old_url() -> None:
+    """The old URL now returns 404, and only the base version says who served it."""
+    router = "services/api/src/ge_api/routers/authoring.py"
+    caller = "services/api/tests/test_caller.py"
+    before = (
+        'router = APIRouter(prefix="/tasks")\n\n'
+        '@router.get("/{task_id}/workspace")\n'
+        "async def read_task_workspace(task_id): ...\n"
+    )
+    after = before.replace("/workspace", "/files")
+    current = _map(
+        {router: after},
+        {caller: 'def test_it(client):\n    client.get(f"/tasks/{t}/workspace")\n'},
+    )
+    assert caller in _chosen(current, sm.change_in(router, before, after))
+
+
 def test_deleting_an_empty_module_changes_behaviour() -> None:
     """A test importing it now fails to collect, so it has to run."""
     assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently
