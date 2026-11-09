@@ -1423,6 +1423,8 @@ async def register_credential(
         salt=salt,
     )
 
+    # No per-user limit, by the owner's decision (PR 1679): a user holds as many
+    # credentials as the work needs, and no incident or measurement called for a cap.
     ref = await store.put(secret)
     # Unknown expiry reads as due, which would spend a fresh sign-in's refresh token.
     if expires_at is None:
