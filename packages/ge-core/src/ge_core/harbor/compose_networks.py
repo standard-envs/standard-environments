@@ -282,6 +282,9 @@ def _check_service_shape(
     privileged_environment: bool = False,
 ) -> None:
     """Check service keys against the resolved environment's execution policy."""
+    # Review (PR 1685) asked for one role value over two flags. Kept: they never both
+    # hold, since dedicated_verifier_phases names only tests folders and the opt-in
+    # only environment/, and a role value would change every caller for no new case.
     allowed = _SERVICE_KEYS | (
         _VERIFIER_SERVICE_KEYS
         if dedicated_verifier
