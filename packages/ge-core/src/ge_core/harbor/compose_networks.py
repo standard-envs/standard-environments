@@ -292,10 +292,10 @@ def _check_service_shape(
     for key in service:
         if key not in allowed and not str(key).startswith("x-"):
             raise _refuse(f"key {key!r} on service {name!r} is not permitted")
+    if "privileged" in service and not isinstance(service["privileged"], bool):
+        raise _refuse(f"privileged on service {name!r} must be boolean")
     if dedicated_verifier:
         _check_verifier_settings(name, service)
-    elif "privileged" in service and not isinstance(service["privileged"], bool):
-        raise _refuse(f"privileged on service {name!r} must be boolean")
     build = service.get("build")
     if isinstance(build, dict) and not set(build) <= _BUILD_KEYS:
         raise _refuse(f"build on service {name!r} may set only {sorted(_BUILD_KEYS)}")
@@ -315,8 +315,6 @@ def _check_verifier_settings(name: str, service: dict[str, Any]) -> None:
     """Admit typed verifier sandbox flags and stack limits used by judge runtimes."""
     # TM-27 accepts dedicated-verifier host authority in the existing VM model;
     # Host/cloud identity remain exposed; restricted egress refuses privileged: true.
-    if "privileged" in service and not isinstance(service["privileged"], bool):
-        raise _refuse(f"privileged on service {name!r} must be boolean")
     if "cgroup" in service and service["cgroup"] != "host":
         raise _refuse(f"cgroup on service {name!r} must be host")
     if "ulimits" not in service:
@@ -552,9 +550,8 @@ def privileged_environment_unlocked(
 
 
 def egress_controlled_phases(root: TaskPath) -> set[str]:
-    """The phase directories Harbor starts with its egress sidecar: any policy it
-    hands that environment (baseline or phase, every step) is not public; a step
-    with its own `steps/<name>/tests` answers for that directory, not `tests`."""
+    """Phase directories Harbor starts with its egress sidecar (a baseline or phase not
+    public); a separate verifier counts under the directory Harbor resolves for it."""
     try:
         raw = tomllib.loads((root / "task.toml").read_text())
         if not all(map(is_step_name, declared_step_names(raw))):
@@ -562,6 +559,7 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
         task = TaskConfig.model_validate(raw)
     except (OSError, ValueError):
         return set()  # an unreadable task.toml is the parser's refusal, not this one
+    paths = cast(TaskPaths, _VerifierPaths(root))
     phases: set[str] = set()
     for step in task.steps or [None]:
         mode = (
@@ -575,8 +573,12 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
         separate = plan.verifier_env_baseline is not None
         agent = [plan.agent_env_baseline, plan.agent_phase]
         verifier = [plan.verifier_env_baseline, plan.verifier_phase]
-        own = f"steps/{step.name}/tests" if step is not None else "tests"
-        tests = own if (root / own).is_dir() else "tests"
+        definition = (
+            resolve_verifier_environment_definition(task, paths, step)
+            if separate
+            else None
+        )
+        tests = definition.directory.relative_to(root).as_posix() if definition else ""
         for phase, policies in (
             ("environment", agent if separate else [*agent, plan.verifier_phase]),
             (tests, verifier if separate else []),

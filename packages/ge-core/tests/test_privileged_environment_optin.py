@@ -9,8 +9,11 @@ from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
+from ge_core.harbor.compose_networks import egress_controlled_phases
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
+from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
+from ge_core.harbor.source_environment import SourceDockerEnvironment
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.task_resources import task_resources
 
@@ -61,7 +64,13 @@ def test_the_opt_in_admits_a_privileged_environment_on_a_public_network(tmp_path
     """Import, admission and sizing admit the opted-in Docker-in-Docker sidecar."""
     task(tmp_path, OPT_IN)
     validate_task_compose(tmp_path)  # import and run admission
-    assert task_resources(tmp_path).vcpus >= 2  # sizing reads the same file
+    opted = task_resources(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    task(plain, compose=DIND.replace("    privileged: true\n", ""))
+    assert opted == task_resources(
+        plain
+    )  # sizing reads the file; the flag changes none
 
 
 @pytest.mark.parametrize("network", [ALLOWLIST, NO_NETWORK], ids=["allowlist", "none"])
@@ -108,6 +117,23 @@ def test_the_opt_in_unlocks_nothing_but_the_privileged_flag(tmp_path, service):
         validate_task_compose(tmp_path)
 
 
+def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network(
+    tmp_path,
+):
+    """With no tests image or compose, Harbor starts the verifier from environment/."""
+    task(
+        tmp_path,
+        OPT_IN + "[verifier]\nenvironment_mode = 'separate'\n"
+        "[verifier.environment]\nnetwork_mode = 'allowlist'\n"
+        "allowed_hosts = ['example.com']\n",
+    )
+    assert egress_controlled_phases(tmp_path) == {"environment"}
+    with pytest.raises(ValueError, match="needs a wholly public agent network"):
+        validate_task_compose(tmp_path)
+    with pytest.raises(ValueError, match="needs a wholly public agent network"):
+        task_resources(tmp_path)
+
+
 def test_the_opt_in_never_reaches_a_shared_verifier_directory(tmp_path):
     """Only the agent environment is unlocked; a tests folder keeps its own policy."""
     task(
@@ -150,3 +176,59 @@ async def test_environment_start_applies_the_same_rule(
     with pytest.raises(ValueError, match="privileged"):
         await env.start(False)
     start.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("opt_in", "allowlist", "admitted"),
+    [(True, False, True), (False, False, False), (True, True, False)],
+    ids=["opted-in", "not-opted-in", "opted-in-under-allowlist"],
+)
+async def test_source_built_start_checks_before_building(
+    tmp_path, monkeypatch, opt_in, allowlist, admitted
+):
+    """The source-built runtime applies the rule before any image build starts."""
+    from test_image_sources import source_task
+
+    root = source_task(tmp_path / "task")
+    config = (root / "task.toml").read_text()
+    if opt_in:
+        config = config.replace(
+            'image_policy = "on_demand"\n',
+            'image_policy = "on_demand"\nprivileged_environment = true\n',
+        )
+    if allowlist:
+        config = config.replace(
+            'docker_image = "task-base:1"\n',
+            'docker_image = "task-base:1"\nnetwork_mode = "allowlist"\n'
+            'allowed_hosts = ["example.com"]\n',
+        )
+    (root / "task.toml").write_text(config)
+    (root / "environment" / "docker-compose.yaml").write_text(
+        "services:\n  main:\n    build: .\n    privileged: true\n"
+    )
+    start = AsyncMock()
+    build = AsyncMock(return_value={"main": "built:task"})
+    monkeypatch.setattr(DockerEnvironment, "start", start)
+    monkeypatch.setattr(TaskImageBuilder, "build", build)
+    trial = TrialPaths(tmp_path / "trial")
+    trial.trial_dir.mkdir()
+    env = SourceDockerEnvironment(
+        environment_dir=root / "environment",
+        environment_name="privileged-optin",
+        session_id="privileged-optin",
+        trial_paths=trial,
+        task_env_config=EnvironmentConfig(docker_image=None),
+    )
+    try:
+        if admitted:
+            await env.start(False)
+            start.assert_awaited_once_with(False)
+            build.assert_awaited_once()
+            return
+        with pytest.raises(ValueError, match="privileged"):
+            await env.start(False)
+        start.assert_not_awaited()
+        build.assert_not_awaited()
+    finally:
+        if env._source_builder:
+            await env._source_builder.close()

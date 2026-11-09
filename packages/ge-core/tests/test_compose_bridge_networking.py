@@ -485,6 +485,8 @@ def test_an_exposed_service_the_egress_sidecar_joins_is_refused(tmp_path):
 def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, phases):
     """A phase gets the sidecar when any policy Harbor starts it with is not public."""
     (tmp_path / "task.toml").write_text(BASE + toml)
+    (tmp_path / "tests").mkdir()  # a separate verifier builds from its own Dockerfile
+    (tmp_path / "tests" / "Dockerfile").write_text("FROM alpine:3.22\n")
     assert egress_controlled_phases(tmp_path) == phases
 
 
