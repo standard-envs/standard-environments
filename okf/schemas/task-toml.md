@@ -123,10 +123,36 @@ reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 ```toml
 [metadata.ge]
 privileged_environment = true   # optional; true or false, default false
+
+[environment]
+network_mode = "public"         # required with the opt-in
+```
+
+```yaml
+# environment/docker-compose.yaml
+services:
+  main:
+    environment:
+      DOCKER_HOST: tcp://docker:2375
+    depends_on:
+      docker:
+        condition: service_healthy
+  docker:
+    image: docker:29.9.2-dind@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      retries: 60
 ```
 
 A task opts its own agent environment into `privileged: true` services, for example a
-Docker-in-Docker daemon the agent builds and runs containers on. Only the boolean
+Docker-in-Docker daemon the agent builds and runs containers on: give that service
+`privileged: true` in `environment/docker-compose.yaml`, set the flag, and keep the agent
+network public, as above. The in-app guide's "Docker inside a task" section
+(`services/api/src/ge_api/docs_seed/task-format.json`) says the same for task authors. Only the boolean
 `privileged` key opens, only in `environment/docker-compose.yaml`; cgroup, stack limits,
 devices, capabilities, host paths and the Docker socket stay refused, and a tests folder
 keeps its own policy. The opt-in needs a wholly public agent network: with any allowlist or

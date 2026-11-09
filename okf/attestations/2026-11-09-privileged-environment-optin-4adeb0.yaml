@@ -62,3 +62,16 @@
   status: pass
   method: "Privileged environment opt-in (2026-11-09): read item 4's Compose permission sentences against compose_networks._check_service_shape and privileged_environment_unlocked; the rest of the note was not re-read."
   details: "Item 4 names the privileged_environment opt-in as the one exception to refused agent privileges, public network only, with its VM authority."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T16:44:56Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because docs_seed/task-format.json gained a 'Docker inside a task' section. Searched the note for task-format, guide section names, seed and publish: it describes the seed manifest, import and Update from repo / Update and publish (POST /docs/seed/update), not any guide's contents. The note was not otherwise read."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T16:44:57Z"
+  kind: reread
+  status: pass
+  method: "Read the privileged_environment section's new how-to (task.toml and compose example) against compose_networks.privileged_environment_unlocked, task_compose and the benchmark-conversion eval's compose; the rest of the note was not re-read."
+  details: "Adds the both-settings how-to and a Docker-in-Docker compose example, and points to the in-app 'Docker inside a task' guide section."
