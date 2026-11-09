@@ -1,0 +1,57 @@
+- note: "okf/schemas/task-toml.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:04Z"
+  kind: reread
+  status: pass
+  method: "Privileged environment opt-in (2026-11-09): read the added task-toml section, the run-submission Task Compose permissions paragraph and the TM-27 row against compose_networks.privileged_environment_unlocked, _check_service_shape, task_compose.validate_task_compose, task_resources._compose_resources and GuardedDockerEnvironment._validate_task_compose, and against test_privileged_environment_optin.py. The rest of each note was not re-read."
+  details: "New [metadata.ge] privileged_environment opt-in: opens boolean privileged in environment/ only, public network only, non-boolean refused; same rule at import, admission, sizing and start; TM-27 states the owner's trust trade-off."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:04Z"
+  kind: reread
+  status: pass
+  method: "Privileged environment opt-in (2026-11-09): read the added task-toml section, the run-submission Task Compose permissions paragraph and the TM-27 row against compose_networks.privileged_environment_unlocked, _check_service_shape, task_compose.validate_task_compose, task_resources._compose_resources and GuardedDockerEnvironment._validate_task_compose, and against test_privileged_environment_optin.py. The rest of each note was not re-read."
+  details: "New [metadata.ge] privileged_environment opt-in: opens boolean privileged in environment/ only, public network only, non-boolean refused; same rule at import, admission, sizing and start; TM-27 states the owner's trust trade-off."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:04Z"
+  kind: reread
+  status: pass
+  method: "Privileged environment opt-in (2026-11-09): read the added task-toml section, the run-submission Task Compose permissions paragraph and the TM-27 row against compose_networks.privileged_environment_unlocked, _check_service_shape, task_compose.validate_task_compose, task_resources._compose_resources and GuardedDockerEnvironment._validate_task_compose, and against test_privileged_environment_optin.py. The rest of each note was not re-read."
+  details: "New [metadata.ge] privileged_environment opt-in: opens boolean privileged in environment/ only, public network only, non-boolean refused; same rule at import, admission, sizing and start; TM-27 states the owner's trust trade-off."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/privileged-environment-optin"
+  at: "2026-11-09T14:02:05Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md or security-threat-model.md changed. Searched each for privileged, compose permission, TM-27 and metadata.ge: no match except worker-loop.md line 682 (image_policy on_demand, unrelated). The notes were not otherwise read."

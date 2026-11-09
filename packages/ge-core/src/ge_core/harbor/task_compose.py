@@ -5,6 +5,7 @@ from __future__ import annotations
 from ge_core.harbor.compose_networks import (
     dedicated_verifier_phases,
     egress_controlled_phases,
+    privileged_environment_unlocked,
     validate_compose_networks,
 )
 from ge_core.task_layout import (
@@ -41,8 +42,14 @@ def validate_task_compose(root: TaskPath) -> None:
         ):
             raise ValueError(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
         try:
+            privileged = privileged_environment_unlocked(
+                root, phase, egress_controlled=phase in egress
+            )
             validate_compose_networks(
-                path, egress_controlled=sidecar, dedicated_verifier=phase in verifiers
+                path,
+                egress_controlled=sidecar,
+                dedicated_verifier=phase in verifiers,
+                privileged_environment=privileged,
             )
         except ValueError as exc:
             raise ValueError(f"{compose}: {exc}") from exc

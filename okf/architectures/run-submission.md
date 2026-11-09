@@ -1899,6 +1899,15 @@ or image writes rather than reporting a successful import. These checks do not
 claim host isolation for a privileged verifier; see the accepted scope in
 [the security threat model](security-threat-model.md).
 
+A task may opt its own agent environment into the boolean `privileged` key with
+`[metadata.ge] privileged_environment = true` (2026-11-09), for example for a
+Docker-in-Docker daemon. Import, admission, resource parsing and Docker startup read the
+flag from task.toml through `privileged_environment_unlocked` and open only that key, only
+in `environment/`; a non-boolean value is refused, and so is the opt-in whenever the agent
+environment has an allowlist or no-network baseline or phase, by the task's declared policy
+even where the host gives Harbor no egress firewall. Such an environment controls its VM,
+the grader on it included, so its results are only as trustworthy as its agent.
+
 ## Docker lane stages digest-pinned public images (2026-10-02)
 
 The Docker lane admits an approved `metadata.ge.source_images` target or a

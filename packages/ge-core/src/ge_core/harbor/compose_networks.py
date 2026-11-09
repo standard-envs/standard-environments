@@ -182,6 +182,10 @@ _TASK_CAPABILITIES = frozenset(
 )  # fmt: skip
 #: Privileged verifier host and shared-cloud authority are documented in TM-27.
 _VERIFIER_SERVICE_KEYS = frozenset({"privileged", "cgroup", "ulimits"})
+#: What a task's own `[metadata.ge] privileged_environment = true` unlocks in its agent
+#: environment: the boolean flag only, never cgroup, stack limits, devices or paths.
+_PRIVILEGED_ENVIRONMENT_KEYS = frozenset({"privileged"})
+_AGENT_ENVIRONMENT = "environment"
 _NO_NEW_PRIVILEGES = frozenset(
     {"no-new-privileges", "no-new-privileges:true", "no-new-privileges=true"}
 )
@@ -271,15 +275,27 @@ def _paths_in(service: dict[str, Any]) -> list[tuple[str, str]]:
 
 
 def _check_service_shape(
-    name: str, service: dict[str, Any], *, dedicated_verifier: bool
+    name: str,
+    service: dict[str, Any],
+    *,
+    dedicated_verifier: bool,
+    privileged_environment: bool = False,
 ) -> None:
     """Check service keys against the resolved environment's execution policy."""
-    allowed = _SERVICE_KEYS | (_VERIFIER_SERVICE_KEYS if dedicated_verifier else set())
+    allowed = _SERVICE_KEYS | (
+        _VERIFIER_SERVICE_KEYS
+        if dedicated_verifier
+        else _PRIVILEGED_ENVIRONMENT_KEYS
+        if privileged_environment
+        else set()
+    )
     for key in service:
         if key not in allowed and not str(key).startswith("x-"):
             raise _refuse(f"key {key!r} on service {name!r} is not permitted")
     if dedicated_verifier:
         _check_verifier_settings(name, service)
+    elif "privileged" in service and not isinstance(service["privileged"], bool):
+        raise _refuse(f"privileged on service {name!r} must be boolean")
     build = service.get("build")
     if isinstance(build, dict) and not set(build) <= _BUILD_KEYS:
         raise _refuse(f"build on service {name!r} may set only {sorted(_BUILD_KEYS)}")
@@ -511,6 +527,30 @@ def dedicated_verifier_phases(root: TaskPath) -> set[str]:
     return phases
 
 
+def privileged_environment_unlocked(
+    root: TaskPath, phase: str, *, egress_controlled: bool
+) -> bool:
+    """Whether *phase* is an agent environment opted into privileged services, which
+    then control its VM and grader (TM-27); restricted egress refuses the opt-in."""
+    if phase != _AGENT_ENVIRONMENT:
+        return False
+    try:
+        raw = tomllib.loads((root / "task.toml").read_text())
+    except (OSError, ValueError):
+        return False  # an unreadable task.toml is the parser's refusal, not this one
+    metadata = raw.get("metadata")
+    ge = metadata.get("ge") if isinstance(metadata, dict) else None
+    opted = ge.get("privileged_environment", False) if isinstance(ge, dict) else False
+    if not isinstance(opted, bool):
+        raise ValueError("metadata.ge.privileged_environment must be true or false")
+    if opted and egress_controlled:
+        raise ValueError(
+            "metadata.ge.privileged_environment needs a wholly public agent network: "
+            "a privileged service can change the egress sidecar firewall"
+        )
+    return opted
+
+
 def egress_controlled_phases(root: TaskPath) -> set[str]:
     """The phase directories Harbor starts with its egress sidecar: any policy it
     hands that environment (baseline or phase, every step) is not public; a step
@@ -626,7 +666,11 @@ def resolved_bounded_compose(text: str, *, name: str) -> dict[str, Any]:
 
 
 def validate_compose_networks(
-    path: TaskPath, *, egress_controlled: bool = False, dedicated_verifier: bool = False
+    path: TaskPath,
+    *,
+    egress_controlled: bool = False,
+    dedicated_verifier: bool = False,
+    privileged_environment: bool = False,
 ) -> dict[str, Any] | None:
     """The Compose file at *path* parsed, after refusing any way off its own bridges."""
     if not path.is_file():
@@ -656,7 +700,12 @@ def validate_compose_networks(
     for name, service in services.items():
         if not isinstance(service, dict) or "extends" in service:
             raise ValueError("task Compose networks cannot resolve extended services")
-        _check_service_shape(name, service, dedicated_verifier=dedicated_verifier)
+        _check_service_shape(
+            name,
+            service,
+            dedicated_verifier=dedicated_verifier,
+            privileged_environment=privileged_environment,
+        )
         _check_service_network(name, service, services)
         _check_extra_hosts(name, service.get("extra_hosts"))
         _check_narrowing(name, service)

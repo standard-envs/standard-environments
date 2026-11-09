@@ -13,6 +13,8 @@ from ge_core.credential_channel import (
 )
 from ge_core.harbor.compose_networks import (
     dedicated_verifier_phases,
+    egress_controlled_phases,
+    privileged_environment_unlocked,
     validate_compose_networks,
 )
 
@@ -73,6 +75,14 @@ class GuardedDockerEnvironment(DockerEnvironment):
         """Validate authored files using Harbor's resolved verifier definition."""
         root, role = task_environment_root(self.environment_dir)
         dedicated = role in dedicated_verifier_phases(root)
+        # The task's declared policy as well as this runtime's: a host without the
+        # firewall's kernel support must not make a restricted network count as public.
+        privileged = privileged_environment_unlocked(
+            root,
+            role,
+            egress_controlled=self._enable_egress_control
+            or role in egress_controlled_phases(root),
+        )
         loaded = {
             self._environment_docker_compose_path,
             *self.extra_docker_compose_paths,
@@ -86,6 +96,7 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 path,
                 egress_controlled=self._enable_egress_control and path in loaded,
                 dedicated_verifier=dedicated,
+                privileged_environment=privileged,
             )
 
     async def start(self, force_build: bool) -> None:
