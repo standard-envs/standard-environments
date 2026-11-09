@@ -64,6 +64,10 @@ Codex invocation receipt with the command, model, effort, commit scope, exit cod
 transcript path and SHA256 hash. A failed or interrupted run retains its transcript
 without issuing a receipt.
 
+The hook judges a receipt with `scripts/review_receipt.py` from the pushing checkout,
+because that checkout's `CLAUDE.md` decides what its session writes. A branch with no
+copy of the script gets the one beside the hook.
+
 Codex's native stream does not report the served model or reviewed commit scope;
 the receipt records those values from the actual invocation. The checker validates
 the command and scope, the transcript hash, one native thread and a completed turn

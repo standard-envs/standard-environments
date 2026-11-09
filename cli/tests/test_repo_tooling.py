@@ -1767,6 +1767,41 @@ def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
     assert "no readable review receipt" in result.stderr
 
 
+def test_pre_push_reads_the_receipt_checker_in_the_pushed_tree(tmp_path: Path):
+    """A branch's CLAUDE.md decides the receipt its session writes, so that branch's
+    checker reads it; main's copy refused the first `/review high` receipt (PR 1689)."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    shutil.copy2(
+        root / "scripts" / "review_receipt.py",
+        tooling / "scripts" / "review_receipt.py",
+    )
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "review_receipt.py").write_text(
+        "import sys\nprint('branch checker ran', file=sys.stderr)\nsys.exit(1)\n"
+    )
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "b"], cwd=repo, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/new {head.strip()} refs/heads/new {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 1
+    assert "branch checker ran" in result.stderr
+
+
 def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     """A branch cut before the classifier existed is still gated by the one
     shared hook's classifier, not refused for a missing file."""
