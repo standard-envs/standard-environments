@@ -552,6 +552,9 @@ def read_facts(tree: Path, cache: Path) -> tuple[dict[str, dict[str, Any]], int]
     entries: dict[str, Any] = {}
     parsed = 0
     for path in _tracked(tree):
+        # A tracked link can point anywhere, `/dev/zero` included.
+        if (tree / path).is_symlink():
+            continue
         try:
             data = (tree / path).read_bytes()
         except OSError:

@@ -545,6 +545,16 @@ def test_a_push_of_no_source_files_builds_no_map(tmp_path: Path) -> None:
     assert (picked.changes, picked.chosen) == ([], {})
 
 
+def test_a_tracked_symlink_is_never_read(repo: Path) -> None:
+    """A link can point at `/dev/zero`, and the graph hook runs on any branch."""
+    _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
+    (repo / "scripts").mkdir()
+    (repo / "scripts/linked.py").symlink_to(repo / SOURCE)
+    _commit(repo, {})
+    files, _parsed = sm.read_facts(repo, repo / ".git" / sm.MAP_NAME)
+    assert "scripts/linked.py" not in files
+
+
 def test_only_changed_files_are_read_again(repo: Path) -> None:
     """The map stays current on every push because unchanged text is reused."""
     _commit(repo, {SOURCE: "A = 1\n", TEST: IMPORTS})
