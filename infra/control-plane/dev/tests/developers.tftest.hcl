@@ -42,7 +42,7 @@ run "one_row_gives_a_developer_the_shared_backend_and_nothing_more" {
       && google_sql_user.developer["ada"].name == "ge-dev-ada@test.iam"
       && length(coalesce(google_sql_user.developer["ada"].database_roles, [])) == 0
     )
-    error_message = "A developer's database user is an IAM user with no roles; grant_runtime.sql gives it DML."
+    error_message = "A developer's database user is an IAM user with no roles; grant_developer.sql gives it DML."
   }
 
   # Each prefix expression is one condition block per resource, pinned exactly in main_vm.tftest.hcl;

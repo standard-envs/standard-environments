@@ -64,7 +64,7 @@ resource "google_kms_crypto_key_iam_member" "developer_vault" {
   member        = local.developer_members[each.key]
 }
 
-# Application DML comes from grant_runtime.sql, run as the migrator with this user as runtime_user,
+# Application DML comes from grant_developer.sql, run as the migrator with this user as developer_user,
 # which also covers tables later migrations add. Merge migrations take no fence; a snapshot restore's
 # fence does not revoke this login and it drops these grants, so the restore runbooks stop these
 # backends first and re-run this grant afterwards.

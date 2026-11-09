@@ -150,7 +150,7 @@ only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener. New
 [Contributing](../../CONTRIBUTING.md) for WorkOS and approved access to the shared database, GCS and KMS vault.
 Each row of `developers` in `dev.auto.tfvars` gets its own `ge-dev-<name>` account from `developers.tf`, which only that
 contributor's Google login may impersonate. The account holds Cloud SQL IAM login and the runtime's CAS and vault access, and
-`grant_runtime.sql`, run as the migrator with that account as `runtime_user`, gives its database user application DML.
+`grant_developer.sql`, run as the migrator with that account as `developer_user`, gives its database user application DML.
 
 The migration service account owns schema changes and receives
 `cloudsqlsuperuser` on only the dedicated development instance. The runtime
