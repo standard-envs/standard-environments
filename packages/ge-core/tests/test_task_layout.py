@@ -62,3 +62,19 @@ def test_step_limit_is_preserved():
     """Lists past the existing 32-step Compose cap are refused."""
     toml = "".join(f"[[steps]]\nname='s{n}'\n" for n in range(33)).encode()
     assert task_layout.step_compose_files(toml) is None
+
+
+@pytest.mark.parametrize(
+    ("task", "step", "separate"),
+    [
+        ({}, {}, False),
+        ({"environment": {"cpus": 1}}, {}, True),
+        ({"environment_mode": "separate"}, {}, True),
+        ({"environment": {"cpus": 1}}, {"environment_mode": "shared"}, False),
+        ({"environment_mode": "shared"}, {"environment": {"cpus": 1}}, True),
+        ({"environment_mode": "shared"}, {"environment_mode": "separate"}, True),
+    ],
+)
+def test_step_verifier_separate_follows_harbors_precedence(task, step, separate):
+    """A step's own setting wins; a step that sets nothing inherits the task's."""
+    assert task_layout.step_verifier_separate(task, step) is separate

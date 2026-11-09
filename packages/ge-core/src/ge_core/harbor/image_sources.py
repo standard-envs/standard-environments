@@ -21,6 +21,7 @@ from typing import Any
 import yaml
 
 from ge_core.harbor.compose_networks import _CONTEXT_DIR, resolved_bounded_compose
+from ge_core.task_layout import step_verifier_separate
 from ge_core.task_tree import TaskPath
 
 POLICY = "on_demand"
@@ -673,22 +674,12 @@ class ImageSources:
 BUILD_ROLES = ("environment", "tests")
 
 
-def _separate(verifier: Mapping[str, Any]) -> bool | None:
-    """Whether a verifier table asks for its own environment, as Harbor's
-    `_resolve_mode` reads it; None when the table leaves it unset."""
-    mode = verifier.get("environment_mode")
-    if mode is not None:
-        return mode == "separate"
-    return True if verifier.get("environment") is not None else None
-
-
 def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
     """`(steps/<name>/tests, environment table)` for each step whose verifier runs
     separately, the table Harbor picks: the step's, the task verifier's, the task's."""
     from ge_core.harbor.task_instruction import declared_step_names, is_step_name
 
     verifier = raw.get("verifier") or {}
-    task_separate = bool(_separate(verifier))
     declared = raw.get("steps")
     steps = {
         step.get("name"): step
@@ -700,8 +691,7 @@ def step_verifier_roles(raw: Mapping[str, Any]) -> list[tuple[str, dict[str, Any
         if not is_step_name(name):
             continue
         step_verifier = steps[name].get("verifier") or {}
-        separate = _separate(step_verifier)
-        if not (task_separate if separate is None else separate):
+        if not step_verifier_separate(verifier, step_verifier):
             continue
         config = (
             step_verifier.get("environment")

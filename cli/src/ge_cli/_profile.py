@@ -21,7 +21,11 @@ from ge_cli import COMMAND
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
 from ge_core.harbor.task_instruction import has_required_instruction, read_task_toml
 from ge_core.human_review import validate_human_review_metadata
-from ge_core.task_layout import declared_step_names, is_step_name
+from ge_core.task_layout import (
+    declared_step_names,
+    is_step_name,
+    step_verifier_separate,
+)
 
 PROFILE_VERSION = "1"
 
@@ -259,18 +263,17 @@ def _check_steps(task_dir: Path, names: list[str]) -> list[Finding]:
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []
+    config = read_task_toml(task_dir)
     for name in REQUIRED_FILES:
         present = (
-            has_required_instruction(task_dir)
+            has_required_instruction(task_dir, config)
             if name == "instruction.md"
             else (task_dir / name).is_file()
         )
         findings.append(
             Finding(f"file {name}", present, "present" if present else "missing")
         )
-    steps = [
-        n for n in declared_step_names(read_task_toml(task_dir)) if is_step_name(n)
-    ]
+    steps = [n for n in declared_step_names(config) if is_step_name(n)]
     for name in ("environment",) if steps else REQUIRED_DIRS:
         present = (task_dir / name).is_dir()
         findings.append(
@@ -415,14 +418,8 @@ def _pinned_image(dockerfile: Path, name: str, shown: str) -> Finding:
 
 
 def _runs_separately(config: dict, step: dict) -> bool:
-    """Harbor's precedence: the step's mode, its environment, then the task's."""
-    for verifier in (step.get("verifier", {}), config.get("verifier", {})):
-        mode = verifier.get("environment_mode")
-        if mode is not None:
-            return mode == "separate"
-        if "environment" in verifier:
-            return True
-    return False
+    """Whether this step's verifier gets its own environment."""
+    return step_verifier_separate(config.get("verifier", {}), step.get("verifier", {}))
 
 
 def _declared_steps(config: dict) -> list[dict]:

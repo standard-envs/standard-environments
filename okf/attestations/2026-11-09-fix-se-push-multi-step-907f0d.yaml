@@ -19,3 +19,9 @@
   status: pass
   method: "Read the solution section against cli/src/ge_cli/_profile.py _check_verifier_images and harbor/models/task/verifier_mode.py. Did not re-read the rest of the note."
   details: "Added the per-step verifier image check."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T17:27:23Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because ge_core/task_layout.py gained step_verifier_separate. Searched the note for task_layout, step_files, declared_step and verifier: task_layout.py appears only in its covers list and the two verifier lines describe staging files, so neither touches how a step's verifier mode is resolved. The rest of the note was not read."
