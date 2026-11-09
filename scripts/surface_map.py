@@ -416,11 +416,11 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
     """Link every test in *files*; *ghosts* are paths this change deleted, which
     tests that still import them must link to."""
     names: dict[str, str] = {}
-    for path in [*files, *ghosts]:
-        if is_source(path):
-            for name in dotted_names(path):
-                names[name] = path
-    sources = frozenset(names.values())
+    known = [path for path in [*files, *ghosts] if is_source(path)]
+    for path in known:
+        for name in dotted_names(path):
+            names[name] = path
+    sources = frozenset(known)
     importers: dict[str, set[str]] = {}
     for path in sources & files.keys():
         for name in files[path]["imports"]:
@@ -443,6 +443,9 @@ def build(files: dict[str, dict[str, Any]], ghosts: Iterable[str] = ()) -> Surfa
     fixtures: dict[str, set[str]] = {}
     for helper, reached in helper_sources.items():
         folder = str(Path(helper).parent)
+        # A review asked a root conftest's imports to reach its whole suite. That is the
+        # fan-out this map removes, by the owner's rule that a test merely running code
+        # is not aimed at it; the module's own tests still run because they name it.
         if Path(helper).name == "conftest.py" and folder != test_root(helper):
             for source in reached:
                 fixtures.setdefault(source, set()).add(folder)

@@ -360,6 +360,13 @@ def test_a_route_that_moved_still_selects_the_tests_calling_its_old_url() -> Non
     assert caller in _chosen(current, sm.change_in(router, before, after))
 
 
+def test_every_copy_of_a_module_name_stays_a_source() -> None:
+    """Baked copies of a script share its name; the graph draws a node for each."""
+    first = "packages/plugins/x/evals/one/skills/y/scripts/tool.py"
+    second = "packages/plugins/x/evals/two/skills/y/scripts/tool.py"
+    assert {first, second} <= _map({first: "a = 1\n", second: "a = 1\n"}, {}).sources
+
+
 def test_deleting_an_empty_module_changes_behaviour() -> None:
     """A test importing it now fails to collect, so it has to run."""
     assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently

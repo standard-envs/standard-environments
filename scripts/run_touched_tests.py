@@ -210,8 +210,8 @@ def python_test_role(path: str) -> str | None:
 
 
 def python_test_root(path: str) -> str:
-    prefix, _separator, _remainder = path.partition("/tests/")
-    return f"{prefix}/tests"
+    """The tests folder holding *path*."""
+    return surface_map.test_root(path)
 
 
 def root_has_runnable_tests(root: str) -> bool:
@@ -1130,7 +1130,7 @@ def touched_surfaces(
     """Select affected surfaces within one lazy persistent import-cache scope."""
     with ImportCache(
         lambda: surface_map.cache_path(Path.cwd()).with_name("ge-import-cache.json"),
-        lambda: Path(__file__).read_bytes(),
+        lambda: Path(__file__).read_bytes() + Path(surface_map.__file__).read_bytes(),
     ):
         return _touched_surfaces(paths, changes=changes, base=base, report=report)
 

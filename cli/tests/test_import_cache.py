@@ -5,6 +5,7 @@ import json
 import stat
 import subprocess
 import sys
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Barrier
@@ -394,3 +395,32 @@ def test_concurrent_writers_publish_private_complete_cache_files(
     names = next(iter(payload["entries"].values()))
     retained = "alpha" if "pkg.alpha" in names else "beta"
     assert _probe(path, source=f"from . import {retained}\n")["parses"] == 0
+
+
+def test_editing_the_delegated_parser_invalidates_the_import_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The cached links come from `surface_map.imported`, so its text is in the key."""
+    fingerprints: list[Callable[[], bytes]] = []
+
+    class Capture:
+        """Stands in for the cache and keeps the fingerprint it was given."""
+
+        def __init__(self, _path: object, fingerprint: Callable[[], bytes]) -> None:
+            """Record *fingerprint*."""
+            fingerprints.append(fingerprint)
+
+        def __enter__(self) -> None:
+            """Enter the scope."""
+
+        def __exit__(self, *_details: object) -> None:
+            """Leave the scope."""
+
+    monkeypatch.setattr(gate, "ImportCache", Capture)
+    monkeypatch.setattr(gate, "_touched_surfaces", lambda *_a, **_k: ([], False, []))
+    gate.touched_surfaces([])
+    before = fingerprints[0]()
+    edited = tmp_path / "surface_map.py"
+    edited.write_bytes(Path(gate.surface_map.__file__).read_bytes() + b"# edited\n")
+    monkeypatch.setattr(gate.surface_map, "__file__", str(edited))
+    assert fingerprints[0]() != before
