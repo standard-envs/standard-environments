@@ -32,6 +32,7 @@ from ge_api.services.trial_artifacts import (
     _open_entry,
     resolve_trial_artifacts,
 )
+from ge_core.harbor.step_agents import agent_skipped
 from ge_core.human_review import ReviewDescriptor
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
@@ -171,7 +172,11 @@ def _final_boundary(
         raise ReviewArtifactError(
             "invalid_boundary", "Trial has no authoritative final step"
         )
-    if selected.get("agent_result") is None and selected.get("agent_execution") is None:
+    if (
+        selected.get("agent_result") is None
+        and selected.get("agent_execution") is None
+        and not agent_skipped(selected)
+    ):
         raise ReviewArtifactError(
             "invalid_boundary", "Final recorded boundary did not execute an agent"
         )

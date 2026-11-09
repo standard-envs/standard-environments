@@ -78,7 +78,7 @@ const num = z.number().finite().nullish().catch(null);
 const stepSchema = z.object({
   // Admission refuses blank or repeated declared step names (declared_step_names, is_step_name), so the
   // ingest's `step[1]` / `@step[1]` fallback namespaces never name a step of an admitted task.
-  step_name: z.string().catch(""), agent_execution: phaseSchema, verifier: phaseSchema,
+  step_name: z.string().catch(""), agent_execution: phaseSchema, agent_skipped: z.boolean().nullish().catch(null), verifier: phaseSchema,
   agent_result: z.object({ n_input_tokens: num, n_cache_tokens: num, n_output_tokens: num, cost_usd: num }).nullish().catch(null),
   verifier_result: z.object({ rewards: z.record(z.string(), z.number()).nullish().catch(null) }).nullish().catch(null),
   exception_info: z.object({ exception_type: z.string().nullish().catch(null) }).nullish().catch(null),
@@ -107,7 +107,10 @@ function phaseTotal(whole: z.infer<typeof phaseSchema>, steps: readonly z.infer<
 function agentSeconds(payload: unknown) {
   const parsed = payloadSchema.safeParse(payload);
   if (!parsed.success) return measured(null, "result.agent_execution");
-  const steps = parsed.data.step_results ?? [];
+  // A step Harbor skipped started no agent, so it has no agent time to miss. With every step skipped
+  // `phaseTotal` reports 0 of 1 covered, which shows nothing wrong: the value is null, and `completeValue`,
+  // the only reader of this metric's coverage, returns null for it however `eligible` reads.
+  const steps = (parsed.data.step_results ?? []).filter((step) => step.agent_skipped !== true);
   const total = phaseTotal(parsed.data.agent_execution, steps.map((step) => step.agent_execution));
   return { ...total, source: phaseSeconds(parsed.data.agent_execution) != null || !steps.length ? "result.agent_execution" : "result.step_results.agent_execution" };
 }

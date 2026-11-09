@@ -9,18 +9,19 @@ from typing import Any
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import exception_detail
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
 
 
 def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:
-    """True when every agent run of the trial recorded a result: each step's for a
-    multi-step trial (Harbor leaves the top level null there), else the trial's own."""
+    """True when every agent run of the trial recorded a result: each step that ran an
+    agent for a multi-step trial (Harbor leaves the top null), else the trial's own."""
     steps = payload.get("step_results")
     if isinstance(steps, list) and steps:
         return all(
             isinstance(step, Mapping) and step.get("agent_result") is not None
-            for step in steps
+            for step in steps_with_agent(steps)
         )
     return payload.get("agent_result") is not None
 

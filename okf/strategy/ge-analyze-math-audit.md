@@ -70,7 +70,7 @@ cached) from cached input only when every such execution reports cached tokens a
 cached ≤ input, otherwise it shows input whole. Cache hit rate pools Σcached ÷ Σinput
 over executions recording both, so an execution with more input weighs more. Box plots
 use linearly interpolated p25/median/p75 (`fiveNumber`). Agent time is
-`agent_execution` finished − started, or the sum over `step_results` with per-step
+`agent_execution` finished − started, or the sum over the `step_results` that started an agent, with per-step
 coverage; on run `2e58999a` it averages 1,700.52 s against a 2,015.15 s median trial
 time. Turns are model steps per readable trace. `tool_calls` counts recorded ATIF
 call objects (the version-1 unit); the unwrapped Codex `exec` count is `inner_tools`.

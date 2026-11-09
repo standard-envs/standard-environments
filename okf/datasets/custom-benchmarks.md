@@ -1536,7 +1536,7 @@ hover title keeps the coverage counts and pricing basis.
 The API sums each scored attempt's measured trial completion duration, including
 parallel attempts independently, and computes average agent and trial durations
 from observed original-execution timestamps, retaining separate coverage counts.
-Agent time uses its parent phase or every multistep agent phase; a missing or invalid
+Agent time uses its parent phase or every multistep agent phase, leaving out steps Harbor recorded as `agent_skipped`; a missing or invalid
 step leaves that attempt unknown. Regrades use the original trial's timestamps.
 Trial completion includes setup and grading; both durations exclude queue time and
 earlier retries. `usage.per_round` divides each sample total (tokens, cost, completion

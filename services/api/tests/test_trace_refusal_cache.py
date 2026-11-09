@@ -194,6 +194,43 @@ async def test_permanent_reader_refusal_is_cached_with_source_identity(
     assert resolver.await_count == 2
 
 
+async def test_a_step_that_started_no_agent_owes_no_transcript(
+    client, session, users, tmp_path, monkeypatch
+):
+    """Harbor leaves a skipped step's agent/ empty, which is no gap in the trace."""
+    import json
+    from pathlib import Path
+
+    task = await _task(
+        session, name="skipped-step-trace", visibility=TaskVisibility.PRIVATE
+    )
+    trial = await _run(session, tmp_path, task=task)
+    trial.finished_at = datetime.now(UTC)
+    trial.agent_name = "codex"
+    root = Path(trial.trial_uri.removeprefix("file://"))
+    trial.harbor_payload = {
+        "step_results": [
+            {"step_name": "call_01", "agent_result": {"n_input_tokens": 9}},
+            {"step_name": "report", "agent_result": None, "agent_skipped": True},
+        ]
+    }
+    ran = root / "steps/call_01/agent/trajectory.json"
+    ran.parent.mkdir(parents=True)
+    ran.write_text(json.dumps({"steps": [{"source": "agent"}]}))
+    (root / "steps/report/agent").mkdir(parents=True)
+    await session.flush()
+    resolver = AsyncMock(wraps=trace_metrics.resolve_trial_artifacts)
+    monkeypatch.setattr(trace_metrics, "resolve_trial_artifacts", resolver)
+    url = f"/observability/trials/{trial.trial_id}/trace-metrics"
+    for _ in range(2):
+        response = await client.get(url, headers=as_user(RUNNER))
+        assert response.status_code == 200, response.text
+        projection = response.json()["projection"]
+        assert projection["trace_status"] == "available"
+        assert projection["metrics"]["steps"]["eligible"] == 1
+    assert resolver.await_count == 1
+
+
 @pytest.mark.parametrize("kind", ["missing", "io", "busy", "mixed_missing"])
 async def test_real_retryable_reader_outcomes_are_not_cached(
     client, session, users, tmp_path, monkeypatch, kind

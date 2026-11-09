@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import Job, Trial
 from ge_api.services.retained_agent_metadata import atif_count, atif_number
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     combine_summaries,
@@ -34,7 +35,7 @@ def _token_cost_totals(
     if isinstance(steps, list) and steps:
         contexts = [
             step.get("agent_result") if isinstance(step, Mapping) else None
-            for step in steps
+            for step in steps_with_agent(steps)
         ]
     else:
         contexts = [trial_result.get("agent_result")]
@@ -66,7 +67,7 @@ def harbor_inventory_matches(
 ) -> bool:
     """A Harbor aggregate covers retained inventory only when context counts agree."""
     steps = record.get("step_results")
-    contexts = len(steps) if isinstance(steps, list) and steps else 1
+    contexts = len(steps_with_agent(steps)) if isinstance(steps, list) and steps else 1
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )
@@ -116,7 +117,7 @@ def _harbor_cost_evidence(
     contexts = (
         [
             step.get("agent_result") if isinstance(step, Mapping) else None
-            for step in steps
+            for step in steps_with_agent(steps)
         ]
         if isinstance(steps, list) and steps
         else [record.get("agent_result")]

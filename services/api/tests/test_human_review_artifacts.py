@@ -86,6 +86,22 @@ def test_ambiguous_or_unexecuted_boundary_refuses(tmp_path, step_results):
         review.prepare_review_artifacts(source, descriptor())
 
 
+def test_a_final_step_that_started_no_agent_is_still_the_boundary(tmp_path):
+    """Harbor collects a skipped step's artifacts, so it stays the final boundary."""
+    trial = tmp_path / "trial"
+    bundle(trial)
+    source = resolved(trial)
+    steps = [
+        {"step_name": "call_01", "agent_result": {}},
+        {"step_name": "report", "agent_result": None, "agent_skipped": True},
+    ]
+    (trial / "result.json").write_text(
+        json.dumps({"finished_at": "sealed", "step_results": steps})
+    )
+    boundary, _ = review._final_boundary(source, lambda text: text)
+    assert boundary == PurePosixPath("steps/report")
+
+
 @pytest.mark.parametrize(
     "mutation", ["changed", "missing_hash", "duplicate_json", "bad_baseline"]
 )

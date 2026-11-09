@@ -70,6 +70,12 @@ def measure(value: Any, source: str, covered: int = 1, eligible: int = 1) -> dic
     return {"value": value, "source": source, "covered": covered if value is not None else 0, "eligible": eligible}
 
 
+def agent_steps(result: Any) -> list[dict[str, Any]]:
+    """The recorded steps that started an agent; one Harbor marked `agent_skipped` has no usage,
+    agent time or transcript to expect (the app's rule is `ge_core.harbor.step_agents`)."""
+    return [s for s in objects(mapping(result).get("step_results")) if s.get("agent_skipped") is not True]
+
+
 def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     """Extract primary-session usage and behavior without summing inclusive child totals."""
     result, trace = mapping(result), mapping(trajectory)
@@ -80,12 +86,13 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
     model_steps = [s for s in steps if s.get("source") == "agent"]
     metrics: dict[str, Any] = {}
     step_results = objects(result.get("step_results"))
+    agent_runs = agent_steps(result)
     for key, (total, per_step, harbor) in USAGE.items():
         value = number(agent.get(harbor))
         source = "result.agent_result"
-        if value is None and step_results:
+        if value is None and agent_runs:
             # A multi-step trial records usage on each step, not on the trial.
-            parts = [number(mapping(s.get("agent_result")).get(harbor)) for s in step_results]
+            parts = [number(mapping(s.get("agent_result")).get(harbor)) for s in agent_runs]
             known = [v for v in parts if v is not None]
             if known:
                 metrics[key] = measure(sum(known), "result.step_results.agent_result", len(known), len(parts))
@@ -100,9 +107,9 @@ def extract(result: Any, trajectory: Any) -> dict[str, Any]:
             metrics[key] = measure(value, source)
     for phase in PHASES:
         metrics[f"{phase}_seconds"] = measure(elapsed(result.get(phase)), f"result.{phase}")
-    for phase in ("agent_execution", "verifier"):
-        if metrics[f"{phase}_seconds"]["value"] is None and step_results:
-            parts = [elapsed(s.get(phase)) for s in step_results]
+    for phase, recorded in (("agent_execution", agent_runs), ("verifier", step_results)):
+        if metrics[f"{phase}_seconds"]["value"] is None and recorded:
+            parts = [elapsed(s.get(phase)) for s in recorded]
             known = [v for v in parts if v is not None]
             metrics[f"{phase}_seconds"] = measure(
                 sum(known) if known else None, f"result.step_results.{phase}", len(known), len(parts)
@@ -251,15 +258,16 @@ def step_records(result: Any, parts: dict[str, dict[str, Any]]) -> list[dict[str
     records = []
     for step in objects(mapping(result).get("step_results")):
         part = parts.get(str(step.get("step_name")))
-        if part is None:
+        # A step Harbor skipped has no transcript but keeps its grading.
+        if part is None and step.get("agent_skipped") is not True:
             continue
         rewards = mapping(mapping(step.get("verifier_result")).get("rewards"))
         usage = mapping(step.get("agent_result"))
-        traced = part["trace_status"] == "available"
+        traced = part is not None and part["trace_status"] == "available"
         exception = mapping(step.get("exception_info"))
         records.append(
             {
-                "step_name": step["step_name"],
+                "step_name": step.get("step_name"),
                 "status": "errored" if exception else "scored" if rewards else "ungraded",
                 "exception_type": exception.get("exception_type") if exception else None,
                 **{key: number(usage.get(USAGE[key][2])) for key in ("input_tokens", "cached_tokens", "output_tokens")},
@@ -419,7 +427,8 @@ def execution(out: Path, entry: dict[str, Any]) -> dict[str, Any]:
     if names:
         # A multi-step trial keeps each step's transcript and grading under steps/<name>/; their
         # details are keyed <step>/<dimension>, as ingest stores them.
-        steps = {name: read(trial / "steps" / name / "agent" / "trajectory.json", out) for name in names}
+        ran = step_names({"step_results": agent_steps(result)})
+        steps = {name: read(trial / "steps" / name / "agent" / "trajectory.json", out) for name in ran}
         parts = {name: extract({}, trace) for name, (trace, _) in steps.items()}
         extracted = combine(extract(result, None), list(parts.values()))
         extracted["steps"] = step_records(result, parts)

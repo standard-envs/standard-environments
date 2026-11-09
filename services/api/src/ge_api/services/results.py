@@ -178,7 +178,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     estimate_retained_cost,
 )
-from ge_api.services.trial_policy import timeout_grade_evidence
+from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import task_reference_digest
 from ge_core.harbor.attempt_outcome import (
@@ -2197,16 +2197,7 @@ async def ingest_trial_result(
                     ),
                     else_=None,
                 ).label("harbor_step_costs"),
-                sa.case(
-                    (
-                        sa.func.jsonb_typeof(Trial.harbor_payload["step_results"])
-                        == "array",
-                        sa.func.jsonb_array_length(
-                            Trial.harbor_payload["step_results"]
-                        ),
-                    ),
-                    else_=0,
-                ).label("harbor_step_count"),
+                agent_step_count(Trial.harbor_payload).label("harbor_step_count"),
                 sa.case(
                     (
                         sa.func.jsonb_typeof(
