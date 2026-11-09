@@ -1095,6 +1095,9 @@ async def _active_launch(
             AnalysisEvent.plugin == name,
             AnalysisEvent.event_key == spec.event_key,
         )
+        # Review (2026-11-09): a joining email's key is not stored, by design. Once the
+        # run ends, a redelivered notice goes back through the intake, which judges each
+        # email from the issue log before any launch, so a run starts only if needed.
         same_issue_running = sa.and_(
             AnalysisEvent.plugin == name,
             AnalysisEvent.issue == spec.event_issue,
