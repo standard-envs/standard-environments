@@ -138,6 +138,10 @@ class InputIntegritySpec(_Strict):
         return self
 
 
+#: The file every run's report page opens on, at the root of its report.
+REPORT_ENTRY = "SUMMARY.md"
+
+
 class ReportSpec(_Strict):
     """The folder the plugin writes in the run's HOME, and the files the app records."""
 
@@ -310,6 +314,20 @@ class PluginManifest(_Strict):
         """A step runs in a one-shot plugin's job; a conversational plugin has none."""
         if self.step is not None and self.conversational:
             raise ValueError("a conversational plugin has no step")
+        return self
+
+    @model_validator(mode="after")
+    def report_records_its_entry(self) -> PluginManifest:
+        """A one-shot plugin's report opens on its entry file, so it must record one."""
+        if (
+            not self.conversational
+            and self.report is not None
+            and (
+                REPORT_ENTRY not in self.report.files
+                or REPORT_ENTRY.startswith(self.report.omit_prefixes)
+            )
+        ):
+            raise ValueError(f"[report] must record {REPORT_ENTRY}")
         return self
 
     @model_validator(mode="after")

@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/graph`.
 name = "alert-triage"
 title = "Alert triage"
-version = "0.1.0"
+version = "0.1.1"
 description = "Triage an Aikido or Google Cloud alert email: decide whether it is real, fix it, and open a ready pull request to approve."
 # Started by an email (the [trigger] below), never by a click.
 targets = ["event"]
@@ -41,7 +41,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
 folder = "alert-triage"
-files = ["triage.md", "decision.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
+files = ["SUMMARY.md", "decision.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
 dirs = ["evidence"]
 
 [instruction]

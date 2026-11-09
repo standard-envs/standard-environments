@@ -146,10 +146,10 @@ def test_the_repository_is_readable_under_repo(run_dir):
 def test_triage_md_lands_in_the_run_folder(run_dir):
     """Triage md lands in the run folder."""
     _run(
-        _call("write_file", {"file_path": "/triage.md", "content": "## Summary\n"}, "write"),
+        _call("write_file", {"file_path": "/SUMMARY.md", "content": "## Summary\n"}, "write"),
         run_dir=run_dir,
     )
-    assert (run_dir / "triage.md").read_text() == "## Summary\n"
+    assert (run_dir / "SUMMARY.md").read_text() == "## Summary\n"
 
 
 def test_the_grader_can_send_the_agent_back_once(run_dir):

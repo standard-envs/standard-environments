@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..layout import TRIAGE
 from .decision import TriageDecision
 from .policy import Policy
 
@@ -78,13 +79,13 @@ def read_decision(run_dir: Path) -> TriageDecision | None:
 
 
 def read_plan(run_dir: Path) -> str:
-    """Return ## Plan from /triage.md: the plan that was graded is the one carried out."""
-    return section((run_dir / "triage.md").read_text(), "Plan").strip()
+    """Return ## Plan from /SUMMARY.md: the plan that was graded is the one carried out."""
+    return section((run_dir / TRIAGE).read_text(), "Plan").strip()
 
 
 def run_checks(run_dir: Path, policy: Policy) -> dict[str, Check]:
-    """Check a run's /triage.md against its recorded decision and locked-copy evidence."""
-    triage = run_dir / "triage.md"
+    """Check a run's /SUMMARY.md against its recorded decision and locked-copy evidence."""
+    triage = run_dir / TRIAGE
     markdown = triage.read_text() if triage.exists() else ""
     evidence = run_dir / LOCKED_COPIES_FILE
     scans = json.loads(evidence.read_text()) if evidence.exists() else {}

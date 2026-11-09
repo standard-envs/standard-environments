@@ -1,0 +1,12 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/alert-triage-summary"
+  at: "2026-11-09T03:02:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for run_plugins.py and analyses.py. Searched both notes for SUMMARY.md and ENTRY_FILE: run-outcome-classification.md states the existing refusal of a report with no SUMMARY.md, which is unchanged, and task-qa.md only names the file. Rest of each note not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/alert-triage-summary"
+  at: "2026-11-09T03:02:11Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for run_plugins.py and analyses.py. Searched both notes for SUMMARY.md and ENTRY_FILE: run-outcome-classification.md states the existing refusal of a report with no SUMMARY.md, which is unchanged, and task-qa.md only names the file. Rest of each note not read."

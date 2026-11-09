@@ -144,7 +144,7 @@ def test_no_recorded_decision_fails():
 
 def test_run_checks_reads_the_runs_files(run_dir):
     """Run checks reads the runs files."""
-    (run_dir / "triage.md").write_text(GOOD)
+    (run_dir / "SUMMARY.md").write_text(GOOD)
     (run_dir / "decision.json").write_text(_decision().model_dump_json())
     (run_dir / "evidence").mkdir()
     (run_dir / "evidence/locked-copies.json").write_text(json.dumps(SCANS))
@@ -153,12 +153,12 @@ def test_run_checks_reads_the_runs_files(run_dir):
 
 def test_run_checks_fails_a_named_package_when_no_evidence_exists(run_dir):
     """Run checks fails a named package when no evidence exists."""
-    (run_dir / "triage.md").write_text(GOOD)
+    (run_dir / "SUMMARY.md").write_text(GOOD)
     (run_dir / "decision.json").write_text(_decision().model_dump_json())
     assert not run_checks(run_dir, POLICY)["locked_copies"].passed
 
 
 def test_the_plan_to_carry_out_is_the_graded_report_section(run_dir):
     """The plan to carry out is the graded report section."""
-    (run_dir / "triage.md").write_text(GOOD)
+    (run_dir / "SUMMARY.md").write_text(GOOD)
     assert read_plan(run_dir) == "1. Pin undici 7.x to 7.30.1 in web/package.json."

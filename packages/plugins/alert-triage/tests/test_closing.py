@@ -81,7 +81,7 @@ def seen(world: World, monkeypatch) -> Seen:
 def good_triage(world: World, **overrides: Any):
     """Triage's report for the alert: a real L2 decision and a graded report."""
     decision = {**DECISION, **overrides}
-    return world.report("triage", {"decision.json": json.dumps(decision), "triage.md": REPORT})
+    return world.report("triage", {"decision.json": json.dumps(decision), "SUMMARY.md": REPORT})
 
 
 def actor_files(world: World, patch: bytes | None = None, **outcome: Any) -> dict[str, str | bytes]:
@@ -101,7 +101,7 @@ def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen
     """A fixers patch is pushed and opened as a ready pull request."""
     triage = world.report(
         "triage",
-        {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)},
+        {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)},
     )
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/pr")]
@@ -155,7 +155,7 @@ def test_a_label_failure_does_not_fail_a_run_that_opened_its_pull_request(world,
         raise RuntimeError("gmail is down")
 
     monkeypatch.setattr(step_module("step.closing"), "label_email", failing)
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     run_after(world, world.outcome(triage=triage))
     assert len(seen.host.opened) == 1 and "gmail label failed" in caplog.text
 
@@ -169,7 +169,7 @@ def test_a_label_failure_does_not_hide_the_runs_real_crash(world, seen, monkeypa
 
     monkeypatch.setattr(step_module("step.closing"), "label_email", failing)
     monkeypatch.setattr(step_module("step.ending"), "push", lambda *args: (_ for _ in ()).throw(OSError("disk")))
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     with pytest.raises(OSError, match="disk"):
         run_after(world, world.outcome(triage=triage))
 
@@ -203,7 +203,7 @@ def test_a_failed_gate_is_not_pushed(world, seen):
     """A failed gate is not pushed."""
     triage = world.report(
         "triage",
-        {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world, gate_passed=False)},
+        {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world, gate_passed=False)},
     )
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/needs-you")]
@@ -213,7 +213,7 @@ def test_a_failed_gate_is_not_pushed(world, seen):
 def test_an_open_pull_request_for_the_alert_stops_the_run_before_the_push(world, seen):
     """An open pull request for the alert stops the run before the push."""
     seen.host.found = "https://github.test/pull/3"
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/no-action")]
     assert git(world.origin, "branch", "--list", "bot/*") == ""
@@ -227,7 +227,7 @@ def test_the_patch_is_read_only_through_the_report_file(world, seen):
         "triage",
         {
             "decision.json": json.dumps(DECISION),
-            "triage.md": REPORT,
+            "SUMMARY.md": REPORT,
             "outcome.json": actor_files(world)["outcome.json"],
         },
     )
@@ -248,7 +248,7 @@ def test_a_patch_that_writes_where_it_must_not_is_refused(world, seen, patch_pat
         "@@ -0,0 +1 @@\n+touch pwned\n"
     ).encode()
     triage = world.report(
-        "triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world, patch=patch)}
+        "triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world, patch=patch)}
     )
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/needs-you")]
@@ -264,7 +264,7 @@ def test_a_workflow_is_refused_even_when_the_plan_names_it(world, seen):
         "triage",
         {
             "decision.json": json.dumps({**DECISION, "affected": [".github/workflows/ci.yml"]}),
-            "triage.md": REPORT,
+            "SUMMARY.md": REPORT,
             **actor_files(world, patch=patch),
         },
     )
@@ -281,7 +281,7 @@ def test_after_runs_no_code_from_the_target(world, seen):
         path.chmod(0o755)
     git(world.clone, "config", "core.hooksPath", str(world.clone / ".git/hooks"))
     git(world.clone, "config", "core.fsmonitor", f"touch {marker}")
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/pr")]
     assert not marker.exists() and not (world.tmp / "gate-ran").exists()
@@ -294,7 +294,7 @@ def test_a_slack_failure_does_not_fail_the_run_or_lose_the_pull_request(world, s
     monkeypatch.setattr(
         slack, "read_secret", lambda ctx, name: (_ for _ in ()).throw(RuntimeError("secret manager down"))
     )
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/pr")] and len(seen.host.opened) == 1
 
@@ -303,7 +303,7 @@ def test_a_crash_still_labels_the_email_and_then_fails_the_run(world, seen, monk
     """A crash still labels the email and then fails the run."""
     ending = step_module("step.ending")
     monkeypatch.setattr(ending, "push", lambda *args: (_ for _ in ()).throw(OSError("disk")))
-    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "triage.md": REPORT, **actor_files(world)})
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
     with pytest.raises(OSError, match="disk"):
         run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/needs-you")] and "the step failed: OSError" in seen.slack[0]

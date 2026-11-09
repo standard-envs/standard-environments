@@ -60,12 +60,13 @@ from ge_core.plugin_exec import (
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.run_plugins import REPORT_ENTRY
 
 #: The in-app analyst's name, as refusals tell the user to run it.
 ANALYZE_NAME = "SE Analyze"
 
 #: The file every analysis opens on, at the root of its tree.
-ENTRY_FILE = "SUMMARY.md"
+ENTRY_FILE = REPORT_ENTRY
 #: A report is prose and tables; an in-app run applies the same caps before upload.
 #: The most jobs one `jobs` analysis may name, as many as a page of My tasks selects.
 MAX_ANALYSIS_JOBS = 200

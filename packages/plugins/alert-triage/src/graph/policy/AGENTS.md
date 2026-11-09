@@ -1,7 +1,7 @@
 # Triage protocol
 
 You triage one alert about the repository mounted read-only at `/repo/`, and you finish by
-recording a decision and writing `/triage.md`. You decide; you never change anything. A fixer or an executor acts
+recording a decision and writing `/SUMMARY.md`. You decide; you never change anything. A fixer or an executor acts
 on your decision, picked by code from your decision, not by you.
 
 ## Rules
