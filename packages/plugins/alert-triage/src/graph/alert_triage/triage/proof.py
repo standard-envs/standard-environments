@@ -38,12 +38,21 @@ async def _pull(tools: Sequence[BaseTool], repo: str, number: int) -> dict[str, 
     return body
 
 
+def _stands_alone(name: str, text: str, edge: str) -> bool:
+    """Whether `name` is in `text` with no `edge` character touching it, so a longer name holding it does not count."""
+    return re.search(rf"(?<![{edge}]){re.escape(name)}(?![{edge}])", text) is not None
+
+
 def _scan_is_clean(out: Path, packages: Sequence[str], alert_text: str) -> bool:
     """Whether every package, each named in the alert itself, was scanned and no copy is vulnerable."""
+    # Review (Greptile, 2026-11-09): this cannot check "every package in the alert" beyond these. All 6 recorded
+    # Aikido emails name one package in one sentence, so a list naming it is the alert's whole list.
     path = out / LOCKED_COPIES_FILE
     text = alert_text.lower()
-    if not packages or not path.exists() or not all(name.lower() in text for name in packages):
+    if not packages or not path.exists() or not all(_stands_alone(name.lower(), text, r"\w-") for name in packages):
         return False
+    # Review (CodeRabbit, 2026-11-09): no guard for a malformed file. Only `locked_copies` writes it, under a lock,
+    # and triage is denied writes to this path; if it ever did fail, the run fails and nothing is closed.
     scans = json.loads(path.read_text())
     named = [scans.get(name) for name in packages]
     return all(rows is not None and not any(row["vulnerable"] for row in rows) for rows in named)
@@ -54,7 +63,7 @@ def _names_alert(body: dict[str, Any], ref: str) -> bool:
     text = " ".join(str(body.get(key, "")) for key in ("title", "body"))
     head = body.get("head")
     branch = str(head.get("ref", "")) if isinstance(head, dict) else ""
-    return ref in f"{text} {branch}"
+    return _stands_alone(ref, f"{text} {branch}", r"\w")  # a hyphen may touch it: the bot's branch ends `-<ref>`
 
 
 async def _pull_proves(decision: TriageDecision, tools: Sequence[BaseTool], repo: str, ref: str) -> bool:

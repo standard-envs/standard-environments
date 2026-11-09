@@ -11,7 +11,7 @@ from alert_triage.triage.proof import settle
 from langchain_core.tools import StructuredTool
 
 REF = "52083655"
-ALERT_TEXT = "A new critical open-source issue was detected in Undici and qs."
+ALERT_TEXT = "A new critical open-source issue was detected in undici that affects general-environments."
 BASE = {"severity": "high", "level": "L0", "signals": ["package absent"], "affected": [], "reason": "It is handled."}
 
 
@@ -27,11 +27,11 @@ def pull_tool(body: dict | None):
     return StructuredTool.from_function(read, name="pull_request_read", description="read a pull request")
 
 
-def decide(tmp_path, tool_body: dict | None, **fields) -> TriageDecision:
+def decide(tmp_path, tool_body: dict | None, alert: str = ALERT_TEXT, **fields) -> TriageDecision:
     """Settle a decision over a run folder and a GitHub tool answering *tool_body*."""
     decision = TriageDecision(**{**BASE, "packages": [], **fields})
     (tmp_path / "decision.json").write_text(decision.model_dump_json())
-    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF, ALERT_TEXT))
+    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF, alert))
     assert settled is not None
     return settled
 
@@ -65,6 +65,18 @@ def test_a_duplicate_on_a_closed_or_unrelated_pull_request_is_treated_as_real(tm
     assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
 
 
+def test_a_larger_number_containing_the_alert_id_is_not_this_alert(tmp_path) -> None:
+    """Aikido ids are bare numbers, so one inside a longer number names some other thing."""
+    body = {"state": "open", "title": f"Bump build 1{REF}0", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
+
+
+def test_the_bots_own_branch_names_this_alert(tmp_path) -> None:
+    """`branch_name` puts the id after a hyphen, and that must still count as naming it."""
+    body = {"state": "open", "title": "Fix", "body": "", "head": {"ref": f"alert-triage/aikido-{REF}"}}
+    assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "duplicate"
+
+
 def test_already_fixed_stands_on_a_merged_pull_request_naming_this_alert(tmp_path) -> None:
     """Merged, and about this alert, is the proof."""
     body = {"merged": True, "title": f"Fix Aikido {REF}", "body": "", "head": {"ref": "x"}}
@@ -90,9 +102,24 @@ def scan(tmp_path, rows: dict) -> None:
 
 
 def test_already_fixed_stands_on_a_full_scan_with_no_vulnerable_copy(tmp_path) -> None:
-    """Every named package was scanned and none is vulnerable, including one that is absent."""
-    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": False}], "qs": []})
-    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici", "qs"]).verdict == "already_fixed"
+    """The package the alert names was scanned and no copy of it is vulnerable."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": False}]})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "already_fixed"
+
+
+@pytest.mark.parametrize(("package", "named"), [("request", "requests"), ("lodash", "lodash-es")])
+def test_a_clean_scan_of_a_shorter_name_proves_nothing(tmp_path, package, named) -> None:
+    """`request` has no copies to find, and that says nothing about the `requests` the alert is about."""
+    scan(tmp_path, {package: []})
+    alert = f"A new critical open-source issue was detected in {named} that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=[package]).verdict == "real"
+
+
+def test_a_display_name_still_names_its_package(tmp_path) -> None:
+    """Aikido wrote `Next.js` for the npm package `next` on 2026-09-29."""
+    scan(tmp_path, {"next": []})
+    alert = "A new critical open-source issue was detected in Next.js that affects general-environments."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", packages=["next"]).verdict == "already_fixed"
 
 
 def test_a_clean_scan_of_a_package_the_alert_does_not_name_proves_nothing(tmp_path) -> None:
@@ -108,9 +135,9 @@ def test_already_fixed_with_a_vulnerable_copy_left_is_treated_as_real(tmp_path) 
 
 
 def test_already_fixed_with_a_package_not_scanned_is_treated_as_real(tmp_path) -> None:
-    """A scan that skipped a named package proves nothing about it."""
-    scan(tmp_path, {"undici": []})
-    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici", "qs"]).verdict == "real"
+    """A scan that skipped the named package proves nothing about it."""
+    scan(tmp_path, {})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["undici"]).verdict == "real"
 
 
 def test_already_fixed_naming_no_package_and_no_pull_request_is_treated_as_real(tmp_path) -> None:
