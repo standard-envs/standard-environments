@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
@@ -49,6 +49,7 @@ from ge_api.services.dataset_leaderboard import (
     RoundScope,
     eligible_round_trials,
 )
+from ge_api.services.effective_effort import mixed_label
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
@@ -855,11 +856,6 @@ def projected_configuration_id(config_key: str) -> str:
     return canonical_run_group_digest(
         {"model_provider": provider, "model_name": model, "reasoning_effort": effort}
     )
-
-
-def mixed_label(values: Iterable[str]) -> str:
-    """Name every value a row spans, the way the leaderboard marks a mixed column."""
-    return f"Mixed ({', '.join(sorted(values))})"
 
 
 def merge_original_configurations(

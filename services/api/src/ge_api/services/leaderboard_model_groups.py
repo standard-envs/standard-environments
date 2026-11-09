@@ -42,6 +42,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
+from ge_api.services.effective_effort import mixed_label
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     benchmark_evidence,
@@ -50,7 +51,6 @@ from ge_api.services.leaderboard_groups import (
     group_evidence,
     harness_choices,
     merge_original_configurations,
-    mixed_label,
     observed_configurations,
     projected_configuration_id,
     selected_family_rows,
