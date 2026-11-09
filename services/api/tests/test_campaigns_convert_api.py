@@ -152,9 +152,13 @@ async def test_a_convert_on_another_setup_is_refused(
 
 
 async def test_a_convert_refusal_names_a_default_round_in_words(
-    client, session, users, fake_catalogs
+    client, session, users, fake_catalogs, monkeypatch
 ) -> None:
     """A default round is refused as `default effort`, never the stored word."""
+    # A round launched before a run had to name its level.
+    monkeypatch.setattr(
+        "ge_api.services.jobs._refuse_a_tiered_model_without_effort", lambda *_: None
+    )
     dataset_id, _, _ = await _round_source(client, session, fake_catalogs, effort=None)
     await _own_api_key(client, session, OTHER)
     run = await _plan_run(client, _completion_url(dataset_id))

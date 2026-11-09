@@ -771,12 +771,19 @@ CLI rows (`codex`, `claude-code`, `agy`, 2026-10-02) admission reads the launchi
 sign-in's own stored list at each agent's frozen release (`_listed_for_admission`),
 and a release with no good list reads that sign-in's newest list, as the launcher does;
 a sign-in with no list yet is refused as being listed on the main VM (and a listing
-is requested), and a failed list is refused with its reason. A model listed with
-tiers on a row that requires one (agy's base, 2026-10-02) is refused without its
-effort kwarg (`_refuse_a_tiered_model_without_effort`); launch options fit one model,
-so a job of several such bases is refused with the way out of naming each tier in its
-slug. The launcher's effort control offers no "model default" only where the option
-is `required` (the row's `effort_required`); an earlier run's tier-suffixed agy slug
+is requested), and a failed list is refused with its reason. Since 2026-11-09 a run
+names its reasoning level: on every lane and credential, a CLI that lists its own levels
+(Claude Code among them) or a model listed with tiers is refused without one
+(`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on
+a gateway route whose CLI can pass one), so nothing new is left to a CLI's default. A
+tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
+cannot pass a level has nothing to choose and runs as before; so do a judge's effort and
+an option named `thinking` (Pi, Cline), which this rule does not cover. Every launch goes through
+this, a round fill or Run again of an earlier default configuration included; a retry
+of a launched run keeps its stored configuration. Launch options fit one model, so a
+job of several agy bases is refused with the way out of naming each tier in its
+slug. The launcher's effort control offers no "model default" and picks no tier for the
+user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
 still admits through its base. The launcher's judge effort shows only for the agy and
 codex judges, the two whose selector carries one (`judgeTakesEffort`). An agy judge takes a base with one of agy's tiers in
 `AGY_MODEL_EFFORT`, or a suffixed slug with its own, in the selector, `job_env` and
@@ -815,8 +822,8 @@ digest, so historical groups and replays are unchanged.
 
 Layer 3 (web): `LaunchOptionControls` renders one control per roster
 `launch_options` row for a target (`RunTargetSelection.options`): enum and
-bool as a select with the default first (`model default (x)` for a
-catalog-bound row, taken from the picked model's `efforts`/`default_effort`),
+bool as a select with the default first (a `required` option, which every
+catalog-bound effort is, shows a disabled `select <name>` prompt instead, over the picked model's `efforts`),
 int as a number input, str as text. On a gateway route, only options whose
 `gateway_providers` includes the model's provider are shown, with the intersection
 of the harness's choices and the model's efforts. An unsupported harness displays

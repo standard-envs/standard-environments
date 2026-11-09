@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
+from typing import Any
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
@@ -89,3 +90,15 @@ async def record_observed_efforts(
         )
     )
     return True
+
+
+async def record_default_efforts(
+    session: AsyncSession,
+    config: Mapping[str, Any] | None,
+    digest: str | None,
+    efforts: Sequence[str],
+) -> None:
+    """Add a trial's levels under its digest when its configuration left the level to
+    the CLI; only those are labelled from their logs."""
+    if config and digest and config.get("reasoning_effort") == PROVIDER_DEFAULT:
+        await record_observed_efforts(session, digest, efforts)

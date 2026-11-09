@@ -72,13 +72,18 @@ def test_codex_effort_is_an_enum_over_the_provider_vocabulary() -> None:
     assert options["web_search"].choices == ("disabled", "cached", "live")
 
 
-def test_only_a_row_that_holds_runs_to_a_tier_marks_its_effort_required() -> None:
-    """agy runs a base only with `--effort`; codex falls back to the CLI's default."""
+def test_every_effort_bound_to_a_model_tier_list_is_required() -> None:
+    """A run names its level, so no CLI falls back to its own default."""
     agy = {o.name: o for o in launch_options_for("antigravity-cli")}
     codex = {o.name: o for o in launch_options_for("codex")}
+    passthrough = {o.name: o for o in launch_options_for("mini-swe-agent")}
+    own_list = {o.name: o for o in launch_options_for("claude-code")}
 
     assert agy["reasoning_effort"].required is True
-    assert codex["reasoning_effort"].required is False
+    assert codex["reasoning_effort"].required is True
+    assert passthrough["reasoning_effort"].required is True
+    assert own_list["reasoning_effort"].required is True
+    assert codex["web_search"].required is False
 
 
 def test_codex_continuation_options_are_declared_but_hidden() -> None:

@@ -203,6 +203,9 @@ async def _with_levels(
             digest = sample["config_digest"]
             if digest:
                 found.setdefault(key, {})[digest] = sample["config"]
+    # A digest is one model, CLI version and default request, so its runs share a level;
+    # a row takes its digest's levels because reading each row's own trials would scan
+    # trial payloads on every board read.
     observed = await observed_efforts(
         session, {digest for documents in found.values() for digest in documents}
     )

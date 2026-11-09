@@ -3184,6 +3184,7 @@ async def test_route_less_agent_retry_rejects_override_incompatible_with_harness
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "credential_id": anthropic.json()["credential_id"],
         },
         headers=as_user("dev-contributor"),
@@ -3238,6 +3239,7 @@ async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "credential_id": original.json()["credential_id"],
         },
         headers=as_user("dev-contributor"),
@@ -7857,7 +7859,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
             "task_id": str(task.task_id),
             "targets": [
                 {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
-                {"harness": "goose", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "hermes", "provider_model_id": "openai/gpt-4.1"},
             ],
             "credential_id": created.json()["credential_id"],
             "n_attempts": 1,
@@ -7876,7 +7878,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
     assert route.credential_source is CredentialSource.BYO_API_KEY
     assert route.total_estimated_usd == Decimal("0.600000000000000000")
     assert [target.ordinal for target in route.targets] == [0, 1]
-    assert [target.harness_name for target in route.targets] == ["aider", "goose"]
+    assert [target.harness_name for target in route.targets] == ["aider", "hermes"]
     assert {target.provider_model_id for target in route.targets} == {"openai/gpt-4.1"}
     assert {target.harbor_model_name for target in route.targets} == {
         "openrouter/openai/gpt-4.1"
@@ -8699,7 +8701,7 @@ async def test_openrouter_matrix_refusal_is_atomic_and_zero_row(
             "task_id": str(task.task_id),
             "targets": [
                 {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
-                {"harness": "goose", "provider_model_id": second_model},
+                {"harness": "hermes", "provider_model_id": second_model},
             ],
             "credential_id": created.json()["credential_id"],
         },
@@ -10613,6 +10615,11 @@ async def _launch(client, task, credential_id, *, agent: str, model: str):
             "agents": [agent],
             "credential_id": str(credential_id),
             "models": [model],
+            **(
+                {"agent_options": {"reasoning_effort": "high"}}
+                if agent == "claude-code"
+                else {}
+            ),
         },
         headers=as_user("dev-contributor"),
     )

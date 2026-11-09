@@ -212,7 +212,19 @@ describe("launchOptionRefusal", () => {
     ).toBeNull();
   });
 
-  it("needs a tier for a model that lists tiers but names no default (agy base)", () => {
+  it("needs a level from a CLI's own list for any model, listed or not", () => {
+    const ownList: LaunchOption = { ...effort, catalogField: undefined, required: true };
+    const claude: AgentRosterEntry = { ...codex, name: "claude-code", launchOptions: [ownList] };
+    const pick: RunTargetSelection = { ...target, harness: "claude-code", providerModelId: "claude-haiku-5-5" };
+
+    expect(launchOptionRequired(ownList, plain)).toBe(true);
+    expect(launchOptionRefusal(claude, pick)).toBe(
+      "claude-haiku-5-5 needs a reasoning effort; pick one of its tiers.",
+    );
+    expect(launchOptionRefusal(claude, { ...pick, options: { reasoning_effort: "medium" } })).toBeNull();
+  });
+
+  it("needs a tier for a model that lists tiers, even one naming a default", () => {
     const flash: AgentCatalogModel = {
       ...catalogModel("gemini-3.8-flash", ["high", "medium", "low"]),
       defaultEffort: undefined,
@@ -230,8 +242,9 @@ describe("launchOptionRefusal", () => {
     };
 
     expect(launchOptionRequired(agyEffort, flash)).toBe(true);
+    expect(launchOptionRequired(agyEffort, astra)).toBe(true); // a model default is no choice
     expect(launchOptionRequired(agyEffort, plain)).toBe(false); // no tiers at all
-    // L7 review #2: only a row the server holds to a tier requires one.
+    // Only an option the server marks required is held to a tier.
     expect(launchOptionRequired(effort, flash)).toBe(false);
     expect(launchOptionRequired(effort, astra)).toBe(false);
     expect(launchOptionRefusal(agy, pick, flash)).toBe(
@@ -347,6 +360,13 @@ describe("OpenRouter reasoning", () => {
     expect(launchOptionDefault(options[0], model)).toBeUndefined();
     expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "high" } }, model)).toBeNull();
     expect(launchOptionRefusal(agent, { ...pick, options: { reasoning_effort: "max" } }, model)).not.toBeNull();
+  });
+
+  /** A gateway route that can pass a level is held to the same rule as a native one. */
+  it("needs a tier on a gateway route that can pass one", () => {
+    expect(launchOptionRefusal(agent, pick, model)).toBe(
+      "anthropic/claude-haiku-5.5 needs a reasoning effort; pick one of its tiers.",
+    );
   });
 
   /** Unadvertised capabilities never become gateway options. */

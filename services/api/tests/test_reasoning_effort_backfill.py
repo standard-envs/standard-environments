@@ -125,6 +125,53 @@ async def test_the_backfill_stores_levels_only_on_default_trials(
     assert [again.considered, again.unreadable] == [1, [gone.trial_id]]
 
 
+async def test_the_backfill_copies_levels_a_trial_already_holds(
+    session, users, tmp_path
+) -> None:
+    """A trial ingest gave levels needs no log read; its digest still needs a row."""
+    benchmark, tasks = await _benchmark(session, 1)
+    run = await _launch(session, benchmark, tasks, tasks)
+    kept = await _default(session, run, tasks[0])
+    kept.harbor_payload = {
+        **kept.harbor_payload,
+        RETAINED_REASONING_EFFORTS_KEY: ["medium"],
+    }
+    await session.flush()
+    digest = kept.evaluation_config_digest
+    resolve = _resolver({}, tmp_path)
+
+    preview = await backfill_reasoning_efforts(session, resolve, dry_run=True)
+    assert preview.found == [kept.trial_id]
+    assert await observed_efforts(session, [digest]) == {}
+
+    report = await backfill_reasoning_efforts(session, resolve)
+    assert report.found == [kept.trial_id] and report.unreadable == []
+    assert await observed_efforts(session, [digest]) == {digest: ("medium",)}
+    assert (await backfill_reasoning_efforts(session, resolve)).considered == 0
+
+
+async def test_the_backfill_reads_logs_with_no_transaction_open(
+    session, users, tmp_path
+) -> None:
+    """A slow artifact read holds no database connection."""
+    benchmark, tasks = await _benchmark(session, 1)
+    run = await _launch(session, benchmark, tasks, tasks)
+    trial = await _default(session, run, tasks[0])
+    inner = _resolver(
+        {trial.trial_id: _log(tmp_path / "a", trial, CLAUDE_SESSION)}, tmp_path
+    )
+    open_during_read: list[bool] = []
+
+    async def resolve(trial_id: UUID) -> ResolvedTrialArtifacts | None:
+        """Note whether the session holds a transaction as a read starts."""
+        open_during_read.append(session.in_transaction())
+        return await inner(trial_id)
+
+    await backfill_reasoning_efforts(session, resolve)
+
+    assert open_during_read == [False]
+
+
 async def test_the_backfill_resumes_after_a_trial_and_stops_at_a_limit(
     session, users, tmp_path
 ) -> None:

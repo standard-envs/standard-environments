@@ -811,7 +811,9 @@ and OpenCode, Pi and trials whose retained files were purged have none to read, 
 `default effort`; the completed-runs view's old "Not recorded" for an unresolved default now
 reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
 a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
-digest rows, then marks every stored page that shows a default effort for a rebuild.
+digest rows, then marks every stored page that shows a default effort for a rebuild. A trial that
+already holds levels is not read again; they are copied to its digest. A replay records a trial's
+levels under its digest the same way.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.

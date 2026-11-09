@@ -14,7 +14,7 @@ from test_custom_benchmark_leaderboard import _launch, _read
 from test_custom_benchmark_rounds_api import FINISHED, OWNER, _benchmark, _trial
 from test_leaderboard_model_groups import _body, _group, _settings, _setup_row, _url
 
-from ge_api.db.tables import ConfigurationObservedEfforts, Trial
+from ge_api.db.tables import ConfigurationObservedEfforts, Job, Trial
 from ge_api.services import results
 from ge_api.services.effective_effort import (
     DEFAULT_EFFORT_LABEL,
@@ -143,6 +143,30 @@ async def test_ingest_stores_no_level_for_an_explicit_request(session, users) ->
         sa.select(sa.func.count()).select_from(ConfigurationObservedEfforts)
     )
     assert count == 0
+
+
+async def test_a_replayed_trial_labels_its_configuration_too(session, users) -> None:
+    """A replay gives an old trial its levels, so the digest boards read gets them."""
+    trial = await _ingest_claude(session, users, efforts=())
+    digest = trial.evaluation_config_digest
+    job = Job(job_id=uuid4(), harbor_payload={})
+    assert await observed_efforts(session, [digest]) == {}
+    evidence = results._TrialEvidence(
+        authority="host_attested",
+        retained_metrics={"total_cost_usd": 0.1},
+        reasoning_efforts=("medium",),
+    )
+
+    await results._backfill_replayed_usage(
+        session,
+        job,
+        [results._TrialCandidate({"id": str(trial.trial_id)}, evidence)],
+        None,
+        None,
+    )
+
+    assert trial.harbor_payload[results.RETAINED_REASONING_EFFORTS_KEY] == ["medium"]
+    assert await observed_efforts(session, [digest]) == {digest: ("medium",)}
 
 
 async def _ran(session, run, task, levels, *, request=PROVIDER_DEFAULT, at=FINISHED):

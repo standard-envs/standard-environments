@@ -253,10 +253,7 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
         session,
         str(launcher),
         version="0.155.0",
-        slugs=[
-            ("gpt-5.4-mini", ["low", "medium", "high", "xhigh"]),
-            ("gpt-5.5", ["low", "medium", "high", "xhigh"]),
-        ],
+        slugs=["gpt-5.4-mini", "gpt-5.5"],
     )
     created = await client.post(
         "/run-groups",
@@ -264,6 +261,7 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
             "matrix-source",
             run={
                 "models": ["openai/gpt-5.4-mini", "openai/gpt-5.5"],
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),
@@ -939,6 +937,7 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
                     {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
                 ],
                 "gateway": "litellm",
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),
@@ -1002,6 +1001,7 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
                     {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
                 ],
                 "gateway": "litellm",
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),

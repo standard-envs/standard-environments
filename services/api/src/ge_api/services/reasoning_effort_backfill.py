@@ -14,7 +14,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import Trial
+from ge_api.db.tables import ConfigurationObservedEfforts, Trial
 from ge_api.services.effective_effort import record_observed_efforts
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
@@ -62,12 +62,23 @@ def logging_harnesses() -> list[str]:
 
 
 def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
-    """The trials this backfill reads: a default request, a logging harness, no level
-    stored yet (an empty list counts: it records that the logs were read)."""
-    return (
-        Trial.evaluation_config["reasoning_effort"].astext == PROVIDER_DEFAULT,
+    """A default request with no level stored on a logging harness (an empty list means
+    the logs were read), or with stored levels its digest does not hold yet."""
+    stored = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
+    uncopied = sa.and_(
+        stored != sa.text("'[]'::jsonb"),
+        Trial.evaluation_config_digest.is_not(None),
+        ~sa.exists().where(
+            ConfigurationObservedEfforts.config_digest == Trial.evaluation_config_digest
+        ),
+    )
+    unread = sa.and_(
         Trial.agent_name.in_(harnesses),
         ~Trial.harbor_payload.has_key(RETAINED_REASONING_EFFORTS_KEY),
+    )
+    return (
+        Trial.evaluation_config["reasoning_effort"].astext == PROVIDER_DEFAULT,
+        sa.or_(unread, uncopied),
     )
 
 
@@ -98,6 +109,8 @@ def logged_levels(resolved: ResolvedTrialArtifacts, harness: str) -> set[str] | 
     scan = _effort_scan(harness)
     if scan is None:
         return None
+    # No directory lists the whole run folder, nested `agent/sessions/` logs included;
+    # `test_the_backfill_stores_levels_only_on_default_trials` reads one locally.
     logs = [
         f.path
         for f in run_file_pages(resolved)(None).files
@@ -160,15 +173,35 @@ async def backfill_reasoning_efforts(
     while limit is None or done < limit:
         take = PAGE_SIZE if limit is None else min(PAGE_SIZE, limit - done)
         query = sa.select(
-            Trial.trial_id, Trial.agent_name, Trial.evaluation_config_digest
+            Trial.trial_id,
+            Trial.agent_name,
+            Trial.evaluation_config_digest,
+            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("retained"),
         ).where(*where)
         if cursor is not None:
             query = query.where(Trial.trial_id > cursor)
         rows = (await session.execute(query.order_by(Trial.trial_id).limit(take))).all()
         if not rows:
             break
-        read = await _read_page(resolve, rows, concurrency)
-        for row, levels in zip(rows, read, strict=True):
+        # A slow artifact read must not hold the page's transaction open.
+        await session.commit()
+        to_read = [row for row in rows if not row.retained]
+        read = dict(
+            zip(
+                (row.trial_id for row in to_read),
+                await _read_page(resolve, to_read, concurrency),
+                strict=True,
+            )
+        )
+        for row in rows:
+            if row.retained:
+                found.append(row.trial_id)
+                if not dry_run:
+                    await record_observed_efforts(
+                        session, row.evaluation_config_digest, row.retained
+                    )
+                continue
+            levels = read[row.trial_id]
             if isinstance(levels, BaseException):
                 logger.error(
                     "effort backfill read failed for %s: %s", row.trial_id, levels

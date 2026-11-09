@@ -234,7 +234,7 @@ Since 2026-10-02 a row whose CLI lists one slug per tier (`effort_suffix_pattern
 agy's `<base>-high|medium|low`) is folded by `parse_tab_separated` into one base whose
 efforts are the tiers listed, with no default tier; agy's `reasoning_effort` binds to
 them as codex's does (`launch_options_for` admits a bound constructor kwarg Harbor
-renders as `--effort` itself, and marks it `required` from the row's `effort_required`),
+renders as `--effort` itself, and marks it `required`, as every catalog-bound effort is),
 so a run is `--model <base> --effort <tier>` and LiteLLM prices it by base name. The same row names where a
 default run's level is read from (2026-11-09): agy states it in the slug suffix, so
 `effort_for_slug` gives the tier of a suffixed slug and a bare slug has none; Claude Code, Codex and

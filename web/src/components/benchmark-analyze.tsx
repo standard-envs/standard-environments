@@ -8,7 +8,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GEAnalysisResults } from "@/components/ge-analysis-results";
 import { AnalyzeBoard, boardNotFound, useAnalyzeBoardStatus } from "@/components/analyze-board/analyze-board";
-import { boardRowId } from "@/components/analyze-board/board-model";
+import { boardRowId, distinguish } from "@/components/analyze-board/board-model";
 import { GroupingControl, useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 import { fetchModelGroupPage, fetchModelGroupSummary, modelGroupKey, type ModelGroupPage } from "@/data/leaderboard-model-groups";
@@ -42,7 +42,7 @@ import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
-import { effortLabel } from "@/lib/effort-label";
+import { effortLabel, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
@@ -137,7 +137,7 @@ function savedGroupRowId(id: string, rows: readonly Candidate[]) {
 /** One candidate per model row of the selected leaderboard group (or per saved model group), each holding the runs it pools.
  *  Evidence the leaderboard marks `included: false` stays in on purpose: Analyze pools every graded
  *  attempt, not only complete rounds (the principal's call, okf/datasets/custom-benchmarks.md). */
-function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboardPage } | { grouping: "models"; page: ModelGroupPage }): Candidate[] {
+export function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboardPage } | { grouping: "models"; page: ModelGroupPage }): Candidate[] {
   const { page } = source;
   // A Model groups page lists every group in `items`; its unfinished ones repeat in `incomplete`.
   const listed: { row: BenchmarkLeaderboardRow; group?: { id: string; key: string; name: string } }[] = source.grouping === "models"
@@ -147,15 +147,17 @@ function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboar
     const c = row.configuration;
     return { row, group, effort: effortLabel(c), comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
   });
-  const names = rows.map(({ comparison, effort }) => configurationName(comparison, effort));
+  // Rows are keyed by provider and by whether the level was asked for, so a name two rows share gains what tells them apart.
+  const named = distinguish(rows, ({ comparison, effort }) => configurationName(comparison, effort), [
+    ({ comparison }) => comparison.model_provider,
+    ({ comparison }) => (comparison.reasoning_effort === PROVIDER_DEFAULT ? "not requested" : "requested"),
+  ]);
   // Runs are counted across the whole group only when this page holds every row; otherwise no row claims a whole run.
   const wholeGroup = page.offset === 0 && page.items.length >= page.total;
   const rowsPerRun = new Map<string, number>();
   for (const { row } of rows) for (const id of new Set(row.evidence.map((item) => item.group_id))) rowsPerRun.set(id, (rowsPerRun.get(id) ?? 0) + 1);
-  // Rows are keyed by provider too, so a name two rows share gains the provider that tells them apart.
   return rows.map(({ row, group, comparison, effort }, index) => {
-    const named = names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} · ${comparison.model_provider}`;
-    const label = group ? group.name : named;
+    const label = group ? group.name : named.get(rows[index])!;
     const id = group?.id ?? GROUPING_ROWS.standard.rowId(row.configuration_id);
     const runs = new Map<string, typeof row.evidence>();
     for (const item of row.evidence) {

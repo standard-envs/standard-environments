@@ -7,7 +7,7 @@ import inspect
 import re
 import types
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cache
 from typing import Any, Literal, Union, cast, get_args, get_origin
 
@@ -32,11 +32,13 @@ Scalar = str | int | bool
 
 #: The catalog field a bound option's choices come from (the only one today).
 CATALOG_EFFORTS = "efforts"
+#: The launch option that names a run's reasoning level.
+EFFORT_OPTION = "reasoning_effort"
 #: Gateway providers accepting each harness-declared launch option.
-GATEWAY_OPTION_PROVIDERS = {"reasoning_effort": ("openrouter",)}
+GATEWAY_OPTION_PROVIDERS = {EFFORT_OPTION: ("openrouter",)}
 #: Free strings an agent hands to the model untouched (mini-swe-agent, swe-agent):
 #: with no provider row binding them, their values are the model's catalog field.
-PASSTHROUGH_CATALOG_BINDINGS = {"reasoning_effort": CATALOG_EFFORTS}
+PASSTHROUGH_CATALOG_BINDINGS = {EFFORT_OPTION: CATALOG_EFFORTS}
 #: Row-less agents reviewed as handing that free string to the model untouched; others
 #: (cline-cli's `thinking`, antigravity-sdk's Gemini levels) map it into their own.
 PASSTHROUGH_EFFORT_HARNESSES = frozenset(
@@ -61,7 +63,7 @@ class LaunchOption:
     source: Literal["cli_flag", "env_var", "agent_option"] = "cli_flag"
     #: Set when the provider row binds the option to a catalog field (`efforts`).
     catalog_field: str | None = None
-    #: The row runs a tiered model only with a value (agy's base takes `--effort`).
+    #: A model listing tiers runs only at a level the launch names; no CLI default.
     required: bool = False
 
     @property
@@ -220,8 +222,19 @@ def _passthrough_bound(option: LaunchOption) -> LaunchOption:
     # 464 models, 2026-10-28) is in `PUBLIC_REASONING_EFFORTS`, so
     # `explicit_reasoning_effort` needs no choices here (PR 1241 review).
     return LaunchOption(
-        name=option.name, kind="enum", source=option.source, catalog_field=field
+        name=option.name,
+        kind="enum",
+        source=option.source,
+        catalog_field=field,
+        required=field == CATALOG_EFFORTS,
     )
+
+
+def _own_levels_required(option: LaunchOption) -> LaunchOption:
+    """A CLI's own closed list of reasoning levels is chosen from, like a model's."""
+    if option.name == EFFORT_OPTION and option.kind == "enum" and option.choices:
+        return replace(option, required=True)
+    return option
 
 
 @cache
@@ -252,7 +265,7 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
     for option in declared:
         field = bindings.get(option.name)
         if field is None:
-            bound.append(option)
+            bound.append(_own_levels_required(option))
             continue
         assert row is not None
         bound.append(
@@ -263,7 +276,7 @@ def launch_options_for(harness: str) -> tuple[LaunchOption, ...]:
                 default=None,
                 source=option.source,
                 catalog_field=field,
-                required=row.effort_required and field == "efforts",
+                required=field == CATALOG_EFFORTS,
             )
         )
     return tuple(bound)

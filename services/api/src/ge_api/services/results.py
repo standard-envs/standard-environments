@@ -79,10 +79,9 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
-from ge_api.services.effective_effort import record_observed_efforts
+from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
-    PROVIDER_DEFAULT,
     RETAINED_REASONING_EFFORTS_KEY,
     configuration_credential_source,
     evaluation_config,
@@ -1049,6 +1048,12 @@ async def _backfill_replayed_usage(
         if candidate.evidence.reasoning_efforts:
             payload[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
+            )
+            await record_default_efforts(
+                session,
+                trial.evaluation_config,
+                trial.evaluation_config_digest,
+                candidate.evidence.reasoning_efforts,
             )
         trial.harbor_payload = payload
         attribution = await session.get(CostAttribution, trial.trial_id)
@@ -2485,12 +2490,10 @@ async def ingest_trial_result(
                 ),
             )
         )
-    if (
-        evaluated is not None
-        and evaluated[0].get("reasoning_effort") == PROVIDER_DEFAULT
-    ):
-        # Only a configuration that left the level to the CLI is labelled from its logs.
-        await record_observed_efforts(session, evaluated[1], evidence.reasoning_efforts)
+    if evaluated is not None:
+        await record_default_efforts(
+            session, evaluated[0], evaluated[1], evidence.reasoning_efforts
+        )
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document
