@@ -41,7 +41,7 @@ omit_suffixes_from = "src/config/fetch-rules.toml"
 
 [report]
 folder = "alert-triage"
-files = ["triage.md", "decision.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
+files = ["SUMMARY.md", "decision.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
 dirs = ["evidence"]
 
 [instruction]

@@ -42,7 +42,7 @@ Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is 
 
 - **Intake** (`src/intake/`): Gmail notice to verified `event.json`, one run per Gmail message id (`run-analysis-plugin.md`, "Runs a trigger starts").
 - **`before`** (trusted, in the job, outside every sandbox): reads the GitHub App key from Secret Manager, clones the target read-only into the step's work folder, posts the opening Slack message, and returns files per role.
-- **`triage`** (role, LangGraph, no write token): a deep agent reads the alert, the clone and, with short-lived read tokens, GitHub, Cloud Monitoring and Cloud Logging. It writes `triage.md` and `decision.json`. For a level the policy gives to the fixer it also edits its clone and writes `patch.diff` and `outcome.json`; for a level the policy gives to the executor it writes `executor-prompt.md`.
+- **`triage`** (role, LangGraph, no write token): a deep agent reads the alert, the clone and, with short-lived read tokens, GitHub, Cloud Monitoring and Cloud Logging. It writes `SUMMARY.md` and `decision.json`. For a level the policy gives to the fixer it also edits its clone and writes `patch.diff` and `outcome.json`; for a level the policy gives to the executor it writes `executor-prompt.md`.
 - **`executor`** (role, Claude Code, no tokens): runs only if triage wrote `executor-prompt.md` (the `prompt_file` rule in `run-analysis-plugin.md`, "Roles"). It carries out the plan in its own copy of the clone and writes `validation.json`, `outcome.json` and `patch.diff`.
 - **`after`** (trusted): re-derives the route from `decision.json`, applies the patch to its own clone, pushes it, opens the pull request, labels the email and updates Slack.
 

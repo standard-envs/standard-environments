@@ -34,7 +34,7 @@ class Triage:
         self.input = input_value
         if self.decision is not None:
             (self.run_dir / "decision.json").write_text(json.dumps(self.decision))
-            (self.run_dir / "triage.md").write_text(REPORT)
+            (self.run_dir / "SUMMARY.md").write_text(REPORT)
         if self.status is not None:
             self.on_grade(self.status)
         return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
@@ -170,7 +170,7 @@ def test_a_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
     """A no action verdict leaves neither a prompt nor a patch."""
     run = run_for({**DECISION, "verdict": "not_affecting", "level": "L0", "signals": ["package absent"]})
     run.invoke()
-    assert sorted(p.name for p in run.out.iterdir()) == ["decision.json", "triage.md"]
+    assert sorted(p.name for p in run.out.iterdir()) == ["SUMMARY.md", "decision.json"]
 
 
 def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):

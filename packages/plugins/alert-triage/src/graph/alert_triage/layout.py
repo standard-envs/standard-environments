@@ -12,7 +12,7 @@ REPO = "repo"
 RUN_FILE = ".alert-triage/run.json"
 
 #: In a role's report folder; the plugin's `[report]` records them.
-TRIAGE = "triage.md"
+TRIAGE = "SUMMARY.md"
 EXECUTOR_PROMPT = "executor-prompt.md"
 VALIDATION = "validation.json"
 OUTCOME = "outcome.json"
