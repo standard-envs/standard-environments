@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from temporalio import workflow
-from temporalio.exceptions import ActivityError
 
 with workflow.unsafe.imports_passed_through():
-    from ge_worker.workflows.retry import THREE_ATTEMPTS
+    from ge_worker.workflows.retry import RESTART_SAFE
 
 #: Passes one execution runs before it continues as new, so its history stays short.
 PASSES_PER_EXECUTION = 100
 #: The wait before each build, so a burst of catalog commits shares one snapshot.
+# polling-allowed: event-batch CatalogSearchIndexWorkflow.run one wait after an ask
 BUILD_GAP = timedelta(seconds=60)
 
 
@@ -45,18 +45,13 @@ class CatalogSearchIndexWorkflow:
             await workflow.sleep(BUILD_GAP)
             # An ask before this line is served by the snapshot about to be read.
             self.asked = False
-            try:
-                await workflow.execute_activity(
-                    "catalog_search_build",
-                    start_to_close_timeout=timedelta(minutes=30),
-                    heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
-                    retry_policy=THREE_ATTEMPTS,
-                )
-            except ActivityError:
-                # A failed workflow reads no more signals: answer an ask first.
-                if self.asked:
-                    continue
-                raise
+            # Retried until it lands: nothing else asks again after a failed build.
+            await workflow.execute_activity(
+                "catalog_search_build",
+                start_to_close_timeout=timedelta(minutes=30),
+                heartbeat_timeout=timedelta(seconds=request.heartbeat_seconds),
+                retry_policy=RESTART_SAFE,
+            )
             if not self.asked:
                 return
         workflow.continue_as_new(request)

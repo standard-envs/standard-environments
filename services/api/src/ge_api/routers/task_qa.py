@@ -223,6 +223,8 @@ async def _disconnected(request: Request) -> None:
 
 async def _until_caller_leaves(request: Request, work: Coroutine[Any, Any, Any]) -> Any:
     """Await *work*; a caller that leaves cancels it, and with it any running query."""
+    # Review: a cancel cannot half-apply a tool. `get_session` commits only after the
+    # route returns, so the 499 below rolls the call's one transaction back.
     task = asyncio.ensure_future(work)
     gone = asyncio.ensure_future(_disconnected(request))
     try:

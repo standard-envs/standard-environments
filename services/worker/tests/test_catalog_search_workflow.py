@@ -102,8 +102,16 @@ async def test_an_ask_during_a_build_earns_exactly_one_more() -> None:
     assert builds.calls == 2
 
 
-async def test_a_failed_build_with_a_waiting_ask_builds_again() -> None:
-    """A failed workflow reads no more signals, so the ask is answered first."""
+async def test_a_build_that_keeps_failing_is_retried_until_it_lands() -> None:
+    """Nothing else asks again, and until a first build lands every search is a 503."""
+    builds = _Builds(failures=5)
+    async with _running(builds) as client:
+        await (await _ask(client)).result()
+    assert builds.calls == 6
+
+
+async def test_an_ask_during_a_failing_build_still_earns_one_more() -> None:
+    """The build that lands read its snapshot before the ask, so one more follows."""
     builds = _Builds(failures=3)
     builds.gate.clear()
     async with _running(builds) as client:
@@ -112,7 +120,7 @@ async def test_a_failed_build_with_a_waiting_ask_builds_again() -> None:
         await _ask(client)
         builds.gate.set()
         await handle.result()
-    assert builds.calls == 4
+    assert builds.calls == 5
 
 
 async def test_an_ask_after_the_last_build_starts_a_new_workflow() -> None:

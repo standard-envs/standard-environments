@@ -202,6 +202,7 @@ def test_a_seed_fixes_the_order_across_pages_and_another_changes_it(
     query = CatalogQuery(("w",), _ALL)
 
     def order(seed: str, limit: int, offset: int) -> list[UUID]:
+        """One page's task IDs for *seed*."""
         return list(index.page(query, (), seed=seed, limit=limit, offset=offset)[1])
 
     whole = order("one", 40, 0)

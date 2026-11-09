@@ -155,3 +155,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:41:37Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Build and Serving sections against catalog_search.py CatalogSearchHolder.__init__, catalog_search_build.publish_catalog_index and workflows/catalog_search.py after the review fixes. The rest of the note was not re-read."
+  details: "A failed build retries under RESTART_SAFE; leftovers go before LISTEN; a repeated digest refreshes its row."

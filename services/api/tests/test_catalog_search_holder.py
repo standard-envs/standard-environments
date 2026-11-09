@@ -128,6 +128,18 @@ async def test_a_restart_leaves_one_extracted_copy(parts, tmp_path) -> None:
     assert len(list((tmp_path / "live").iterdir())) == 1
 
 
+async def test_leftovers_are_gone_before_any_notice_can_start_a_load(tmp_path) -> None:
+    """LISTEN is live before `start`, so the sweep has to come before it."""
+    leftover = tmp_path / "live" / "old"
+    leftover.mkdir(parents=True)
+
+    CatalogSearchHolder(
+        _Sessions(), _Storage(tmp_path / "cas"), tmp_path / "live", _Asks()
+    )
+
+    assert not leftover.exists()
+
+
 async def test_no_holder_at_all_is_unavailable() -> None:
     """A process that never started serving answers the same way."""
     set_catalog_search(None)

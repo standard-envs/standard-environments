@@ -89,12 +89,13 @@ rows and objects. An empty catalog builds byte-identical files, so a repeated di
 
 Each API process extracts the newest version under `data_dir/catalog-search/` (the container's
 tmpfs), opens it and swaps one reference. A search in flight finishes on the files it holds, and a
-failed download keeps the old version serving. The API start removes any copy an earlier process
-left there (a laptop's `.ge-data` outlives each `--reload`), then awaits one load.
+failed download keeps the old version serving. Before LISTEN starts, the API removes any copy an
+earlier process left there (a laptop's `.ge-data` outlives each `--reload`), and its start awaits one load.
 
 A notice can be lost only while LISTEN reconnects or while no API is up, so each API start and each
 listener reconnect ask for a build and re-read the newest version. No timer runs, and a failed ask
-retries with failure-only backoff. A deploy therefore costs one read-only build.
+retries with failure-only backoff. A failed build retries under `RESTART_SAFE` until it lands. A
+deploy therefore costs one read-only build.
 
 With no usable index, a search answers 503 and there is no fallback to a database scan.
 
