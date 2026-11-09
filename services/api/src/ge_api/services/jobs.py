@@ -217,6 +217,7 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
     ModelGateway,
     ModelRoute,
+    ModelRouteTarget,
     ModelSelection,
     ModelTarget,
     ObservedModelUsage,
@@ -3028,6 +3029,25 @@ def _refuse_a_tiered_model_without_effort(
             )
 
 
+def _takes_a_tier(option: LaunchOption, efforts: Sequence[str]) -> bool:
+    """Whether a model's tiers include one this launch option can name."""
+    return bool(set(efforts) & set(option.choices) if option.choices else efforts)
+
+
+def _direct_target_without_effort(
+    route: ModelRoute, agent_kwargs: Mapping[str, object]
+) -> ModelRouteTarget | None:
+    """The first direct target whose CLI could take a tier its model lists, when the
+    launch named no level; the route's own fresh catalog supplied those tiers."""
+    for target in route.targets:
+        option = _effort_option(target.harness, "openrouter")
+        if option is None or option.name in agent_kwargs:
+            continue
+        if _takes_a_tier(option, target.efforts):
+            return target
+    return None
+
+
 async def _refuse_a_gateway_tier_without_effort(
     catalogs: ModelCatalogService | None,
     agents: Sequence[str],
@@ -3050,9 +3070,7 @@ async def _refuse_a_gateway_tier_without_effort(
         if catalog.freshness is not CatalogFreshness.FRESH:
             continue
         if any(
-            set(model.efforts) & set(option.choices)
-            if option.choices
-            else model.efforts
+            _takes_a_tier(option, model.efforts)
             for model in catalog.models
             if model.harbor_model_name == gateway_model and model.available
         ):
@@ -3958,6 +3976,14 @@ async def submit_task_job(
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
+            )
+        missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
+        if missing_level is not None:
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused(
+                f"{missing_level.harness} needs a reasoning effort for "
+                f"{missing_level.harbor_model_name}; a direct OpenRouter target "
+                "cannot carry one, so launch it through the gateway"
             )
         route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(

@@ -179,3 +179,71 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because dataset-loading-pipeline.md changed. Searched this note for job-submit and --reasoning-effort, with no hits; its body was not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:21Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against jobs.py's _direct_target_without_effort and direct_openrouter_gateway.py's prepare_run; the rest of each note was not re-read."
+  details: "A direct OpenRouter target whose model lists a tier its CLI could take is refused, using the catalog that route already fetches."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:21Z"
+  kind: reread
+  status: pass
+  method: "Read the edited passages against jobs.py's _direct_target_without_effort and direct_openrouter_gateway.py's prepare_run; the rest of each note was not re-read."
+  details: "A direct OpenRouter target whose model lists a tier its CLI could take is refused, using the catalog that route already fetches."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/adrs/adr-0003-provider-neutral-model-gateway.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T23:07:22Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for ModelRouteTarget, _direct_target_without_effort and 'direct OpenRouter target'. The change adds one defaulted field and one launch refusal; the note bodies were not read."

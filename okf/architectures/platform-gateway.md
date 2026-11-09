@@ -648,7 +648,7 @@ OpenRouter advertises `reasoning_effort`; an absent effort list offers no choice
 The launch form intersects that list with the harness's declared choices. The
 pinned LiteLLM maps `max` to `xhigh`, so `max` is excluded until it can be transmitted
 unchanged. Since 2026-11-09 a launch on a route that can pass a level must name one
-(`_refuse_a_gateway_tier_without_effort`); a route that cannot keeps the harness default. Since 2026-10-19 the
+(`_refuse_a_gateway_tier_without_effort`); a route that cannot keeps the harness default, except a direct OpenRouter target whose model lists a tier its CLI could take (`ModelRouteTarget.efforts`), which is refused with a pointer to the gateway. Since 2026-10-19 the
 catalog also keeps OpenRouter's `reasoning.default_effort` (dropped when it is a tier
 not offered, such as `max`), and a launch freezes it on the job's route, so a run
 with no chosen effort reads `model default: <effort>`. Reselecting a model

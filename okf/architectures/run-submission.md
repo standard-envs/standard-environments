@@ -775,7 +775,10 @@ is requested), and a failed list is refused with its reason. Since 2026-11-09 a 
 names its reasoning level: on every lane and credential, a CLI that lists its own levels
 (Claude Code among them) or a model listed with tiers is refused without one
 (`_refuse_a_tiered_model_without_effort`, and `_refuse_a_gateway_tier_without_effort` on
-a gateway route whose CLI can pass one), so nothing new is left to a CLI's default. A
+a gateway route whose CLI can pass one), so nothing new is left to a CLI's default. A direct
+OpenRouter target cannot carry a tier-bound level, so a CLI that could take a tier its model lists
+is refused there and launches through the gateway instead (`_direct_target_without_effort`, read
+from the catalog that route already fetches with the user's key). A
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
 cannot pass a level has nothing to choose and runs as before; so do a judge's effort and
 an option named `thinking` (Pi, Cline), which this rule does not cover. Every launch goes through

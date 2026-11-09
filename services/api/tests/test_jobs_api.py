@@ -7780,6 +7780,81 @@ async def test_an_exact_single_target_carries_agent_options(
     ]
 
 
+async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A direct OpenRouter target follows the launch rule; it says the route cannot
+    carry a level, and a model listing no tiers still runs."""
+
+    class TieredGateway(_PreparedOpenRouterGateway):
+        """Reports the tiers the key's catalog lists for one model."""
+
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            """The prepared route, with that model's tiers on its target."""
+            route = await super().prepare_run(
+                selection, credential, ceiling, spent_usd=spent_usd
+            )
+            tiered = "openai/gpt-5.4"
+            return replace(
+                route,
+                targets=tuple(
+                    replace(
+                        target,
+                        efforts=(
+                            ("low", "high")
+                            if target.provider_model_id == tiered
+                            else ()
+                        ),
+                    )
+                    for target in route.targets
+                ),
+            )
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = TieredGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(task.task_id),
+        "credential_id": created.json()["credential_id"],
+        "n_attempts": 1,
+    }
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "a direct OpenRouter target cannot carry one" in refused.text
+    assert len(gateway.finished) == 1
+
+    tierless = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert tierless.status_code == 202, tierless.text
+
+
 @pytest.mark.parametrize("own_key_routing", [True, False])
 async def test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route(
     client, api_app, session, task, tmp_path, own_key_routing
