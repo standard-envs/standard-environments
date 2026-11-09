@@ -15,7 +15,7 @@ RUN set -eux; \
     apt-get update; \
     apt-get install --no-install-recommends -y git; \
     rm -rf /var/lib/apt/lists/*; \
-    curl -fsSL -o /tmp/mcp.tar.gz "https://github.com/github/github-mcp-server/releases/download/v${GITHUB_MCP_VERSION}/github-mcp-server_Linux_x86_64.tar.gz"; \
+    curl -fsSL --retry 8 -o /tmp/mcp.tar.gz "https://github.com/github/github-mcp-server/releases/download/v${GITHUB_MCP_VERSION}/github-mcp-server_Linux_x86_64.tar.gz"; \
     echo "${GITHUB_MCP_SHA256}  /tmp/mcp.tar.gz" | sha256sum -c -; \
     tar -xzf /tmp/mcp.tar.gz -C /usr/local/bin github-mcp-server; \
     rm -f /tmp/mcp.tar.gz; \
