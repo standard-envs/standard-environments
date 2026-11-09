@@ -1440,7 +1440,7 @@ describe("BenchmarkDetail", () => {
     expect(within(table).queryByText("2 unresolved")).not.toBeInTheDocument();
     expect(within(table).getByText("anthropic/claude-sonnet-5")).toBeInTheDocument();
     expect(within(table).getByText("claude-code")).toBeInTheDocument();
-    expect(within(table).getByText("Not recorded", { selector: "td" })).toBeInTheDocument();
+    expect(within(table).getByText("default effort", { selector: "td" })).toBeInTheDocument();
     expect(within(table).queryByRole("columnheader", { name: "Configuration" })).not.toBeInTheDocument();
     expect(within(table).queryByText("Not comparable")).not.toBeInTheDocument();
     expect(within(table).getByText("openrouter/inclusionai/ling-3.0 + anthropic/claude-opus-5 + google/gemini-3")).toBeInTheDocument();

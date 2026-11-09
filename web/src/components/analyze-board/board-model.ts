@@ -1,4 +1,5 @@
 import type { Board, BoardConfiguration, BoardMetric } from "@/data/analyze-board";
+import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 type Cell = Board["cells"][number];
 type ConfigRow = Board["configs"][number];
@@ -121,19 +122,16 @@ export function distinguish<T>(items: readonly T[], base: (item: T) => string, p
   return name;
 }
 
-/** The effort a run group stores when it left the choice to the provider (`PROVIDER_DEFAULT` in evaluation_config.py). */
-const PROVIDER_DEFAULT = "provider_default";
-
 /** Model and effort, the name a run group goes by on the board. */
-export function labelFor(c: { model: string; effort: string | null }): string {
-  return [modelShort(c.model), effortLabel(c.effort)].filter(Boolean).join(" ");
+export function labelFor(c: { model: string; effort: string | null; effort_label?: string }): string {
+  return [modelShort(c.model), effortName(c.effort, c.effort_label)].filter(Boolean).join(" ");
 }
 
-/** An effort as the board names it: a known level as is, the provider's default by that name, any other as thinking. */
-function effortLabel(effort: string | null): string {
+/** An effort as the board names it: a known level as is, a default by the level it ran at (`shown`, else the shared label), any other as thinking. */
+function effortName(effort: string | null, shown?: string): string {
   if (!effort) return "";
   if (EFFORTS.includes(effort)) return effort;
-  if (effort === PROVIDER_DEFAULT) return "default effort";
+  if (effort === PROVIDER_DEFAULT) return shown ?? DEFAULT_EFFORT_LABEL;
   return `thinking ${effort.replaceAll("_", " ")}`;
 }
 
@@ -245,7 +243,7 @@ export function buildModel(d: Board): Model {
   // a model group's saved name last, so a model board's rows go by their model too.
   // Review finding (PR 1418, Standard rows lose their saved names) does not hold: only a model group's
   // row carries `name` (`_selection` in analyze_stats.py), so Standard rows read as they did before.
-  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => cfg[id].name ?? null, (id) => id]));
+  const label: Record<string, string> = Object.fromEntries(distinguish(ids, (id) => labelFor(cfg[id]), [(id) => cfg[id].harness, (id) => cfg[id].provider, (id) => cfg[id].harness_version, (id) => cfg[id].model, (id) => cfg[id].name ?? null, (id) => (cfg[id].effort === PROVIDER_DEFAULT ? "not requested" : "requested"), (id) => id]));
   /** Run group *id*'s mean reward, or -1 when it has none, for sorting. */
   const reward = (id: string) => cfgIdx.get(`reward|${id}`)?.mean ?? -1;
   return {

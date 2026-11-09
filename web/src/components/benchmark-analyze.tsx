@@ -42,6 +42,7 @@ import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { runGroupsQuery } from "@/data/run-groups-hooks";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
+import { effortLabel } from "@/lib/effort-label";
 
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
@@ -58,6 +59,8 @@ interface Candidate {
   trialIds?: string[];
   /** The model row these metrics are compared under, ahead of each run's own settings. */
   comparison?: Record<string, unknown>;
+  /** The effort to show for that row; `comparison` keeps the request it is matched on. */
+  effort?: string;
   /** A model row's contributing runs, each selectable on its own. */
   children?: Candidate[];
   /** A saved model group's name, on a Model groups row. */
@@ -111,7 +114,7 @@ async function candidates(source: BenchmarkSource, signal: AbortSignal, userId: 
   if (source.kind === "dataset") {
     const page = await fetchAllDatasetLeaderboard(source.id, signal);
     rows.push(...(page?.items ?? []).flatMap((r) => {
-      const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: r.configuration.reasoningEffort })} · Round ${r.roundNumber}`;
+      const label = `${configurationName({ model: r.configuration.modelName, harness: r.configuration.harness, harness_version: r.configuration.harnessVersion, reasoning_effort: effortLabel(r.configuration) })} · Round ${r.roundNumber}`;
       return r.roundId ? [{
         id: r.roundId, launchable: true, target: { kind: "round" as const, roundId: r.roundId },
         label, configurationLabel: label, groupingKey: r.roundId, tasks: [], completion: `${r.taskCount} completed tasks`,
@@ -142,15 +145,15 @@ function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboar
     : [...source.page.items, ...source.page.incomplete].map((row) => ({ row }));
   const rows = listed.map(({ row, group }) => {
     const c = row.configuration;
-    return { row, group, comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
+    return { row, group, effort: effortLabel(c), comparison: { model: c.modelName, model_provider: c.modelProvider, reasoning_effort: c.reasoningEffort, harness: c.harness, harness_version: c.harnessVersion } };
   });
-  const names = rows.map(({ comparison }) => configurationName(comparison));
+  const names = rows.map(({ comparison, effort }) => configurationName(comparison, effort));
   // Runs are counted across the whole group only when this page holds every row; otherwise no row claims a whole run.
   const wholeGroup = page.offset === 0 && page.items.length >= page.total;
   const rowsPerRun = new Map<string, number>();
   for (const { row } of rows) for (const id of new Set(row.evidence.map((item) => item.group_id))) rowsPerRun.set(id, (rowsPerRun.get(id) ?? 0) + 1);
   // Rows are keyed by provider too, so a name two rows share gains the provider that tells them apart.
-  return rows.map(({ row, group, comparison }, index) => {
+  return rows.map(({ row, group, comparison, effort }, index) => {
     const named = names.indexOf(names[index]) === names.lastIndexOf(names[index]) ? names[index] : `${names[index]} · ${comparison.model_provider}`;
     const label = group ? group.name : named;
     const id = group?.id ?? GROUPING_ROWS.standard.rowId(row.configuration_id);
@@ -164,12 +167,12 @@ function rowCandidates(source: { grouping: "standard"; page: BenchmarkLeaderboar
     const target: AnalysisTarget = only ? { kind: "run_group", groupId: only } : { kind: "jobs", jobIds: [...new Set(row.evidence.map((item) => item.job_id))], trialIds: [...new Set(row.evidence.map((item) => item.trial_id))].sort() };
     // A run that launched several targets pools into several rows, so its id is scoped to the row.
     const children = [...runs].map(([groupId, evidence]): Candidate => ({
-      id: `${id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison,
+      id: `${id}/run:${groupId}`, launchable: false, target: { kind: "run_group", groupId }, trialIds: evidence.map((item) => item.trial_id), comparison, effort,
       label: `${label} · run ${groupId.slice(0, 8)}`, configurationLabel: label, groupingKey: groupId,
       tasks: [...new Set(evidence.map((item) => item.task_name))], completion: `${evidence.length} graded attempts`, date: "", configuration: null,
     }));
     return {
-      id, launchable: false, target, trialIds: row.evidence.map((item) => item.trial_id), comparison, children, ...(group ? { groupName: group.name } : {}),
+      id, launchable: false, target, trialIds: row.evidence.map((item) => item.trial_id), comparison, effort, children, ...(group ? { groupName: group.name } : {}),
       label, configurationLabel: label, groupingKey: group?.key ?? row.configuration_id, tasks: [...new Set(row.evidence.map((item) => item.task_name))],
       completion: `${row.evidence.length} graded attempts · ${row.covered_tasks}/${row.task_count} tasks`, date: "",
       configuration: { configurationId: row.configuration_id, originalConfigurations: row.original_configurations },
@@ -279,7 +282,7 @@ function ModelRowSelector({ rows, groups = false, filter, launchable, viewing, o
     return <>
       <td className="py-2 pr-3">{row.groupName ? <span className="block font-medium">{row.groupName}</span> : null}{String(displayModelName(row.comparison?.model) ?? "")}<span className="block text-xs text-muted">{String(row.comparison?.model_provider ?? "")}</span></td>
       <td className="py-2 pr-3">{String(row.comparison?.harness ?? "")} / {String(row.comparison?.harness_version ?? "")}</td>
-      <td className="py-2 pr-3">{String(row.comparison?.reasoning_effort ?? "")}</td>
+      <td className="py-2 pr-3">{row.effort ?? String(row.comparison?.reasoning_effort ?? "")}</td>
       <td className="whitespace-nowrap py-2 pr-3">{row.completion}</td>
     </>;
   }

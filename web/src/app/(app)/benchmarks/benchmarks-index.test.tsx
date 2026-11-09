@@ -386,7 +386,7 @@ describe("BenchmarksPage", () => {
       "Mean so far 0.6840",
     );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
-      'Judge: claude-code/claude-haiku-4-5-20251001 · provider_default (479) · Options: reasoning_effort="xhigh"',
+      'Judge: claude-code/claude-haiku-4-5-20251001 · default effort (479) · Options: reasoning_effort="xhigh"',
     );
     expect(screen.getByRole("region", { name: "Incomplete benchmark round" })).toHaveTextContent(
       "Credential route: byo_oauth · Judge route: byo_api_key (anthropic)",

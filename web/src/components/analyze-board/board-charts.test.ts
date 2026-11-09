@@ -837,6 +837,20 @@ it("names a provider's default effort in words, not as its stored value", () => 
   expect(labelFor({ model: "claude-haiku-5-5", effort: "provider_default" })).toBe("Haiku 5.5 default effort");
 });
 
+it("names a default by the level its runs ran at, and an explicit request as requested", () => {
+  expect(labelFor({ model: "claude-haiku-5-5", effort: "provider_default", effort_label: "medium" })).toBe("Haiku 5.5 medium");
+  expect(labelFor({ model: "claude-haiku-5-5", effort: "provider_default", effort_label: "Mixed (low, medium)" })).toBe("Haiku 5.5 Mixed (low, medium)");
+  expect(labelFor({ model: "claude-haiku-5-5", effort: "high", effort_label: "medium" })).toBe("Haiku 5.5 high");
+});
+
+it("tells a default that ran at medium from a requested medium by whether it was requested", () => {
+  const [a] = stored.configurations;
+  const asked = { ...a, id: "sha256:asked", key: "asked", effort: "medium" };
+  const ran = { ...a, id: "sha256:ran", key: "ran", effort: "provider_default", effort_label: "medium" };
+  const { m } = patched({ configurations: [asked, ran] });
+  expect([m.label.asked, m.label.ran]).toEqual(["Model a medium · requested", "Model a medium · not requested"]);
+});
+
 it("prints a rate under 0.1 with a third decimal, so it neither reads as zero nor as its neighbour", () => {
   expect([0.005, 0.76, 0].map((x) => fmt("fraction", x))).toEqual(["0.005", "0.76", "0.00"]);
   // RandomBench's model groups fail 0.0121 and 0.0144 of their trials; two decimals printed both "0.01" (2026-11-02).

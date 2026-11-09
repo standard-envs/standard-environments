@@ -1,6 +1,7 @@
 "use client";
 
 import { accessFailure } from "@/lib/benchmark-cache/provider";
+import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { LeaderboardTable, Evidence, modelLabel } from "@/components/leaderboard-table";
@@ -101,7 +102,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
             <div key={row.configuration_id} className="my-3 font-mono text-xs">
               <p className={row.unfinished ? "text-muted" : undefined}>
                 {modelLabel(row.configuration)} · {row.configuration.harness} / {row.configuration.harnessVersion}
-                {" · "}{row.configuration.reasoningEffort} · {row.covered_tasks}/{row.task_count} tasks
+                {" · "}{effortLabel(row.configuration)} · {row.covered_tasks}/{row.task_count} tasks
                 {row.mean_score != null ? ` · mean ${row.mean_score.toFixed(4)}` : ""}
                 {row.pass_at_k["1"] != null ? ` · pass@1 ${(100 * row.pass_at_k["1"]).toFixed(2)}%` : ""}
               </p>

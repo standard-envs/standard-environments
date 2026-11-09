@@ -1,4 +1,5 @@
 import type { Campaign } from "@/data/campaigns-client";
+import { DEFAULT_EFFORT_LABEL, effortLabel } from "@/lib/effort-label";
 
 /** What every contributor agrees to by launching; the form says so before they do. */
 export const PUBLIC_NAME_NOTE =
@@ -6,7 +7,7 @@ export const PUBLIC_NAME_NOTE =
 
 /** The setup a campaign runs, as one line. */
 export function campaignSetupLine(campaign: Pick<Campaign, "harness" | "harnessVersion" | "provider" | "model" | "reasoningEffort">): string {
-  const effort = campaign.reasoningEffort ? ` · ${campaign.reasoningEffort}` : "";
+  const effort = campaign.reasoningEffort ? ` · ${effortLabel(campaign)}` : "";
   return `${campaign.provider}/${campaign.model} · ${campaign.harness} ${campaign.harnessVersion}${effort}`;
 }
 
@@ -40,5 +41,5 @@ export const CAMPAIGN_STATUS: Readonly<Record<string, { label: string; tone: "wa
 
 /** The reasoning effort a setup runs at; none locked means the harness's own default. */
 export function reasoningLabel(effort: string | null): string {
-  return effort ?? "default";
+  return effort ? effortLabel({ reasoningEffort: effort }) : DEFAULT_EFFORT_LABEL;
 }

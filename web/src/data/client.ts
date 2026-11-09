@@ -199,6 +199,8 @@ export const trialWireSchema = z.object({
   /* 191: the model the CLI actually ran, read from its trajectory at ingest. */
   resolved_model_name: z.string().nullable().optional().default(null),
   reasoning_effort: z.string().nullable().optional().default(null),
+  /* What to show for it: the level this trial's own log states when it was not asked. */
+  effective_reasoning_effort: z.string().nullable().optional().default(null),
   verifier_environment_mode: z.string().nullable().optional().default(null),
   task_digest: z.string().nullable().optional().default(null),
   /* Harbor's agent_info.version: a pinned release, else the version it detected. */

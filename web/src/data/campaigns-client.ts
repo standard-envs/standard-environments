@@ -127,6 +127,8 @@ const comparisonWireSchema = z.object({
       model_provider: z.string(),
       model_name: z.string(),
       reasoning_effort: z.string(),
+      // What to show for the request: the level the run group ran at.
+      effective_reasoning_effort: z.string().optional(),
       task_means: z.record(z.string(), z.number()),
     }),
   ),
@@ -222,7 +224,9 @@ export interface CampaignComparisonRow {
   readonly harnessVersion: string;
   readonly modelProvider: string;
   readonly modelName: string;
+  /** The request; print `effortLabel` of this row instead. */
   readonly reasoningEffort: string;
+  readonly effectiveReasoningEffort?: string;
   readonly taskMeans: Readonly<Record<string, number>>;
 }
 
@@ -399,6 +403,7 @@ export async function fetchCampaignComparison(campaignId: string, signal?: Abort
       modelProvider: row.model_provider,
       modelName: row.model_name,
       reasoningEffort: row.reasoning_effort,
+      effectiveReasoningEffort: row.effective_reasoning_effort,
       taskMeans: row.task_means,
     })),
   };

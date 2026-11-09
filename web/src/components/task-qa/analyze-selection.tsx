@@ -2,6 +2,7 @@
 
 import type { QaContext } from "@/data/task-qa-client";
 import { displayModelName } from "@/lib/self-hosted";
+import { DEFAULT_EFFORT_LABEL, effortLabel } from "@/lib/effort-label";
 
 /** A count with its noun in the singular when it is one. */
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -14,7 +15,7 @@ export function AnalyzeSelection({ context }: { context: QaContext }) {
   return <div className="space-y-2 text-sm" aria-label="Analyze evidence selection">
     <p><strong>{snapshot.group_name}</strong> · {count(context.group_ids.length, "run")} · {count(context.trial_ids?.length ?? 0, "graded attempt")}</p>
     {snapshot.rows.map((row) => <details key={row.id}>
-      <summary>{row.model_group ? `${row.model_group} · ` : ""}{displayModelName(row.configuration.model_name)} · {row.configuration.reasoning_effort ?? "default effort"} · {count(row.trial_ids.length, "attempt")}</summary>
+      <summary>{row.model_group ? `${row.model_group} · ` : ""}{displayModelName(row.configuration.model_name)} · {effortLabel({ reasoningEffort: row.configuration.reasoning_effort }) || DEFAULT_EFFORT_LABEL} · {count(row.trial_ids.length, "attempt")}</summary>
       <p className="text-xs text-muted">{row.configuration.model_provider} · {row.configuration.harness}@{row.configuration.harness_version ?? "unspecified"}</p>
       <ul className="text-xs">{row.run_ids.map((id) => <li key={id}>Run {id}</li>)}</ul>
     </details>)}

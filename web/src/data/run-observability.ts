@@ -45,8 +45,8 @@ function measured(value: number | null, source: string) {
 
 // execution_lane retains the submitted runner separately from the Harbor environment type.
 // Only fields exposed by the job API participate; this is not its full internal fingerprint.
-const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
-const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
+const configurationFields = ["agent_name", "reasoning_effort", "effective_reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
+const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, effective_reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
   started_at: z.string().nullish(), finished_at: z.string().nullish(),
   failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish(),

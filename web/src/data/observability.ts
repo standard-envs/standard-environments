@@ -111,9 +111,10 @@ function canonicalConfiguration(value: unknown): unknown {
   return value;
 }
 
-/** "model · harness@version · effort" for a configuration key's fields; the requested version first, then what the agent reported. */
-export function configurationName(c: Record<string, unknown>): string {
-  return `${displayModelName(c.model) ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${c.reasoning_effort ?? "unknown effort"}`;
+/** "model · harness@version · effort" for a configuration key's fields; the requested version first, then what the agent reported.
+ *  *effort* is the level to print when the key's own `reasoning_effort` is only the request. */
+export function configurationName(c: Record<string, unknown>, effort?: string): string {
+  return `${displayModelName(c.model) ?? "Unresolved model"} · ${c.harness ?? "Unknown harness"}@${c.harness_version ?? c.reported_agent_version ?? c.agent_version ?? "unknown version"} · ${effort ?? c.reasoning_effort ?? "unknown effort"}`;
 }
 
 /** Key on the requested target so a failed launch slot and its scored trials share one configuration; saved rows without it keep their recorded fields. */
@@ -124,7 +125,7 @@ export function configurationKey(e: ExecutionMetrics): string {
   // recorded field, reported ones included, so it never shares a key with a requested-target row of the
   // same target. Renaming it to the requested shape would drop the reported split saved rows rely on;
   // that grouping change is the principal's call.
-  const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest"));
+  const configuration = Object.fromEntries(Object.entries(e.configuration).filter(([key]) => key !== "task_digest" && key !== "effective_reasoning_effort"));
   return JSON.stringify(canonicalConfiguration({ harness: e.harness, model: e.model, ...configuration }));
 }
 

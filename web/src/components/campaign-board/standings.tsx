@@ -7,6 +7,7 @@ import type { CampaignComparisonRow } from "@/data/campaigns-client";
 import { campaignSetupLine } from "@/lib/campaign-copy";
 import type { CampaignStanding } from "@/lib/campaign-standing";
 import { cn } from "@/lib/utils";
+import { effortLabel } from "@/lib/effort-label";
 
 /** *place* as a word people say: 1st, 2nd, 3rd, 11th. */
 export function placeLabel(place: number): string {
@@ -16,7 +17,7 @@ export function placeLabel(place: number): string {
 
 /** A run group's setup as one line. */
 function runName(run: CampaignComparisonRow): string {
-  return campaignSetupLine({ ...run, provider: run.modelProvider, model: run.modelName });
+  return campaignSetupLine({ ...run, reasoningEffort: effortLabel(run), provider: run.modelProvider, model: run.modelName });
 }
 
 /** The team's move on the ladder since the last tile landed. */

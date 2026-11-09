@@ -1,6 +1,7 @@
 "use client";
 
 import { RowLink } from "@/components/ui/row-link";
+import { effortLabel } from "@/lib/effort-label";
 import { taskPageHref } from "@/lib/task-links";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { leaderboardCostLabel, leaderboardDurationLabel, leaderboardRoundUsageCells, leaderboardTokenLabel, leaderboardUsageTitle } from "@/lib/leaderboard-usage";
@@ -139,7 +140,7 @@ export function LeaderboardTable({ rows, benchmarkId, ownerKind = "custom", mode
                   {modelGroups && <td className="p-2">{row.model_group_name}</td>}
                   <td className="p-2">{modelLabel(row.configuration)}</td>
                   <td className="p-2">{row.configuration.harness} / {row.configuration.harnessVersion}</td>
-                  <td className="p-2">{row.configuration.reasoningEffort}</td>
+                  <td className="p-2">{effortLabel(row.configuration)}</td>
                   <td className="p-2" title={row.mean_score?.toFixed(12)}>
                     {row.mean_score?.toFixed((displayedRanks.get(row.mean_score.toFixed(4))?.size ?? 0) > 1 ? 12 : 4)}
                   </td>
