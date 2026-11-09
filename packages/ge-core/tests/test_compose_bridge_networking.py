@@ -485,7 +485,30 @@ def test_an_exposed_service_the_egress_sidecar_joins_is_refused(tmp_path):
 def test_egress_controlled_phases_follow_harbors_network_plan(tmp_path, toml, phases):
     """A phase gets the sidecar when any policy Harbor starts it with is not public."""
     (tmp_path / "task.toml").write_text(BASE + toml)
+    (tmp_path / "tests").mkdir()  # a separate verifier builds from its own Dockerfile
+    (tmp_path / "tests" / "Dockerfile").write_text("FROM alpine:3.22\n")
     assert egress_controlled_phases(tmp_path) == phases
+
+
+@pytest.mark.parametrize(
+    "service", ["cap_add: [NET_ADMIN]", "privileged: true"], ids=["net-admin", "priv"]
+)
+def test_a_separate_step_verifier_answers_for_its_own_tests_folder(tmp_path, service):
+    """A step verifier built from steps/<name>/tests carries that step's network."""
+    from ge_core.harbor.task_compose import validate_task_compose
+
+    (tmp_path / "task.toml").write_text(
+        BASE + "[[steps]]\nname='one'\n"
+        "[steps.verifier]\nenvironment_mode='separate'\n"
+        "[steps.verifier.environment]\nnetwork_mode='no-network'\n"
+    )
+    tests = tmp_path / "steps" / "one" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "Dockerfile").write_text("FROM alpine:3.22\n")
+    (tests / "docker-compose.yaml").write_text(f"services:\n  main:\n    {service}\n")
+    assert egress_controlled_phases(tmp_path) == {"steps/one/tests"}
+    with pytest.raises(ValueError, match="egress sidecar"):
+        validate_task_compose(tmp_path)
 
 
 async def test_runtime_refuses_an_exposed_service_under_egress(tmp_path, monkeypatch):
