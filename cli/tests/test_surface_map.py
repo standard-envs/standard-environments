@@ -367,6 +367,47 @@ def test_every_copy_of_a_module_name_stays_a_source() -> None:
     assert {first, second} <= _map({first: "a = 1\n", second: "a = 1\n"}, {}).sources
 
 
+@pytest.mark.parametrize(
+    ("old_text", "new_text"),
+    [
+        ("/archive", "/download"),
+        ('get("/versions/{version}/archive', 'post("/versions/{version}/archive'),
+    ],
+)
+def test_a_moved_route_is_found_when_a_sibling_keeps_its_key(
+    old_text: str, new_text: str
+) -> None:
+    """Two-segment keys repeat, so routes are compared whole before being reduced."""
+    router = "services/api/src/ge_api/routers/harnesses.py"
+    caller = "services/api/tests/test_caller.py"
+    before = (
+        'router = APIRouter(prefix="/harnesses")\n\n'
+        '@router.get("/versions/{version}/archive")\n'
+        "async def read_archive(version): ...\n\n"
+        '@router.get("/versions/{version}/file")\n'
+        "async def read_file(version): ...\n"
+    )
+    after = before.replace(old_text, new_text)
+
+    def call(leaf: str) -> str:
+        """A test calling one route under the shared key."""
+        url = f"/harnesses/versions/{{v}}/{leaf}"
+        return f'def test_it(client):\n    client.get(f"{url}")\n'
+
+    rare = {f"services/api/src/ge_api/rare_{n}.py": "x = 1\n" for n in range(3)}
+    imports = "".join(f"from ge_api import rare_{n}\n" for n in range(3))
+    current = _map(
+        {router: after, **rare},
+        {
+            caller: imports + call("archive"),
+            "services/api/tests/test_one.py": call("file"),
+            "services/api/tests/test_two.py": call("file"),
+        },
+    )
+    assert router not in current.aimed()[caller]
+    assert caller in _chosen(current, sm.change_in(router, before, after))
+
+
 def test_deleting_an_empty_module_changes_behaviour() -> None:
     """A test importing it now fails to collect, so it has to run."""
     assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently

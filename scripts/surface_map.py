@@ -212,8 +212,15 @@ def _router_prefixes(module: ast.Module) -> dict[str, str]:
     return found
 
 
+def _route_key(url: str) -> str:
+    """The `/a/b` key of *url*, its first two literal segments; "" when it has none."""
+    literal = [part for part in url.split("/") if part and part[0] != "{"]
+    return "/" + "/".join(literal[:2]) if literal else ""
+
+
 def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
-    """Each route handler of a router module: its `/a/b` keys and the names it uses."""
+    """Each route handler of a router module: its `/a/b` keys, its whole routes and the
+    names it uses."""
     prefixes = _router_prefixes(module)
     if not prefixes:
         return {}
@@ -228,7 +235,7 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
     for node in ast.walk(module):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        keys: set[str] = set()
+        routes: set[str] = set()
         for decorator in node.decorator_list:
             first = (
                 decorator.args[0]
@@ -243,15 +250,13 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
                 and isinstance(first.value, str)
             ):
                 prefix = prefixes.get(_name_of(decorator.func.value), "")
-                literal = [
-                    p for p in (prefix + first.value).split("/") if p and p[0] != "{"
-                ]
-                if literal:
-                    keys.add("/" + "/".join(literal[:2]))
+                routes.add(f"{decorator.func.attr} {prefix + first.value}")
+        keys = {_route_key(route.partition(" ")[2]) for route in routes} - {""}
         if keys:
             uses = _references(node)
             handlers[node.name] = {
                 "keys": sorted(keys),
+                "routes": sorted(routes),
                 "uses": sorted(
                     uses | {aliases[name] for name in uses & aliases.keys()}
                 ),
@@ -739,13 +744,13 @@ def _with_public_callers(
     return grown
 
 
-def _route_keys(source: str | None) -> set[str]:
-    """The `/a/b` keys of the routes *source* declares."""
+def _routes(source: str | None) -> set[str]:
+    """The method and URL of every route *source* declares."""
     try:
         handlers = _handlers(ast.parse(source or ""))
     except (SyntaxError, ValueError, RecursionError):
         return set()
-    return {key for handler in handlers.values() for key in handler["keys"]}
+    return {route for handler in handlers.values() for route in handler["routes"]}
 
 
 def _reordered(old: dict[str, _Unit], new: dict[str, _Unit]) -> list[str]:
@@ -839,7 +844,11 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         classes=frozenset(classes),
         fields=frozenset(fields),
         gone=after is None,
-        routes=frozenset(_route_keys(before) - _route_keys(after)),
+        routes=frozenset(
+            _route_key(route.partition(" ")[2])
+            for route in _routes(before) - _routes(after)
+        )
+        - {""},
     )
 
 
