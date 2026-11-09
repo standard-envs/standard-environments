@@ -506,7 +506,6 @@ export function Conversation({
             setShowSelectors(true);
           }}>Show selection</button>
       </div> : null}
-      <span aria-live="polite" className="min-w-0 truncate text-xs text-muted">{status}</span>
       <ConversationExports sessionId={sessionId} artifacts={row?.artifacts ?? []} evidence={evidence} />
     </div>
   );
@@ -552,7 +551,7 @@ export function Conversation({
         </aside> : null}
         {evidence ? <SelectorDivider ref={selectorDivider} controlsId={selectorsId} hidden={!selectorsOpen || compact}
           width={selectorWidth} maximum={selectorMaximum} resize={resizeSelectors} /> : null}
-        <div className={`paper ${styles.chatPaper} ${styles.conversation}`}>
+        <div className={`${styles.terminal} ${styles.conversation}`}>
           {row?.prompt_selection_error ? <p role="alert" className="p-3 text-sm text-err">Could not load current prompt selection: {row.prompt_selection_error} <button onClick={() => void query.refetch()}>Retry prompt selection</button></p> : null}
         <ThreadPrimitive.Viewport className={`${styles.transcript} min-h-0 flex-1 overflow-y-auto`}>
           <div className={`${styles.column} space-y-5 px-4 py-6`}>
@@ -607,17 +606,17 @@ export function Conversation({
               {error ?? row?.error}
             </p>
           ) : null}
-          <ComposerPrimitive.Root className={`${styles.composer} rounded-2xl border border-border p-2 focus-within:border-accent focus-within:ring-2 focus-within:ring-focus focus-within:ring-offset-1`}>
+          <ComposerPrimitive.Root className={styles.composer}>
             <ComposerPrimitive.Input
               ref={composerInput}
               aria-label={`Message ${title}`}
               placeholder={plugin?.placeholder ?? (mode === "refine" ? "Describe what the selected skills should improve…" : "Ask about the selected tasks and runs…")}
               rows={1}
-              className={`${styles.composerInput} min-h-8 max-h-48 w-full resize-none overflow-y-auto bg-transparent p-1 text-sm caret-accent outline-none placeholder:text-faint`}
+              className={`${styles.composerInput} min-h-8 max-h-48 w-full resize-none overflow-y-auto bg-transparent caret-accent outline-none placeholder:text-faint`}
             />
             <div className="flex flex-wrap items-end gap-2 pt-1">
               {evidence ? <select aria-label="Message action" value={mode} disabled={active || sending || savingContext || preparing}
-                className="min-w-0 rounded-full border border-border-soft bg-panel px-3 py-1 text-xs"
+                className="min-w-0 rounded border border-border-soft bg-panel px-2 py-1 text-xs"
                 onChange={(event) => {
                   if (event.target.value === "question" || event.target.value === "refine") {
                     setMode(event.target.value);
@@ -639,6 +638,10 @@ export function Conversation({
               </div>
             </div>
           </ComposerPrimitive.Root>
+          <div className={styles.statusLine}>
+            <span aria-live="polite" className="min-w-0 truncate">{status}</span>
+            <span className="shrink-0"><kbd>enter</kbd> send  <kbd>shift+enter</kbd> newline</span>
+          </div>
           </div>
         </footer>
         </div>

@@ -227,9 +227,9 @@ collapsed, so opening it never inherits another tab's height, and its masthead b
 one slim line (`WorkspaceHeader compact`). Show details there stores natural height.
 Public benchmarks have no equivalent repository-details panel or Task QA tab, so this
 resize control is private-only.
-The conversation viewport and input use white paper with dark text in both themes.
-Assistant messages sit directly on paper; user messages use a light wash without
-separate paper mats or thick outlines.
+The conversation is one terminal-style screen in the mono family on the app's theme tokens,
+so it follows light and dark. A user message is a `>` prompt line and its answer is indented
+to the same column. Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so
 evidence reads per message rather than as a summary above the chat. Revision cards and
@@ -237,13 +237,12 @@ prompt proposals render in the transcript where they were prepared, ordered by s
 timestamps (`timeline.tsx`): a revision follows the last saved turn at or before its
 `created_at`, and one with no timestamp yet is the newest item. The current revision is
 open and takes focus; earlier ones are collapsed and mount their card on opening. The rail
-keeps the index of revisions, with a link to each inline card. The header carries the
-connection status (`Connecting…` before the first stream opens, `Reconnecting…` only after
-a drop; a refused stream is reopened after 2 s doubling to 30 s with jitter, back to 2 s once
-it opens) and an Export menu holding the conversation bundle and trace downloads.
-The evidence controls, composer action selector, conversation status, export links,
-and Stop/Send controls retain the surrounding slate chrome. Code blocks remain
-dark, and links, errors, placeholders and keyboard focus use contrasting paper colors.
+keeps the index of revisions, with a link to each inline card. The status line under the
+composer carries the model and the connection status (`Connecting…` before the first stream
+opens, `Reconnecting…` only after a drop; a refused stream is reopened after 2 s doubling to
+30 s with jitter, back to 2 s once it opens). The header carries an Export menu holding the
+conversation bundle and trace downloads. The evidence rail and the header stay in the
+surrounding chrome.
 The single composer selects Ask a question or Refine skills without clearing its text.
 Send and Stop swap in one place, Stop showing only while a turn is queued or running.
 The composer mode and the rail's visibility and width survive switching conversations.
