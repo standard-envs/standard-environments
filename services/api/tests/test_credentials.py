@@ -357,6 +357,36 @@ def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> N
     assert found["auth.json"] == blob.strip()
 
 
+def test_cleaning_a_secret_costs_about_its_own_size() -> None:
+    """Codex security, PR 1666: a string per fragment let a crafted value cost 20x."""
+    import tracemalloc
+
+    from ge_core.scrubber import without_stray_whitespace
+
+    fragments = 1 << 18
+    secret = "ab " * fragments
+    tracemalloc.start()
+    try:
+        cleaned = without_stray_whitespace(secret)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert cleaned == "ab" * fragments
+    # One copy from `strip` and one from `translate`; `split` measured 20 times this.
+    assert peak < 3 * len(secret)
+
+
+def test_a_token_loses_every_kind_of_unicode_whitespace() -> None:
+    import sys
+
+    from ge_core.scrubber import without_stray_whitespace
+
+    every = "".join(c for c in map(chr, range(sys.maxunicode + 1)) if c.isspace())
+
+    assert without_stray_whitespace(f"sk-{every}key") == "sk-key"
+
+
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"

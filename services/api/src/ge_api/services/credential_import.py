@@ -319,6 +319,9 @@ def discover(*, include_env: bool = False) -> list[Discovered]:
     found = [*_discover_claude(), *_discover_codex()]
     if include_env:
         found.extend(_discover_env())
+    # A value saved with stray whitespace would not match its old fingerprint here.
+    # Left on purpose: production holds no import-created row (checked 2026-11-08)
+    # and Codex writes auth.json with no final newline.
     return [
         replace(item, secret=without_stray_whitespace(item.secret)) for item in found
     ]

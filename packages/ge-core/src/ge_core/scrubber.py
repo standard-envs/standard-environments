@@ -140,10 +140,19 @@ def has_credential_shape(value: str) -> bool:
     )
 
 
+#: Every code point `str.isspace` accepts. `translate` fills one buffer, where `split`
+#: would build a string per fragment and cost 20 times the value's size.
+_WHITESPACE = str.maketrans(
+    "",
+    "",
+    "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f \x85\xa0                　",
+)
+
+
 def without_stray_whitespace(secret: str) -> str:
     """Drop a paste's whitespace: all of it in a token, the ends of a JSON blob."""
     trimmed = secret.strip()
-    return trimmed if trimmed.startswith("{") else "".join(trimmed.split())
+    return trimmed if trimmed.startswith("{") else trimmed.translate(_WHITESPACE)
 
 
 def require_credential_shape(value: str) -> None:
