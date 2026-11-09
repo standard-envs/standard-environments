@@ -138,3 +138,17 @@
   status: pass
   method: "Re-read the grader and label text against triage_run, policy.route and ending.end; not the rest of the note."
   details: "A plan the grader did not pass reaches no actor; a real verdict at the no-action level goes to a person."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-09T00:44:12Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grader and patch text against triage_run, triage/graph deny list and code-review.yml's job condition; not the rest of the note."
+  details: "A failed grade removes the decision; the agent cannot write action files; the secret-bearing review skips bot branches."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-09T00:46:33Z"
+  kind: reread
+  status: pass
+  method: "Re-read the workflow-trigger text against code-review.yml's job condition; not the rest of the note."
+  details: "The review job skips alert triage's bot branches."

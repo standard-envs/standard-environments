@@ -16,6 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
+from ..layout import EXECUTOR_PROMPT, OUTCOME, PATCH
 from ..masking import MaskToolResults, masked_subagents
 from ..targets import Target
 from .decision import TriageDecision
@@ -92,7 +93,12 @@ def build_triage_agent(
     )
     deny_writes = FilesystemPermission(
         operations=["write"],
-        paths=[*(f"{mount}**" for mount in mounts), f"/{DECISION_FILE}", f"/{LOCKED_COPIES_FILE}"],
+        paths=[
+            *(f"{mount}**" for mount in mounts),
+            f"/{DECISION_FILE}",
+            f"/{LOCKED_COPIES_FILE}",
+            *(f"/{name}" for name in (EXECUTOR_PROMPT, OUTCOME, PATCH)),  # only code makes something act
+        ],
         mode="deny",
     )
     policy = load_policy(agent_dir / "policy" / "complexity.toml")

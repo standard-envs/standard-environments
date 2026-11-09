@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+from pathlib import Path
 
 import pytest
 from step_world import git, make_world, step_module
@@ -78,6 +79,16 @@ def test_code_a_pull_requests_workflows_run_is_refused():
         with pytest.raises(patch.PatchRefused, match="workflow"):
             patch.check_paths([path], protected=protected)
     patch.check_paths(["packages/plugins/code-review-notes.md"], protected=protected)
+
+
+def test_the_secret_bearing_review_skips_the_bots_branches():
+    """A reviewer holding secrets reads the PR's text, so a bot PR must not reach it."""
+    from alert_triage.targets import load_target
+    from at_support import GRAPH
+
+    workflow = (Path(__file__).parents[4] / ".github/workflows/code-review.yml").read_text()
+    prefix = load_target(GRAPH / "targets/general-environments.toml").branch_prefix
+    assert f"!startsWith(github.event.pull_request.head.ref, '{prefix}')" in workflow
 
 
 @pytest.mark.parametrize("name", ["general-environments", "ge-smoke-target"])

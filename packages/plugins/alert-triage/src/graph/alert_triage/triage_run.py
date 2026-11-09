@@ -28,7 +28,7 @@ from .monitoring.logs import LoggingClient
 from .redact import remember
 from .targets import Target, branch_name, load_target
 from .triage.decision import fix_title
-from .triage.gate import read_decision, read_plan
+from .triage.gate import DECISION_FILE, read_decision, read_plan
 from .triage.graph import build_triage_agent, triage_input
 from .triage.policy import load_policy, route
 from .triage.tools import read_tools
@@ -101,8 +101,11 @@ class TriageRun:
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")
-        passed = bool(grades) and grades[-1] == "satisfied"
-        if not passed or decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
+        if not grades or grades[-1] != "satisfied":
+            # With no decision, `after` ends the run for a person, even for a non-real verdict.
+            (out / DECISION_FILE).unlink(missing_ok=True)
+            return {"messages": messages}
+        if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}
         plan, title = read_plan(out), fix_title(decision)
         if chosen.actor == "executor":

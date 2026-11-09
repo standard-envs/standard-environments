@@ -118,6 +118,7 @@ def test_a_plan_the_grader_did_not_pass_reaches_no_actor(run_for, status):
     run.invoke()
     assert not (run.out / "patch.diff").exists() and not (run.out / "executor-prompt.md").exists()
     assert not (run.out / "outcome.json").exists()
+    assert not (run.out / "decision.json").exists()
 
 
 def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruction(run_for):

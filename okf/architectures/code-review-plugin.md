@@ -55,7 +55,7 @@ Nine skills in `src/plugin/skills/` make up the team:
 ## How a pull request is reviewed (CI)
 
 - **Triggers.** `.github/workflows/code-review.yml` runs on `opened`, `synchronize`, `reopened` and `ready_for_review`.
-- **What is skipped.** Drafts, forks and Dependabot are skipped by the job's `if:`. Forks and Dependabot get no secrets anyway.
+- **What is skipped.** Drafts, forks and Dependabot are skipped by the job's `if:`. Forks and Dependabot get no secrets anyway. Alert triage's `bot/` branches are skipped too (2026-11-08): the reviewer holds secrets while reading the PR's text, and that text can come from an alert.
 - **Concurrency.** The `review` job has a job-level concurrency group, `code-review-<pr>`, so a newer push cancels the older review.
 - **Base-branch changes.** `.github/workflows/code-review-base-change.yml` is the only workflow that listens for `edited`. Its `rereview` job calls `code-review.yml` (`workflow_call`, `secrets: inherit`) only when `github.event.changes.base` is set, for example when Graphite moves a stacked PR onto main. A title or body edit therefore skips only `rereview`. It can't cancel a running review (PR 837) or post a skipped `review` check over the real one (PR 842).
 - **Running the review.** The job checks out the PR head without persisting the token. `action.yml` installs the pinned Codex CLI and runs `run-review.sh`, which:

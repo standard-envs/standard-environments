@@ -1,6 +1,7 @@
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 from alert_triage.targets import load_target
 from alert_triage.triage.gate import read_decision
 from alert_triage.triage.graph import build_triage_agent, triage_input
@@ -90,6 +91,15 @@ def test_a_decision_outside_the_schema_goes_back_to_the_model(run_dir):
     result = _run(_call("record_decision", {**DECISION, "verdict": "maybe"}, "decide"), run_dir=run_dir)
     assert "verdict" in _tool_text(result, "decide")
     assert read_decision(run_dir) is None
+
+
+@pytest.mark.parametrize("name", ["executor-prompt.md", "outcome.json", "patch.diff"])
+def test_the_triage_agent_cannot_write_the_files_that_make_something_act(run_dir, name):
+    """Only code writes these, so a prompt-injected agent cannot start an actor or ship a patch."""
+    call = _call("write_file", {"file_path": f"/{name}", "content": "x"}, "write")
+    result = _run(call, repo=FIXTURES / "repo", agent_dir=FIXTURES / "agent", run_dir=run_dir)
+    assert "denied" in _tool_text(result, "write").lower()
+    assert not (run_dir / name).exists()
 
 
 def test_the_run_hears_how_the_grader_ended(run_dir):
