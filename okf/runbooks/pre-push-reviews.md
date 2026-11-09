@@ -49,7 +49,9 @@ supersedes: []
 Before the first push containing code, review the committed branch in a separate
 headless session using the CLI of the implementing session. Codex sessions run
 the command in CLAUDE.md Git rule 6 with Luna `xhigh` and explicit `--instructions`;
-Claude Code sessions retain the Sonnet command in CLAUDE.md Git rule 6. Start the
+Claude Code sessions run the `/review high` command in CLAUDE.md Git rule 6 on Sonnet
+5.5. It removes the Agent tool so the review stays one session, and loads only project
+settings so it starts without the user-level skill catalog. Start the
 command in the background and watch its output. Reviews already running continue
 with their original CLI.
 
@@ -68,7 +70,11 @@ the command and scope, the transcript hash, one native thread and a completed tu
 containing a review message. It rejects missing, failed, truncated or mismatched
 transcripts. Native events remain native events; they are not converted into
 Claude result or modelUsage fields. Claude receipts retain their existing successful
-result, accepted model and completed-report checks. When a Claude review ends on a prose
+result, accepted model and completed-report checks. The built-in `/review` ends in a JSON
+array of findings, `[]` when there are none, with no status or scope, so that array is its
+completed report and the receipt binds to the commit in its file name; an array of anything
+else is refused. Receipts from the earlier `ce-code-review` command keep the checks below.
+When a Claude review ends on a prose
 recap, its report is the session's own latest JSON message, else the `review.json` in a
 run folder the session's own tool calls name, taken only when its `scope.head_sha` is the
 commit the receipt file is named for: a report leaf run in the background returns off the

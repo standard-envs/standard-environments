@@ -2163,6 +2163,87 @@ def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
     assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
 
 
+BUILT_IN_FINDING = {
+    "file": "services/api/src/ge_api/services/leaderboard_groups.py",
+    "line": 909,
+    "summary": "The merged row's digest now depends on a display label.",
+    "failure_scenario": "A backfill records a level and the digest changes.",
+}
+
+
+def _built_in_review_receipt(result: str) -> str:
+    """The events `claude -p "/review high"` wrote for ce9147102 on 2026-11-09: the
+    review runs forked, so one text message and a result carry the findings array."""
+    return json.dumps(
+        [
+            {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+            {"type": "rate_limit_event"},
+            {
+                "type": "assistant",
+                "parent_tool_use_id": None,
+                "message": {"content": [{"type": "text", "text": result}]},
+            },
+            {"type": "rate_limit_event"},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "num_turns": 0,
+                "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 1}},
+                "result": result,
+            },
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        f"```json\n{json.dumps([BUILT_IN_FINDING], indent=2)}\n```",
+        "```json\n[]\n```",
+        "[]",
+    ],
+    ids=["fenced-findings", "fenced-empty", "bare-empty"],
+)
+def test_review_receipt_accepts_the_built_in_review_findings_array(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """Git rule 6's `/review high` ends in a findings array with no status or scope,
+    which was refused as not JSON; the receipt binds through its file name."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(_built_in_review_receipt(result))
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    assert module.refusal(review, reviewed, main) is None
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        '[{"status": "complete"}]',
+        '```json\n[{"file": "a.py"}]\n```',
+        "[1]",
+        "No bugs found.",
+    ],
+    ids=["status-object", "finding-missing-fields", "not-objects", "prose"],
+)
+def test_review_receipt_refuses_what_is_not_a_built_in_findings_array(
+    tmp_path: Path, result: str
+) -> None:
+    """Only the built-in's documented finding shape counts as its finished report."""
+    path = tmp_path / f"{HEAD}.json"
+    path.write_text(_built_in_review_receipt(result))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
 def test_review_receipt_reads_a_bare_report_after_a_prose_line(tmp_path: Path) -> None:
     """A session hook can make the review open with a status line before unfenced
     JSON (receipt e5641c2fa, 2026-09-30); the report after the prose still counts."""

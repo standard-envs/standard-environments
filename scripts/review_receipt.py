@@ -47,6 +47,8 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
     report = _report(final, events, receipt.stem)
+    if report is None and _findings_array(str(final.get("result") or "")):
+        report = {"status": "complete"}
     if report is None:
         return None, "the review report is not JSON"
     if not _completed(report):
@@ -260,6 +262,20 @@ def _completed(report: dict) -> bool:
     """Whether the report says the review finished: complete, or ok with no findings."""
     status = report.get("status")
     return status == "complete" or (status == "ok" and report.get("findings") == [])
+
+
+def _findings_array(text: str) -> bool:
+    """Whether text is the built-in `/review` report: an array of findings, maybe empty,
+    bare or fenced. It has no status or scope, so the receipt's file name binds it."""
+    fenced = _FENCE.search(text)
+    try:
+        value = json.loads(fenced[1] if fenced else text)
+    except ValueError:
+        return False
+    return isinstance(value, list) and all(
+        isinstance(item, dict) and {"file", "line", "summary"} <= item.keys()
+        for item in value
+    )
 
 
 def _json(text: str) -> object:

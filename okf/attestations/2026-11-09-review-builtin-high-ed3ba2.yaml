@@ -1,0 +1,21 @@
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/review-builtin-high"
+  at: "2026-11-09T17:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against scripts/review_receipt.py (reviewed_head, _findings_array) and CLAUDE.md Git rule 6, and ran the new command on ce9147102 to see the receipt it writes. The rest of each note was not re-read."
+  details: "The Claude pre-push review is now the built-in /review high with the Agent tool removed, and its findings array counts as the completed report."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "claude/review-builtin-high"
+  at: "2026-11-09T17:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against scripts/review_receipt.py (reviewed_head, _findings_array) and CLAUDE.md Git rule 6, and ran the new command on ce9147102 to see the receipt it writes. The rest of each note was not re-read."
+  details: "The Claude pre-push review is now the built-in /review high with the Agent tool removed, and its findings array counts as the completed report."
+- note: "okf/architectures/knowledge-integrity.md"
+  by: "claude/review-builtin-high"
+  at: "2026-11-09T17:19:25Z"
+  kind: reread
+  status: pass
+  method: "Read the changed paragraphs against scripts/review_receipt.py (reviewed_head, _findings_array) and CLAUDE.md Git rule 6, and ran the new command on ce9147102 to see the receipt it writes. The rest of each note was not re-read."
+  details: "The Claude pre-push review is now the built-in /review high with the Agent tool removed, and its findings array counts as the completed report."
