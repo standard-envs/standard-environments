@@ -39,7 +39,7 @@ jobs:
           AGY_SHA256: 1b4850599cce73a17f94ffb422df3bf9531531b77dbddc40c1a435e0c2c16807
         run: |
           archive="$RUNNER_TEMP/agy.tar.gz"
-          curl -fsSL --retry 5 --retry-delay 2 -o "$archive" \
+          curl -fsSL --retry 8 -o "$archive" \
             "https://github.com/google-antigravity/antigravity-cli/releases/download/$AGY_VERSION/agy_cli_linux_x64.tar.gz"
           echo "$AGY_SHA256  $archive" | sha256sum -c -
           mkdir -p "$HOME/.local/bin"
