@@ -34,6 +34,8 @@ PROMPT = "Fix the failing import, then run the tests."
 WRITE_TOKEN = "ghs-write-token-kept-by-the-step"
 JOB_TOKEN = "ya29.the-jobs-own-token"
 PROJECT = "proj-x"
+#: Secret Manager names a version by project number, whatever the caller asked with.
+PROJECT_NUMBER = "453345977606"
 ROLES = (
     '[[roles]]\nname = "first"\n'
     '[[roles]]\nname = "second"\nprompt_file = "second-prompt.md"\n'
@@ -298,7 +300,7 @@ async def _run(
         name: _fake_cli(tmp_path, name, **chosen.get(name, chosen["first"]))
         for name in names
     }
-    version = {n: f"projects/{PROJECT}/secrets/ge-{n}/versions/1" for n in names}
+    version = {n: f"projects/{PROJECT_NUMBER}/secrets/ge-{n}/versions/1" for n in names}
     keys = {version[n]: f"gw-key-{n}" for n in names}
     order = PluginOrder(
         analysis_id=uuid4(),
@@ -313,6 +315,7 @@ async def _run(
         secret_version=version[names[0]],
         cas_bucket="cas",
         cas_project="p",
+        secret_project=PROJECT,
         gateway_base_url=f"https://gw-{names[0]}.example",
         roles=tuple(
             RoleRoute(
@@ -446,8 +449,8 @@ async def test_a_role_with_no_prompt_file_always_runs_after_one_that_ran(
     assert third is not None
     assert third["argv"][-1].startswith("Use stepped on evt-1 with model-third")
     assert ran.secrets_read == [
-        f"projects/{PROJECT}/secrets/ge-second/versions/1",
-        f"projects/{PROJECT}/secrets/ge-third/versions/1",
+        f"projects/{PROJECT_NUMBER}/secrets/ge-second/versions/1",
+        f"projects/{PROJECT_NUMBER}/secrets/ge-third/versions/1",
     ]
 
 
@@ -831,6 +834,7 @@ def test_one_role_orders_are_written_without_a_roles_field() -> None:
         secret_version="projects/p/secrets/s/versions/1",
         cas_bucket="cas",
         cas_project="p",
+        secret_project="p",
     )
 
     assert order.roles == ()
@@ -1047,6 +1051,7 @@ def test_main_hands_later_roles_their_binaries_secrets_and_the_jobs_token(
         secret_version="projects/p/secrets/s1/versions/1",
         cas_bucket="cas",
         cas_project="p",
+        secret_project="p",
         gateway_base_url="https://gw.example",
         roles=tuple(
             RoleRoute(

@@ -439,6 +439,7 @@ class PluginRunActivities:
                 "target": analysis.target_kind,
                 "target_ids": _target_ids(analysis, await _job_ids(session, analysis)),
                 "skill": skill,
+                "secret_project": deps.secret_project if found.manifest.step else None,
             }
             timeout = execution_timeout(found)
         # No transaction is held across the Secret Manager and Cloud Run calls.
@@ -967,13 +968,15 @@ def _refusal(exc: Exception) -> bool:
 
 
 def _unset_fields(order: PluginOrder) -> set[str] | None:
-    """The order fields to leave out: the gateway address of a direct run, and the
-    roles of a plugin with one."""
+    """The order fields to leave out: the gateway address of a direct run, the roles of
+    a plugin with one, and the project of a plugin with no step."""
     unset = set()
     if order.gateway_base_url is None:
         unset.add("gateway_base_url")
     if not order.roles:
         unset.add("roles")
+    if order.secret_project is None:
+        unset.add("secret_project")
     return unset or None
 
 

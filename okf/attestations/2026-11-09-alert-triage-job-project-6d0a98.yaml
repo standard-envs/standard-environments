@@ -1,0 +1,12 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/alert-triage-job-project"
+  at: "2026-11-09T02:02:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for plugin_exec.py and plugin_runs.py. Searched both notes for PluginOrder, secret_version, cas_project, job's project and plugin_run_project: no mention of the order's fields. Rest of each note not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/alert-triage-job-project"
+  at: "2026-11-09T02:02:13Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by impact for plugin_exec.py and plugin_runs.py. Searched both notes for PluginOrder, secret_version, cas_project, job's project and plugin_run_project: no mention of the order's fields. Rest of each note not read."

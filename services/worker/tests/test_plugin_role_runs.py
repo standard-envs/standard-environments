@@ -47,9 +47,9 @@ ANTHROPIC_KEY = "sk-ant-api03-" + "A9x_Kd3Qw8Ex2m" * 3
 SKILL = "cas:sha256:" + "b" * 64 + "/analyze-runs"
 
 
-def _write_role_plugin(root: Path) -> None:
+def _write_role_plugin(root: Path, step: str = "") -> None:
     """A minimal one-shot plugin called run-analysis with a reader and a writer role,
-    as `[[roles]]` in a manifest declares them."""
+    as `[[roles]]` in a manifest declares them, and *step* as its `[step]` table."""
     folder = root / "run-analysis"
     (folder / "src" / "skills" / "go").mkdir(parents=True)
     (folder / "src" / "skills" / "go" / "SKILL.md").write_text("---\nname: go\n---\n")
@@ -69,8 +69,13 @@ def _write_role_plugin(root: Path) -> None:
         '[instruction]\ntemplate = "src/go.md"\n'
         '[instruction.target]\njobs = "-j {id}"\nrun_group = "-g {id}"\n'
         '[[roles]]\nname = "reader"\nharnesses = ["codex"]\n'
-        '[[roles]]\nname = "writer"\nharnesses = ["claude-code", "codex"]\n'
+        '[[roles]]\nname = "writer"\nharnesses = ["claude-code", "codex"]\n' + step
     )
+    if step:
+        (folder / "src" / "hook").mkdir()
+        (folder / "src" / "hook" / "__init__.py").write_text(
+            "def after(ctx):\n    pass\n"
+        )
 
 
 @pytest.fixture
@@ -307,6 +312,30 @@ async def test_a_later_roles_suspended_payer_stops_a_run_already_executing(
     seen = await activities.poll(str(analysis_id), launched.execution)
 
     assert (seen.state, jobs.cancelled) == (ExecutionState.CANCELLED, [EXECUTION])
+
+
+async def test_a_stepped_plugins_order_carries_the_workers_project(
+    sessions, store, tmp_path, monkeypatch
+) -> None:
+    """A trusted step names accounts by project ID, so its order carries the worker's
+    project, whatever project the CAS is in."""
+    root = tmp_path / "plugins"
+    _write_role_plugin(root, step='[step]\nafter = "src/hook:after"\n')
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(root))
+    analysis_id = await _seed_two_roles(sessions, store)
+    gateway, jobs, secrets = KeyedGateway(), FakeJobs(), FakeSecrets()
+    deps = dataclasses.replace(
+        _deps(sessions, store, tmp_path, jobs, secrets),
+        gateway=gateway,
+        cas_project="cas-project",
+        secret_project="job-project",
+    )
+
+    await PluginRunActivities(deps).launch(str(analysis_id), SKILL)
+
+    ((env, _),) = jobs.runs
+    order = PluginOrder.model_validate_json(env[ORDER_ENV])
+    assert (order.secret_project, order.cas_project) == ("job-project", "cas-project")
 
 
 @pytest.mark.parametrize(
