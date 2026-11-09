@@ -183,7 +183,7 @@ def test_a_real_alert_at_the_no_action_level_is_not_labeled_no_action(world, see
 
 def test_a_no_action_verdict_labels_the_email_and_opens_no_pull_request(world, seen):
     """A no action verdict labels the email and opens no pull request."""
-    triage = good_triage(world, verdict="not_affecting", level="L0", signals=["package absent"])
+    triage = good_triage(world, verdict="already_fixed", level="L0", signals=["package absent"])
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/no-action")]
     assert seen.host.opened == [] and seen.permissions == []

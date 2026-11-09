@@ -21,7 +21,7 @@ class Sender:
     source: str
     ref_pattern: str
     label: str
-    ignored_subject: str | None = None
+    ignored_subjects: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -42,7 +42,7 @@ def load_senders(path: Path) -> dict[str, Sender]:
             row["source"],
             row["ref_pattern"],
             row["label"],
-            row.get("ignored_subject"),
+            tuple(row.get("ignored_subjects", ())),
         )
         for row in rows
     }
@@ -75,7 +75,7 @@ def check(message: Message, senders: dict[str, Sender]) -> Verdict:
     dmarc = _dmarc(message.headers.get("authentication-results", ""))
     sender = senders.get(address)
     subject = message.headers.get("subject", "")
-    if sender is None or (sender.ignored_subject and sender.ignored_subject in subject):
+    if sender is None or any(part in subject for part in sender.ignored_subjects):
         return Verdict(sender=None, passed=False, auth_result=dmarc)
     domain = address.rpartition("@")[2]
     return Verdict(sender=sender, passed=_passes(dmarc, domain), auth_result=dmarc)

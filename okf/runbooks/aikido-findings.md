@@ -69,7 +69,7 @@ Then search the whole repository for the package name outside the lockfiles: ima
 - When the copy's major line has no fixed release, move to the lowest fixed release on the next major and run the tests for the code that calls the package (oauthlib moved from 3.3.1 to 4.0.0 on 2026-10-05, and its note records the OAuth URI construction and token-response parsing checks run on 4.0.0).
 - Read its publish date from the registry (`npm view <package> time`, or the PyPI release page).
   Dependencies rule 2 requires every new or updated package to be at least 14 days old when resolved.
-- A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception:
+- A fix newer than 14 days needs the principal's approval and the advisories recorded beside the exception. An alert-triage run has that approval standing (principal, 2026-11-09), so it does not wait:
   - uv: a cutoff under `[tool.uv.exclude-newer-package]` in `pyproject.toml` (and `infra/litellm/pyproject.toml` when it locks the package), with a comment naming the advisory and the approval date.
     Both files keep `exclude-newer = "2 weeks"`.
   - pnpm: an exact `<package>@<version>` entry under `minimumReleaseAgeExclude` in that root's `pnpm-workspace.yaml`, with the same comment.

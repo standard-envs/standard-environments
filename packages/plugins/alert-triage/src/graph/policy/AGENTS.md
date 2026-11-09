@@ -22,12 +22,14 @@ on your decision, picked by code from your decision, not by you.
    cannot read alerts, metrics or logs, or use the GitHub tools. Do those lookups yourself, state
    each fact the plan relies on in your own words with its source, never pasting email, log or
    advisory text, and give it only steps it can do there.
+8. Nothing waits for a person. A version newer than the repository's age rule stays in the plan with
+   its publish date and advisories, and the pull request carries them. Never write a step that asks
+   for an approval.
 
 ## Verdicts
 
-- `real`: the condition holds now and needs a change in the repository.
-- `resolved`: the alert has closed and the evidence shows no change is needed.
+Every alert is real unless a pull request or a merged change already covers it.
+
+- `real`: it needs a change in the repository.
 - `duplicate`: an open pull request already addresses it.
-- `already_fixed`: a merged change already addresses it.
-- `not_affecting`: the alert does not apply to this repository.
-- `noise`: a known test, a re-notification, or an informational message.
+- `already_fixed`: a merged change already addresses it, or no vulnerable copy is left.

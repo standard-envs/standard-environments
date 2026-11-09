@@ -13,8 +13,8 @@ description: Triage a Google Cloud Monitoring alert email (metric threshold, log
    long before the open time, and a short open-to-close time says nothing about how long it lasted.
    Never write that the condition was not met or not sustained: an open incident means it was.
 3. Read the metric from before that start through the close with `metric_summary`, using the
-   alert's metric type and resource labels in the filter. A closed alert whose metric is back
-   under its threshold leans `resolved`; one that keeps reopening is not.
+   alert's metric type and resource labels in the filter. An alert that has since closed is
+   still real: say in `reason` how often it reopened.
 4. For a log-based metric (`logging.googleapis.com/user/...`), find its filter where the
    repository defines it (search `/repo/infra/` for the metric name), then read the matching
    records with `log_records` over the window. The records say what actually failed.

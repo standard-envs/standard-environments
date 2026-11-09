@@ -23,7 +23,6 @@ def _decision(level: str, affected: list[str] | None = None, **extra) -> TriageD
 @pytest.mark.parametrize(
     ("level", "actor", "needs_you"),
     [
-        ("L0", "label", True),  # `_decision` is real, and a real alert never ends as no action
         ("L1", "fixer", False),
         ("L2", "fixer", False),
         ("L3", "executor", False),
@@ -61,7 +60,7 @@ def test_the_route_follows_the_policy_file_not_code():
     assert route(_decision("L2"), parse_policy(text.replace(fixer, executor))).actor == "executor"
 
 
-@pytest.mark.parametrize("verdict", ["resolved", "duplicate", "already_fixed", "not_affecting", "noise"])
+@pytest.mark.parametrize("verdict", ["duplicate", "already_fixed"])
 def test_only_a_real_alert_reaches_an_actor_that_changes_anything(verdict):
     # Haiku returned already_fixed at L1 on the undici alert (live run, 2026-11-05).
     """Only a real alert reaches an actor that changes anything."""
@@ -70,11 +69,18 @@ def test_only_a_real_alert_reaches_an_actor_that_changes_anything(verdict):
     assert verdict in chosen.why
 
 
-def test_a_real_alert_placed_at_the_no_action_level_goes_to_a_person():
-    """A real alert placed at the no action level goes to a person."""
+def test_a_real_alert_placed_at_the_no_action_level_still_gets_a_fix():
+    """A real alert is never left at a level that changes nothing, and never waits for a person."""
     chosen = route(_decision("L0", signals=["package absent"], affected=["web/pnpm-lock.yaml"]), POLICY)
-    assert (chosen.level, chosen.actor, chosen.needs_you) == ("L0", "label", True)
+    assert (chosen.level, chosen.actor, chosen.needs_you) == ("L1", "fixer", False)
     assert "real" in chosen.why
+
+
+@pytest.mark.parametrize("verdict", ["resolved", "not_affecting", "noise"])
+def test_triage_cannot_call_an_alert_not_real(verdict):
+    """Every alert is real unless a pull request already covers it, so these verdicts do not exist."""
+    with pytest.raises(ValidationError):
+        _decision("L0", verdict=verdict)
 
 
 def test_a_decision_must_cite_at_least_one_signal():

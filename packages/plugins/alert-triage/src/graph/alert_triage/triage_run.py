@@ -22,13 +22,13 @@ from .execute.fixer import build_fixer_agent, run_fixer
 from .execute.prompt import executor_prompt
 from .execute.worktree import create_worktree
 from .github import github_server, github_tools
-from .layout import EVENT, EXECUTOR_PROMPT, REPO, RUN_FILE, TRIAGE
+from .layout import EVENT, EXECUTOR_PROMPT, GRADES, REPO, RUN_FILE, TRIAGE
 from .monitoring import MonitoringClient
 from .monitoring.logs import LoggingClient
 from .redact import remember
 from .targets import Target, branch_name, load_target
 from .triage.decision import fix_title
-from .triage.gate import DECISION_FILE, read_decision, read_plan
+from .triage.gate import read_decision, read_plan
 from .triage.graph import build_triage_agent, triage_input
 from .triage.policy import load_policy, route
 from .triage.tools import read_tools
@@ -81,7 +81,7 @@ class TriageRun:
             run_dir=out,
             record_start=re.compile(target.log_record_start),
         )
-        grades: list[str] = []
+        grades: list[Any] = []
         async with github_tools(github_server(token=run["github"])) as hub:
             agent = build_triage_agent(
                 model=self.model,
@@ -101,10 +101,8 @@ class TriageRun:
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")
-        if not grades or grades[-1] != "satisfied":
-            # With no decision, `after` ends the run for a person, even for a non-real verdict.
-            (out / DECISION_FILE).unlink(missing_ok=True)
-            return {"messages": messages}
+        # The grader advises and is recorded; it never stops a run (principal, 2026-11-09).
+        (out / GRADES).write_text(json.dumps(grades, default=str, indent=1))
         if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}
         plan, title = read_plan(out), fix_title(decision)

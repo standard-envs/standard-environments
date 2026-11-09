@@ -111,14 +111,21 @@ def run_for(tmp_path, repo, monkeypatch):
     return make
 
 
-@pytest.mark.parametrize("status", ["failed", "max_iterations_reached", "grader_error", None])
-def test_a_plan_the_grader_did_not_pass_reaches_no_actor(run_for, status):
-    """A plan the grader did not pass reaches no actor."""
+@pytest.mark.parametrize("status", ["needs_revision", "failed", "max_iterations_reached", "grader_error", None])
+def test_the_grader_never_stops_a_real_alert_from_reaching_its_actor(run_for, status):
+    """Whatever the grader says, or if it never answers, the real alert goes on to its fix."""
     run = run_for(DECISION, status)
     run.invoke()
-    assert not (run.out / "patch.diff").exists() and not (run.out / "executor-prompt.md").exists()
-    assert not (run.out / "outcome.json").exists()
-    assert not (run.out / "decision.json").exists()
+    assert (run.out / "decision.json").exists()
+    assert (run.out / "executor-prompt.md").exists() or (run.out / "outcome.json").exists()
+
+
+@pytest.mark.parametrize(("status", "kept"), [("max_iterations_reached", ["max_iterations_reached"]), (None, [])])
+def test_every_verdict_the_grader_gave_is_kept_in_the_report(run_for, status, kept):
+    """A run can be audited afterwards: the report holds what the grader said."""
+    run = run_for(DECISION, status)
+    run.invoke()
+    assert json.loads((run.out / "grades.json").read_text()) == kept
 
 
 def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruction(run_for):
@@ -168,16 +175,16 @@ def test_l5_goes_to_the_executor_with_a_prompt(run_for):
 
 def test_a_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
     """A no action verdict leaves neither a prompt nor a patch."""
-    run = run_for({**DECISION, "verdict": "not_affecting", "level": "L0", "signals": ["package absent"]})
+    run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
     run.invoke()
-    assert sorted(p.name for p in run.out.iterdir()) == ["SUMMARY.md", "decision.json"]
+    assert sorted(p.name for p in run.out.iterdir()) == ["SUMMARY.md", "decision.json", "grades.json"]
 
 
 def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):
     """A run that recorded no decision acts on nothing."""
     run = run_for(None)
     result = run.invoke()
-    assert not list(run.out.iterdir()) and len(result["messages"]) == 2
+    assert [p.name for p in run.out.iterdir()] == ["grades.json"] and len(result["messages"]) == 2
 
 
 def test_the_runner_builds_the_graph_from_the_model_it_picked(monkeypatch):
