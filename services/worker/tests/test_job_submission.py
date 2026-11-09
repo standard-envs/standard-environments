@@ -4376,6 +4376,52 @@ async def test_restart_sweep_releases_an_orphaned_terminal_gateway_route(
     assert job.gateway_route.released_at is not None
 
 
+async def test_the_sweep_ends_the_judge_route_of_a_finished_job(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """A job whose finish step never ran still gets its judge's key revoked."""
+    from ge_api.db.tables import PluginRunGatewayRoute
+
+    lifecycle, service, credential = await _own_key_service(
+        session, bundle_storage, tmp_path, "judge-sweep"
+    )
+    routes = {}
+    for status in (RunStatus.FAILED, RunStatus.RUNNING):
+        job = _own_key_job(lifecycle, credential)
+        job.deployment = service.deployment
+        job.status = status
+        session.add(job)
+        await session.flush()
+        routes[status] = PluginRunGatewayRoute(
+            run_id=job.job_id,
+            role=JUDGE_ROLE,
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-judge-{job.job_id}",
+            model="anthropic/claude-opus-5-5",
+            cli_model="byok/anthropic/claude-opus-5-5",
+            protocol=job.gateway_route.protocol,
+            secret_ref=f"judge-key:{job.job_id}",
+            credential_id=credential.credential_id,
+            credential_secret_ref=credential.secret_ref,
+            provider=credential.provider,
+            upstream_model="anthropic/claude-opus-5-5",
+            deployment_alias="judge-sweep-entry",
+            input_cost_per_token=1e-6,
+            output_cost_per_token=5e-6,
+            catalog_observed_at=datetime.now(UTC),
+            minted_at=datetime.now(UTC),
+        )
+        session.add(routes[status])
+    await session.commit()
+
+    await service.sweep_gateway_routes()
+
+    await session.refresh(routes[RunStatus.FAILED])
+    await session.refresh(routes[RunStatus.RUNNING])
+    assert routes[RunStatus.FAILED].ended_at is not None
+    assert routes[RunStatus.RUNNING].ended_at is None
+
+
 async def test_route_sweep_leaves_another_deployments_route_alone(
     session, users, ingested_task, bundle_storage, tmp_path
 ) -> None:

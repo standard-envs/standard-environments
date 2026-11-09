@@ -985,6 +985,24 @@ class JobService:
             .values(ended_at=datetime.now(UTC))
         )
 
+    async def _end_finished_jobs_judge_routes(self, session: AsyncSession) -> None:
+        """End the judge route of a finished job whose finish step never ran."""
+        await session.execute(
+            sa.update(PluginRunGatewayRoute)
+            .where(
+                PluginRunGatewayRoute.run_id == JobSubmission.job_id,
+                PluginRunGatewayRoute.role == JUDGE_ROLE,
+                PluginRunGatewayRoute.ended_at.is_(None),
+                PluginRunGatewayRoute.released_at.is_(None),
+                JobSubmission.deployment == self.deployment,
+                JobSubmission.status.in_(
+                    (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
+                ),
+            )
+            .values(ended_at=datetime.now(UTC))
+            .execution_options(synchronize_session=False)
+        )
+
     async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
         """What the gateway logged for this job's key; None never blocks ingest."""
         row = job.gateway_route
@@ -6394,6 +6412,7 @@ class JobService:
     async def sweep_gateway_routes(self) -> int:
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
+            await self._end_finished_jobs_judge_routes(session)
             # Both route kinds share one per-tick release budget; job routes go first.
             swept += await self._sweep_ended_plugin_routes(
                 session, self._settings.max_gateway_releases_per_tick - swept
