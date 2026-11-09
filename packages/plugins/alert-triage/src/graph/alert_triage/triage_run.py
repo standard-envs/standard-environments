@@ -102,6 +102,8 @@ class TriageRun:
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")
         # The grader advises and is recorded; it never stops a run (principal, 2026-11-09).
+        # Review note: dropping the veto is the owner's call. A bad plan still meets the pinned, DMARC-checked
+        # sender, a fixer holding no token, refused workflow paths and the person who merges the pull request.
         (out / GRADES).write_text(json.dumps(redact_json(grades), default=str, indent=1))
         if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}

@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-#: Every alert is real unless a pull request already covers it (principal, 2026-11-09).
+#: Every alert is real unless a pull request or merged change covers it, or no vulnerable copy is left.
 Verdict = Literal["real", "duplicate", "already_fixed"]
 Level = Literal["L0", "L1", "L2", "L3", "L4", "L5"]
 

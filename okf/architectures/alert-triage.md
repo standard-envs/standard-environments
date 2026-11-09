@@ -73,9 +73,9 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 
 | Label on the email | When | Pull request |
 | --- | --- | --- |
-| `triage/pr` | a verdict `real`, a routed actor finished, the patch applied and pushed | opened ready (not a draft) |
+| `triage/pr` | a verdict `real` (one placed at the no-action level is raised to the first level that acts), a routed actor finished, the patch applied and pushed | opened ready (not a draft) |
 | `triage/no-action` | a verdict other than `real`, or the alert already has an open pull request | none |
-| `triage/needs-you` | a `real` verdict triage placed at the no-action level, or a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
+| `triage/needs-you` | a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
 
 A crash in `after` still labels the email and updates Slack, then fails the run.
 

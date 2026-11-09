@@ -28,7 +28,7 @@ on your decision, picked by code from your decision, not by you.
 
 ## Verdicts
 
-Every alert is real unless a pull request or a merged change already covers it.
+Every alert is real unless a pull request or a merged change already covers it, or no vulnerable copy is left.
 
 - `real`: it needs a change in the repository.
 - `duplicate`: an open pull request already addresses it.
