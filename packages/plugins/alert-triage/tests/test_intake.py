@@ -344,12 +344,22 @@ def test_an_issue_with_a_run_in_progress_starts_no_second_run(ingest, mailbox) -
     assert batch.events == () and mailbox.modified == ["m-aikido"]
 
 
-@pytest.mark.parametrize(("state", "runs"), [("open", False), ("merged", False), ("closed", True), ("unknown", True)])
+@pytest.mark.parametrize(("state", "runs"), [("open", False), ("merged", False), ("closed", True)])
 def test_an_aikido_issue_follows_its_recorded_pull_request(ingest, mailbox, pull_is, state, runs) -> None:
-    """Open or merged means handled; closed unmerged, or GitHub not saying, means it still needs work."""
+    """Open or merged means handled; closed unmerged means it still needs work."""
     pull_is(state)
 
     batch = ingest(_context(issues={AIKIDO_ISSUE: _ended()}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=2), False), (timedelta(hours=25), True)])
+def test_when_github_cannot_say_the_issue_waits_a_day(ingest, mailbox, pull_is, ago, runs) -> None:
+    """A GitHub outage or an unreadable key must not turn every repeat email into a paid run."""
+    pull_is("unknown")
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(ago=ago)}), [NOTICE])
 
     assert bool(batch.events) is runs
 

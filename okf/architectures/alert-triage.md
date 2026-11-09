@@ -96,8 +96,8 @@ Alerts repeat: Google gives each firing a new incident id, and Aikido sends an o
 | the last run ended `triage/no-action` with no pull request (a clean scan) | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run once a day, since a policy can fire again |
 | its pull request, opened or found as covering the alert, is open | is labeled `triage/no-action` |
 | its pull request merged | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run, since a policy firing after its fix merged is a new problem (`merged_is_handled`) |
-| its pull request closed unmerged, or GitHub cannot say | starts a run |
-| the last run failed or recorded no outcome | starts a run once a day (`RETRY_AFTER`, chosen 2026-11-09 after two policies started 62 failing runs), and is labeled until then |
+| its pull request closed unmerged | starts a run |
+| the last run failed or recorded no outcome, or GitHub cannot say what its pull request is | starts a run once a day (`RETRY_AFTER`, chosen 2026-11-09 after two policies started 62 failing runs), and is labeled until then |
 
 A retry's `event.json` carries `history`, how the last attempt ended, and the agent reads it as part of the alert. `after` returns the label, pull request, reason and verdict, stored as `analysis_events.outcome`. Runs from before the log have an issue (the migration fills it) and no outcome, so they count as failed.
 

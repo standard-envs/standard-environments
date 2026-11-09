@@ -40,7 +40,7 @@ class PullStates:
         self._secrets, self._transport, self._token = secrets, transport, ""
 
     def __call__(self, url: str) -> str:
-        """Return `open`, `merged` or `closed`; `unknown` when GitHub cannot say, so the alert still runs."""
+        """Return `open`, `merged` or `closed`; `unknown` when GitHub cannot say, and the issue then waits."""
         found = PULL_NUMBER.search(url)
         if found is None:
             return "unknown"
@@ -74,8 +74,9 @@ def no_run_reason(record: IssueRecord | None, sender: Sender, pull_state: PullSt
         state = pull_state(str(url))
         if state == "open" or (state == "merged" and sender.merged_is_handled):
             return f"its pull request is {state}: {url}"
-        return None
-    if outcome.get("label") == NO_ACTION and sender.merged_is_handled:
+        if state != "unknown":
+            return None
+    elif outcome.get("label") == NO_ACTION and sender.merged_is_handled:
         return "this issue was already handled"
     if record.ended_at is not None and now - record.ended_at < RETRY_AFTER:
         return "its last run ended less than a day ago"
