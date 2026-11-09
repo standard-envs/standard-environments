@@ -38,6 +38,10 @@ covers:
 
 Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up.
 
+![One alert from email to pull request, across the trust boundary](../diagrams/alert-triage.png)
+
+The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.excalidraw). Open it at excalidraw.com to edit it.
+
 ## The parts
 
 - **Intake** (`src/intake/`): Gmail notice to verified `event.json`, one run per Gmail message id (`run-analysis-plugin.md`, "Runs a trigger starts").
