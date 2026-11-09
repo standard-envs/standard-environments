@@ -309,6 +309,84 @@ def test_a_deepseek_credential_is_api_key_only() -> None:
         )
 
 
+def test_a_pasted_token_is_saved_without_any_whitespace() -> None:
+    """A stray newline reaches the provider as a forbidden header character."""
+    from ge_api.schemas import UserCredentialCreate, UserCredentialUpdate
+
+    wrapped_by_a_terminal = "\n  sk-ant-api03-A9x_\nKd3Qw8-AAAA\r\n"
+    created = UserCredentialCreate(
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        secret=wrapped_by_a_terminal,
+    )
+    assert created.secret == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
+    assert UserCredentialUpdate(secret=wrapped_by_a_terminal).secret == created.secret
+
+
+def test_a_pasted_auth_json_keeps_the_whitespace_inside_it() -> None:
+    """A sign-in blob is parsed as JSON, so only its ends are tidied."""
+    from ge_api.schemas import UserCredentialUpdate
+
+    blob = '{"tokens": {"access_token": "abc def"}}'
+    assert UserCredentialUpdate(secret=f"\n {blob}\n").secret == blob
+
+
+def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> None:
+    """PR 1666: the CLI import writes to the vault without the request schemas, and
+    its dedupe fingerprint must see the same clean value registration stores."""
+    from ge_api.services import credential_import
+
+    blob = '{\n  "tokens": {"access_token": "a-token"}\n}\n'
+    codex = credential_import.Discovered(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex auth.json",
+        secret=blob,
+        source="auth.json",
+    )
+    monkeypatch.setattr(credential_import, "_discover_claude", lambda: [])
+    monkeypatch.setattr(credential_import, "_discover_codex", lambda: [codex])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-A9x_Kd3Qw8-AAAA\n")
+
+    found = {
+        item.source: item.secret
+        for item in credential_import.discover(include_env=True)
+    }
+
+    assert found["env:ANTHROPIC_API_KEY"] == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
+    assert found["auth.json"] == blob.strip()
+
+
+def test_cleaning_a_secret_costs_about_its_own_size() -> None:
+    """Codex security, PR 1666: a string per fragment let a crafted value cost 20x."""
+    import tracemalloc
+
+    from ge_core.scrubber import without_stray_whitespace
+
+    fragments = 1 << 18
+    secret = "ab " * fragments
+    tracemalloc.start()
+    try:
+        cleaned = without_stray_whitespace(secret)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    assert cleaned == "ab" * fragments
+    # One copy from `strip` and one from `translate`; `split` measured 20 times this.
+    assert peak < 3 * len(secret)
+
+
+def test_a_token_loses_every_kind_of_unicode_whitespace() -> None:
+    import sys
+
+    from ge_core.scrubber import without_stray_whitespace
+
+    every = "".join(c for c in map(chr, range(sys.maxunicode + 1)) if c.isspace())
+
+    assert without_stray_whitespace(f"sk-{every}key") == "sk-key"
+
+
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"

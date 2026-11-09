@@ -141,6 +141,14 @@ credential metadata. Agent and verifier roles must remain separately scoped;
 see the [two-VM boundary](two-vm-gcp-batch.md) and the
 [threat model](security-threat-model.md) for controls and outstanding risks.
 
+Saving a secret, new or edited, first removes the whitespace a paste adds
+(`without_stray_whitespace` in `ge_core/scrubber.py`): all of it from a single token, only
+the ends of a JSON sign-in blob. Every way in uses it: the credential and self-hosted
+endpoint request schemas through `CredentialSecret` in `schemas.py`, and the CLI import
+through `discover()`, ahead of its dedupe fingerprint. A line break left in a key reaches
+the provider's auth header and the call fails. A row saved before 2026-11-08 keeps its
+stored value until its secret is edited.
+
 **Editing in place.** `PATCH /settings/credentials/{id}` takes `label`, `secret`,
 or both. A new secret goes through the checks registration applies: the
 kill switch, the scrubber floor, the kind-path and Antigravity refusals, the

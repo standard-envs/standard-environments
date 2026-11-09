@@ -129,6 +129,7 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReas
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
+from ge_core.scrubber import without_stray_whitespace
 from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -3175,6 +3176,13 @@ class ComponentRead(ORMModel):
 # --------------------------------------------------------------------------
 
 
+#: A saved secret as it was issued: a line break left in a key reaches the auth
+#: header, and the request is refused. Length is checked after the cleanup.
+CredentialSecret = Annotated[
+    str, AfterValidator(without_stray_whitespace), Field(min_length=1)
+]
+
+
 class EndpointCreate(BaseModel):
     """Register a self-hosted model server the platform may route to."""
 
@@ -3188,7 +3196,7 @@ class EndpointCreate(BaseModel):
     public_url: str | None = Field(default=None, max_length=2048)
     #: Write-only bearer the server itself requires (LM Studio token, vLLM
     #: --api-key, a LiteLLM virtual key). Never returned.
-    upstream_api_key: str | None = Field(default=None, min_length=1)
+    upstream_api_key: CredentialSecret | None = None
 
     @model_validator(mode="after")
     def access_names_its_route(self) -> EndpointCreate:
@@ -3210,7 +3218,7 @@ class EndpointUpdate(BaseModel):
 
     label: str | None = Field(default=None, min_length=1, max_length=120)
     public_url: str | None = Field(default=None, max_length=2048)
-    upstream_api_key: str | None = Field(default=None, min_length=1)
+    upstream_api_key: CredentialSecret | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> EndpointUpdate:
@@ -3473,7 +3481,7 @@ class UserCredentialCreate(BaseModel):
     #: The token, key, or `auth.json` blob. Refused under 8 characters -- see
     #: `ge_core.scrubber` for why that is an artifact-integrity rule rather
     #: than a password-strength one.
-    secret: str = Field(min_length=1)
+    secret: CredentialSecret
     #: When the provider says it stops working, if known. Stored, surfaced, and
     #: enforced at run time; refresh is unspecified and not built.
     expires_at: datetime | None = None
@@ -3584,7 +3592,7 @@ class UserCredentialUpdate(BaseModel):
     label: (
         Annotated[str, Field(min_length=1, max_length=120)] | SkipJsonSchema[None]
     ) = None
-    secret: Annotated[str, Field(min_length=1)] | SkipJsonSchema[None] = None
+    secret: CredentialSecret | SkipJsonSchema[None] = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> UserCredentialUpdate:
