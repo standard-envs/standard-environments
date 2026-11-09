@@ -6,6 +6,7 @@ import pytest
 
 from ge_api.services import results
 from ge_api.services import retained_agent_metadata as retained_readers
+from ge_api.services.retained_job_metrics import harbor_inventory_matches
 
 
 def _write(path, payload):
@@ -156,6 +157,52 @@ def test_harbor_partial_step_usage_is_not_a_complete_total():
         ]
     }
     assert results._token_cost_totals(payload) == (None, None, None, None)
+
+
+def test_a_step_that_started_no_agent_is_not_unknown_usage():
+    """A step Harbor skipped reports no usage, so the steps that ran still total."""
+    payload = {
+        "step_results": [
+            {
+                "agent_result": {
+                    "n_input_tokens": 10,
+                    "n_cache_tokens": 4,
+                    "n_output_tokens": 5,
+                    "cost_usd": 0.25,
+                }
+            },
+            {"agent_result": None, "agent_skipped": True},
+        ]
+    }
+    assert results._token_cost_totals(payload) == (10, 4, 5, 0.25)
+
+
+def test_a_skipped_step_owes_no_retained_trajectory(tmp_path):
+    """Harbor leaves a skipped step's agent folder empty, which is not missing usage."""
+    _write(
+        tmp_path / "steps/call_01/agent/trajectory.json",
+        {"final_metrics": {"total_cost_usd": 0.5, "total_prompt_tokens": 10}},
+    )
+    (tmp_path / "steps/report/agent").mkdir(parents=True)
+    _write(
+        tmp_path / "result.json",
+        {
+            "step_results": [
+                {"step_name": "call_01", "agent_result": {}},
+                {"step_name": "report", "agent_result": None, "agent_skipped": True},
+            ]
+        },
+    )
+    assert results.collect_atif_final_metrics(tmp_path) == {
+        "total_cost_usd": 0.5,
+        "total_prompt_tokens": 10,
+    }
+
+
+def test_a_skipped_step_is_left_out_of_the_trajectory_inventory():
+    """Only the steps that started an agent are expected to have retained one."""
+    record = {"step_results": [{"agent_result": {}}, {"agent_skipped": True}]}
+    assert harbor_inventory_matches(record, {"total_trajectories": 1})
 
 
 def test_missing_agent_directory_counts_as_expected_trajectory(tmp_path):

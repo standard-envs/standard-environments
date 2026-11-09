@@ -55,3 +55,51 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Final boundary section against _final_boundary in human_review_artifacts.py. The rest of the note was not re-read."
+  details: "The final boundary may be a step Harbor recorded as agent_skipped."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:13Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentence against leaderboard_usage.agent_seconds and its query. The rest of the note was not re-read."
+  details: "Agent time leaves out steps Harbor recorded as agent_skipped."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:14Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentences against web/src/data/run-observability.ts and metric_registry._payload_steps. The rest of each note was not re-read."
+  details: "Agent time sums only the steps that started an agent."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:14Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentences against web/src/data/run-observability.ts and metric_registry._payload_steps. The rest of each note was not re-read."
+  details: "Agent time sums only the steps that started an agent."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because human_review_artifacts.py changed. Searched the body for final boundary and execute an agent; its one match for boundary is about hidden elements. The note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against ge_core.harbor.step_agents and each named reader. The rest of each note was not re-read."
+  details: "One shared rule now covers every reader of a skipped step."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against ge_core.harbor.step_agents and each named reader. The rest of each note was not re-read."
+  details: "One shared rule now covers every reader of a skipped step."

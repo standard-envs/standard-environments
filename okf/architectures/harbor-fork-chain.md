@@ -245,9 +245,10 @@ The pin moved from `a60b4927` to `c85b1c7d`, the head of `patched/v0.24.0` after
 verifier still run, because a regrade needs every declared step on record. A task whose number of
 agents depends on an earlier agent's answer, like the
 [Open Code Review eval](open-code-review-eval.md), declares enough steps and skips the unused ones.
-The platform's readers of step results treat a skipped step as having no agent output to miss:
-`regrade_policy.agent_outputs_recorded`, its SQL twin `trial_policy.agent_output`, and
-`attempt_outcome.classify_agent_phase`.
+The platform's readers of step results share one rule, `ge_core.harbor.step_agents`, so a skipped
+step is never a missing result: regrade (`agent_outputs_recorded`, `trial_policy.agent_output`), the
+no-model-calls classifier, retained tokens, cost and trajectories, agent time on the leaderboard and
+the observability page, the regrade cost check, and the human-review final boundary.
 
 ## 2026-11-09 pin move for offline verifiers
 

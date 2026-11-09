@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
+from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -73,6 +74,22 @@ def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
         return
 
 
+def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
+    """The steps the trial's `result.json` says started no agent; none if unreadable."""
+    path = trial_dir / "result.json"
+    try:
+        if not path.is_file():
+            return set()
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        return set()
+    steps = document.get("step_results") if isinstance(document, Mapping) else None
+    if not isinstance(steps, list):
+        return set()
+    names = (step.get("step_name") for step in steps if agent_skipped(step))
+    return {name for name in names if isinstance(name, str)}
+
+
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
     """Bound expected step agents before choosing a single root fallback."""
     try:
@@ -83,7 +100,8 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
         return []
     steps = [path for path in sorted(entries) if path.is_dir()]
     if steps:
-        return [step / "agent" for step in steps]
+        skipped = _steps_without_agent(trial_dir)
+        return [step / "agent" for step in steps if step.name not in skipped]
     root = trial_dir / "agent"
     return [root] if root.is_dir() else []
 

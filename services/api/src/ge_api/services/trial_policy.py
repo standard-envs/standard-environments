@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import JSONPATH
+from sqlalchemy.dialects.postgresql import JSONB, JSONPATH
+from sqlalchemy.orm import InstrumentedAttribute
 
 from ge_api.db.tables import (
     Job,
@@ -17,6 +20,7 @@ from ge_core.harbor.attempt_outcome import (
     NO_ANSWER,
     SCORE_REASON_KEY,
 )
+from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import metric_number
 from ge_core.models.trial import RewardStatus
 from ge_core.ports.runner import RunStatus
@@ -127,12 +131,26 @@ def agent_output(trial: type[Trial]) -> sa.ColumnElement[bool]:
             # Not `$.step_results[0]`: lax mode wraps a single-step `null` as an array.
             has('$ ? (@.step_results.type() == "array" && @.step_results.size() > 0)'),
             ~has(
-                "$.step_results[*]"
-                " ? ((!(exists(@.agent_result)) || @.agent_result == null)"
-                " && !(@.agent_skipped == true))"
+                f"{STEPS_WITH_AGENT_JSONPATH}"
+                " ? (!(exists(@.agent_result)) || @.agent_result == null)"
             ),
         ),
         else_=has("$.agent_result ? (@ != null)"),
+    )
+
+
+def agent_step_count(payload: InstrumentedAttribute[Any]) -> sa.ColumnElement[int]:
+    """How many of a multi-step trial's steps started an agent; 0 for a single step."""
+    return sa.func.jsonb_array_length(
+        sa.case(
+            (
+                sa.func.jsonb_typeof(payload["step_results"]) == "array",
+                sa.func.jsonb_path_query_array(
+                    payload, sa.cast(STEPS_WITH_AGENT_JSONPATH, JSONPATH)
+                ),
+            ),
+            else_=sa.literal([], type_=JSONB),
+        )
     )
 
 

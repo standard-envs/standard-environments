@@ -830,7 +830,7 @@ cache hit rate; input vs output). Overview groups them per task, Compare per run
 configuration. Headline and summary resource means are labeled per execution, and
 means use complete measurements with n/N coverage. Recorded cost totals may include
 partial step subtotals, which do not count as complete executions. Agent time is Harbor's `agent_execution` phase, summed over
-`step_results` for multi-step tasks in both projections; it excludes setup and
+the `step_results` that started an agent for multi-step tasks in both projections; it excludes setup and
 grading. Turns count model steps in readable primary traces. Durations read as milliseconds
 under a second, seconds under a minute, then `m:ss`, then `h:mm:ss` past an hour (`formatDuration` in
 `web/src/lib/utils.ts`); a bar's tooltip keeps the exact seconds beside the clock value.

@@ -9,6 +9,7 @@ from typing import Any
 from harbor.models.task.config import TaskConfig
 
 from ge_core.harbor.attempt_outcome import exception_detail
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.retry_policy import REGRADE_ERROR
 from ge_core.task_tree import TaskPath
 
@@ -19,12 +20,8 @@ def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:
     steps = payload.get("step_results")
     if isinstance(steps, list) and steps:
         return all(
-            isinstance(step, Mapping)
-            and (
-                step.get("agent_result") is not None
-                or step.get("agent_skipped") is True
-            )
-            for step in steps
+            isinstance(step, Mapping) and step.get("agent_result") is not None
+            for step in steps_with_agent(steps)
         )
     return payload.get("agent_result") is not None
 

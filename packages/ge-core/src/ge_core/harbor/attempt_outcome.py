@@ -25,6 +25,7 @@ from ge_core.harbor.reward_errors import (
     normalize_reward_error_kind,
     parse_reward_errors,
 )
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.models.trial import PREFERRED_REWARD_DIMENSION
 from ge_core.retry_policy import (
     NONRETRYABLE_AGENT_EXCEPTIONS,
@@ -145,15 +146,11 @@ def classify_agent_phase(
         return None
     steps = trial_result.get("step_results")
     records = (
-        [
-            s
-            for s in steps
-            if not (isinstance(s, Mapping) and s.get("agent_skipped") is True)
-        ]
+        steps_with_agent(steps)
         if graded_error and isinstance(steps, list) and steps
         else [trial_result]
     )
-    if not records:
+    if not records:  # No agent started, so no usage can name an agent failure.
         return None
     counts: list[Any] = []
     for record in records:

@@ -23,6 +23,8 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     retained_metrics_read,
 )
+from ge_api.services.trial_policy import agent_step_count
+from ge_core.harbor.step_agents import STEPS_WITH_AGENT_JSONPATH
 from ge_core.harbor.trajectory_metrics import metric_number, metric_sum
 
 
@@ -68,18 +70,10 @@ def root_metric_columns(root: Any) -> list[Any]:
         root.started_at.label("source_started_at"),
         root.finished_at.label("source_finished_at"),
         root.harbor_payload["agent_execution"].label("source_agent_execution"),
-        sa.func.jsonb_array_length(
-            sa.case(
-                (
-                    sa.func.jsonb_typeof(root.harbor_payload["step_results"])
-                    == "array",
-                    root.harbor_payload["step_results"],
-                ),
-                else_=sa.literal([], type_=JSONB),
-            )
-        ).label("source_step_count"),
+        agent_step_count(root.harbor_payload).label("source_step_count"),
         sa.func.jsonb_path_query_array(
-            root.harbor_payload, sa.cast("$.step_results[*].agent_execution", JSONPATH)
+            root.harbor_payload,
+            sa.cast(f"{STEPS_WITH_AGENT_JSONPATH}.agent_execution", JSONPATH),
         ).label("source_step_executions"),
     ]
 

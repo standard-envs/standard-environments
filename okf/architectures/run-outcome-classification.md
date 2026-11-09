@@ -367,11 +367,13 @@ Rules that keep it honest:
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
 - **A step that started no agent is not a missing agent.** Harbor sets
-  `agent_skipped` on a step whose `setup.sh` exits 78. `classify_agent_phase`
+  `agent_skipped` on a step whose `setup.sh` exits 78, and
+  `ge_core.harbor.step_agents` states that rule once. `classify_agent_phase`
   leaves those steps out of its usage counters and names no agent failure when
   every step skipped. `agent_outputs_recorded` and its SQL twin
   `trial_policy.agent_output` require no `agent_result` on them, so such a trial
-  can still be regraded.
+  can still be regraded. Retained tokens, cost, trajectory inventory, agent time
+  and the human-review boundary read the same rule.
 - **Typed subscription-CLI model steps can prove execution.** Some subscription
   harnesses retain zero usage counters even after real model work. When no
   gateway count or separate batch agent record is authoritative, a retained
