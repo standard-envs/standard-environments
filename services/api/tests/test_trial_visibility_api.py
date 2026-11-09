@@ -265,7 +265,7 @@ async def test_readiness_lists_multiple_credentials_without_choosing_one(
     hand back every candidate rather than silently preferring one."""
     trial = corpus["private_trial"]
     await _retain(session, trial, tmp_path)
-    for label in ("first anthropic key", "second anthropic key"):
+    for label in ("first_anthropic_key", "second_anthropic_key"):
         created = await client.post(
             "/settings/credentials",
             json={

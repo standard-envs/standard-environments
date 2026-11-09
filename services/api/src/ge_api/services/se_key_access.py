@@ -359,7 +359,6 @@ async def sweep_se_key_access(
         .limit(limit)
     )
     users = list(pending)
-    await session.rollback()
     for user_id in users:
         await sync_saved_keys(session, lifecycle, store, user_id)
     return len(users)

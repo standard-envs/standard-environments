@@ -5128,7 +5128,7 @@ async def test_picking_a_backend_default_clears_the_source_model_and_effort(
         JobEnv(name="REWARDKIT_MODEL", value="gpt-5.4-mini"),
     ]
     await session.flush()
-    credential = await _openai_key(client, "judge-default-key")
+    credential = await _openai_key(client, "judge_default_key")
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -5218,7 +5218,7 @@ async def test_a_named_judge_regrades_beside_many_stored_credentials(
         {
             "provider": "openai",
             "kind": "api_key",
-            "label": "second openai",
+            "label": "second_openai",
             "secret": "sk-proj-" + "T2nW8vB" * 7,
         },
         {
@@ -5386,7 +5386,7 @@ async def test_a_provider_route_judge_is_paired_with_its_provider_credential(
     _, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="route-judge"
     )
-    openai_key = await _openai_key(client, "route-openai")
+    openai_key = await _openai_key(client, "route_openai")
 
     mismatched = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -5563,7 +5563,7 @@ async def test_a_regrade_to_a_gateway_judge_refuses_a_judge_credential(
         api_app.state.services,
         gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
     )
-    openai_key = await _openai_key(client, "ci-judge-with-key")
+    openai_key = await _openai_key(client, "ci_judge_with_key")
 
     response = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
@@ -6525,7 +6525,7 @@ async def test_regrading_a_replacement_keeps_its_own_judge(
     source, trial, _ = await _failed_grading_source(
         client, api_app, session, task, tmp_path, suffix="own-judge"
     )
-    credential = await _openai_key(client, "own-judge-key")
+    credential = await _openai_key(client, "own_judge_key")
     first = await client.post(
         f"/trials/{trial.trial_id}/retry-grading",
         json={
@@ -9409,7 +9409,7 @@ async def test_agent_retry_keeps_a_credential_backed_judge_on_a_gateway_run(
         assert created.status_code == 201, created.text
         return created.json()["credential_id"]
 
-    first = await judge_credential("judge-one")
+    first = await judge_credential("judge_one")
     created = await client.post(
         "/jobs",
         json={
@@ -9431,7 +9431,7 @@ async def test_agent_retry_keeps_a_credential_backed_judge_on_a_gateway_run(
     source.finished_at = datetime.now(UTC)
     await session.flush()
 
-    expected = await judge_credential("judge-two") if override else first
+    expected = await judge_credential("judge_two") if override else first
     body = {"judge_credential_id": expected} if override else {}
     retried = await client.post(
         f"/jobs/{source.job_id}/retry-agent", json=body, headers=headers
@@ -10868,7 +10868,7 @@ async def test_a_native_api_key_launch_stays_native_with_own_key_routing_on(
     _with_gateway_registry(api_app, smoke_proven=True, smoke_harness=agent)
     # Production always serves catalogs; the own-key intent is skipped without them.
     api_app.state.model_catalogs = ModelCatalogService({}, MODEL_PROVIDERS)
-    launcher = await _register_sign_in(client, provider, "api_key", "own key")
+    launcher = await _register_sign_in(client, provider, "api_key", "own_key")
     await _listed(session, launcher, harness=agent, slugs=[model])
 
     # A run group sends one gateway choice for every child, native ones included.
@@ -10900,7 +10900,7 @@ async def test_a_siblings_failed_listing_never_hides_the_launchers_list(
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     refused = await _register_sign_in(
-        client, "anthropic", "api_key", "unscoped org key"
+        client, "anthropic", "api_key", "unscoped_org_key"
     )
     launcher = await _register_sign_in(client, "anthropic", "oauth_subscription", "sub")
     await record_listing(
@@ -10930,7 +10930,7 @@ async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
     launcher = await _register_sign_in(
-        client, "openai", "oauth_subscription", "Main Sub"
+        client, "openai", "oauth_subscription", "main_sub"
     )
     await _listed(session, launcher, harness="codex", slugs=["gpt-5.4-mini"])
     await record_listing(
@@ -10950,7 +10950,7 @@ async def test_a_launch_whose_own_listing_failed_is_refused_by_name(
 
     assert response.status_code == 409, response.text
     detail = response.json()["detail"]
-    assert "codex 0.159.3" in detail and "'Main Sub'" in detail
+    assert "codex 0.159.3" in detail and "'main_sub'" in detail
     assert "credential_unusable" in detail
 
 
@@ -11115,7 +11115,7 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
     from ge_api.services.user_cli_models import read_listing
 
     _with_meter(api_app, tmp_path, max_job_usd=None)
-    launcher = await _register_sign_in(client, "openai", "api_key", "fresh key")
+    launcher = await _register_sign_in(client, "openai", "api_key", "fresh_key")
     now = datetime.now(UTC)
     session.add(
         HarnessReleaseRow(
@@ -11135,7 +11135,7 @@ async def test_a_launch_with_no_list_yet_is_refused_and_asks_the_main_vm(
 
     assert response.status_code == 409, response.text
     detail = response.json()["detail"]
-    assert "codex 0.159.3 models for sign-in 'fresh key'" in detail
+    assert "codex 0.159.3 models for sign-in 'fresh_key'" in detail
     assert "being listed" in detail
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
     assert [(r["credential_id"], r["version"]) for r in row.requested] == [
@@ -11264,7 +11264,7 @@ async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
             update={"harness_versions_enabled": True}
         ),
     )
-    launcher = await _register_sign_in(client, "openai", "api_key", "retry key")
+    launcher = await _register_sign_in(client, "openai", "api_key", "retry_key")
     await _listed(session, launcher, harness="codex", slugs=["gpt-5.4-mini"])
     created = await client.post(
         "/jobs",
@@ -11298,7 +11298,7 @@ async def test_a_retry_at_a_frozen_version_with_no_list_is_refused_by_name(
     )
 
     assert response.status_code == 409, response.text
-    assert "codex 0.159.3 models for sign-in 'retry key'" in response.json()["detail"]
+    assert "codex 0.159.3 models for sign-in 'retry_key'" in response.json()["detail"]
     row = await read_listing(session, user_id="dev-contributor", harness="codex")
     assert [(r["credential_id"], r["version"]) for r in row.requested] == [
         (launcher, "0.159.3")

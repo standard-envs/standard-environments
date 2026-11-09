@@ -107,7 +107,7 @@ def _body(**overrides) -> dict:
     return {
         "provider": "anthropic",
         "kind": "oauth_subscription",
-        "label": "claude-code subscription",
+        "label": "claude_code_subscription",
         "secret": FAKE_ANTHROPIC_OAUTH,
     } | overrides
 
@@ -254,7 +254,7 @@ async def test_cheaperinference_registration_probes_before_storing(
             "ci-private-key-for-test",
         )
     ]
-    assert response.json()["label"] == "CheaperInference"
+    assert response.json()["label"] == "cheaperinference"
     assert "ci-private-key-for-test" not in response.text
 
 
@@ -284,7 +284,7 @@ async def test_a_deepseek_key_registers_under_provider_deepseek(
 
     assert response.status_code == 201, response.text
     assert response.json()["provider"] == "deepseek"
-    assert response.json()["label"] == "DeepSeek"
+    assert response.json()["label"] == "deepseek"
     assert seen == [
         (
             CredentialProvider.DEEPSEEK,
@@ -614,7 +614,7 @@ async def test_a_huggingface_token_registers_replaces_and_revokes(
     )
     assert created.status_code == 201, created.text
     body = created.json()
-    assert body["label"] == "Hugging Face"
+    assert body["label"] == "hugging_face"
     assert body["usable"] is True and body["unusable_reason"] is None
     assert FAKE_HF_TOKEN not in created.text
 
@@ -1288,7 +1288,7 @@ async def test_an_unnamed_credential_takes_the_providers_display_name(
     )
 
     assert created.status_code == 201, created.text
-    assert created.json()["label"] == "Anthropic"
+    assert created.json()["label"] == "anthropic"
 
 
 async def test_rename_changes_the_label_and_nothing_else(
@@ -1313,7 +1313,7 @@ async def test_rename_changes_the_label_and_nothing_else(
 
     assert renamed.status_code == 200, renamed.text
     after = renamed.json()
-    assert after["label"] == "personal Claude subscription"
+    assert after["label"] == "personal_claude_subscription"
     for field in ("credential_id", "provider", "kind", "fingerprint", "hint", "health"):
         assert after[field] == before[field]
     assert FAKE_ANTHROPIC_OAUTH not in renamed.text
@@ -1322,7 +1322,7 @@ async def test_rename_changes_the_label_and_nothing_else(
     fetched = await client.get(
         f"/settings/credentials/{before['credential_id']}", headers=headers
     )
-    assert fetched.json()["label"] == "personal Claude subscription"
+    assert fetched.json()["label"] == "personal_claude_subscription"
 
 
 async def test_admin_cannot_rename_another_users_credential(
@@ -4470,7 +4470,7 @@ async def _codex_credential(session, store, *, user_id: str, exp: int):
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret=blob,
         salt="codex-refresh-test",
-        label="main_sub",
+        label=f"main_sub_{exp}",
         expires_at=jwt_expiry(_codex_jwt(exp)),
     )
 
@@ -5626,7 +5626,7 @@ async def test_replacing_with_another_live_credentials_secret_is_a_conflict(
     )
     before = edited.secret_ref
 
-    with pytest.raises(CredentialConflict, match="'B'"):
+    with pytest.raises(CredentialConflict, match="'b'"):
         await replace_credential_secret(
             session,
             secret_store,
@@ -5882,7 +5882,7 @@ async def test_patch_replaces_the_label_and_secret_in_one_request(
 
     assert edited.status_code == 200, edited.text
     after = edited.json()
-    assert after["label"] == "rotated subscription"
+    assert after["label"] == "rotated_subscription"
     assert after["credential_id"] == before["credential_id"]
     assert after["fingerprint"] != before["fingerprint"]
     assert after["hint"] != before["hint"]
@@ -6048,7 +6048,7 @@ async def test_patch_resubmitting_the_stored_secret_skips_replacement_checks(
         api_app.state.services = enabled
 
     assert resubmitted.status_code == 200, resubmitted.text
-    assert resubmitted.json()["label"] == "renamed alongside"
+    assert resubmitted.json()["label"] == "renamed_alongside"
     assert resubmitted.json()["fingerprint"] == before["fingerprint"]
     assert seen == [secret]
 
@@ -6103,7 +6103,7 @@ async def test_patch_refuses_another_live_credentials_secret(
     )
 
     assert refused.status_code == 409, refused.text
-    assert "'B'" in refused.json()["detail"]
+    assert "'b'" in refused.json()["detail"]
 
 
 async def test_patch_scopes_a_secret_replace_to_the_owner(

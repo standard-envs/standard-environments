@@ -825,8 +825,8 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
     assert {
         (route["credential_id"], route["credential_label"]) for route in routes[1:]
     } == {
-        (first_credential_id, "My CheaperInference"),
-        (second_credential_id, "Backup CheaperInference"),
+        (first_credential_id, "my_cheaperinference"),
+        (second_credential_id, "backup_cheaperinference"),
     }
     assert all(route["provider"] == "cheaperinference" for route in routes[1:])
     assert all(
@@ -2943,7 +2943,7 @@ async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
     assert codex["credential_choice_required"] is True
     by_kind = {c["kind"]: c for c in codex["credential_choices"]}
     assert set(by_kind) == {"oauth_subscription", "api_key"}
-    assert by_kind["oauth_subscription"]["label"] == "Main Sub"
+    assert by_kind["oauth_subscription"]["label"] == "main_sub"
     assert by_kind["oauth_subscription"]["source"] == "byo_oauth"
     assert by_kind["api_key"]["source"] == "byo_api_key"
     # 429: the subscription choice carries the launcher's "max concurrent
@@ -3065,7 +3065,7 @@ async def test_multi_agent_selection_resolves_the_native_roster_once(
         users,
         provider="openai",
         kind="api_key",
-        label=f"openai {'explicit' if explicit else 'automatic'} multi-agent",
+        label=f"openai_{'explicit' if explicit else 'automatic'}_multi_agent",
         secret="sk-proj-" + ("Rx8Vm3q" if explicit else "Pt7Kn4w") * 7,
     )
     definitions = tuple(
@@ -3787,7 +3787,7 @@ async def test_credential_choices_are_capped_and_the_rest_counted(
             users,
             provider="openai",
             kind="api_key",
-            label=f"key-{index}",
+            label=f"key_{index}",
             secret="sk-proj-" + f"Cap{index}Key9" * 7,
         )
 
@@ -3845,7 +3845,7 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
             credential_id=UUID(
                 f"{n}{n}{n}{n}{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}-{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}{n}"
             ),
-            label=f"key-{n}",
+            label=f"key_{n}",
             user_id="contributor",
             provider=CredentialProvider.OPENROUTER,
             kind=CredentialKind.API_KEY,
@@ -3917,7 +3917,7 @@ async def test_several_openrouter_keys_without_a_default_offer_a_choice(
     assert row.credential_choice_required is True
     assert row.satisfying_credential_id is None
     assert row.model_catalog.choices == []
-    assert [choice.label for choice in row.credential_choices] == ["key-5", "key-4"]
+    assert [choice.label for choice in row.credential_choices] == ["key_5", "key_4"]
     for choice in row.credential_choices:
         assert choice.preferred is False
         assert choice.model_catalog.choices == ["openrouter/openai/gpt-4.1"]

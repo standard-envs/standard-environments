@@ -83,17 +83,17 @@ async def picker(api_app, client: httpx.AsyncClient, session, users: dict[str, s
     headers = as_user(users["contributor"])
     ids = {}
     for provider, kind, label, secret in (
-        ("openai", "oauth_subscription", "codex subscription", _CODEX_SECRET),
+        ("openai", "oauth_subscription", "codex_subscription", _CODEX_SECRET),
         (
             "anthropic",
             "oauth_subscription",
-            "claude subscription",
+            "claude_subscription",
             "sk-ant-oat01-" + "A9x_Kd3" * 8,
         ),
         (
             "openrouter",
             "api_key",
-            "OpenRouter key",
+            "openrouter_key",
             "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         ),
     ):

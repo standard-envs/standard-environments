@@ -1887,7 +1887,7 @@ async def _studio_endpoint(
     submission's lane-ceiling refusal reads server_kind/parallel_slots/loaded."""
     endpoint = ModelEndpoint(
         user_id="dev-contributor",
-        label="studio_box",
+        label="studio-box",
         access=EndpointAccess.PUBLIC_URL,
         public_url="https://studio.example.com",
         status=EndpointStatus.CONNECTED,

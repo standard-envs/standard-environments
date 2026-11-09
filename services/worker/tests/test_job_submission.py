@@ -2061,7 +2061,7 @@ async def test_gateway_route_is_materialized_only_at_launch_and_released_termina
         user_id="dev-contributor",
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="gateway judge",
+        label="gateway_judge",
         secret="sk-gateway-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="gateway-judge-test",
     )
@@ -2199,7 +2199,7 @@ async def test_a_gateway_key_replaced_after_admission_refuses_the_launch(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret="ci-admitted-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="ci-replaced-test",
     )
@@ -2270,7 +2270,7 @@ async def test_cheaperinference_key_reaches_lifecycle_but_not_runner_material(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret=raw_key,
         salt="ci-byok-test",
     )
@@ -2370,7 +2370,7 @@ async def test_a_claude_login_entry_carries_cache_markers_and_old_entries_get_th
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret="ci-private-key-claude-markers-A9x_Kd3Qw8",
         salt="ci-claude-markers-test",
     )
@@ -2868,7 +2868,7 @@ async def test_revoked_cheaperinference_credential_cannot_activate_its_route(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret="ci-private-key-revoked-before-activation-A9x_Kd3",
         salt="ci-revoked-activation-test",
     )
@@ -2949,7 +2949,7 @@ async def test_cheaperinference_admission_freezes_user_route_without_key(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret=raw_key,
         salt="ci-admission-test",
     )
@@ -3119,7 +3119,7 @@ async def test_a_self_hosted_run_is_stored_under_the_models_own_name_and_compare
     )
     endpoint = ModelEndpoint(
         user_id="dev-contributor",
-        label="Unsloth Studio",
+        label="unsloth_studio",
         access=EndpointAccess.PUBLIC_URL,
         public_url="https://studio.example.com",
         status=EndpointStatus.CONNECTED,
@@ -3313,7 +3313,7 @@ async def test_a_deepseek_run_routes_through_the_gateway_at_the_rows_prices(
         user_id="dev-contributor",
         provider=CredentialProvider.DEEPSEEK,
         kind=CredentialKind.API_KEY,
-        label="DeepSeek",
+        label="deepseek",
         secret=raw_key,
         salt="deepseek-admission-test",
     )
@@ -3424,7 +3424,7 @@ async def test_cheaperinference_admission_refuses_a_foreign_credential(
         user_id="dev-reviewer",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="Reviewer CI",
+        label="reviewer_ci",
         secret="ci-reviewer-private-key-A9x_Kd3Qw8Ex2m",
         salt="ci-foreign-test",
     )
@@ -3465,7 +3465,7 @@ async def test_cheaperinference_admission_refuses_a_revoked_credential(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="Revoked CI",
+        label="revoked_ci",
         secret="ci-revoked-private-key-A9x_Kd3Qw8Ex2m",
         salt="ci-revoked-test",
     )
@@ -3508,7 +3508,7 @@ async def test_cheaperinference_admission_refuses_a_wrong_provider_credential(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
-        label="OpenRouter",
+        label="openrouter",
         secret="sk-or-v1-wrong-provider-A9x_Kd3Qw8Ex2m",
         salt="ci-wrong-provider-test",
     )
@@ -5415,7 +5415,7 @@ async def test_openrouter_worker_launches_persisted_typed_route_without_catalog_
         user_id="dev-contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
-        label="worker route",
+        label="worker_route",
         secret="sk-or-v1-worker-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="worker-route-test",
     )
@@ -5643,7 +5643,7 @@ async def test_reconciliation_matches_harbors_unprefixed_model_name(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
-        label="worker route",
+        label="worker_route",
         secret="sk-or-v1-unprefixed-name-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="unprefixed-name-test",
     )
@@ -7058,7 +7058,7 @@ async def test_a_launch_keeps_no_key_copy_and_marks_the_run_before_submit(
             user_id="dev-contributor",
             provider=CredentialProvider.OPENAI,
             kind=CredentialKind.API_KEY,
-            label="capture judge",
+            label="capture_judge",
             secret=injected,
             salt="capture-test",
         )
@@ -7241,7 +7241,7 @@ async def test_a_mid_run_secret_replace_still_scrubs_the_injected_key(
         user_id="dev-contributor",
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="rotated mid-run",
+        label="rotated_mid_run",
         secret=injected,
         salt="replace-scrub-test",
     )
@@ -7312,7 +7312,7 @@ async def test_an_unreadable_capture_after_an_edit_skips_preview_and_holds_inges
         user_id="dev-contributor",
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="edited with a lost capture",
+        label="edited_with_a_lost_capture",
         secret=injected,
         salt="unreadable-capture-test",
     )
@@ -7385,7 +7385,7 @@ async def test_an_uncertified_capture_skips_the_live_preview(
         user_id="dev-contributor",
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="revoked mid-run",
+        label="revoked_mid_run",
         secret=injected,
         salt="uncertified-capture-test",
     )
@@ -7646,7 +7646,7 @@ async def _own_key_service(session, bundle_storage, tmp_path, name: str):
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret="ci-login-entry-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt=name,
     )
@@ -8568,7 +8568,7 @@ async def test_settle_records_serving_providers_once_across_a_replay(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="serving provider judge",
+        label="serving_provider_judge",
         secret="sk-serving-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="serving-provider-test",
     )
@@ -8670,7 +8670,7 @@ async def test_settle_records_serving_providers_when_no_result_file_is_written(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="missing result judge",
+        label="missing_result_judge",
         secret="sk-missing-result-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="missing-result-test",
     )
@@ -8747,7 +8747,7 @@ async def test_settle_keeps_serving_providers_when_success_has_no_result_file(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENAI,
         kind=CredentialKind.API_KEY,
-        label="success missing judge",
+        label="success_missing_judge",
         secret="sk-success-missing-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="success-missing-test",
     )

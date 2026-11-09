@@ -365,7 +365,7 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "lineage judge",
+            "label": "lineage_judge",
             "secret": grader_secret,
         },
     )

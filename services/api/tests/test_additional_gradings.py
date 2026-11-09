@@ -233,7 +233,7 @@ async def test_two_judges_grade_one_trial_at_once_and_a_repeat_grades_again(
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="two-judges"
     )
-    credential = await _openai_key(client, "two-judges")
+    credential = await _openai_key(client, "two_judges")
 
     first = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
     second = await _add_judge(client, trial.trial_id, JUDGE_B, credential)
@@ -465,7 +465,7 @@ async def test_a_reader_never_borrows_or_sees_the_owners_judge_credential(
         client, api_app, session, task, tmp_path, suffix="no-borrow"
     )
     # The launch bound the owner's judge credential, as a credentialed judge's run does.
-    owners = UUID(await _openai_key(client, "no-borrow"))
+    owners = UUID(await _openai_key(client, "no_borrow"))
     session.add(
         JobCredential(
             job_id=source.job_id, role=CredentialRole.JUDGE, credential_id=owners
@@ -778,7 +778,7 @@ async def test_an_added_judge_is_not_a_row_of_the_runs_list(
         client, api_app, session, task, tmp_path, suffix="not-a-row"
     )
     added = await _add_judge(
-        client, trial.trial_id, JUDGE_A, await _openai_key(client, "not-a-row")
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, "not_a_row")
     )
     assert added.status_code == 202, added.text
 
@@ -798,7 +798,7 @@ async def test_an_additional_grading_blocks_no_regrade_and_shows_as_no_replaceme
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="no-block"
     )
-    credential = await _openai_key(client, "no-block")
+    credential = await _openai_key(client, "no_block")
     additional = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
     assert additional.status_code == 202, additional.text
 
@@ -828,7 +828,7 @@ async def test_another_judge_grades_only_a_scored_run_and_the_launch_judge_may_t
     _, scored, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="same-judge"
     )
-    credential = await _openai_key(client, "same-judge")
+    credential = await _openai_key(client, "same_judge")
 
     refused = await _add_judge(client, unscored.trial_id, JUDGE_A, credential)
     same = await _add_judge(
@@ -1002,7 +1002,7 @@ async def test_an_additional_grading_changes_no_row_of_the_run_it_grades(
         client, api_app, session, task, tmp_path, lane, monkeypatch
     )
     group_id = await _slot(session, task, source)
-    credential = await _openai_key(client, f"keep-{lane}")
+    credential = await _openai_key(client, f"keep_{lane}")
     await project_family(session, task.org, task.name)
     before = await _snapshot(session, trial, group_id)
 
@@ -1022,7 +1022,7 @@ async def test_a_second_judge_leaves_the_first_judges_grading_as_it_was(
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="second-judge"
     )
-    credential = await _openai_key(client, "second-judge")
+    credential = await _openai_key(client, "second_judge")
     first = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
     assert first.status_code == 202, first.text
     graded_a = await _finish(session, task, first.json()["job_id"], reward=0.7)
@@ -1047,7 +1047,7 @@ async def test_an_additional_grading_grades_the_retained_output_and_runs_no_agen
     source, trial = await _lane_source(
         client, api_app, session, task, tmp_path, lane, monkeypatch
     )
-    credential = await _openai_key(client, f"no-agent-{lane}")
+    credential = await _openai_key(client, f"no_agent_{lane}")
 
     response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
 
@@ -1214,7 +1214,7 @@ async def test_anyone_who_sees_a_group_adds_a_judge_and_a_key_names_one_request(
         client, api_app, session, task, tmp_path, suffix="bulk-owner"
     )
     group_id = await _group_of(session, task, [source])
-    credential = await _openai_key(client, "bulk-owner")
+    credential = await _openai_key(client, "bulk_owner")
 
     stranger = await _press(client, group_id, credential, key="s", user="dev-reviewer")
     admin = await _press(
@@ -1282,7 +1282,7 @@ async def test_a_regrade_is_counted_only_once_its_job_succeeds(
     )
     # The route only replaces a failed grade; the row is the one it writes otherwise.
     queued = await _add_judge(
-        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"c-{status.value}")
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"c_{status.value}")
     )
     assert queued.status_code == 202, queued.text
     replacement = await _finish(session, task, queued.json()["job_id"], reward=0.9)
@@ -1318,7 +1318,7 @@ async def test_a_run_groups_analysis_holds_a_queued_grading_before_its_trial(
     )
     group_id = await _group_of(session, task, [source])
     queued = await _add_judge(
-        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"q-{status.value}")
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, f"q_{status.value}")
     )
     assert queued.status_code == 202, queued.text
     job_row = await session.get(JobSubmission, UUID(queued.json()["job_id"]))
@@ -1348,7 +1348,7 @@ async def test_a_rounds_analysis_reads_its_additional_gradings(
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="round-analysis"
     )
-    credential = await _openai_key(client, "round-analysis")
+    credential = await _openai_key(client, "round_analysis")
     response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
     graded = await _finish(session, task, response.json()["job_id"], reward=0.6)
     dataset, _ = await _dataset_benchmark(session, count=1)
@@ -1389,7 +1389,7 @@ async def test_a_trial_sets_analysis_reads_its_members_added_gradings(
     _, trial, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="trial-set-analysis"
     )
-    credential = await _openai_key(client, "trial-set-analysis")
+    credential = await _openai_key(client, "trial_set_analysis")
     response = await _add_judge(client, trial.trial_id, JUDGE_A, credential)
     graded = await _finish(session, task, response.json()["job_id"], reward=0.6)
 
@@ -1450,7 +1450,7 @@ async def test_a_rounds_regraded_member_reads_judges_added_to_its_root(
     _, root, _ = await _scored_source(
         client, api_app, session, task, tmp_path, suffix="round-regraded"
     )
-    credential = await _openai_key(client, "round-regraded")
+    credential = await _openai_key(client, "round_regraded")
     regrade = await _add_judge(client, root.trial_id, JUDGE_A, credential)
     replacement = await _finish(session, task, regrade.json()["job_id"], reward=0.9)
     added = await _add_judge(client, root.trial_id, JUDGE_B, credential)
@@ -1521,7 +1521,7 @@ async def test_a_press_preview_refuses_a_run_whose_outputs_cannot_be_regraded(
     preview = await _press(
         client,
         group_id,
-        await _openai_key(client, "preview-gone"),
+        await _openai_key(client, "preview_gone"),
         key="p",
         dry_run=True,
     )
@@ -1554,7 +1554,7 @@ async def test_the_adders_own_active_run_on_the_task_blocks_no_judge(
     await session.flush()
 
     added = await _add_judge(
-        client, trial.trial_id, JUDGE_A, await _openai_key(client, "active-elsewhere")
+        client, trial.trial_id, JUDGE_A, await _openai_key(client, "active_elsewhere")
     )
 
     assert added.status_code == 202, added.text
