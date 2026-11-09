@@ -54,3 +54,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for 2.1.296, 60847aaa, 1ce49a2d, Conversation CLI and judge_cli_stale and found none. The notes were not re-read; they are named only because task-qa.md or uv.lock changed."
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/claude-code-2-1-319"
+  at: "2026-11-09T14:32:57Z"
+  kind: reread
+  status: pass
+  method: "Read the grader-image paragraph against harbor-patches a60b4927 verifier.py _hold_judge_cli_to_minimum and _recheck_with_staged_cli, and test_a_cli_the_runner_cannot_fetch_keeps_the_verifiers_stale_reason."

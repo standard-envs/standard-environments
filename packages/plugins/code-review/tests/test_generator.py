@@ -456,7 +456,7 @@ def test_the_shipped_agy_pins_fetch_the_release_built_for_each_machine(
 
 def test_every_committed_grader_bakes_its_judge_clis_at_the_platform_pin():
     """Harbor holds a CLI judge to packages/ge-core/src/ge_core/pinned_clis.toml; a grader's network
-    cannot fetch an upgrade, so an older baked CLI fails each judged trial (judge_cli_stale)."""
+    cannot fetch an upgrade, so an older baked CLI relies on the runner staging the pinned one."""
     from ge_core.pinned_clis import PINNED_CLIS
 
     want = {
