@@ -96,6 +96,10 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
             ref = alert_ref(message, verdict.sender)
             issue = issue_of(message, verdict.sender, ref)
             record = context.issues.get(issue) if issue else None
+            if record is not None and record.event_key == message_id:
+                # A refused launch leaves the cursor behind; launching this again only returns its old run.
+                logger.info("alert mail %s already started its run", message_id)
+                continue
             why = "another email in this batch names it" if issue in started else None
             why = why or no_run_reason(record, verdict.sender, pull_state, now)
             if why:

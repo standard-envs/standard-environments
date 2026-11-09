@@ -144,7 +144,9 @@ async def test_the_intake_is_handed_the_log_of_past_runs(
     await consumer.handle(Trigger(PLUGIN, intake, sub), _batch("a2"))
 
     assert intake.calls[0][0].issues == {}
-    assert intake.calls[1][0].issues == {"aikido:1": IssueRecord(True, None, None)}
+    assert intake.calls[1][0].issues == {
+        "aikido:1": IssueRecord(True, None, None, "m1")
+    }
 
 
 async def test_a_redelivered_message_starts_no_second_run(

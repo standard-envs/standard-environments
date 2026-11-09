@@ -297,8 +297,9 @@ A plugin that declares `[trigger]` in its manifest is started by messages on a t
 already holds, and `infra/control-plane/dev/plugin_trigger.tf` adds what the worker needs to
 read it. `var.plugin_triggers` maps a manifest's subscription name to its topic and to the
 secrets its intake reads; alert triage's row names Gmail's watch topic `alert-triage-gmail`
-and the secrets `alert-triage-gmail-oauth-client` and `alert-triage-gmail-refresh-token`, all
-owned by deep-alert-triage's Terraform, so this root only reads them. Each deployment in
+and the secrets `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and
+`alert-triage-github-app` (the App key the intake mints a read token from to see a recorded pull
+request's state), all owned by deep-alert-triage's Terraform, so this root only reads them. Each deployment in
 `event_deployments` gets a pull subscription `<name>-<deployment>` (120 s ack deadline, since an
 intake reads its source before the ack; seven-day retention, no expiry), so a stack never takes
 another's messages, and the same account that pulls the other event subscriptions

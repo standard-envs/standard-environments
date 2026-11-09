@@ -10,3 +10,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: services/analyses.py gains only an optional event_issue field on AnalysisTargetSpec. Searched both notes for AnalysisTargetSpec, analysis_events and event_key: no sentence describes that spec's fields or event runs. The notes were not otherwise re-read."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/alert-triage-record"
+  at: "2026-11-09T21:21:37Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because infra/control-plane/dev/** changed (tests/plugin_trigger.tftest.hcl now expects the GitHub App secret). Searched the body for tftest, plugin_trigger and secret: nothing describes plugin trigger secrets. The rest of the note was not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-record"
+  at: "2026-11-09T21:21:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md gained the alert-triage-github-app secret in its plugin trigger paragraph. Searched both notes for plugin_trigger, alert-triage-gmail, alert-triage-github-app and trigger secret: no matches. The rest of each note was not read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-record"
+  at: "2026-11-09T21:21:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because gcp-control-plane.md gained the alert-triage-github-app secret in its plugin trigger paragraph. Searched both notes for plugin_trigger, alert-triage-gmail, alert-triage-github-app and trigger secret: no matches. The rest of each note was not read."

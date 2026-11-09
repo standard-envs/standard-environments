@@ -337,6 +337,27 @@ def test_several_emails_about_one_policy_start_one_run(ingest, mailbox) -> None:
     assert mailbox.modified == ["m-2", "m-3"]
 
 
+def test_a_fresh_email_starts_the_retry_when_the_launched_one_is_read_again(ingest, mailbox) -> None:
+    """A refused launch can leave the cursor behind an email that did start a run, and launching that one
+    again returns its old run, so it must not take the issue's one start in this read."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-old", "m-new"]}
+    mailbox.messages = {m: _recorded("message-google-cloud-error-messages.json") for m in ("m-old", "m-new")}
+    for mail in mailbox.messages:
+        mailbox.header(mail, "subject", GCP_SUBJECT)
+    record = IssueRecord(False, datetime.now(UTC) - timedelta(days=2), None, "m-old")
+
+    batch = ingest(_context(issues={GCP_POLICY: record}), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-new"] and mailbox.modified == []
+
+
+def test_an_email_read_again_while_its_own_run_goes_is_left_alone(ingest, mailbox) -> None:
+    """It started the run, so it is neither a repeat to label nor a new event."""
+    batch = ingest(_context(issues={AIKIDO_ISSUE: IssueRecord(True, None, None, "m-aikido")}), [NOTICE])
+
+    assert batch.events == () and mailbox.modified == []
+
+
 def test_an_issue_with_a_run_in_progress_starts_no_second_run(ingest, mailbox) -> None:
     """The first email's run is still going, so a repeat only gets labeled."""
     batch = ingest(_context(issues={AIKIDO_ISSUE: IssueRecord(True, None, None)}), [NOTICE])

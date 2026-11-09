@@ -33,12 +33,13 @@ class StateEntry:
 
 @dataclass(frozen=True, slots=True)
 class IssueRecord:
-    """The latest run for one issue: whether it is unfinished, when it ended, and what
-    its `after` step reported."""
+    """The latest run for one issue: whether it is unfinished, when it ended, what its
+    `after` step reported, and the event key that started it."""
 
     running: bool
     ended_at: datetime | None
     outcome: Mapping[str, Any] | None
+    event_key: str = ""
 
 
 @dataclass(frozen=True, slots=True)

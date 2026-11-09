@@ -218,8 +218,8 @@ async def test_the_log_keeps_the_latest_run_of_each_issue(
     records = await load_issue_records(session, PLUGIN)
 
     assert records == {
-        ISSUE: IssueRecord(False, ended, outcome),
-        "gcp:Failed jobs": IssueRecord(True, None, None),
+        ISSUE: IssueRecord(False, ended, outcome, "m2"),
+        "gcp:Failed jobs": IssueRecord(True, None, None, "m3"),
     }
 
 

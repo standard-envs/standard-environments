@@ -99,6 +99,7 @@ async def load_issue_records(
             Analysis.status,
             Analysis.ended_at,
             AnalysisEvent.outcome,
+            AnalysisEvent.event_key,
         )
         .join(Analysis, Analysis.analysis_id == AnalysisEvent.analysis_id)
         .where(AnalysisEvent.plugin == name, AnalysisEvent.issue.is_not(None))
@@ -106,8 +107,8 @@ async def load_issue_records(
         .order_by(AnalysisEvent.issue, AnalysisEvent.created_at.desc())
     )
     return {
-        issue: IssueRecord(status == AnalysisStatus.QUEUED, ended_at, outcome)
-        for issue, status, ended_at, outcome in rows.all()
+        issue: IssueRecord(status == AnalysisStatus.QUEUED, ended_at, outcome, key)
+        for issue, status, ended_at, outcome, key in rows.all()
     }
 
 
