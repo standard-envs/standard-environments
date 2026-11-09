@@ -111,7 +111,9 @@ panel. Formulas:
   judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
   more judging of it here and nowhere else; it never enters a rate, mean or count.
 - A judge is named by `judgeName` as "backend · model · effort", the same name the trial
-  page shows, so two efforts of one model are two judges in every table below.
+  page shows, so two efforts of one model are two judges in every table below. A judge that sent no effort
+  (`provider_default`) reads `default effort`, one name for one setting, so no table prints the raw
+  word (2026-11-09).
 - A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade

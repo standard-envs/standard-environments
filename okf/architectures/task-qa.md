@@ -608,6 +608,11 @@ their intersection freezes exact execution identities. Model choices use canonic
 model, provider and reasoning identity, merging aliases while keeping reasoning
 efforts distinct. Checkbox accessible names include the provider. Unset subsets mean
 all; explicitly empty subsets match nothing.
+The pickers print the request through the shared label (2026-11-09): a choice stored with
+`provider_default` reads `default effort`, never the raw word, because identity here is the request
+and no level is looked up for it. A trial's own read carries `effective_reasoning_effort`, the
+level its session log states when it was not asked (Claude Code, Grok Build; Codex and others
+read `default effort`).
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible

@@ -978,7 +978,11 @@ the principal: a model group shows the model it holds). Where two share that nam
 the next part that tells them apart: harness, provider, harness version, full model name, a
 model group's saved name, then its key. A part every same-named run group shares is skipped, so
 RandomBench's four Terra run groups read "Terra 6.1 xhigh · c0347cd33" and the like. A run group
-stored with the effort `provider_default` reads "default effort" ("Haiku 5.5 default effort"). A
+stored with the effort `provider_default` reads the level it ran at ("Haiku 5.5 medium"), from the
+configuration's `effort_label` (the API's `effective_reasoning_effort`), else "default effort";
+`effort` stays the request the rows match on. When a default that ran at medium and a requested
+medium would share a name, the next part is "not requested" or "requested". A board stored before
+`effort_label` reads "default effort" until the effort backfill rebuilds it. A
 chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
 included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
 the axis prints org/name less the start every such org shares, so Writing Output Bench's

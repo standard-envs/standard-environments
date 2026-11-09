@@ -779,6 +779,26 @@ llama.cpp server), still records `provider_default`, and the view then says what
 server stated: `model default: <effort>`, `model default (reasoning)`, or
 `model default`.
 
+A run that sent no effort stores `provider_default`, and since 2026-11-09 no page prints
+that word. The level that ran comes from the CLI's own session log, read at ingestion
+through the provider row's ordered `effort_log_fields` (`<entry type>:<dotted path>`): Claude
+Code's request `output_config.effort`, then its assistant lines' `perTurnEffort` and `effort`;
+Codex's `turn_context.payload.effort`; Grok Build's assistant `reasoning_effort`. The first field
+that states a value decides a trial, so two fields cannot make a false `Mixed`. The levels go on
+the trial as `_ge_reasoning_efforts` and, for a default request, under its digest in
+`configuration_observed_efforts` (written only when a level is new). Antigravity states its level
+in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
+`effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
+sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
+differ, else `default effort`. `reasoning_effort` keeps meaning the request, and every match
+(rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
+configuration and `completed_rounds` do not move. A default Codex run states no level in its log,
+and OpenCode, Pi and trials whose retained files were purged have none to read, so they show
+`default effort`; the completed-runs view's old "Not recorded" for an unresolved default now
+reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
+a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
+digest rows, then marks every stored page that shows a default effort for a rebuild.
+
 Run the backfill repeatedly with the printed `--after` cursor until no next page
 is printed, retaining each report. Then verify `malformed = 0` and reconcile the
 projected plus intentionally unresolved totals against the dry run:

@@ -235,7 +235,10 @@ agy's `<base>-high|medium|low`) is folded by `parse_tab_separated` into one base
 efforts are the tiers listed, with no default tier; agy's `reasoning_effort` binds to
 them as codex's does (`launch_options_for` admits a bound constructor kwarg Harbor
 renders as `--effort` itself, and marks it `required` from the row's `effort_required`),
-so a run is `--model <base> --effort <tier>` and LiteLLM prices it by base name. An earlier run's suffixed slug still admits through its base
+so a run is `--model <base> --effort <tier>` and LiteLLM prices it by base name. The same row names where a
+default run's level is read from (2026-11-09): agy states it in the slug suffix, so
+`effort_for_slug` gives the tier of a suffixed slug and a bare slug has none; Claude Code, Codex and
+Grok Build name session-log fields in `effort_log_fields` (see the agent roster schema). An earlier run's suffixed slug still admits through its base
 (`ModelProvider.legacy_model_names`).
 
 The [retained route matrix](../research/harbor-gateway-route-matrix.md) and

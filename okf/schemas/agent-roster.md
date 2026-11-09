@@ -289,6 +289,10 @@ default, the roster no longer hides the native path. Each item carries:
   the same as a `launch_options` row bound to `efforts`. It is the alias flag
   for the `model_effort` request field; the web no longer reads it (layer 3)
   and both leave the API after one release.
+- `effort_log_fields` (2026-11-09, `ModelProvider`, not on the wire): the ordered session-log
+  fields that state the effort a CLI ran at when none was requested, each `<entry type>:<dotted
+  path>`. Claude Code, Codex and Grok Build name them; a row with a field must name its harness, and
+  `__post_init__` refuses a field that does not parse. A new CLI's level is a row, not a code change.
 
 - codex model catalog (2026-09-14, codex-catalog-from-openai-api; stored since
   2026-10-02): each codex choice, subscription or API key, lists what codex itself

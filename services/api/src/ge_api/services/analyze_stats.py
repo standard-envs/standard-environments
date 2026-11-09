@@ -95,6 +95,7 @@ from ge_api.services.dataset_leaderboard import (
     creator_scope,
     eligible_round_trials,
 )
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
@@ -1571,6 +1572,23 @@ async def mark_pages_missing_row_fields(
     # Read-only on production (2026-11-02): 14 boards of 8 benchmarks and 1 model page,
     # 0.06 s; a rebuilt page has every field, so each is marked once.
     return await _mark_pages(sessions, _missing_row_fields, "row field")
+
+
+def _defaulted(table: str, key: str, page: str) -> str:
+    """Rows of *table* whose *page* shows a run group that left its effort to the
+    CLI, so its label may now be a level."""
+    shown = f'@.configuration.reasoning_effort == "{PROVIDER_DEFAULT}"'
+    found = " OR ".join(
+        f"jsonb_path_exists(s.{page}, '{path}[*] ? ({shown})')"
+        for path in ("$.items", "$.incomplete")
+    )
+    return f"SELECT s.{key} AS id FROM {table} s WHERE {found}"
+
+
+async def mark_default_effort_pages(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Mark each board, a model setup's too, whose stored page shows a default effort,
+    for a rebuild naming its level; the effort backfill runs it. Returns how many."""
+    return await _mark_pages(sessions, _defaulted, "default effort")
 
 
 #: The sections the current build writes into every board document; a built board stored
