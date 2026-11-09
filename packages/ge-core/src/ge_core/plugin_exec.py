@@ -149,8 +149,8 @@ class PluginOrder(BaseModel):
     secret_version: str
     cas_bucket: str
     cas_project: str
-    #: The job's Google project ID, for a plugin with a `[step]`: a secret version's name
-    #: carries the number. Left out otherwise, so an older image still reads the order.
+    #: The job's Google project ID, for a plugin with a `[step]`; a secret version
+    #: names the number. Left out otherwise, so an older image still reads the order.
     secret_project: str | None = None
     #: The gateway's runtime address when the API key is the run's gateway key.
     # Review (PR 1614), shown harmless: an image older than this field rejects a routed
