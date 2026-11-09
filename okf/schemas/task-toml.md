@@ -14,6 +14,7 @@ status: stable
 sources:
   - "packages/ge-core/src/ge_core/harbor/scaffold.py"
   - "packages/ge-core/src/ge_core/human_review.py"
+  - "packages/ge-core/src/ge_core/harbor/compose_networks.py"
   - "packages/ge-core/src/ge_core/repo_manifest.py"
   - "packages/ge-core/src/ge_core/harbor/authoring.py"
   - "cli/example/demo-sheet/task.toml"
@@ -116,6 +117,51 @@ GE turns it on when `[agent].timeout_sec` is at least 8 h and off otherwise; a u
 can still flip it per launch. When `[environment.env]` sets `TASK_BUDGET_SECS`, codex
 reads the remaining time from `sandbox-timer remaining`; otherwise its budget is
 `[agent].timeout_sec`. Any value other than a boolean refuses the launch.
+
+## Privileged agent environment: `[metadata.ge] privileged_environment` (2026-11-09)
+
+```toml
+[metadata.ge]
+privileged_environment = true   # optional; true or false, default false
+
+[environment]
+network_mode = "public"         # required with the opt-in
+```
+
+```yaml
+# environment/docker-compose.yaml
+services:
+  main:
+    environment:
+      DOCKER_HOST: tcp://docker:2375
+    depends_on:
+      docker:
+        condition: service_healthy
+  docker:
+    image: docker:29.9.2-dind@sha256:9e79b879b177fbd72c34376a3dd3d91747da5db49e1f560f76aea59561471977
+    privileged: true
+    environment:
+      DOCKER_TLS_CERTDIR: ""
+    healthcheck:
+      test: ["CMD", "docker", "info"]
+      interval: 2s
+      retries: 60
+```
+
+A task opts its own agent environment into `privileged: true` services, for example a
+Docker-in-Docker daemon the agent builds and runs containers on: give that service
+`privileged: true` in `environment/docker-compose.yaml`, set the flag, and keep the agent
+network public, as above. The in-app guide's "Docker inside a task" section
+(`services/api/src/ge_api/docs_seed/task-format.json`) says the same for task authors. Only the boolean
+`privileged` key opens, only in `environment/docker-compose.yaml`; cgroup, stack limits,
+devices, capabilities, host paths and the Docker socket stay refused, and a tests folder
+keeps its own policy. The opt-in needs a wholly public agent network: with any allowlist or
+no-network phase the task is refused, because a privileged service can change the egress
+firewall. Any value other than a boolean is refused. Import, run admission, sizing and
+environment start apply the same rule (`privileged_environment_unlocked` in
+`ge_core/harbor/compose_networks.py`). An opted-in environment holds host authority over
+its VM, the grader on that VM included, so its scores are only as trustworthy as its
+agent; see TM-27 in `okf/architectures/security-threat-model.md`.
 
 ## Human review declaration
 

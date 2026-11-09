@@ -19,7 +19,7 @@ stock `harbor run`.
 | `se grade [tests]` | Score a workspace; also what a generated `test.sh` calls in-container | `ge-rewardkit` |
 | `se criteria list` | Every criterion a rubric can call, built-in and ge-criteria | — |
 | `se doctor` | Report which external tools are installed | — |
-| `se auth --url <site>/api/ge` | Store a platform API key (`ge-sk-...`, issued by an admin), mode 0600 | — |
+| `se auth --url <site>/api/ge` | Store an API key (`ge-sk-...`, from Settings > API keys), mode 0600 | — |
 | `se push <dir>...` | Upload Harbor's publishable files of task dirs, or folders of them, to your private My tasks; refuses symlinks and credential-shaped content, including inside shipped archives | — |
 | `se push --allow <glob> <dir>...` | Ship reported paths you checked hold no real credential (a repo's test fixtures); each one is printed | — |
 | `se push --trust <dir>...` | Also record each private version's clean local nop/oracle gate as a trust receipt; running does not need it | `harbor run -a nop`, `harbor run -a oracle` |

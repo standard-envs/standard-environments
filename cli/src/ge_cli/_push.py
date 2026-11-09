@@ -33,7 +33,7 @@ from ge_core.bundle import (
     is_skill_folder,
 )
 
-# `key_prefix` and `refusal_summary` are re-exported for `se push` and `se skills push`.
+# `key_prefix` is re-exported for `se push` and `se skills push`.
 from ge_core.secret_scan import DEFAULT_KEY_PREFIX as DEFAULT_KEY_PREFIX
 from ge_core.secret_scan import (
     AllowWorkSpent,
@@ -46,7 +46,6 @@ from ge_core.secret_scan import (
     toml_secrets,
 )
 from ge_core.secret_scan import key_prefix as key_prefix
-from ge_core.secret_scan import refusal_summary as refusal_summary
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
 #: `GE_CONFIG_HOME`, moves it (tests, CI).

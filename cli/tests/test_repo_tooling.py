@@ -1767,6 +1767,41 @@ def test_pre_push_reads_the_receipt_checker_beside_the_hook(tmp_path: Path):
     assert "no readable review receipt" in result.stderr
 
 
+def test_pre_push_reads_the_receipt_checker_in_the_pushed_tree(tmp_path: Path):
+    """A branch's CLAUDE.md decides the receipt its session writes, so that branch's
+    checker reads it; main's copy refused the first `/review high` receipt (PR 1689)."""
+    tooling = tmp_path / "tooling"
+    (tooling / ".githooks").mkdir(parents=True)
+    (tooling / "scripts").mkdir()
+    root = Path(__file__).parents[2]
+    shutil.copy2(root / ".githooks" / "pre-push", tooling / ".githooks" / "pre-push")
+    shutil.copy2(
+        root / "scripts" / "review_receipt.py",
+        tooling / "scripts" / "review_receipt.py",
+    )
+    repo = tmp_path / "repo"
+    (repo / "scripts").mkdir(parents=True)
+    (repo / "scripts" / "review_receipt.py").write_text(
+        "import sys\nprint('branch checker ran', file=sys.stderr)\nsys.exit(1)\n"
+    )
+    git = ["git", "-c", "user.email=t@e.com", "-c", "user.name=T"]
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(["git", "add", "."], cwd=repo, check=True)
+    subprocess.run([*git, "commit", "-qm", "b"], cwd=repo, check=True)
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=repo, text=True)
+    result = subprocess.run(
+        [str(tooling / ".githooks" / "pre-push"), "origin", "unused"],
+        cwd=repo,
+        input=f"refs/heads/new {head.strip()} refs/heads/new {'0' * 40}\n",
+        capture_output=True,
+        text=True,
+        env=os.environ | {"GE_PRE_PUSH_FULL": "0"},
+    )
+
+    assert result.returncode == 1
+    assert "branch checker ran" in result.stderr
+
+
 def test_pre_push_reads_the_classifier_beside_the_hook(tmp_path: Path):
     """A branch cut before the classifier existed is still gated by the one
     shared hook's classifier, not refused for a missing file."""
@@ -2158,6 +2193,105 @@ def test_review_receipt_accepts_any_verdict_and_failed_tool_calls(
     path = tmp_path / "receipt.json"
     path.write_text(
         _review_receipt(HEAD, BASE, verdict="Not ready", findings=({"severity": "P0"},))
+    )
+
+    assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")
+
+
+BUILT_IN_FINDING = {
+    "file": "services/api/src/ge_api/services/leaderboard_groups.py",
+    "line": 909,
+    "summary": "The merged row's digest now depends on a display label.",
+    "failure_scenario": "A backfill records a level and the digest changes.",
+}
+
+
+def _built_in_review_receipt(result: str) -> str:
+    """The events `claude -p "/review high"` wrote for ce9147102 on 2026-11-09: the
+    review runs forked, so one text message and a result carry the findings array."""
+    return json.dumps(
+        [
+            {"type": "system", "subtype": "init", "model": "claude-sonnet-5-5"},
+            {"type": "rate_limit_event"},
+            {
+                "type": "assistant",
+                "parent_tool_use_id": None,
+                "message": {"content": [{"type": "text", "text": result}]},
+            },
+            {"type": "rate_limit_event"},
+            {
+                "type": "result",
+                "subtype": "success",
+                "is_error": False,
+                "num_turns": 0,
+                "modelUsage": {"claude-sonnet-5-5": {"inputTokens": 1}},
+                "result": result,
+            },
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        f"```json\n{json.dumps([BUILT_IN_FINDING], indent=2)}\n```",
+        "```json\n[]\n```",
+        "[]",
+        "Reviewed:\n\n```python\nx = 1\n```\n\n```json\n[]\n```",
+    ],
+    ids=["fenced-findings", "fenced-empty", "bare-empty", "earlier-code-fence"],
+)
+def test_review_receipt_accepts_the_built_in_review_findings_array(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: str
+) -> None:
+    """Git rule 6's `/review high` ends in a findings array with no status or scope,
+    which was refused as not JSON; the receipt binds through its file name."""
+    main, reviewed = _two_commit_repo(tmp_path)
+    review = tmp_path / ".review"
+    review.mkdir()
+    receipt = review / f"{reviewed[:9]}.json"
+    receipt.write_text(_built_in_review_receipt(result))
+    monkeypatch.chdir(tmp_path)
+    module = _load_review_receipt()
+
+    assert module.reviewed_head(receipt, main) == (reviewed, "")
+    assert module.refusal(review, reviewed, main) is None
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        '[{"status": "complete"}]',
+        '```json\n[{"file": "a.py"}]\n```',
+        "[1]",
+        "No bugs found.",
+    ],
+    ids=["status-object", "finding-missing-fields", "not-objects", "prose"],
+)
+def test_review_receipt_refuses_what_is_not_a_built_in_findings_array(
+    tmp_path: Path, result: str
+) -> None:
+    """Only an array of objects with file, line and summary counts as its report."""
+    path = tmp_path / f"{HEAD}.json"
+    path.write_text(_built_in_review_receipt(result))
+
+    head, refused = _load_review_receipt().reviewed_head(path, BASE)
+
+    assert head is None and "not JSON" in refused
+
+
+def test_review_receipt_ignores_a_status_object_in_a_later_tagged_fence(
+    tmp_path: Path,
+) -> None:
+    """Only untagged and json fences hold a report: a later yaml example is not one."""
+    path = tmp_path / "receipt.json"
+    path.write_text(
+        _review_receipt(
+            HEAD,
+            BASE,
+            result_prefix="```json\n",
+            result_suffix='\n```\n\n```yaml\n{"status": "failed"}\n```',
+        )
     )
 
     assert _load_review_receipt().reviewed_head(path, BASE) == (HEAD, "")

@@ -129,6 +129,7 @@ System blueprints, component topologies, and runtime data flows:
 - [The alert-triage plugin](architectures/alert-triage.md)
 - [The run-analysis evals](architectures/run-analysis-evals.md)
 - [The code-review plugin and its evals](architectures/code-review-plugin.md)
+- [The Open Code Review evals](architectures/open-code-review-eval.md)
 - [Repository sources through the GitHub App](architectures/repo-sources.md)
 - [Repository imports: a repository's committed evals as tasks and a benchmark](architectures/repo-imports.md)
 - [Prompt workspaces on repository benchmarks](architectures/prompt-workspaces.md)
@@ -223,6 +224,8 @@ Drawings of the system, kept beside the notes they are drawn from:
   Two panels below the lap list where GE's loop differs from the deepagents loop (the verdict is not passed into the next refinement) and the four actions that would run a second lap on the parts already built.
 - [Alert triage](diagrams/alert-triage.png), rendered from [`alert-triage.excalidraw`](diagrams/alert-triage.excalidraw), drawn from [the alert-triage plugin](architectures/alert-triage.md).
   It follows one alert from email to pull request across the trust boundary: the trusted steps hold every write credential, the agents work in a sandbox with one-hour read tokens, and only files cross back, which trusted code checks before acting on them.
+- [Open Code Review evals](diagrams/open-code-review-eval.png), rendered from [`open-code-review-eval.excalidraw`](diagrams/open-code-review-eval.excalidraw), drawn from [the Open Code Review evals](architectures/open-code-review-eval.md).
+  It follows one task from the private repository to a reward: who starts whom, the wrapper that turns an agent's launch into `ocr review`, the per-group sessions, the grader, and what is proven so far.
 - [Interactive knowledge graph](diagrams/graph.html), a dated page written by `uv run ge-okf graph okf/ -o okf/diagrams --format html`. Open it from disk: pan, zoom, search, filter by domain and relation, and click a node for its record and edges.
 - [Project asset monitoring dashboard](diagrams/dashboard.json), the Cloud Monitoring config for CPU on the `ge-dev-*` VMs, CPU and memory on Cloud SQL, request rate, per-service p99 latency and job executions on Cloud Run, live and soft-deleted bytes per GCS bucket, and the Pub/Sub backlog. Batch VMs are left out because they are temporary. The GCS and job charts move hourly at most, so read them over a day or more.
   Check it with `gcloud monitoring dashboards create --project=general-envs-poc-20260824 --config-from-file=okf/diagrams/dashboard.json --validate-only`, which prints `Created` but saves nothing. It does not catch a metric name that does not exist, so open the dashboard after a change to confirm each chart draws.

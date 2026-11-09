@@ -19,8 +19,13 @@ from pathlib import Path
 
 from ge_cli import COMMAND
 from ge_core.harbor.scaffold import DEFAULT_VERIFIER_IMAGE, instruction_has_canary
-from ge_core.harbor.task_instruction import has_required_instruction
+from ge_core.harbor.task_instruction import has_required_instruction, read_task_toml
 from ge_core.human_review import validate_human_review_metadata
+from ge_core.task_layout import (
+    declared_step_names,
+    is_step_name,
+    step_verifier_separate,
+)
 
 PROFILE_VERSION = "1"
 
@@ -223,41 +228,66 @@ def write_example_criteria(task_dir: Path) -> None:
     )
 
 
-# Step-scoped tests/ and solution/ of a multi-step task are not validated here yet;
-# only the instruction rule follows Harbor's declared steps.
+def _solve_has_body(solve: Path) -> bool:
+    """Whether a solve.sh exists and holds anything besides comments."""
+    return solve.is_file() and any(
+        line.strip() and not line.lstrip().startswith("#")
+        for line in solve.read_text(encoding="utf-8", errors="replace").splitlines()
+    )
+
+
+def _check_steps(task_dir: Path, names: list[str]) -> list[Finding]:
+    """Each declared step's tests and solve script, in the step or shared at the
+    root, resolved the way Harbor's verifier and oracle resolve them."""
+    findings = []
+    for name in names:
+        step = task_dir / "steps" / name
+        tests = (step / "tests").is_dir() or (task_dir / "tests").is_dir()
+        findings.append(
+            Finding(f"step {name} tests/", tests, "present" if tests else "missing")
+        )
+        owner = step if (step / "solution").is_dir() else task_dir
+        solved = _solve_has_body(owner / "solution" / "solve.sh")
+        findings.append(
+            Finding(
+                f"step {name} solve.sh",
+                solved,
+                "has content"
+                if solved
+                else "missing or contains only comments -- the oracle cannot pass",
+            )
+        )
+    return findings
+
+
 def check_structure(task_dir: Path) -> list[Finding]:
     """Check that the task has the files Harbor's format requires (SPEC 3.1)."""
     findings = []
+    config = read_task_toml(task_dir)
     for name in REQUIRED_FILES:
         present = (
-            has_required_instruction(task_dir)
+            has_required_instruction(task_dir, config)
             if name == "instruction.md"
             else (task_dir / name).is_file()
         )
         findings.append(
             Finding(f"file {name}", present, "present" if present else "missing")
         )
-    for name in REQUIRED_DIRS:
+    steps = [n for n in declared_step_names(config) if is_step_name(n)]
+    for name in ("environment",) if steps else REQUIRED_DIRS:
         present = (task_dir / name).is_dir()
         findings.append(
             Finding(f"dir {name}/", present, "present" if present else "missing")
         )
+    if steps:
+        return findings + _check_steps(task_dir, steps)
 
     # solve.sh is checked for existence and content only, not for the execute
     # bit: harbor's own scaffold ships it 0644 and invokes it through a shell,
     # so requiring +x would fail every stock task. Whether it actually solves
     # the task is settled by the oracle run, which is the honest test.
-    solve = task_dir / "solution" / "solve.sh"
     if (task_dir / "solution").is_dir():
-        has_body = solve.is_file() and bool(
-            [
-                line
-                for line in solve.read_text(
-                    encoding="utf-8", errors="replace"
-                ).splitlines()
-                if line.strip() and not line.lstrip().startswith("#")
-            ]
-        )
+        has_body = _solve_has_body(task_dir / "solution" / "solve.sh")
         findings.append(
             Finding(
                 "solution/solve.sh",
@@ -330,7 +360,7 @@ def check_profile(task_dir: Path) -> list[Finding]:
         )
     )
 
-    findings.append(_check_verifier_image(task_dir, config))
+    findings.extend(_check_verifier_images(task_dir, config))
     findings.append(_check_artifacts(config))
     return findings
 
@@ -342,7 +372,10 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
     key: setting that key makes harbor skip uploading ``tests/`` entirely, and
     grading dies on a missing ``/tests/test.sh``.
     """
-    if "environment" not in config.get("verifier", {}):
+    verifier = config.get("verifier", {})
+    if not isinstance(verifier, dict):
+        return Finding("verifier image", False, "`verifier` is not a table")
+    if "environment" not in verifier:
         return Finding(
             "verifier image",
             True,
@@ -350,12 +383,18 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
             "agent's container",
         )
 
-    dockerfile = task_dir / "tests" / "Dockerfile"
+    return _pinned_image(
+        task_dir / "tests" / "Dockerfile", "verifier image", "tests/Dockerfile"
+    )
+
+
+def _pinned_image(dockerfile: Path, name: str, shown: str) -> Finding:
+    """The finding *name* for *dockerfile*, which must exist and pin its base image."""
     if not dockerfile.is_file():
         return Finding(
-            "verifier image",
+            name,
             False,
-            "separate verifier declared but tests/Dockerfile is missing; "
+            f"separate verifier declared but {shown} is missing; "
             "harbor has nothing to build the verifier from",
         )
 
@@ -366,17 +405,94 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
         if line.strip().upper().startswith("FROM ")
     ]
     if not from_lines:
-        return Finding("verifier image", False, "tests/Dockerfile has no FROM line")
+        return Finding(name, False, f"{shown} has no FROM line")
 
+    # Catches the usual slip, a missing tag or `:latest`. Stage aliases and
+    # registry ports go unparsed: no verifier Dockerfile here uses either form.
     base = from_lines[0]
     if base.endswith(":latest") or ":" not in base:
         return Finding(
-            "verifier image",
+            name,
             False,
-            f"tests/Dockerfile bases on {base!r}, which is unpinned; a task "
+            f"{shown} bases on {base!r}, which is unpinned; a task "
             "graded by a floating tag is not reproducible",
         )
-    return Finding("verifier image", True, f"tests/Dockerfile FROM {base}")
+    return Finding(name, True, f"{shown} FROM {base}")
+
+
+def _runs_separately(config: dict, step: dict) -> bool:
+    """Whether this step's verifier gets its own environment."""
+    return step_verifier_separate(config.get("verifier", {}), step.get("verifier", {}))
+
+
+def _declared_steps(config: dict) -> list[dict]:
+    """The `[[steps]]` tables Harbor runs; empty for a single-step or malformed task."""
+    names = [n for n in declared_step_names(config) if is_step_name(n)]
+    if not names:
+        return []
+    tables = [s for s in config["steps"] if isinstance(s, dict)]
+    steps = {s["name"]: s for s in tables if isinstance(s.get("name"), str)}
+    return [steps[name] for name in names]
+
+
+def _verifier_is_table(config: dict, step: dict) -> bool:
+    """False when `verifier` on the task or this step is not a TOML table."""
+    return all(isinstance(t.get("verifier", {}), dict) for t in (config, step))
+
+
+def _check_verifier_images(task_dir: Path, config: dict) -> list[Finding]:
+    """The task's verifier image or, in a multi-step task, each separate step's."""
+    steps = _declared_steps(config)
+    if not steps:
+        return [_check_verifier_image(task_dir, config)]
+    findings = []
+    for step in steps:
+        label = f"step {step['name']} verifier image"
+        if not _verifier_is_table(config, step):
+            findings.append(Finding(label, False, "`verifier` is not a table"))
+        elif _runs_separately(config, step):
+            # Harbor's resolve_verifier_environment_definition tries the step's folder
+            # then the root by whether the Dockerfile exists, not the folder.
+            own = task_dir / "steps" / step["name"] / "tests" / "Dockerfile"
+            dockerfile = own if own.is_file() else task_dir / "tests" / "Dockerfile"
+            shown = dockerfile.relative_to(task_dir).as_posix()
+            findings.append(_pinned_image(dockerfile, label, shown))
+    return findings or [
+        Finding("verifier image", True, "shared verifier on every step")
+    ]
+
+
+def _feeds_verifier(config: dict, step: dict) -> bool:
+    """True when the task or step declares `artifacts` or a verifier collect hook."""
+    return any(
+        table.get("artifacts") or table.get("verifier", {}).get("collect")
+        for table in (config, step)
+    )
+
+
+def _check_step_artifacts(config: dict, steps: list[dict]) -> Finding:
+    """Name each step whose separate verifier would be handed no files."""
+    separate = [
+        s
+        for s in steps
+        if _verifier_is_table(config, s) and _runs_separately(config, s)
+    ]
+    if not separate:
+        return Finding(
+            "artifacts", True, "no separate verifier; artifacts not required"
+        )
+    empty = [s["name"] for s in separate if not _feeds_verifier(config, s)]
+    if empty:
+        return Finding(
+            "artifacts",
+            False,
+            f"separate verifier on {', '.join(empty)} with no `artifacts` or collect "
+            "hook -- the verifier will see an empty workspace and every criterion "
+            "will score 0.0",
+        )
+    return Finding(
+        "artifacts", True, f"{len(separate)} separate verifier steps receive files"
+    )
 
 
 def _check_artifacts(config: dict) -> Finding:
@@ -387,7 +503,12 @@ def _check_artifacts(config: dict) -> Finding:
     none grades an empty workspace and every criterion scores 0.0 -- which
     looks exactly like a hard task rather than a misconfigured one.
     """
-    if "environment" not in config.get("verifier", {}):
+    steps = _declared_steps(config)
+    if steps:
+        return _check_step_artifacts(config, steps)
+
+    verifier = config.get("verifier", {})
+    if not isinstance(verifier, dict) or "environment" not in verifier:
         return Finding("artifacts", True, "shared verifier; artifacts not required")
 
     artifacts = config.get("artifacts") or []

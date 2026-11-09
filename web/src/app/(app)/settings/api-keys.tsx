@@ -3,7 +3,6 @@
 import { useEffect, useState } from "react";
 
 import { Button } from "@/components/ui/button";
-import { ApiKeyRequestError } from "@/data/api-keys-client";
 import { useApiKeys, useCreateApiKey, useRevokeApiKey } from "@/data/api-keys-hooks";
 import { capabilitiesFor, useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
@@ -20,11 +19,6 @@ export function ApiKeys() {
   const [days, setDays] = useState("90");
   // Held apart from the mutation, so clearing an error while typing never hides a new key.
   const [shownKey, setShownKey] = useState<{ key: string; prefix: string } | null>(null);
-  // A cap refusal (409) a later revoke made stale; hidden without resetting the mutation,
-  // which would detach a create already in flight. Other refusals stay shown.
-  const [staleRefusal, setStaleRefusal] = useState<Error | null>(null);
-  const capRefusal = create.error instanceof ApiKeyRequestError && create.error.status === 409 ? create.error : null;
-  const createError = create.error === staleRefusal ? null : create.error;
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
   const [now, setNow] = useState(() => Date.now());
@@ -35,7 +29,7 @@ export function ApiKeys() {
     const timer = setInterval(() => setNow(Date.now()), 30_000);
     return () => clearInterval(timer);
   }, []);
-  // Matches the server's cap: a revoked or expired key no longer counts as live.
+  // A revoked or expired key no longer counts as live.
   const live = (keys.data ?? []).filter(
     (key) => key.revokedAt === null && (key.expiresAt === null || Date.parse(key.expiresAt) > now),
   );
@@ -122,11 +116,8 @@ export function ApiKeys() {
                 size="sm"
                 disabled={revoke.isPending}
                 onClick={() => revoke.mutate(key.prefix, {
-                  // A revoked key's secret is useless, and a cap refusal is now stale.
-                  onSuccess: () => {
-                    setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown));
-                    if (capRefusal) setStaleRefusal(capRefusal);
-                  },
+                  // A revoked key's secret is useless.
+                  onSuccess: () => setShownKey((shown) => (shown?.prefix === key.prefix ? null : shown)),
                 })}
                 aria-label={`Revoke ${key.label ?? key.prefix}`}
               >
@@ -138,9 +129,9 @@ export function ApiKeys() {
       </section>
 
       {/* Every failing operation is named, so a failed revoke is not hidden by an older refusal. */}
-      {keys.error || createError || revoke.error ? (
+      {keys.error || create.error || revoke.error ? (
         <p role="alert" className="font-mono text-[11px] text-err">
-          {[createError, revoke.error, keys.error].filter((e) => e).map((e) => e?.message).join(" · ")}
+          {[create.error, revoke.error, keys.error].filter((e) => e).map((e) => e?.message).join(" · ")}
         </p>
       ) : null}
     </div>

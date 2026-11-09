@@ -142,7 +142,7 @@ Before a branch's first push (`CLAUDE.md`, Git rules 6 to 8, 10 and 12):
 
 A check runs only where it has something to judge (Git rule 10). A branch that changes only prompt, skill or brief text, docs, rules files or a version bump skips the headless review and the gate. Its owning suites and ruff still run. It is pushed with `--no-verify` when the hook would ask for a receipt, and its PR body names what was skipped. For every other branch:
 
-1. Start from a clean tree and run the headless `/compound-engineering:ce-code-review` command from Git rule 6 once on Sonnet 5.5. It writes `.review/<short-sha>.json`.
+1. Start from a clean tree and run the headless `/review high` command from Git rule 6 once on Sonnet 5.5, with the Agent tool removed so the review stays one session. It writes `.review/<short-sha>.json`.
 2. `.githooks/pre-push` runs `scripts/review_receipt.py` and refuses the first push of a branch unless the receipt covers a commit in the push. An earlier Opus 5.5 receipt also counts. A branch whose changes since the merge base are all Markdown files needs no review, and the hook asks for no receipt.
 3. Validate each finding against the code. Fix a valid one with a failing-then-passing test. Answer an invalid one with the evidence and a note at the flagged code. Review bots read the diff statically, so a finding is also checked against running behavior: its failing test, production data, or the page. After any review round that changes what a page shows, the page is walked again on worktree servers before the PR is called ready (Git rule 12).
 

@@ -51,12 +51,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import UserCredential
-from ge_api.services.credentials import (
-    CredentialConflict,
-    CredentialLimitExceeded,
-    register_credential,
-)
-from ge_core.config import DEFAULT_MAX_CREDENTIALS_PER_USER
+from ge_api.services.credentials import CredentialConflict, register_credential
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -363,7 +358,6 @@ async def import_credentials(
     salt: str,
     include_env: bool = False,
     dry_run: bool = False,
-    max_credentials: int = DEFAULT_MAX_CREDENTIALS_PER_USER,
 ) -> ImportReport:
     """Register every discovered credential against *user_id*.
 
@@ -397,7 +391,6 @@ async def import_credentials(
                 secret=candidate.secret,
                 salt=salt,
                 expires_at=candidate.expires_at,
-                max_credentials=max_credentials,
             )
         except CredentialConflict as exc:
             detail = str(exc)
@@ -414,11 +407,6 @@ async def import_credentials(
         except CredentialTooShort as exc:
             report.outcomes.append(
                 ImportOutcome(**base, status="refused", detail=exc.reason)
-            )
-        except CredentialLimitExceeded as exc:
-            # The vault is full (424 cap): say so per row and keep sweeping.
-            report.outcomes.append(
-                ImportOutcome(**base, status="refused", detail=str(exc))
             )
         except CredentialShapeRejected as exc:
             # One wrong file must not abort the sweep: the other discovered

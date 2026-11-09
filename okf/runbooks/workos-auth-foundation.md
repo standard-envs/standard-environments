@@ -402,14 +402,14 @@ the shared initiate-login URL with one developer's localhost address.
    secret is shown once at creation, then only the prefix, name and dates. These
    routes take a browser session only: a request whose bearer carries the key
    prefix is refused with 403, so a leaked key cannot make or revoke keys. A user
-   holds at most 10 live keys (409 past that) and makes at most 5 an hour (429).
+   makes at most 5 keys an hour (429), with no limit on how many stay live.
    Every Settings key expires: 90 days unless the user picks 1 to 365 (422
    outside that), never "never". The operator CLI keeps its
    own optional expiry above. Like that CLI, the create route refuses with 409
    on a `dev_header` deployment, whose backend never reads stored keys. Only an
    account that can push (contributor, or an admin) may create one (403 for a lab
    account), and the page hides the create form from the rest. The list shows
-   live keys only, so the cap of 10 bounds it.
+   live keys only.
    Every create and revoke, here or by the operator CLI, writes an
    `api_key_events` row (`owner` or `operator`).
 

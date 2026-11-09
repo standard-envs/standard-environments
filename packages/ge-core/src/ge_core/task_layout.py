@@ -50,6 +50,20 @@ def is_step_name(name: str) -> bool:
     )
 
 
+def step_verifier_separate(
+    task_verifier: Mapping[str, Any], step_verifier: Mapping[str, Any]
+) -> bool:
+    """Whether a step's verifier runs in its own environment, as Harbor resolves
+    it: the step's mode or environment, then the task's."""
+    for verifier in (step_verifier, task_verifier):
+        mode = verifier.get("environment_mode")
+        if mode is not None:
+            return mode == "separate"
+        if verifier.get("environment") is not None:
+            return True
+    return False
+
+
 def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
     """Expand patterns for declared steps within the existing size limits."""
     try:

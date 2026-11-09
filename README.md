@@ -257,8 +257,8 @@ the test record, and every push goes through it:
   image files also run every suite whose tests read them. The hook refuses code that
   no test surface owns until one is registered (`scripts/run_touched_tests.py`).
 - A branch's first push also needs a code-review receipt unless it changes only
-  Markdown. A Claude Code session runs one headless
-  `/compound-engineering:ce-code-review` on Sonnet 5.5, and a Codex session runs
+  Markdown. A Claude Code session runs one headless `/review high` on Sonnet 5.5
+  with the Agent tool removed, and a Codex session runs
   `uv run python scripts/review_receipt.py codex --model gpt-6-luna --effort xhigh
   --instructions "..."` (the full command, instructions included, is in `CLAUDE.md`
   Git rule 6; the script refuses empty instructions). Its findings are fixed before the push (see

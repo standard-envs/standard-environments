@@ -422,31 +422,31 @@ async def test_operator_revoke_waits_for_a_concurrent_revoke(isolated_engine):
     assert revoked == 0
 
 
-async def test_concurrent_creates_never_pass_the_live_key_cap(isolated_engine):
-    """Five creates racing at 9 live keys: the per-user lock lets one through."""
+async def test_concurrent_creates_never_pass_the_hourly_limit(isolated_engine):
+    """Five creates racing one short of the hourly limit: the lock lets one through."""
     from ge_api.services.api_keys import (
-        MAX_ACTIVE_KEYS,
+        MAX_KEYS_PER_HOUR,
         ApiKeyLimited,
         issue_own_key,
     )
 
     sessions = async_sessionmaker(isolated_engine, expire_on_commit=False)
     await _seed_user(sessions, "alice")
-    old = datetime.now(UTC) - timedelta(days=2)
+    recent = datetime.now(UTC) - timedelta(minutes=5)
     async with sessions() as session, session.begin():
-        for n in range(MAX_ACTIVE_KEYS - 1):
+        for n in range(MAX_KEYS_PER_HOUR - 1):
             session.add(
                 ApiKey(
                     prefix=f"{n:012x}",
                     user_id="alice",
                     salt="s",
                     key_hash="h",
-                    created_at=old,
+                    created_at=recent,
                 )
             )
 
     async def create() -> bool:
-        """One Settings create in its own transaction; False when the cap refuses it."""
+        """One Settings create in its own transaction; False when it is refused."""
         async with sessions() as session, session.begin():
             try:
                 await issue_own_key(
@@ -464,4 +464,4 @@ async def test_concurrent_creates_never_pass_the_live_key_cap(isolated_engine):
                 ApiKey.user_id == "alice", ApiKey.revoked_at.is_(None)
             )
         )
-    assert live == MAX_ACTIVE_KEYS
+    assert live == MAX_KEYS_PER_HOUR

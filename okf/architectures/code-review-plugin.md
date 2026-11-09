@@ -71,7 +71,7 @@ Nine skills in `src/plugin/skills/` make up the team:
 
 ## A second reviewer: Open Code Review
 
-`.github/workflows/open-code-review.yml` runs Alibaba's Open Code Review (OCR) beside this team so the two can be compared. It is separate from this plugin and shares none of its code.
+`.github/workflows/open-code-review.yml` runs Alibaba's Open Code Review (OCR) beside this team so the two can be compared. It is separate from this plugin and shares none of its code. [The Open Code Review evals](open-code-review-eval.md) describe how OCR is graded on this team's cases, and the adapter both paths use.
 
 - **When it runs.** Only when the repository variable `OPEN_CODE_REVIEW_ENABLED` is `true`, on `opened`, `synchronize`, `reopened` and `ready_for_review`, with the same skips as `code-review.yml`. Unlike that reviewer, it does not rerun when a PR changes its base branch.
 - **What it runs.** OCR's own GitHub Action from the `davidbzyk/open-code-review` fork, pinned by commit. The fork adds an `agent-cli` protocol: each model call is one headless session of the CLI named in `OCR_AGENT_CLI_COMMAND`, and that session reads the code with its own tools. Today that CLI is Codex at the version this workflow pins, on this plugin's own `CODEX_AUTH_JSON_B64` login, so both reviewers draw on one account's limits. The model comes from `OPEN_CODE_REVIEW_MODEL` (default `gpt-6-luna`) and its reasoning effort from `OPEN_CODE_REVIEW_EFFORT` (default `high`).

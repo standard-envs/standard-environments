@@ -32,7 +32,7 @@ export interface CreatedApiKey {
 
 /** A refused key request, carrying the API's status and its `detail` message. */
 export class ApiKeyRequestError extends Error {
-  /** Keeps the status beside the message, so callers can tell a cap (409) from a rate limit (429). */
+  /** Keeps the API's status beside its message. */
   constructor(
     message: string,
     readonly status: number,

@@ -4963,7 +4963,6 @@ async def _run_credentials_import(args: argparse.Namespace) -> int:
             salt=settings.secrets.fingerprint_salt,
             include_env=args.include_env,
             dry_run=args.dry_run,
-            max_credentials=settings.max_credentials_per_user,
         )
 
     if not report.outcomes:

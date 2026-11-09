@@ -10,7 +10,12 @@ repo_root=$(git rev-parse --show-toplevel)
 # With an absolute core.hooksPath (as on the principal's clone) every worktree runs
 # this one hook, so its scripts are found beside it rather than in the worktree.
 tooling="$(cd "$(dirname "$0")/.." && pwd)/scripts"
-review_checker="$tooling/review_receipt.py"
+# A session writes the receipt its own checkout's CLAUDE.md names, so that checker judges it;
+# the one beside the hook covers a branch cut before the checker existed. A receipt catches
+# a forgotten review and is no lock (--no-verify exists), and this hook runs the branch's
+# own tests anyway, so running its checker gives up nothing.
+review_checker="$repo_root/scripts/review_receipt.py"
+[ -f "$review_checker" ] || review_checker="$tooling/review_receipt.py"
 classifier="$tooling/run_touched_tests.py"
 git_common_dir=$(git rev-parse --path-format=absolute --git-common-dir)
 remote_name=${1:-origin}
