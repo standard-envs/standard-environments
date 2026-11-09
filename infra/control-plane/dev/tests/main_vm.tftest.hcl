@@ -1,5 +1,10 @@
 mock_provider "google" {}
 
+# These runs pin exact grantees, so the committed developers roster stays out of them.
+variables {
+  developers = {}
+}
+
 override_resource {
   target          = google_iam_workload_identity_pool.github_migrations
   override_during = plan

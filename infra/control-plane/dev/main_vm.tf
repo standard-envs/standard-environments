@@ -94,6 +94,7 @@ resource "google_storage_bucket_iam_member" "cas_staging_delete" {
   for_each = merge(
     { for name in local.main_vm : "runtime" => local.runtime_sa_member },
     { poc-storage = "serviceAccount:ge-poc-storage@${var.project_id}.iam.gserviceaccount.com" },
+    { for name, member in local.developer_members : "developer-${name}" => member },
   )
   bucket = "${var.project_id}-cas"
   role   = "roles/storage.objectUser"
@@ -113,10 +114,13 @@ resource "google_project_iam_custom_role" "plugin_run_api_cleanup" {
 }
 
 resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
-  for_each = local.main_vm
-  bucket   = "${var.project_id}-cas"
-  role     = google_project_iam_custom_role.plugin_run_api_cleanup.id
-  member   = local.runtime_sa_member
+  for_each = merge(
+    { for name in local.main_vm : name => local.runtime_sa_member },
+    { for name, member in local.developer_members : "developer-${name}" => member },
+  )
+  bucket = "${var.project_id}-cas"
+  role   = google_project_iam_custom_role.plugin_run_api_cleanup.id
+  member = each.value
   condition {
     title      = "api-plugin-run-cleanup"
     expression = "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/plugin-runs/\")"

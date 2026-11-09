@@ -128,6 +128,13 @@ variable "github_deploy_environment" {
 }
 
 
+# Trusted contributors running a local backend on shared data (developers.tf), as
+# short name => the `user:<email>` Google login that may act as their account.
+variable "developers" {
+  type    = map(string)
+  default = {}
+}
+
 # One pull subscription per name, the stack's `Settings.deployment` (GE_DEPLOYMENT_NAME,
 # else GE_ENVIRONMENT_NAME). Production runs as `prod`; infra/gcpbatch has the same variable.
 variable "event_deployments" {

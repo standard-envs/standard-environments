@@ -161,14 +161,14 @@ bucket, the deployer account and its workload identity pool, and the Cloud SQL m
 first boot stops at the first secret with no version; step 3 reruns it.
 
 The CAS bucket's `gePocCasRuntime` role predates Terraform and grants no delete. Since
-2026-10-10 `cas_staging_delete` gives the runtime account and `ge-poc-storage`
-`roles/storage.objectUser` on that bucket under an IAM condition limited to `staging/`, so
+2026-10-10 `cas_staging_delete` gives the runtime account, `ge-poc-storage` and each contributor
+account from `developers.tf` `roles/storage.objectUser` on that bucket under an IAM condition limited to `staging/`, so
 streamed uploads can delete their staging copy. The `ge-poc-storage` binding stays with the
 VM switched off, since the laptop uploads either way. It was applied with a plan targeted
 at that resource alone (2 added, 0 changed, 0 destroyed).
 
-`main_vm_plugin_run_cleanup` grants the API runtime delete-only access under CAS
-`plugin-runs/`. Apply this binding before using analysis deletion on the VM.
+`main_vm_plugin_run_cleanup` grants the API runtime and each contributor account from
+`developers.tf` delete-only access under CAS `plugin-runs/`. Apply this binding before using analysis deletion on the VM.
 
 ## 2. Fill the secrets
 

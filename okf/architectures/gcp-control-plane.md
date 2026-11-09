@@ -15,6 +15,7 @@ sources:
   - resource: "infra/control-plane/modules/cloud-sql/main.tf"
   - resource: "infra/control-plane/dev/github_migrations.tf"
   - resource: "infra/control-plane/dev/db_dumps.tf"
+  - resource: "infra/control-plane/dev/developers.tf"
   - resource: "infra/control-plane/dev/plugin_run.tf"
   - resource: "infra/control-plane/dev/plugin_trigger.tf"
   - resource: ".github/workflows/migrate-database.yml"
@@ -146,6 +147,9 @@ resolved before impersonation, so no database identity can read the remote state
 the in-process connector; the operator's proxy tasks expose
 only a mode-700 per-user Unix socket, not a host-wide loopback TCP listener. New contributors follow
 [Contributing](../../CONTRIBUTING.md) for WorkOS and approved access to the shared database, GCS and KMS vault.
+Each row of `developers` in `dev.auto.tfvars` gets its own `ge-dev-<name>` account from `developers.tf`, which only that
+contributor's Google login may impersonate. The account holds Cloud SQL IAM login and the runtime's CAS and vault access, and
+`grant_runtime.sql`, run as the migrator with that account as `runtime_user`, gives its database user application DML.
 
 The migration service account owns schema changes and receives
 `cloudsqlsuperuser` on only the dedicated development instance. The runtime

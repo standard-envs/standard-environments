@@ -379,14 +379,18 @@ local clients blocked. Source data was retained, but changing URLs alone does
 not remove the operator fence. After any accepted cloud write, follow the
 reconciliation requirement below before reopening the source.
 
-To restore the pre-cutover Cloud SQL contents, keep all target clients stopped
-and use the artifact path printed by the failed cutover:
+To restore the pre-cutover Cloud SQL contents, keep all target clients stopped,
+including any contributor's local backend (the fence revokes only `PUBLIC` and the
+runtime login), and use the artifact path printed by the failed cutover:
 
 ```sh
 export GE_DB_ROLLBACK_DUMP=/protected/path/target-before.dump
 export GE_DB_ROLLBACK_CONFIRM=restore-ge-dev-target
 mise run control-plane:db:rollback
 ```
+
+The rollback reapplies grants only for the runtime login, so afterwards run `grant_runtime.sql`
+as the migrator once per contributor, with `runtime_user` set to that contributor's database user.
 
 After any Cloud SQL write is accepted, freeze both databases and export the
 target before deciding a recovery direction. Do not use the rollback command
