@@ -1,0 +1,14 @@
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/developer-grant-additive"
+  at: "2026-11-09T00:15:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for developer, contributor, grant_runtime, grant_developer and gcp-control-plane: no passage matches. Named because gcp-control-plane.md changed; not otherwise re-read."
+  details: "Additive developer grant (2026-11-08): gcp-control-plane.md now names grant_developer.sql; neither note describes contributor access."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/developer-grant-additive"
+  at: "2026-11-09T00:15:53Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for developer, contributor, grant_runtime, grant_developer and gcp-control-plane: no passage matches. Named because gcp-control-plane.md changed; not otherwise re-read."
+  details: "Additive developer grant (2026-11-08): gcp-control-plane.md now names grant_developer.sql; neither note describes contributor access."
