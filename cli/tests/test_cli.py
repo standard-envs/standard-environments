@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
+import typer
 from typer.testing import CliRunner
 
 from ge_cli import COMMAND, COMMAND_NAMES, _harbor
@@ -456,3 +460,29 @@ def test_root_help_still_names_the_profile_table() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
     assert "`[ge]`" in result.output
+
+
+def _command_paths(command: Any, path: tuple[str, ...] = ()) -> Iterator[list[str]]:
+    """Every command's argv under *command*, the root included."""
+    yield list(path)
+    for name, child in getattr(command, "commands", {}).items():
+        yield from _command_paths(child, (*path, name))
+
+
+def _help_text(argv: list[str]) -> str:
+    """One command's help, with Rich's panel edges and line wrapping taken out."""
+    result = runner.invoke(app, [*argv, "--help"])
+    assert result.exit_code == 0, argv
+    return re.sub(r"[│\s]+", " ", result.output)
+
+
+def test_no_command_help_cites_an_internal_ticket_or_spec_section() -> None:
+    """Help is read by people using `se`, to whom a ticket number means nothing."""
+    for argv in _command_paths(typer.main.get_command(app)):
+        assert not re.search(r"\bticket \d|\bSPEC\b", _help_text(argv)), argv
+
+
+def test_auth_help_says_where_a_key_comes_from() -> None:
+    """Contributors create their own keys in Settings; no admin issues them."""
+    text = _help_text(["auth"])
+    assert "Settings" in text and "admin" not in text
