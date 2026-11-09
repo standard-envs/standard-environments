@@ -1,0 +1,36 @@
+{
+  "safe_exact": [
+    "next_page_token",
+    "page_token"
+  ],
+  "shapes": [
+    {
+      "name": "github-fine-grained-token",
+      "pattern": "\\bgithub_pat_[A-Za-z0-9_]{22,}"
+    },
+    {
+      "name": "google-oauth",
+      "pattern": "\\b(?:ya29\\.[\\w.-]{20,}|1//[\\w-]{20,}|GOCSPX-[\\w-]{20,})"
+    },
+    {
+      "name": "link-token",
+      "pattern": "(?i)(?<=[?&;])(?:upn|token|sig|signature|code|key)=[^&\\s\"'<>]{16,}"
+    },
+    {
+      "name": "tracked-link",
+      "pattern": "https?://[\\w.-]*(?:sendgrid\\.net|ct\\.sendgrid\\.net)/[^\\s\"'<>)]*"
+    },
+    {
+      "name": "basic-auth",
+      "pattern": "\\b[Bb]asic\\s+[A-Za-z0-9+/]{16,}={0,2}"
+    },
+    {
+      "name": "url-password",
+      "pattern": "(?<=://)[^\\s/:@\"'<>]+:[^\\s/@\"'<>]+(?=@)"
+    },
+    {
+      "name": "private-key-cut-off",
+      "pattern": "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*"
+    }
+  ]
+}

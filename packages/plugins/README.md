@@ -29,7 +29,7 @@ conversational plugins, `conversational = true` in their `plugin.toml`). The app
   `intake = "<package folder>:<function>"` names a function in a package inside the plugin folder that
   turns a notice into verified events (`ge_core.plugin_trigger`). Each event starts one run as the
   admin who saved the plugin's settings; the worker's consumer is `ge_worker.plugin_triggers`.
-  `alert-triage/` holds only its intake so far, which is why it has no `plugin.toml` yet.
+  `alert-triage/` is the example: its intake turns a Gmail notice into an alert event.
 - `src/`: the plugin itself; its skills sit in `src/plugin/skills/`, as in `code-review/`.
 - `tests/`: the plugin's tests.
 - `evals/`: eval tasks for the plugin.

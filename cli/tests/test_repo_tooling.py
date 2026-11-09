@@ -408,6 +408,7 @@ def test_code_review_workflow_reviews_only_ready_same_repository_prs() -> None:
     guard = " ".join(job["if"].split())
     assert guard == (  # exact: every condition must hold, and nothing may widen it
         "!github.event.pull_request.draft && "
+        "!startsWith(github.event.pull_request.head.ref, 'bot/') && "
         "github.event.pull_request.head.repo.full_name == github.repository && "
         "github.event.pull_request.user.login != 'dependabot[bot]'"
     )

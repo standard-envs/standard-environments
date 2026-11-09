@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": 400,
+    "message": "Field filter had an invalid value of \"comparator: \t HAS\nlhs {\n  member {\n    expressions {\n      value: \"policy\"\n    }\n    expressions {\n      value: \"displayName\"\n    }\n  }\n}\nrhs {\n  phrase {\n    values: \"WAL\"\n  }\n}\n\": Presence filtering is only supported for \"metric.labels\" and \"resource.labels\".",
+    "status": "INVALID_ARGUMENT"
+  }
+}

@@ -1,0 +1,21 @@
+"""Where the trusted step and the sandboxed roles meet: names in a role's HOME and its report folder."""
+
+#: What a child process inherits; a credential reaches one only through its own variable.
+PASSED_TO_CHILD = ("PATH", "HOME", "LANG", "SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS")
+
+#: The plugin's roles, in the order its manifest runs them.
+ROLE_TRIAGE = "triage"
+ROLE_EXECUTOR = "executor"
+
+#: In a role's HOME, put there by `before`: the target's clone, and triage's run file.
+REPO = "repo"
+RUN_FILE = ".alert-triage/run.json"
+
+#: In a role's report folder; the plugin's `[report]` records them.
+TRIAGE = "triage.md"
+EXECUTOR_PROMPT = "executor-prompt.md"
+VALIDATION = "validation.json"
+OUTCOME = "outcome.json"
+PATCH = "patch.diff"
+#: In the staged inputs: the intake's verdict for the alert.
+EVENT = "event.json"

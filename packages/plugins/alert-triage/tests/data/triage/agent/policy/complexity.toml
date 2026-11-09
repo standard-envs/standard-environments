@@ -1,0 +1,39 @@
+# The complexity scale (plan "Complexity scale"). Triage places an alert on a level and cites
+# its signals; code turns the level into an actor. Move a threshold by editing a row, only on
+# eval evidence and the principal's yes.
+
+[levels.L0]
+name = "No action"
+actor = "label"
+signals = ["alert state closed", "fixed version already locked", "package absent", "re-notification", "informational mail"]
+
+[levels.L1]
+name = "One dependency"
+actor = "fixer"
+signals = ["one manifest", "fixed version within the same major"]
+
+[levels.L2]
+name = "Several copies"
+actor = "fixer"
+signals = ["several lockfiles", "transitive copies", "two majors"]
+
+[levels.L3]
+name = "Code change"
+actor = "executor"
+signals = ["major jump", "failing tests at the fixed version", "source files beyond manifests"]
+
+[levels.L4]
+name = "Infrastructure"
+actor = "executor"
+signals = ["paths under infra/", "alert on runtime state"]
+
+[levels.L5]
+name = "Large security concern"
+actor = "executor"
+needs_you = true
+signals = ["secret or token named", "auth code touched", "reachable exploit"]
+
+# A floor raises the level whatever the model chose when an affected path matches.
+[[floors]]
+path_prefix = "infra/"
+level = "L4"

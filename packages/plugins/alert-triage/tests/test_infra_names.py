@@ -1,0 +1,39 @@
+"""The names the step reads at run time are the names Terraform grants the job's account."""
+
+from __future__ import annotations
+
+import re
+
+from at_support import REPO_ROOT
+from step_world import step_module
+
+TERRAFORM = (REPO_ROOT / "infra/control-plane/dev/alert_triage.tf").read_text()
+
+
+def _granted_secrets() -> set[str]:
+    """The secret names in `var.alert_triage_secrets`'s default list."""
+    block = re.search(r'variable "alert_triage_secrets" \{.*?default = \[(.*?)\]', TERRAFORM, re.S)
+    assert block, "alert_triage.tf names no default secret list"
+    return set(re.findall(r'"([^"]+)"', block.group(1)))
+
+
+def test_every_secret_the_step_and_intake_read_is_granted():
+    """Every secret the step and intake read is granted."""
+    credentials = step_module("step.credentials")
+    store = step_module("intake.secret_store")
+    read = {
+        credentials.GITHUB_APP_SECRET,
+        credentials.SLACK_TOKEN_SECRET,
+        store.GMAIL_CLIENT_SECRET,
+        store.GMAIL_TOKEN_SECRET,
+    }
+    assert read == _granted_secrets()
+
+
+def test_the_reader_account_the_step_impersonates_is_the_one_terraform_creates():
+    """The reader account the step impersonates is the one terraform creates."""
+    settings = step_module("step.settings").load_settings()
+    created = re.search(
+        r'resource "google_service_account" "alert_triage_reader" \{.*?account_id\s*=\s*"([^"]+)"', TERRAFORM, re.S
+    )
+    assert created and created.group(1) == settings.reader_account

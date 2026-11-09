@@ -1,0 +1,129 @@
+{
+  "metrics": [
+    {
+      "name": "ge/error_lines",
+      "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message=~\"^[^ ]+ [^ ]+ ERROR |^ERROR:\"",
+      "metricDescriptor": {
+        "name": "projects/general-envs-poc-20260824/metricDescriptors/logging.googleapis.com/user/ge/error_lines",
+        "labels": [
+          {
+            "key": "logger"
+          },
+          {
+            "key": "service"
+          }
+        ],
+        "metricKind": "DELTA",
+        "valueType": "INT64",
+        "unit": "1",
+        "type": "logging.googleapis.com/user/ge/error_lines"
+      },
+      "labelExtractors": {
+        "service": "EXTRACT(jsonPayload.container.metadata.\"com.docker.compose.service\")",
+        "logger": "REGEXP_EXTRACT(jsonPayload.message, \"[[]([^]]+)[]]\")"
+      },
+      "createTime": "2026-10-19T13:51:50.871441201Z",
+      "updateTime": "2026-10-31T20:15:09.151723241Z",
+      "resourceName": "projects/general-envs-poc-20260824/metrics/ge%2Ferror_lines"
+    },
+    {
+      "name": "ge/job_failures",
+      "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message=~\" WARNING [[]ge_api[.]db[.]session[]] job failed \"",
+      "metricDescriptor": {
+        "name": "projects/general-envs-poc-20260824/metricDescriptors/logging.googleapis.com/user/ge/job_failures",
+        "labels": [
+          {
+            "key": "reason"
+          },
+          {
+            "key": "kind"
+          }
+        ],
+        "metricKind": "DELTA",
+        "valueType": "INT64",
+        "unit": "1",
+        "type": "logging.googleapis.com/user/ge/job_failures"
+      },
+      "labelExtractors": {
+        "kind": "REGEXP_EXTRACT(jsonPayload.message, \" kind=([^ ]+)\")",
+        "reason": "REGEXP_EXTRACT(jsonPayload.message, \" reason=([^ ]+)\")"
+      },
+      "createTime": "2026-10-19T13:51:51.872500323Z",
+      "updateTime": "2026-10-31T20:15:08.502416018Z",
+      "resourceName": "projects/general-envs-poc-20260824/metrics/ge%2Fjob_failures"
+    },
+    {
+      "name": "ge/missed_events",
+      "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message:(\"batch event missed\" OR \"cloud run event missed\")",
+      "metricDescriptor": {
+        "name": "projects/general-envs-poc-20260824/metricDescriptors/logging.googleapis.com/user/ge/missed_events",
+        "labels": [
+          {
+            "key": "source"
+          }
+        ],
+        "metricKind": "DELTA",
+        "valueType": "INT64",
+        "unit": "1",
+        "type": "logging.googleapis.com/user/ge/missed_events"
+      },
+      "labelExtractors": {
+        "source": "REGEXP_EXTRACT(jsonPayload.message, \"(batch|cloud run) event missed\")"
+      },
+      "createTime": "2026-10-30T18:26:55.442744332Z",
+      "updateTime": "2026-10-31T20:15:09.797294214Z",
+      "resourceName": "projects/general-envs-poc-20260824/metrics/ge%2Fmissed_events"
+    },
+    {
+      "name": "ge/process_cpu",
+      "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message=~\"process_cpu percent=\"",
+      "metricDescriptor": {
+        "name": "projects/general-envs-poc-20260824/metricDescriptors/logging.googleapis.com/user/ge/process_cpu",
+        "labels": [
+          {
+            "key": "service"
+          }
+        ],
+        "metricKind": "DELTA",
+        "valueType": "DISTRIBUTION",
+        "unit": "1",
+        "type": "logging.googleapis.com/user/ge/process_cpu"
+      },
+      "valueExtractor": "REGEXP_EXTRACT(jsonPayload.message, \"process_cpu percent=([0-9.]+)\")",
+      "labelExtractors": {
+        "service": "EXTRACT(jsonPayload.container.metadata.\"com.docker.compose.service\")"
+      },
+      "bucketOptions": {
+        "linearBuckets": {
+          "numFiniteBuckets": 80,
+          "width": 10
+        }
+      },
+      "createTime": "2026-10-31T20:50:44.693233011Z",
+      "updateTime": "2026-10-31T20:50:44.693233011Z",
+      "resourceName": "projects/general-envs-poc-20260824/metrics/ge%2Fprocess_cpu"
+    },
+    {
+      "name": "ge/workflow_stalls",
+      "filter": "logName=\"projects/general-envs-poc-20260824/logs/gcplogs-docker-driver\" AND jsonPayload.container.metadata.\"com.docker.compose.service\"=(\"api\" OR \"worker\" OR \"score-worker\" OR \"finish-worker\" OR \"identity-sync\") AND jsonPayload.message=~\"Workflow task exceeded|workflow didn.t yield\"",
+      "metricDescriptor": {
+        "name": "projects/general-envs-poc-20260824/metricDescriptors/logging.googleapis.com/user/ge/workflow_stalls",
+        "labels": [
+          {
+            "key": "kind"
+          }
+        ],
+        "metricKind": "DELTA",
+        "valueType": "INT64",
+        "unit": "1",
+        "type": "logging.googleapis.com/user/ge/workflow_stalls"
+      },
+      "labelExtractors": {
+        "kind": "REGEXP_EXTRACT(jsonPayload.message, \"(Workflow task exceeded|didn.t yield)\")"
+      },
+      "createTime": "2026-10-31T20:50:43.831104645Z",
+      "updateTime": "2026-10-31T20:50:43.831104645Z",
+      "resourceName": "projects/general-envs-poc-20260824/metrics/ge%2Fworkflow_stalls"
+    }
+  ]
+}

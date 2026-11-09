@@ -1,0 +1,19 @@
+{
+ "args": {
+  "owner": "davidbzyk",
+  "repo": "deep-alert-triage",
+  "title": "Probe: create_pull_request response shape",
+  "head": "probe/mcp-pr",
+  "base": "main",
+  "body": "Recording the MCP tool's response. Closed at once.",
+  "draft": true
+ },
+ "content": [
+  {
+   "type": "text",
+   "text": "{\"html_url\":\"https://github.com/davidbzyk/deep-alert-triage/pull/11\",\"id\":\"5181400842\"}",
+   "id": "lc_f15e9e0c-bcee-47ad-acbf-e5258c5657f9"
+  }
+ ],
+ "artifact": "{'structured_content': {'html_url': 'https://github.com/davidbzyk/deep-alert-triage/pull/11', 'id': '5181400842'}}"
+}

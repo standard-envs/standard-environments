@@ -1,0 +1,28 @@
+---
+name: gcp-alert
+description: Triage a Google Cloud Monitoring alert email (metric threshold, log-based metric or uptime check) about the repository's infrastructure.
+---
+
+# Google Cloud alert
+
+1. From the email take the policy name, the resource and the time. Then call `gcp_alerts` from a
+   little before that time: the alert's `state` (OPEN or CLOSED), open and close times, metric
+   and resource labels are the facts. The policy name in the result is the name it had then.
+2. Read the policy's condition where the repository defines it (`/repo/infra/`). An incident opens
+   only after its condition has held for the policy's duration, so the problem began at least that
+   long before the open time, and a short open-to-close time says nothing about how long it lasted.
+   Never write that the condition was not met or not sustained: an open incident means it was.
+3. Read the metric from before that start through the close with `metric_summary`, using the
+   alert's metric type and resource labels in the filter. A closed alert whose metric is back
+   under its threshold leans `resolved`; one that keeps reopening is not.
+4. For a log-based metric (`logging.googleapis.com/user/...`), find its filter where the
+   repository defines it (search `/repo/infra/` for the metric name), then read the matching
+   records with `log_records` over the window. The records say what actually failed.
+5. Find what caused it before deciding: read `log_records` around the start for a restart, a
+   release or an error, and search pull requests for the policy name and the failing component.
+   Read any that match. If you find no cause, say so in `reason`.
+6. Decide. Infrastructure changes (thresholds, tiers, VM or compose config) are under `infra/`;
+   the floor in `/policy/complexity.toml` sends those to the executor.
+7. Steps 1 to 5 are your investigation, not the plan. The plan is the change in the repository,
+   with the alert state, metric values and what the log records show stated in your own words
+   with sources. Never paste log text into the plan: the actor that runs it has a shell.

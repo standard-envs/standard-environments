@@ -1,0 +1,2 @@
+# Names ending in these are left out of a run's staged inputs. An alert run stages one small file.
+archive_suffixes = [".zip", ".tar", ".tar.gz", ".tgz"]

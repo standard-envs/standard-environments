@@ -1,0 +1,51 @@
+# An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/graph`.
+name = "alert-triage"
+title = "Alert triage"
+version = "0.1.0"
+description = "Triage an Aikido or Google Cloud alert email: decide whether it is real, fix it, and open a ready pull request to approve."
+# Started by an email (the [trigger] below), never by a click.
+targets = ["event"]
+# One hour for each role; an admin cancels a stuck run by hand.
+agent_timeout_sec = 3600
+
+# Triage reads the alert with read-only tokens and, for a small fix, makes it in its own copy of the clone.
+[[roles]]
+name = "triage"
+harnesses = ["langgraph"]
+
+# The executor runs only when triage wrote its prompt, and holds no token at all.
+[[roles]]
+name = "executor"
+harnesses = ["claude-code"]
+prompt_file = "executor-prompt.md"
+
+[trigger]
+subscription = "alert-triage-gmail"
+intake = "src/intake:ingest"
+
+# Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
+# `after` applies the patch, pushes with the write token and opens the pull request.
+[step]
+before = "src:before"
+after = "src:after"
+
+[skill]
+name = "alert-triage"
+entry = "src/skill/SKILL.md"
+# The LangGraph project the triage role runs, and the library the trusted step shares with it.
+include = ["src/graph"]
+
+[inputs]
+folder = "inputs"
+omit_suffixes_from = "src/config/fetch-rules.toml"
+
+[report]
+folder = "alert-triage"
+files = ["triage.md", "decision.json", "executor-prompt.md", "validation.json", "outcome.json", "patch.diff"]
+dirs = ["evidence"]
+
+[instruction]
+template = "src/app/instruction.md"
+
+[instruction.target]
+event = "{id}"
