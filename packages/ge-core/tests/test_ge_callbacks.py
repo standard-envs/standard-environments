@@ -12,7 +12,7 @@ from pathlib import Path
 
 import litellm
 import pytest
-from litellm.exceptions import AuthenticationError
+from litellm.exceptions import AuthenticationError, BadRequestError
 from litellm.types.utils import CredentialItem
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -241,6 +241,106 @@ async def test_guard_passes_a_named_credential_holding_a_key(monkeypatch) -> Non
     )
 
     assert returned is kwargs
+
+
+def _saved_key_router() -> litellm.Router:
+    """A real router holding an old and a new saved key under one name, old deleted."""
+    router = litellm.Router(
+        model_list=[
+            {
+                "model_name": f"ge-se-scope/foo/{suffix}",
+                "litellm_params": {"model": f"{provider}/*", "api_key": "x"},
+                "model_info": {"id": entry_id},
+            }
+            for suffix, provider, entry_id in (
+                ("*", "anthropic", "ge-se-old-bare"),
+                ("*", "openai", "ge-se-new-bare"),
+            )
+        ]
+        + [
+            {
+                "model_name": "platform/*",
+                "litellm_params": {"model": "openrouter/*", "api_key": "x"},
+                "model_info": {"id": "platform-entry"},
+            }
+        ]
+    )
+    router.delete_deployment("ge-se-old-bare")
+    return router
+
+
+async def test_filter_drops_a_saved_key_entry_already_deleted(monkeypatch) -> None:
+    """LiteLLM keeps a deleted wildcard, so a reused name would split calls with it."""
+    router = _saved_key_router()
+    monkeypatch.setitem(
+        sys.modules,
+        "litellm.proxy.proxy_server",
+        types.SimpleNamespace(llm_router=router),
+    )
+    served = router.pattern_router.get_deployments_by_pattern("ge-se-scope/foo/m")
+    assert {row["model_info"]["id"] for row in served} == {
+        "ge-se-old-bare",
+        "ge-se-new-bare",
+    }
+
+    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
+        model="ge-se-scope/foo/m", healthy_deployments=served, messages=None
+    )
+
+    assert [row["model_info"]["id"] for row in kept] == ["ge-se-new-bare"]
+
+
+async def test_filter_refuses_a_name_with_no_entry_left(monkeypatch) -> None:
+    """All gone would be LiteLLM's retryable 429; a tool should stop, so it is a 400."""
+    router = _saved_key_router()
+    monkeypatch.setitem(
+        sys.modules,
+        "litellm.proxy.proxy_server",
+        types.SimpleNamespace(llm_router=router),
+    )
+    rows = [{"model_info": {"id": "ge-se-old-bare"}}]
+
+    with pytest.raises(BadRequestError) as refused:
+        await _callbacks().proxy_handler_instance.async_filter_deployments(
+            model="ge-se-scope/foo/m", healthy_deployments=rows, messages=None
+        )
+
+    assert refused.value.status_code == 400
+
+
+async def test_filter_leaves_every_other_entry_alone(monkeypatch) -> None:
+    """Only saved-key entries are filtered; a job or platform entry always passes."""
+    router = _saved_key_router()
+    monkeypatch.setitem(
+        sys.modules,
+        "litellm.proxy.proxy_server",
+        types.SimpleNamespace(llm_router=router),
+    )
+    rows = [{"model_info": {"id": "not-on-this-router"}}, {"model_info": {}}, {}]
+
+    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
+        model="platform/m", healthy_deployments=rows, messages=None
+    )
+
+    assert kept == rows
+
+
+async def test_filter_passes_everything_before_the_proxy_has_a_router(
+    monkeypatch,
+) -> None:
+    """With no router yet there is nothing to compare against, so nothing is dropped."""
+    monkeypatch.setitem(
+        sys.modules,
+        "litellm.proxy.proxy_server",
+        types.SimpleNamespace(llm_router=None),
+    )
+    rows = [{"model_info": {"id": "ge-se-any-bare"}}]
+
+    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
+        model="m", healthy_deployments=rows, messages=None
+    )
+
+    assert kept == rows
 
 
 async def test_guard_ignores_a_call_naming_no_credential(monkeypatch) -> None:

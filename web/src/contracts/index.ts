@@ -212,7 +212,8 @@ export interface CredentialUsage {
 export interface CredentialDraft {
   readonly provider: CredentialProvider;
   readonly kind: CredentialKind;
-  readonly label: string;
+  /** Left out, the server names it after the provider. */
+  readonly label?: string;
   readonly secret: string;
 }
 
@@ -236,6 +237,9 @@ export const MIN_CREDENTIAL_LENGTH = 8;
 
 /** `UserCredentialCreate`/`UserCredentialUpdate` cap a label at 120 characters. */
 export const MAX_CREDENTIAL_LABEL_LENGTH = 120;
+/** A saved key's name is the `/k/<name>` part of the gateway URL (`saved_key_routes.py`). */
+export const CREDENTIAL_NAME_PATTERN = /^[a-z0-9_]+$/;
+export const CREDENTIAL_NAME_RULE = "Names use lowercase letters, numbers and underscores.";
 
 /* ── Self-hosted model servers (ticket 144, ADR-0006) ─────────────────── */
 

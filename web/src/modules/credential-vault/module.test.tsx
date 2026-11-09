@@ -598,13 +598,24 @@ describe("adding a credential", () => {
     expect(add).toHaveBeenCalledWith({
       provider: "anthropic",
       kind: "oauth_subscription",
-      // Empty label falls back rather than blocking submit -- the label is the
-      // user's convenience, not a constraint the vault needs. It falls back to
-      // the provider's display name, not "Untitled": a vault of rows all named
-      // the same placeholder is no more use than a vault of debug strings.
-      label: "Anthropic",
+      // A blank name is left out rather than blocking submit: the server names it
+      // after the provider, and numbers it when this person already has that name.
       secret: "sk-ant-oat01-abcdefgh",
     });
+  });
+
+  it("refuses a name that could not be part of a gateway URL", async () => {
+    const user = userEvent.setup();
+    const add = vi.fn(async () => {});
+    renderVault([], {}, { "credentials.add": add });
+
+    await user.click(screen.getByRole("button", { name: /Add credential/ }));
+    await user.type(screen.getByPlaceholderText("work_subscription"), "Anthropic 4");
+    await user.type(screen.getByLabelText("credential secret"), "sk-ant-oat01-abcdefgh");
+    await user.click(screen.getByRole("button", { name: /Store credential/ }));
+
+    expect(await screen.findByText(/lowercase letters, numbers and underscores/)).toBeInTheDocument();
+    expect(add).not.toHaveBeenCalled();
   });
 
   it("caps a new credential's label at the server's 120 characters", async () => {
@@ -613,7 +624,7 @@ describe("adding a credential", () => {
     renderVault([], {}, { "credentials.add": add });
 
     await user.click(screen.getByRole("button", { name: /Add credential/ }));
-    await user.type(screen.getByPlaceholderText("work subscription"), "y".repeat(130));
+    await user.type(screen.getByPlaceholderText("work_subscription"), "y".repeat(130));
     await user.type(screen.getByLabelText("credential secret"), "sk-ant-oat01-abcdefgh");
     await user.click(screen.getByRole("button", { name: /Store credential/ }));
 
@@ -702,7 +713,6 @@ describe("adding a credential", () => {
     expect(add).toHaveBeenCalledWith({
       provider: "openrouter",
       kind: "api_key",
-      label: "OpenRouter",
       secret,
     });
     expect(field).toHaveValue("");
@@ -1175,11 +1185,28 @@ describe("editing a credential", () => {
     const label = screen.getByLabelText("credential label");
     expect(label).toHaveValue("a key");
     await user.clear(label);
-    await user.type(label, "work router");
+    await user.type(label, "work_router");
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(update).toHaveBeenCalledWith("cred", { label: "work router" });
+    expect(update).toHaveBeenCalledWith("cred", { label: "work_router" });
     expect(screen.queryByLabelText("credential label")).not.toBeInTheDocument();
+  });
+
+  it("refuses a rename that could not be part of a gateway URL", async () => {
+    const user = userEvent.setup();
+    const update = vi.fn(async () => {});
+    renderVault([credential({ label: "a_key" })], { allowEdit: true }, {
+      "credentials.update": update,
+    });
+
+    await user.click(screen.getByRole("button", { name: "Edit" }));
+    const label = screen.getByLabelText("credential label");
+    await user.clear(label);
+    await user.type(label, "Work Router");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(/lowercase letters, numbers and underscores/)).toBeInTheDocument();
+    expect(update).not.toHaveBeenCalled();
   });
 
   it("leaves an untouched label alone on a secret-only edit", async () => {

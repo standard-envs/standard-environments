@@ -1,10 +1,12 @@
 """LiteLLM callbacks GE runs inside its gateway."""
 
-from litellm.exceptions import AuthenticationError
+from litellm.exceptions import AuthenticationError, BadRequestError
 from litellm.integrations.custom_logger import CustomLogger
 from litellm.litellm_core_utils.credential_accessor import CredentialAccessor
 
 SERVED_BY_KEY = "served_by"
+#: How every entry one SE key opens is named; `SavedKeyRoute.entries` writes them.
+SAVED_KEY_ENTRY_PREFIX = "ge-se-"
 
 
 class ServingProviderStamp(CustomLogger):
@@ -42,6 +44,41 @@ class ServingProviderStamp(CustomLogger):
                 model=str(kwargs.get("model")),
             )
         return kwargs
+
+    async def async_filter_deployments(
+        self,
+        model,
+        healthy_deployments,
+        messages,
+        request_kwargs=None,
+        parent_otel_span=None,
+    ):
+        """Drop saved-key entries already deleted: LiteLLM's wildcard list keeps them
+        until a restart, so a reused name would split calls between old and new."""
+        from litellm.proxy.proxy_server import llm_router
+
+        if llm_router is None:
+            return healthy_deployments
+        live = llm_router.model_id_to_deployment_index_map
+        kept = [
+            row
+            for row in healthy_deployments
+            if not _deleted_saved_key_entry(row, live)
+        ]
+        if healthy_deployments and not kept:
+            # An empty list is LiteLLM's retryable 429; this name will not come back.
+            raise BadRequestError(
+                message="no saved key has this name",
+                model=model,
+                llm_provider="ge-gateway",
+            )
+        return kept
+
+
+def _deleted_saved_key_entry(row, live) -> bool:
+    """True for an entry of this feature the router no longer holds."""
+    entry_id = str((row.get("model_info") or {}).get("id") or "")
+    return entry_id.startswith(SAVED_KEY_ENTRY_PREFIX) and entry_id not in live
 
 
 proxy_handler_instance = ServingProviderStamp()

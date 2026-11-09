@@ -66,7 +66,7 @@ async def _codex_key(session, secret_store, users):
         kind=CredentialKind.API_KEY,
         secret="sk-proj-" + "Q4mZ7pL" * 7,
         salt="listing-readers",
-        label="codex key",
+        label="codex_key",
     )
 
 
@@ -535,7 +535,7 @@ async def test_claude_reads_its_one_unversioned_entry(
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
         salt="listing-readers",
-        label="claude sub",
+        label="claude_sub",
     )
 
     pending = await user_listed_catalog(session, CLAUDE, credential, version="2.1.280")
@@ -600,7 +600,7 @@ async def _codex_key_via_api(client, users) -> str:
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "picker key",
+            "label": "picker_key",
             "secret": "sk-proj-" + "P1ck3rK" * 7,
         },
         headers=as_user(users["contributor"]),
@@ -694,7 +694,7 @@ async def test_claudes_unversioned_list_names_no_release(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "claude key",
+            "label": "claude_key",
             "secret": "sk-ant-api03-" + "Q4mZ7pL" * 12,
         },
         headers=as_user(users["contributor"]),
@@ -759,7 +759,7 @@ async def test_refresh_re_requests_that_sign_ins_lists_only(
         json={
             "provider": "openai",
             "kind": "oauth_subscription",
-            "label": "other sign-in",
+            "label": "other_sign_in",
             "secret": '{"tokens": {"access_token": "a.b.c", "refresh_token": "rt_x"}}',
         },
         headers=as_user(users["contributor"]),

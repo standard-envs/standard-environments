@@ -132,7 +132,7 @@ async def test_group_freezes_resolved_credential_target_and_sandbox(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "group auto selection",
+            "label": "group_auto_selection",
             "secret": "sk-proj-" + "A7zQp9m" * 7,
         },
         headers=as_user(USER),
@@ -237,7 +237,7 @@ async def test_model_driven_group_without_model_is_rejected_and_rolled_back(
                 json={
                     "provider": "openai",
                     "kind": "api_key",
-                    "label": "missing group model",
+                    "label": "missing_group_model",
                     "secret": "sk-proj-" + "M8vQ2rL" * 7,
                 },
                 headers=as_user(USER),
@@ -467,10 +467,10 @@ async def test_automatic_retry_preserves_the_original_credential_or_refuses_once
     source_id = UUID(response.json()["children"][0]["job_id"])
     source = await session.get(JobSubmission, source_id)
     assert source is not None
-    stale = _oauth_credential(label="Main Sub (old)", revoked=invalid == "revoked")
+    stale = _oauth_credential(label="main_sub_old", revoked=invalid == "revoked")
     if invalid == "other-owner":
         stale.user_id = "dev-admin"
-    fresh = _oauth_credential(label="Main Sub", default=True)
+    fresh = _oauth_credential(label="main_sub", default=True)
     session.add_all([stale, fresh])
     await session.flush()
     source.credentials.append(
@@ -529,7 +529,7 @@ async def test_retry_binding_refuses_invalid_identity_without_oauth_funding_fall
         reresolve_for_retry,
     )
 
-    original = _oauth_credential(label="Original OAuth")
+    original = _oauth_credential(label="original_oauth")
     if invalid == "revoked":
         original.revoked_at = datetime.now(UTC)
     elif invalid == "expired":
@@ -538,7 +538,7 @@ async def test_retry_binding_refuses_invalid_identity_without_oauth_funding_fall
         original.provider = CredentialProvider.OPENROUTER
     else:
         original.user_id = "dev-admin"
-    alternative = _oauth_credential(label="Saved API key", default=True)
+    alternative = _oauth_credential(label="saved_api_key", default=True)
     alternative.kind = CredentialKind.API_KEY
     session.add_all([original, alternative])
     await session.flush()
@@ -557,9 +557,9 @@ async def test_retry_binding_retains_all_roles_despite_a_new_default(
 ) -> None:
     from ge_api.services.credentials import reresolve_for_retry
 
-    agent = _oauth_credential(label="Agent")
-    judge = _oauth_credential(label="Judge")
-    new_default = _oauth_credential(label="New default", default=True)
+    agent = _oauth_credential(label="agent")
+    judge = _oauth_credential(label="judge")
+    new_default = _oauth_credential(label="new_default", default=True)
     session.add_all([agent, judge, new_default])
     await session.flush()
     bindings = [
@@ -576,7 +576,7 @@ async def test_a_retry_with_no_usable_replacement_credential_is_refused(
 ) -> None:
     from ge_api.services.credentials import CredentialUnusable, reresolve_for_retry
 
-    stale = _oauth_credential(label="Main Sub", revoked=True)
+    stale = _oauth_credential(label="main_sub", revoked=True)
     session.add(stale)
     await session.flush()
 
@@ -730,7 +730,7 @@ async def test_http_retry_reports_credential_refusal_and_recovers_same_binding(
     private_label = "Private customer billing account: ACME-9147"
     original = _oauth_credential(label=private_label)
     original.expires_at = datetime.now(UTC) - timedelta(minutes=1)
-    alternative = _oauth_credential(label="Different default", default=True)
+    alternative = _oauth_credential(label="different_default", default=True)
     session.add_all([original, alternative])
     await session.flush()
     original_id = original.credential_id
@@ -1171,14 +1171,14 @@ async def test_grader_regrade_ignores_a_revoked_agent_credential(
         user_id=USER,
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Agent Sub (revoked)",
+        label="agent_sub_revoked",
         secret_ref=f"test:{uuid4().hex}",
         fingerprint=uuid4().hex,
         hint="claude",
         revoked_at=datetime.now(UTC),
         is_default=False,
     )
-    judge = _oauth_credential(label="Judge Sub", default=True)
+    judge = _oauth_credential(label="judge_sub", default=True)
     session.add_all([stale_agent, judge])
     await session.flush()
     source.credentials.append(
@@ -2901,7 +2901,7 @@ async def test_a_launch_refreshes_a_sign_in_before_any_job_row_names_it(
     request = await _versioned_codex_launch(
         client, session, fake_catalogs, enabled=True
     )
-    sign_in = _oauth_credential(label="OAI Main")
+    sign_in = _oauth_credential(label="oai_main")
     # 4 h left: the short task's run fits inside the 1 h lead, the long one's does not.
     sign_in.expires_at = datetime.now(UTC) + timedelta(hours=4)
     session.add(sign_in)

@@ -27,6 +27,7 @@ import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from typing import Any, cast
 from uuid import UUID
 from weakref import WeakSet
@@ -86,6 +87,7 @@ from ge_core.models.model_providers import (
     litellm_byok_provider,
     own_key_gateway_providers,
 )
+from ge_core.models.saved_key_routes import saved_key_name
 from ge_core.models.task_secrets import provider_for_env
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -1383,6 +1385,43 @@ def _reject_inadmissible_secret(
         reject_wrong_grok_session(secret)
 
 
+async def _live_names(
+    session: AsyncSession, user_id: str, excluding: UUID | None
+) -> set[str]:
+    """The names *user_id*'s live saved keys hold, leaving out one row when given."""
+    query = sa.select(UserCredential.label).where(
+        UserCredential.user_id == user_id, UserCredential.revoked_at.is_(None)
+    )
+    if excluding is not None:
+        query = query.where(UserCredential.credential_id != excluding)
+    return set(await session.scalars(query))
+
+
+async def free_saved_key_name(session: AsyncSession, *, user_id: str, text: str) -> str:
+    """*text* as a name this user has free, numbered when it is taken."""
+    base = saved_key_name(text)
+    taken = await _live_names(session, user_id, None)
+    if base not in taken:
+        return base
+    return next(
+        name for number in count(2) if (name := f"{base}_{number}") not in taken
+    )
+
+
+async def _reject_taken_name(
+    session: AsyncSession,
+    *,
+    user_id: str,
+    label: str,
+    excluding: UUID | None = None,
+) -> None:
+    """Refuse a name another of this user's live keys holds; the index arbitrates."""
+    if label in await _live_names(session, user_id, excluding):
+        raise CredentialConflict(
+            f"you already have a saved key named {label!r}; pick another name"
+        )
+
+
 async def register_credential(
     session: AsyncSession,
     store: SecretStore,
@@ -1393,6 +1432,7 @@ async def register_credential(
     secret: str,
     salt: str,
     label: str | None = None,
+    default_name: str | None = None,
     expires_at: datetime | None = None,
 ) -> UserCredential:
     """Store a credential and return its metadata row.
@@ -1411,7 +1451,6 @@ async def register_credential(
     a client from sending its own ad-hoc string, but at least an *absent* one
     now reads as something a person recognises.
     """
-    label = label or provider_display_name(provider)
     _reject_inadmissible_secret(provider, kind, secret)
 
     await lock_secret_registry(session)
@@ -1422,6 +1461,14 @@ async def register_credential(
         secret=secret,
         salt=salt,
     )
+    if label is None:
+        label = await free_saved_key_name(
+            session,
+            user_id=user_id,
+            text=default_name or provider_display_name(provider),
+        )
+    else:
+        await _reject_taken_name(session, user_id=user_id, label=label)
 
     # No per-user limit, by the owner's decision (PR 1679): a user holds as many
     # credentials as the work needs, and no incident or measurement called for a cap.
@@ -1526,6 +1573,10 @@ async def rename_credential(
     credential = await read_credential(
         session, credential_id=credential_id, user_id=user_id
     )
+    if credential.revoked_at is None:
+        await _reject_taken_name(
+            session, user_id=user_id, label=label, excluding=credential_id
+        )
     credential.label = label
     await session.flush()
     return credential

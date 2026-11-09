@@ -569,7 +569,7 @@ async def test_a_deepseek_key_adds_its_own_byok_route_to_gateway_agents(
         users,
         provider="deepseek",
         kind="api_key",
-        label="My DeepSeek",
+        label="my_deepseek",
         secret="sk-deepseek-private-A9x_Kd3Qw8Ex2m",
     )
     body = (
@@ -673,7 +673,7 @@ async def test_an_anthropic_key_adds_an_own_key_route_except_where_it_is_native(
         users,
         provider="anthropic",
         kind="api_key",
-        label="My Anthropic",
+        label="my_anthropic",
         secret="sk-ant-api03-private-A9x_Kd3Qw8Ex2mQw8Ex2m",
     )
     body = (
@@ -780,7 +780,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         users,
         provider="cheaperinference",
         kind="api_key",
-        label="My CheaperInference",
+        label="my_cheaperinference",
         secret="ci-private-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
     )
     second_credential_id = await _register(
@@ -788,7 +788,7 @@ async def test_agents_keep_platform_and_cheaperinference_byok_routes_distinct(
         users,
         provider="cheaperinference",
         kind="api_key",
-        label="Backup CheaperInference",
+        label="backup_cheaperinference",
         secret="ci-backup-key-B8y_Le4Rx9Fy3nRx9Fy3n",
     )
     api_app.dependency_overrides[get_harness_registry] = retained_registry
@@ -888,7 +888,7 @@ async def test_retained_gateway_transport_surfaces_the_live_openrouter_catalog(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=headers,
@@ -978,7 +978,7 @@ async def test_a_model_past_the_roster_page_is_reachable_via_search(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=headers,
@@ -1283,7 +1283,7 @@ async def test_retained_gateway_transport_ignores_stale_byo_catalog(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=as_user(users["contributor"]),
@@ -1374,7 +1374,7 @@ async def test_claude_gateway_proof_preserves_oauth_as_an_alternative(
         json={
             "provider": "anthropic",
             "kind": "oauth_subscription",
-            "label": "claude subscription",
+            "label": "claude_subscription",
             "secret": "oauth-claude-subscription-token",
         },
         headers=as_user(users["contributor"]),
@@ -1417,7 +1417,7 @@ async def test_roster_never_returns_credential_material(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "anthropic key",
+            "label": "anthropic_key",
             "secret": secret,
         },
         headers=headers,
@@ -1846,7 +1846,7 @@ async def test_direct_agent_accepts_its_explicit_openrouter_credential(
         users,
         provider="openrouter",
         kind="api_key",
-        label="direct agent OpenRouter key",
+        label="direct_agent_openrouter_key",
         secret="sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
     )
 
@@ -2170,7 +2170,7 @@ async def test_oauth_licensing_is_agent_specific_not_provider_wide(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -2226,7 +2226,7 @@ async def test_unique_satisfying_credential_scopes_public_model_choices(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -2277,7 +2277,7 @@ async def test_default_catalog_makes_unique_codex_credential_launchable(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -2346,7 +2346,7 @@ async def test_an_antigravity_token_makes_the_agy_harness_selectable(
         users,
         provider="antigravity",
         kind="oauth_subscription",
-        label="antigravity subscription",
+        label="antigravity_subscription",
         secret="ya29." + "Xk3Pq7w" * 9,
     )
     # Against the measured fixture, not a restated list. The first version of
@@ -2438,7 +2438,7 @@ async def test_a_grok_session_makes_grok_build_selectable_with_its_listed_models
         users,
         provider="xai",
         kind="oauth_subscription",
-        label="grok subscription",
+        label="grok_subscription",
         secret=json.dumps({"https://auth.x.ai::b1a00492": grok_login}),
     )
     listed = json.loads(_GROK_MODELS_FIXTURE.read_text())["data"]
@@ -2538,7 +2538,7 @@ async def test_oauth_only_user_with_no_platform_key_sees_the_recorded_list(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription",
+        label="claude_subscription",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     fixture = json.loads(_ANTHROPIC_OAUTH_FIXTURE.read_bytes())
@@ -2576,7 +2576,7 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
         users,
         provider="anthropic",
         kind="oauth_subscription",
-        label="claude subscription (contributor)",
+        label="claude_subscription_contributor",
         secret="sk-ant-oat01-" + "A9x_Kd3" * 8,
     )
     reviewer_registration = await client.post(
@@ -2584,7 +2584,7 @@ async def test_two_users_roster_reads_trigger_exactly_one_fetch(
         json={
             "provider": "anthropic",
             "kind": "oauth_subscription",
-            "label": "claude subscription (reviewer)",
+            "label": "claude_subscription_reviewer",
             "secret": "sk-ant-oat01-" + "B7y_Le4" * 8,
         },
         headers=as_user(users["reviewer"]),
@@ -2685,7 +2685,7 @@ async def test_qwen_coder_reads_the_live_openai_catalog_not_a_literal(
         users,
         provider="openai",
         kind="api_key",
-        label="openai api",
+        label="openai_api",
         secret="sk-proj-" + "Nq2Fz8w" * 7,
     )
 
@@ -2728,7 +2728,7 @@ async def test_gemini_cli_reports_the_live_catalogs_unavailable_reason(
         users,
         provider="google",
         kind="api_key",
-        label="gemini api",
+        label="gemini_api",
         secret="AIza" + "Yb3Kx9m" * 5,
     )
 
@@ -2756,7 +2756,7 @@ async def test_api_keys_only_satisfy_matching_declared_providers(
         users,
         provider="openai",
         kind="api_key",
-        label="openai api",
+        label="openai_api",
         secret="sk-proj-" + "Lb4Rt8v" * 7,
     )
 
@@ -2916,7 +2916,7 @@ async def test_mixed_kind_credentials_are_offered_as_distinct_choices(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="Main Sub",
+        label="main_sub",
         secret=json.dumps(
             {
                 "tokens": {
@@ -2964,7 +2964,7 @@ async def test_dynamic_selection_refuses_explicit_cross_agent_credential(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex only",
+        label="codex_only",
         secret=json.dumps(
             {
                 "tokens": {
@@ -2992,7 +2992,7 @@ async def test_mixed_mapped_and_unmapped_agents_refuse_instead_of_dropping_byo(
         users,
         provider="openai",
         kind="api_key",
-        label="openai api",
+        label="openai_api",
         secret="sk-proj-" + "Ju7Lm3q" * 7,
     )
 
@@ -3014,7 +3014,7 @@ async def test_explicit_credential_ignores_spendless_siblings(
         users,
         provider="openai",
         kind="api_key",
-        label="openai explicit",
+        label="openai_explicit",
         secret="sk-proj-" + "Kf6Vn2w" * 7,
     )
 
@@ -3036,7 +3036,7 @@ async def test_automatic_credential_counts_spendless_siblings_as_satisfied(
         users,
         provider="openai",
         kind="api_key",
-        label="openai automatic",
+        label="openai_automatic",
         secret="sk-proj-" + "Pw8Jc4m" * 7,
     )
 
@@ -3113,7 +3113,7 @@ async def test_import_failed_agent_refuses_instead_of_dropping_byo(
         users,
         provider="openai",
         kind="api_key",
-        label="openai api",
+        label="openai_api",
         secret="sk-proj-" + "Ca7Vw2m" * 7,
     )
     original = AgentFactory.get_agent_class.__func__
@@ -3153,7 +3153,7 @@ async def test_pinned_fallback_keeps_job_credential_selection_working_without_ha
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -3225,7 +3225,7 @@ async def test_openrouter_live_catalog_merges_only_into_harbor_resolved_harnesse
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=headers,
@@ -3323,7 +3323,7 @@ async def test_pinned_provider_support_gates_the_openrouter_roster(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=headers,
@@ -4043,7 +4043,7 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
         users,
         provider="openai",
         kind="api_key",
-        label="dead key",
+        label="dead_key",
         secret="sk-proj-" + "Vx3Kq9m" * 7,
     )
     oauth_id = await _register(
@@ -4051,7 +4051,7 @@ async def test_an_oauth_choice_keeps_its_cli_catalog_when_a_sibling_key_is_rejec
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="codex subscription",
+        label="codex_subscription",
         secret=json.dumps(
             {
                 "tokens": {
@@ -4213,7 +4213,7 @@ async def _register_codex_key_and_subscription(
         users,
         provider="openai",
         kind="oauth_subscription",
-        label="Main Sub",
+        label="main_sub",
         secret=json.dumps(
             {
                 "tokens": {

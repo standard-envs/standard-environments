@@ -68,6 +68,52 @@ describe("ApiKeys", () => {
     expect(screen.getByText("never used")).toBeInTheDocument();
   });
 
+  it("shows the lines that call a saved key by name when the key reaches models", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({
+        key: "ge-sk-0123456789ab.SECRET",
+        api_key: LAPTOP,
+        reaches_models: true,
+        gateway_base_url: "https://gateway.example",
+      }, 201))
+      .mockResolvedValueOnce(response([LAPTOP]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await screen.findByText("No active keys.");
+    await user.type(screen.getByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(await screen.findByText(/ANTHROPIC_BASE_URL=https:\/\/gateway\.example\/k\/<saved key name>/)).toBeInTheDocument();
+    expect(screen.queryByText(/could not be set up/)).not.toBeInTheDocument();
+  });
+
+  it("says so when the gateway did not take a new key", async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(response([]))
+      .mockResolvedValueOnce(response({
+        key: "ge-sk-0123456789ab.SECRET",
+        api_key: LAPTOP,
+        reaches_models: false,
+        gateway_base_url: "https://gateway.example",
+      }, 201))
+      .mockResolvedValueOnce(response([LAPTOP]));
+    vi.stubGlobal("fetch", fetchMock);
+    const user = userEvent.setup();
+    mount();
+
+    await screen.findByText("No active keys.");
+    await user.type(screen.getByPlaceholderText("laptop"), "laptop");
+    await user.click(screen.getByRole("button", { name: "Create key" }));
+
+    expect(await screen.findByText(/could not be set up to call models/)).toBeInTheDocument();
+    expect(screen.queryByText(/ANTHROPIC_BASE_URL/)).not.toBeInTheDocument();
+  });
+
   it("keeps a new key on screen while the next name is typed, until dismissed", async () => {
     const fetchMock = vi
       .fn()

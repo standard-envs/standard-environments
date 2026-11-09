@@ -7,10 +7,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 from pydantic import SecretStr
+
+if TYPE_CHECKING:
+    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 
 class GatewayProtocol(StrEnum):
@@ -316,6 +319,11 @@ class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        ...
+
     def secret_ref(self, job_id: UUID) -> str: ...
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
@@ -326,6 +334,34 @@ class GatewayRouteLifecycle(Protocol):
 
     async def forget_login_model(self, alias: str) -> None:
         """Remove one login's entry; a missing entry counts as removed."""
+        ...
+
+    async def hold_saved_key(self, route: SavedKeyRoute, api_key: SecretStr) -> None:
+        """Create or overwrite this saved key on the gateway."""
+        ...
+
+    async def open_saved_key(self, route: SavedKeyRoute, scope: str, name: str) -> None:
+        """Give one SE key this saved key under this name; safe to repeat."""
+        ...
+
+    async def close_saved_key(
+        self, route: SavedKeyRoute, scope: str, name: str
+    ) -> None:
+        """Remove one SE key's entries for this name; missing counts as removed."""
+        ...
+
+    async def retire_saved_key(self, route: SavedKeyRoute) -> None:
+        """Overwrite the saved key with a dead value; its row is never deleted."""
+        ...
+
+    async def mint_se_key(
+        self, *, scope: str, bearer: str, user_id: str, days: int | None
+    ) -> str:
+        """Allow this SE key every saved key under its scope; returns its token id."""
+        ...
+
+    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
+        """Revoke a key where it was minted; a missing key counts as revoked."""
         ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...

@@ -37,6 +37,8 @@ import { Button } from "@/components/ui/button";
 import { Chip, Glyph } from "@/components/ui/chip";
 import { EntityChip } from "@/components/ui/entity-chip";
 import {
+  CREDENTIAL_NAME_PATTERN,
+  CREDENTIAL_NAME_RULE,
   MAX_CREDENTIAL_LABEL_LENGTH,
   MIN_CREDENTIAL_LENGTH,
   type Credential,
@@ -494,7 +496,11 @@ function EditCredentialForm({
   async function save() {
     const trimmed = label.trim();
     if (!trimmed) {
-      setError("The label cannot be empty.");
+      setError("The name cannot be empty.");
+      return;
+    }
+    if (label !== credential.label && trimmed !== credential.label && !CREDENTIAL_NAME_PATTERN.test(trimmed)) {
+      setError(CREDENTIAL_NAME_RULE);
       return;
     }
     if (sourceFile && !secret) {
@@ -546,7 +552,7 @@ function EditCredentialForm({
       </div>
 
       <label className="grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">label</span>
+        <span className="font-mono text-[10.5px] text-faint">name</span>
         <input
           aria-label="credential label"
           className={FIELD}
@@ -627,7 +633,7 @@ function AddCredentialForm({
   onSubmit: (draft: {
     provider: CredentialProvider;
     kind: CredentialKind;
-    label: string;
+    label?: string;
     secret: string;
   }) => Promise<void>;
 }) {
@@ -712,6 +718,10 @@ function AddCredentialForm({
       setError(SHORT_SECRET);
       return;
     }
+    if (label.trim() && !CREDENTIAL_NAME_PATTERN.test(label.trim())) {
+      setError(CREDENTIAL_NAME_RULE);
+      return;
+    }
     setBusy(true);
     setError(null);
     const submittedSecret = secret;
@@ -724,11 +734,9 @@ function AddCredentialForm({
       await onSubmit({
         provider: selected.provider,
         kind,
-        // Blank falls back to the provider's own display name ("OpenRouter",
-        // "Antigravity") rather than "Untitled". The server defaults the same
-        // way when `label` is omitted; this keeps the optimistic row in the
-        // list reading like what the server will send back.
-        label: label.trim() || selected.label,
+        // Blank is left out: the server names it after the provider, and
+        // numbers the name when this person already has that one.
+        ...(label.trim() ? { label: label.trim() } : {}),
         secret: submittedSecret,
       });
       setLabel("");
@@ -784,13 +792,13 @@ function AddCredentialForm({
       </div>
 
       <label className="mt-2.5 grid gap-1">
-        <span className="font-mono text-[10.5px] text-faint">label</span>
+        <span className="font-mono text-[10.5px] text-faint">name (lowercase letters, numbers, underscores)</span>
         <input
           id={`${instanceId}-label`}
           className={FIELD}
           maxLength={MAX_CREDENTIAL_LABEL_LENGTH}
           value={label}
-          placeholder="work subscription"
+          placeholder="work_subscription"
           onChange={(e) => setLabel(e.target.value)}
         />
       </label>

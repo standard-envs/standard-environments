@@ -28,6 +28,9 @@ export interface ApiKey {
 export interface CreatedApiKey {
   readonly key: string;
   readonly apiKey: ApiKey;
+  /** False when the gateway did not take the key: it works for the API, not models. */
+  readonly reachesModels: boolean;
+  readonly gatewayBaseUrl: string | null;
 }
 
 /** A refused key request, carrying the API's status and its `detail` message. */
@@ -81,8 +84,19 @@ export async function createApiKey(label: string, expiresInDays: number): Promis
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ label, expires_in_days: expiresInDays }),
   });
-  const wire = z.object({ key: z.string(), api_key: apiKeyWireSchema }).parse(payload);
-  return { key: wire.key, apiKey: fromWire(wire.api_key) };
+  const wire = z.object({
+    key: z.string(),
+    api_key: apiKeyWireSchema,
+    // Defaulted so a web deploy ahead of the API never loses a just-made key.
+    reaches_models: z.boolean().default(false),
+    gateway_base_url: z.string().nullable().default(null),
+  }).parse(payload);
+  return {
+    key: wire.key,
+    apiKey: fromWire(wire.api_key),
+    reachesModels: wire.reaches_models,
+    gatewayBaseUrl: wire.gateway_base_url,
+  };
 }
 
 /** Revokes one of the caller's keys by its prefix. */

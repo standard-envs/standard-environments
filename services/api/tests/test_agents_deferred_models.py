@@ -203,7 +203,7 @@ async def test_the_preferred_credential_catalog_is_enumerated_once(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex key",
+            "label": "codex_key",
             "secret": "sk-proj-" + "Nq2Fz8w" * 7,
         },
         headers=headers,

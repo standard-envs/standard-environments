@@ -266,7 +266,7 @@ async def _admin_key(client) -> str:
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "admin-judge",
+            "label": "admin_judge",
             "secret": "sk-proj-" + "K3vN8wQ" * 7,
         },
         headers=as_user(ADMIN),

@@ -158,6 +158,7 @@ from ge_api.services.sandbox import (
 )
 from ge_api.services.score_drain import ask_score_drain
 from ge_api.services.score_projection import queue_waits
+from ge_api.services.se_key_access import sweep_se_key_access
 from ge_api.services.skill_refinement import (
     collect_finished,
     uncollected_refinements,
@@ -6411,7 +6412,22 @@ class JobService:
         await asyncio.gather(*(revoke(route) for route in routes))
         return len(routes)
 
+    async def _sweep_se_key_access(self) -> None:
+        """Finish SE key and saved key edits in their own session, ahead of the route
+        releases, so a failure there can never hold back or undo a revoke."""
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None:
+            return
+        async with self._sessionmaker() as session:
+            await sweep_se_key_access(
+                session,
+                lifecycle,
+                self._services.secrets,
+                limit=self._settings.max_gateway_releases_per_tick,
+            )
+
     async def sweep_gateway_routes(self) -> int:
+        await self._sweep_se_key_access()
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
             await self._end_finished_jobs_judge_routes(session)

@@ -1968,9 +1968,25 @@
           "api_key": {
             "$ref": "#/components/schemas/ApiKeyRead"
           },
+          "gateway_base_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Base Url"
+          },
           "key": {
             "title": "Key",
             "type": "string"
+          },
+          "reaches_models": {
+            "default": false,
+            "title": "Reaches Models",
+            "type": "boolean"
           }
         },
         "required": [
@@ -33238,6 +33254,7 @@
               {
                 "maxLength": 120,
                 "minLength": 1,
+                "pattern": "^[a-z0-9_]+$",
                 "type": "string"
               },
               {
@@ -33394,6 +33411,7 @@
           "label": {
             "maxLength": 120,
             "minLength": 1,
+            "pattern": "^[a-z0-9_]+$",
             "title": "Label",
             "type": "string"
           },

@@ -345,7 +345,7 @@ async def _register_cheaperinference_credential(
         json={
             "provider": provider,
             "kind": "api_key",
-            "label": f"My {provider}",
+            "label": f"my_{provider}",
             "secret": secret,
         },
         headers=as_user(users[user_key]),
@@ -511,7 +511,7 @@ async def test_an_openrouter_key_lists_its_own_catalog(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=as_user(users["contributor"]),
@@ -1010,7 +1010,7 @@ async def test_an_antigravity_credential_lists_its_own_account(
         json={
             "provider": "antigravity",
             "kind": "oauth_subscription",
-            "label": "Antigravity subscription",
+            "label": "antigravity_subscription",
             "secret": json.dumps(token),
         },
         headers=as_user(users["contributor"]),

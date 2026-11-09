@@ -899,9 +899,48 @@ Whether a model caches, and whether marking helps, is measured with the
 refuses any call naming a credential that holds no key, because LiteLLM falls back to the
 gateway's own provider key when a named credential is missing.
 
-The one-key-per-saved-key feature from #1650 was removed on 2026-11-09 because it did not do
-what was asked. `gateway.standardenvs.com`, this guard and the `gateway_keys` and
-`gateway_key_credentials` tables stay for its replacement, one SE key that reaches every saved key.
+## One SE key reaches every saved API key (2026-11-09)
+
+An SE key (Settings > API keys, `ge-sk-<prefix>.<secret>`) calls models on every API key its owner
+saved, from any machine. The URL picks the saved key by name, and model names stay normal:
+
+```
+export ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/anthro_4_2
+export ANTHROPIC_API_KEY=<SE key>
+```
+
+This replaced #1650's one key per saved key, removed on 2026-11-09 because it did not do what was
+asked. Sign-ins can't be used this way. `GE_METER__LITELLM_PUBLIC_BASE_URL` is the address Settings
+shows; unset, it shows the runtime address.
+
+**Front door** (`services/gateway-runtime`). A path `/k/<name>/...` needs a key starting `ge-sk-`, or
+it answers 401. From that key it derives a scope and an internal LiteLLM key (`sk-ge-se-<hash>`), sends
+LiteLLM only the internal key, writes `ge-se-<scope>/<name>/` before `model`, and removes that text
+from responses. It holds no database and no secrets. Its copies of the prefix, the hashes and the name
+pattern are pinned to `ge_core.models.saved_key_routes` by a test.
+
+**LiteLLM.** Each SE key is one virtual key allowed only `ge-se-<scope>/*`, and that allowlist is the
+boundary. Each pair of SE key and saved key is two catch-all entries (`<name>/*` and
+`<name>/<prefix>/*`) pointing at the saved key's named credential `ge-gw-cred-<id>`, so replacing a
+saved key is one `PATCH`. A retired credential is blanked to `ge-revoked` and never deleted.
+
+**Deleted entries.** LiteLLM 1.100.4 keeps a deleted wildcard in its global pattern list until a
+restart, so a reused name split calls between the old and new saved key (12 of 30 in the local check).
+`ServingProviderStamp.async_filter_deployments` drops `ge-se-*` entries the router no longer holds and
+answers 400 when none is left, because an empty list would be LiteLLM's retryable 429.
+
+**Sync** (`services/api/src/ge_api/services/se_key_access.py`). An SE key's text exists only when it is
+made, so its LiteLLM key is minted then; `se_key_access` stores the scope and token id, never the text.
+Each saved-key or SE-key edit commits, then `_converge` brings the gateway to that user's state under a
+per-user lock. Every call in it is safe to repeat, and a failed one leaves its row unfinished for
+`sweep_se_key_access` in the worker's `sweep_gateway_routes` pass, which also stops SE keys that were
+revoked, expired, or whose owner can no longer sign in.
+
+**Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
+among one person's live rows; two people can use the same name, and a revoked key's name can be used
+again. Existing names were renamed once by `20261109_one_se_key.py`. A blank name takes the provider's,
+numbered when taken. An SE key made before this shipped must be made again to reach models. An SE key
+has no scope limits, so it acts as its owner across the API.
 
 ## Compute usage metering (2026-10-18)
 

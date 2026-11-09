@@ -300,7 +300,7 @@ async def test_readiness_preselects_the_sources_own_credential(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "source route key",
+            "label": "source_route_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -316,7 +316,7 @@ async def test_readiness_preselects_the_sources_own_credential(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "unrelated newer key",
+            "label": "unrelated_newer_key",
             "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
         },
         headers=as_user(RUNNER),
@@ -349,7 +349,7 @@ async def test_readiness_distinguishes_expired_from_missing_credential(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "revoked key",
+            "label": "revoked_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -394,7 +394,7 @@ async def test_direct_openrouter_credential_analysis_launches(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "openrouter direct key",
+            "label": "openrouter_direct_key",
             "secret": "sk-or-v1-" + "A9x_Kd3Qw8Ex2m" * 2,
         },
         headers=as_user(RUNNER),
@@ -458,7 +458,7 @@ async def test_analysis_is_refused_on_a_deployment_without_its_lane(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "openrouter direct key",
+            "label": "openrouter_direct_key",
             "secret": "sk-or-v1-" + "A9x_Kd3Qw8Ex2m" * 2,
         },
         headers=as_user(RUNNER),
@@ -503,7 +503,7 @@ async def test_analyze_with_a_different_credential_does_not_overwrite_active(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "first key",
+            "label": "first_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -513,7 +513,7 @@ async def test_analyze_with_a_different_credential_does_not_overwrite_active(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "second key",
+            "label": "second_key",
             "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
         },
         headers=as_user(RUNNER),
@@ -568,7 +568,7 @@ async def test_analyze_reports_unsupported_route_for_a_wrong_provider_credential
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "wrong provider key",
+            "label": "wrong_provider_key",
             "secret": "sk-proj-" + "R7mQ4xZ" * 7,
         },
         headers=as_user(RUNNER),
@@ -600,7 +600,7 @@ async def test_analyze_reports_credential_expired_for_a_revoked_supplied_credent
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "revoked key",
+            "label": "revoked_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -712,7 +712,7 @@ async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "first key",
+            "label": "first_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -739,7 +739,7 @@ async def test_analyze_conflict_resolves_an_omitted_credential_before_comparing(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "second key",
+            "label": "second_key",
             "secret": "sk-ant-api03-" + "Rx9Fy3n" * 8,
         },
         headers=as_user(RUNNER),
@@ -771,7 +771,7 @@ async def test_matching_active_analysis_retains_only_the_callers_healthy_key(
             json={
                 "provider": "anthropic",
                 "kind": "api_key",
-                "label": f"active key {index}",
+                "label": f"active_key_{index}",
                 "secret": "sk-ant-api03-" + f"Zq7Wm{index}p" * 8,
             },
             headers=as_user(owner),
@@ -841,7 +841,7 @@ async def test_analyze_conflict_treats_credentialless_and_credentialed_as_differ
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "a key",
+            "label": "a_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),
@@ -2024,7 +2024,7 @@ async def test_analysis_changed_agent_does_not_inherit_source_credential(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "source key",
+            "label": "source_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user(RUNNER),

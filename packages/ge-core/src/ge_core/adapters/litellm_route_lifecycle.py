@@ -5,10 +5,18 @@ from __future__ import annotations
 from collections.abc import Sequence
 from uuid import UUID
 
+from pydantic import SecretStr
+
 from ge_core.adapters.litellm_proxy import (
     ByokModelRegistration,
+    GatewayCatchAllRegistration,
     LiteLlmProxyClient,
     VirtualKeyRequest,
+)
+from ge_core.models.saved_key_routes import (
+    REVOKED_CREDENTIAL_VALUE,
+    SavedKeyRoute,
+    se_key_allowlist,
 )
 from ge_core.ports.gateway_route import (
     GatewayRoute,
@@ -37,6 +45,11 @@ class LiteLlmRouteLifecycle:
     @property
     def gateway_id(self) -> str:
         return self._proxy.base_url
+
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        return frozenset(self._proxies)
 
     def secret_ref(self, job_id: UUID) -> str:
         return self._secret_ref_for(self.gateway_id, job_id)
@@ -122,6 +135,54 @@ class LiteLlmRouteLifecycle:
     async def forget_login_model(self, alias: str) -> None:
         """Remove one login's entry; a missing entry is already removed."""
         await self._proxy.delete_model(alias)
+
+    async def hold_saved_key(self, route: SavedKeyRoute, api_key: SecretStr) -> None:
+        """Create or overwrite the named credential; its entries follow at once."""
+        await self._proxy.set_named_credential(route.credential_name, api_key)
+
+    async def open_saved_key(self, route: SavedKeyRoute, scope: str, name: str) -> None:
+        """Give one SE key this saved key under this name; safe to repeat."""
+        for model_name, entry_id in route.entries(scope, name):
+            await self._proxy.add_model(
+                GatewayCatchAllRegistration(
+                    entry_id=entry_id,
+                    model_name=model_name,
+                    upstream_model=f"{route.litellm_provider}/*",
+                    api_base=route.api_base,
+                    credential_name=route.credential_name,
+                )
+            )
+
+    async def close_saved_key(
+        self, route: SavedKeyRoute, scope: str, name: str
+    ) -> None:
+        """Remove one SE key's entries for this name; missing counts as removed."""
+        for _, entry_id in route.entries(scope, name):
+            await self._proxy.delete_model(entry_id)
+
+    async def retire_saved_key(self, route: SavedKeyRoute) -> None:
+        """Blank the credential; a deleted one would fall back to the platform key."""
+        await self._proxy.set_named_credential(
+            route.credential_name, SecretStr(REVOKED_CREDENTIAL_VALUE)
+        )
+
+    async def mint_se_key(
+        self, *, scope: str, bearer: str, user_id: str, days: int | None
+    ) -> str:
+        """Allow this SE key every saved key under its scope; returns its token id."""
+        grant = await self._proxy.mint_scoped_key(
+            alias=f"ge-se-{scope}",
+            models=[se_key_allowlist(scope)],
+            max_budget_usd=None,
+            duration=f"{days}d" if days is not None else None,
+            metadata={"ge_user_id": user_id, "ge_se_key_scope": scope},
+            key=bearer,
+        )
+        return grant.token_id
+
+    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
+        """Revoke a key where it was minted; a missing key is already revoked."""
+        await self._proxy_for(gateway_id).revoke_virtual_key(token_id)
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         self._validate_route_identity(route)

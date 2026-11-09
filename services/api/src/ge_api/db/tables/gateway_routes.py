@@ -266,8 +266,8 @@ class GatewayLoginModel(Base):
 
 
 class GatewayKeyCredential(Base):
-    """One saved API key as the gateway holds it for gateway keys: what the gateway
-    was last told, so an edit that never reached it is repaired by the sweep."""
+    """One saved API key as the gateway holds it for SE keys: what the gateway was
+    last told, so an edit that never reached it is repaired by the sweep."""
 
     __tablename__ = "gateway_key_credentials"
 
@@ -279,41 +279,41 @@ class GatewayKeyCredential(Base):
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The saved key's fingerprint the gateway holds; compared, never a secret.
     synced_fingerprint: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: Set once the credential and both entries landed; the row exists before that,
+    #: The name its entries sit under; a rename closes this one and opens the new one.
+    synced_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Set once the credential and its entries landed; the row exists before that,
     #: so a revoke can clear a registration that failed partway.
     registered_at: Mapped[datetime | None] = mapped_column(Timestamp)
-    #: Set once its keys are revoked, its value blanked and its entries removed.
+    #: Set once its value is blanked and its entries removed.
     retired_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
-class GatewayKey(Base):
-    """A key made in Settings to call models from any machine on one saved API key.
+class SeKeyAccess(Base):
+    """What the gateway holds for one SE key; never its text, only values derived
+    from it, so reading this table cannot produce the key LiteLLM accepts."""
 
-    The gateway holds its hash; this table never holds its text."""
+    __tablename__ = "se_key_access"
 
-    __tablename__ = "gateway_keys"
-
-    key_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    prefix: Mapped[str] = mapped_column(
+        sa.Text,
+        sa.ForeignKey("api_keys.prefix", ondelete="CASCADE"),
+        primary_key=True,
+    )
     user_id: Mapped[str] = mapped_column(
         sa.Text,
         sa.ForeignKey("users.user_id", ondelete="CASCADE"),
         nullable=False,
         index=True,
     )
-    credential_id: Mapped[UUID] = mapped_column(
-        sa.Uuid,
-        sa.ForeignKey("gateway_key_credentials.credential_id", ondelete="RESTRICT"),
-        nullable=False,
-        index=True,
-    )
+    #: The name space this key's entries sit in (`se_key_scope`).
+    scope: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     #: The gateway that minted it, the only one a revoke can reach it on.
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    label: Mapped[str] = mapped_column(sa.Text, nullable=False)
     token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
-    last_four: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
-    revoked_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Set once every saved key of the owner has entries for this key.
+    registered_at: Mapped[datetime | None] = mapped_column(Timestamp)
+    #: Set once its LiteLLM key is revoked and its entries removed.
+    released_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
 
 def _own_route_id(context: DefaultExecutionContext) -> UUID:

@@ -170,6 +170,15 @@ as the rename endpoint always allowed it. The settings Edit button is behind the
 vault module's `allowEdit` flag, which the settings layout turns on. Both vault
 forms cap the label at the server's 120 characters, and the PATCH contract
 publishes `label` and `secret` as optional strings, not nullable ones.
+
+**Saved key names (2026-11-09).** A saved key's `label` is its address on the gateway
+(`/k/<name>`, `platform-gateway.md`), so `POST` and `PATCH` refuse anything but lowercase letters,
+digits and underscores (422), and a name another of that person's live rows holds (409, partial
+unique index `uq_user_credentials_live_label`). Two people can use one name, and a revoked row's name
+is free again. A blank name takes the provider's display name, numbered when taken, and
+`credential import` names its rows the same way. A revoked row keeps the name it had. Both vault forms
+check the format before sending.
+
 Because an edit can swap the blob mid-run, the worker's live-preview and
 terminal scrubbers also include the job's captured redaction values (the
 secrets injected at launch) for runs launched before 2026-09-29, so a shapeless

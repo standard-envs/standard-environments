@@ -332,7 +332,7 @@ async def _with_cheaperinference_byok(
         user_id="dev-contributor",
         provider=CredentialProvider.CHEAPERINFERENCE,
         kind=CredentialKind.API_KEY,
-        label="CheaperInference",
+        label="cheaperinference",
         secret="ci-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="jobs-api-cheaperinference",
     )
@@ -414,7 +414,7 @@ async def _with_deepseek_byok(
         user_id="dev-contributor",
         provider=CredentialProvider.DEEPSEEK,
         kind=CredentialKind.API_KEY,
-        label="DeepSeek",
+        label="deepseek",
         secret="sk-deepseek-test-key-A9x_Kd3Qw8Ex2m",
         salt="jobs-api-deepseek",
     )
@@ -573,7 +573,7 @@ async def _with_anthropic_byok(
         user_id="dev-contributor",
         provider=CredentialProvider.ANTHROPIC,
         kind=CredentialKind.API_KEY,
-        label="Anthropic",
+        label="anthropic",
         secret="sk-ant-api03-test-key-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="jobs-api-anthropic",
     )
@@ -762,7 +762,7 @@ async def test_an_openrouter_key_launches_goose_on_its_own_key_route(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.API_KEY,
-        label="OpenRouter",
+        label="openrouter",
         secret="sk-or-v1-own-key-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
         salt="jobs-api-openrouter-own-key",
     )
@@ -951,7 +951,7 @@ async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_memb
     fake = dataclasses.replace(
         MODEL_PROVIDERS["deepseek"],
         id="fakeai",
-        label="fakeai — provider model",
+        label="fakeai_provider_model",
         harbor_model_prefix="fakeai",
         static_prices=(
             ProviderPrice("fake-model-1", Decimal("2"), Decimal("8"), date.today()),
@@ -996,7 +996,7 @@ async def test_a_second_openai_compatible_provider_is_one_row_plus_one_enum_memb
         json={
             "provider": "deepseek",
             "kind": "api_key",
-            "label": "Fake",
+            "label": "fake",
             "secret": "sk-fakeai-private-A9x_Kd3Qw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -3014,7 +3014,7 @@ async def _failed_openrouter_source(client, api_app, session, task, tmp_path):
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "original route key",
+            "label": "original_route_key",
             "secret": "sk-or-v1-original-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -3050,7 +3050,7 @@ async def test_agent_retry_rejects_different_provider_for_persisted_route(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "wrong route provider",
+            "label": "wrong_route_provider",
             "secret": "sk-proj-" + "R7mQ4xZ" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -3075,7 +3075,7 @@ async def test_agent_retry_rejects_oauth_for_api_key_route(
         user_id="dev-contributor",
         provider=CredentialProvider.OPENROUTER,
         kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="incompatible oauth",
+        label="incompatible_oauth",
         secret_ref=f"test:{uuid4().hex}",
         fingerprint=uuid4().hex,
         hint="oauth.json",
@@ -3102,7 +3102,7 @@ async def test_agent_retry_accepts_compatible_openrouter_api_key(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "replacement route key",
+            "label": "replacement_route_key",
             "secret": "sk-or-v1-replacement-shaped-B8y_Ld4Rx9Fy3nRx9Fy3n",
         },
         headers=as_user("dev-contributor"),
@@ -3173,7 +3173,7 @@ async def test_route_less_agent_retry_rejects_override_incompatible_with_harness
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "original claude key",
+            "label": "original_claude_key",
             "secret": "sk-ant-api03-" + "Zq7Wm2p" * 8,
         },
         headers=as_user("dev-contributor"),
@@ -3203,7 +3203,7 @@ async def test_route_less_agent_retry_rejects_override_incompatible_with_harness
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "wrong claude provider",
+            "label": "wrong_claude_provider",
             "secret": "sk-proj-" + "R7mQ4xZ" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -3229,7 +3229,7 @@ async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "first claude key",
+            "label": "first_claude_key",
             "secret": "sk-ant-api03-" + "Aa7Wm2p" * 8,
         },
         headers=as_user("dev-contributor"),
@@ -3258,7 +3258,7 @@ async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
         json={
             "provider": "anthropic",
             "kind": "api_key",
-            "label": "second claude key",
+            "label": "second_claude_key",
             "secret": "sk-ant-api03-" + "Bb8Xn3q" * 8,
         },
         headers=as_user("dev-contributor"),
@@ -3298,7 +3298,7 @@ async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -3323,7 +3323,7 @@ async def test_a_model_route_agent_retry_with_a_judge_keeps_its_agent_credential
         json={
             "provider": "anthropic",
             "kind": "oauth_subscription",
-            "label": "stray default",
+            "label": "stray_default",
             "secret": "sk-ant-oat01-" + "A9x_Kd3" * 8,
         },
         headers=as_user("dev-contributor"),
@@ -5258,7 +5258,7 @@ async def test_a_named_judge_regrades_beside_many_stored_credentials(
     ]
 
 
-async def _openai_key(client, label: str = "openai-key") -> str:
+async def _openai_key(client, label: str = "openai_key") -> str:
     created = await client.post(
         "/settings/credentials",
         json={
@@ -5307,7 +5307,7 @@ async def test_an_exact_target_run_refuses_a_compute_credential_as_its_judge(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-compute-judge-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -7251,7 +7251,7 @@ async def test_submission_uses_pinned_credential_mapping_without_harbor_agents(
         json={
             "provider": "openai",
             "kind": "oauth_subscription",
-            "label": "codex subscription",
+            "label": "codex_subscription",
             "secret": secret,
         },
         headers=as_user("dev-contributor"),
@@ -7308,7 +7308,7 @@ async def test_submission_binds_codex_credential_with_spendless_sibling(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex api",
+            "label": "codex_api",
             "secret": "sk-proj-" + "Nr6Wx3p" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -7345,7 +7345,7 @@ async def test_submission_rejects_model_outside_exact_credential_catalog(
         json={
             "provider": "openai",
             "kind": "oauth_subscription",
-            "label": "codex subscription",
+            "label": "codex_subscription",
             "secret": json.dumps(
                 {
                     "tokens": {
@@ -7409,7 +7409,7 @@ async def test_shared_submission_service_requires_exact_credential_model_catalog
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "shared-service codex api",
+            "label": "shared_service_codex_api",
             "secret": "sk-proj-" + "R6mV3xQ" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -7459,7 +7459,7 @@ async def test_submission_persists_allowed_model_with_exact_credential(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex api",
+            "label": "codex_api",
             "secret": "sk-proj-" + "Q4mZ7pL" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -7592,7 +7592,7 @@ async def test_submission_carries_the_model_effort_as_a_harbor_agent_kwarg(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex api",
+            "label": "codex_api",
             "secret": "sk-proj-" + "E7fRt2K" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -7681,7 +7681,7 @@ async def test_submission_admits_generic_agent_options_against_the_declared_sche
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex options",
+            "label": "codex_options",
             "secret": "sk-proj-" + "Q2wLm7Z" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -7793,7 +7793,7 @@ async def test_an_exact_single_target_carries_agent_options(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
         },
         headers=as_user("dev-contributor"),
@@ -7971,7 +7971,7 @@ async def test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8016,7 +8016,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8072,7 +8072,7 @@ async def test_duplicate_openrouter_submission_reuses_active_snapshot(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "idempotent route key",
+            "label": "idempotent_route_key",
             "secret": "sk-or-v1-idempotent-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8576,7 +8576,7 @@ async def test_openrouter_refuses_a_key_edited_during_route_preparation(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "edited route key",
+            "label": "edited_route_key",
             "secret": "sk-or-v1-edited-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8620,7 +8620,7 @@ async def test_openrouter_refuses_a_key_edited_while_submission_waits(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "edited while waiting",
+            "label": "edited_while_waiting",
             "secret": "sk-or-v1-waiting-route-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8741,7 +8741,7 @@ async def test_draft_mapping_flush_abandons_prepared_openrouter_route(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "draft route key",
+            "label": "draft_route_key",
             "secret": "sk-or-v1-draft-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user(users["contributor"]),
@@ -8805,7 +8805,7 @@ async def test_openrouter_submission_checks_remaining_account_balance(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "remaining balance key",
+            "label": "remaining_balance_key",
             "secret": "sk-or-v1-balance-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -8858,7 +8858,7 @@ async def test_openrouter_matrix_refusal_is_atomic_and_zero_row(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "refusal key",
+            "label": "refusal_key",
             "secret": "sk-or-v1-refusal-shaped-A9x_Kd3Qw8Ex2mQw8Ex2m",
         },
         headers=as_user("dev-contributor"),
@@ -9656,7 +9656,7 @@ async def test_qwen_coder_submission_validates_against_the_live_openai_catalog(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "qwen api",
+            "label": "qwen_api",
             "secret": "sk-proj-" + "Q4mZ7pL" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -9702,7 +9702,7 @@ async def test_every_agent_in_a_run_must_admit_every_requested_model(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "mixed run",
+            "label": "mixed_run",
             "secret": "sk-proj-" + "Q4mZ7pL" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -9743,7 +9743,7 @@ async def test_a_static_list_cannot_readmit_a_model_the_live_catalog_dropped(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "legacy list",
+            "label": "legacy_list",
             "secret": "sk-proj-" + "R6mV3xQ" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -9980,7 +9980,7 @@ async def test_explicit_api_key_launch_enumerates_with_the_selected_key(
                 json={
                     "provider": "openai",
                     "kind": "api_key",
-                    "label": f"key {n}",
+                    "label": f"key_{n}",
                     "secret": "sk-proj-" + f"K{n}mZ7pL" * 7,
                 },
                 headers=as_user("dev-contributor"),
@@ -10016,7 +10016,7 @@ async def test_a_credentialless_agent_does_not_inherit_its_siblings_catalog(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "codex with nop",
+            "label": "codex_with_nop",
             "secret": "sk-proj-" + "Q4mZ7pL" * 7,
         },
         headers=as_user("dev-contributor"),
@@ -10206,7 +10206,7 @@ async def test_a_cheaperinference_regrade_refusal_names_its_own_provider(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "regrade key",
+            "label": "regrade_key",
             "secret": "sk-or-v1-regrade-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8E",
         },
         headers=as_user("dev-contributor"),

@@ -114,7 +114,7 @@ async def _credential(
         json={
             "provider": provider,
             "kind": kind,
-            "label": f"{provider} key",
+            "label": f"{provider}_key",
             "secret": secret,
         },
         headers=as_user(user),
