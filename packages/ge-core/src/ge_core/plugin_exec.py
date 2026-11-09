@@ -149,6 +149,9 @@ class PluginOrder(BaseModel):
     secret_version: str
     cas_bucket: str
     cas_project: str
+    #: The job's own Google project ID. A secret version's name carries the project
+    #: number, which cannot name a service account or filter logs by project ID.
+    secret_project: str
     #: The gateway's runtime address when the API key is the run's gateway key.
     # Review (PR 1614), shown harmless: an image older than this field rejects a routed
     # order (`extra="forbid"`), so a run in deploy.yml's accepted seconds before the
@@ -1386,12 +1389,6 @@ def _role_row(route: RoleRoute) -> PinnedCli:
     return row
 
 
-def _job_project(order: PluginOrder) -> str:
-    """The Google project of the run's secrets, which is the job's own."""
-    parts = order.secret_version.split("/")
-    return parts[1] if len(parts) > 3 and parts[0] == "projects" else order.cas_project
-
-
 def _no_token() -> str:
     """The token of a run handed no Google credentials."""
     raise RuntimeError("this run has no Google credentials for its step")
@@ -1778,7 +1775,7 @@ async def run_plugin(
             plugin=found.name,
             analysis_id=order.analysis_id,
             target_ids=order.target_ids,
-            project=_job_project(order),
+            project=order.secret_project,
             token=token or _no_token,
             inputs=staged,
             work=step_work,

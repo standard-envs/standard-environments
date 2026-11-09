@@ -468,6 +468,7 @@ class PluginRunActivities:
             secret_version=version,
             cas_bucket=deps.cas_bucket,
             cas_project=deps.cas_project,
+            secret_project=deps.secret_project,
             roles=tuple(
                 RoleRoute(
                     role=item.role,

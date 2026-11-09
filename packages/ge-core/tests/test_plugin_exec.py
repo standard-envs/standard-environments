@@ -230,6 +230,7 @@ def _order(skill: str, credential: CredentialKind) -> PluginOrder:
         secret_version="projects/p/secrets/ge-plugin-x/versions/latest",
         cas_bucket="cas",
         cas_project="p",
+        secret_project="p",
     )
 
 

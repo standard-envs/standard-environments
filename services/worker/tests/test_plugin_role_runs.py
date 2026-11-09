@@ -347,7 +347,7 @@ async def test_a_one_role_plugins_order_is_written_exactly_as_before_roles(
         f'"skill":"{SKILL}","cli":"codex","model":"gpt-6-luna","effort":"high",'
         f'"credential":"{"api_key" if gateway_field else "signin"}",'
         f'"secret_version":"projects/p/secrets/ge-plugin-{analysis_id}/versions/1",'
-        '"cas_bucket":"cas-bucket","cas_project":"p"'
+        '"cas_bucket":"cas-bucket","cas_project":"p","secret_project":"p"'
         + (',"gateway_base_url":"https://gateway.example"' if gateway_field else "")
         + "}"
     )
