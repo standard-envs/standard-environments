@@ -310,6 +310,8 @@ def _selection(
                 "harness": cfg.harness,
                 "harness_version": cfg.harness_version,
                 "effort": cfg.reasoning_effort,
+                # What the board prints; `effort` stays the request it matches on.
+                "effort_label": cfg.effective_reasoning_effort,
                 # Review finding (PR 1383, a partly covered model group stored complete)
                 # does not hold: a complete row has a completed round, which needs every
                 # task (`leaderboard_scoring.py`); a mean so far is no completed round.

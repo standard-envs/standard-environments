@@ -2757,11 +2757,13 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     assert len(listed) == 1
     assert listed[0]["configuration"]["model_parameters"] == parameters
     assert listed[0]["configuration"]["digest"] != plain[0]["configuration"]["digest"]
-    # The plain round's digest is over a document without the key, as before it existed.
+    # The plain round's digest is over a document without the key, as before it existed;
+    # the level shown for the request is a label beside it, outside the digest.
+    outside = ("digest", "model_parameters", "model_load_settings", "judges")
     without_key = {
         key: value
         for key, value in plain[0]["configuration"].items()
-        if key not in ("digest", "model_parameters", "model_load_settings", "judges")
+        if key not in (*outside, "effective_reasoning_effort")
     }
     assert plain[0]["configuration"]["digest"] == (
         public_evaluation_configuration_digest(without_key)
@@ -2798,12 +2800,9 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
     # Its digest is over the model fields the response publishes and the run's
-    # environment; the judges and route are listed but are not the round's identity.
-    shown = {
-        k: v
-        for k, v in incomplete["configuration"].items()
-        if k not in ("digest", "judges", "credential_source")
-    }
+    # environment; the judges, route and the level shown are not the round's identity.
+    label = ("digest", "judges", "credential_source", "effective_reasoning_effort")
+    shown = {k: v for k, v in incomplete["configuration"].items() if k not in label}
     shown["environment"] = trials[0].evaluation_config["environment"]
     assert incomplete["configuration"]["digest"] == (
         public_evaluation_configuration_digest(shown)
@@ -2841,8 +2840,12 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
     }
     routes = ["byo_api_key"]
 
-    first = progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
-    second = progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
+    first = progress_configuration(
+        document, "sha256:" + "1" * 64, judges, routes, levels=()
+    )
+    second = progress_configuration(
+        other_lane, "sha256:" + "2" * 64, judges, routes, levels=()
+    )
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()
@@ -2875,8 +2878,10 @@ def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
     ]
     stored = "sha256:" + "1" * 64
 
-    one = progress_configuration(document, stored, judges, ["platform"])
-    two = progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
+    one = progress_configuration(document, stored, judges, ["platform"], levels=())
+    two = progress_configuration(
+        document, stored, judges, ["byo_oauth", "platform"], levels=()
+    )
 
     assert (one.credential_source, two.credential_source) == ("platform", None)
     assert one.digest == two.digest != stored

@@ -35,27 +35,23 @@ def slug_tier(harness: object, model_name: object) -> str | None:
     return next(iter(tiers)) if len(tiers) == 1 else None
 
 
-def effective_effort(
-    request: str, observed: Iterable[str] = (), *, tier: str | None = None
-) -> str:
+def logged_levels(
+    harness: object, model_name: object, observed: Iterable[str] = ()
+) -> set[str]:
+    """The levels a configuration ran at: its slug's tier, else what its logs state."""
+    tier = slug_tier(harness, model_name)
+    return {tier} if tier else set(observed)
+
+
+def effective_effort(request: str, levels: Iterable[str] = ()) -> str:
     """The level to show for a stored request: an explicit one as requested; a default
-    as the level its runs logged (or its slug fixes), `Mixed (..)` if they differ."""
+    as the level its runs ran at, `Mixed (..)` if they differ, else the shared label."""
     if request != PROVIDER_DEFAULT:
         return request
-    levels = {tier} if tier else set(observed)
-    if not levels:
+    ran = set(levels)
+    if not ran:
         return DEFAULT_EFFORT_LABEL
-    return next(iter(levels)) if len(levels) == 1 else mixed_label(levels)
-
-
-def document_effort(document: dict[str, object], observed: Iterable[str] = ()) -> str:
-    """`effective_effort` for a stored configuration document and its logged levels."""
-    request = document.get("reasoning_effort")
-    return effective_effort(
-        request if isinstance(request, str) else PROVIDER_DEFAULT,
-        observed,
-        tier=slug_tier(document.get("harness"), document.get("model_name")),
-    )
+    return next(iter(ran)) if len(ran) == 1 else mixed_label(ran)
 
 
 async def observed_efforts(

@@ -20,6 +20,11 @@ from ge_api.services.campaign_cells import carried_tile
 from ge_api.services.campaigns import CampaignNotFound, CampaignSource
 from ge_api.services.custom_benchmark_run_scores import private_group_scope
 from ge_api.services.dataset_leaderboard import community_scope, eligible_round_trials
+from ge_api.services.effective_effort import (
+    effective_effort,
+    logged_levels,
+    observed_efforts,
+)
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.visibility import campaign_readable
 from ge_core.ports.identity import Principal
@@ -78,7 +83,9 @@ async def read_campaign_comparison(
     )
     others: dict[str, CampaignComparisonRow] = {}
     outside_trials = 0
-    for digest, config, ordinal, mean, outsiders in rows:
+    fetched = rows.all()
+    observed = await observed_efforts(session, {row[0] for row in fetched})
+    for digest, config, ordinal, mean, outsiders in fetched:
         if digest == campaign.config_digest:
             outside_trials += outsiders
             continue
@@ -91,6 +98,14 @@ async def read_campaign_comparison(
                 model_provider=config["model_provider"],
                 model_name=config["model_name"],
                 reasoning_effort=config["reasoning_effort"],
+                effective_reasoning_effort=effective_effort(
+                    config["reasoning_effort"],
+                    logged_levels(
+                        config["harness"],
+                        config["model_name"],
+                        observed.get(digest, ()),
+                    ),
+                ),
                 task_means={},
             ),
         ).task_means[ordinal] = mean

@@ -25,6 +25,7 @@ from ge_api.leaderboard_model_schemas import (
     LeaderboardModelSettingsRead,
     LeaderboardModelSettingsWrite,
     LeaderboardModelSummary,
+    ModelChoice,
     ModelGroupAudience,
     ModelIdentity,
 )
@@ -42,7 +43,12 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.dataset_groups import DatasetGroupForbidden
 from ge_api.services.dataset_leaderboard import community_scope, creator_scope
-from ge_api.services.effective_effort import mixed_label
+from ge_api.services.effective_effort import (
+    effective_effort,
+    logged_levels,
+    mixed_label,
+    observed_efforts,
+)
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.leaderboard_groups import (
     benchmark_evidence,
@@ -375,11 +381,25 @@ async def read_model_settings(
     ]
     configurations = await observed_configurations(session, context.evidence)
     harnesses, _models = harness_choices(configurations)
+    observed = await observed_efforts(
+        session, [c.config_digest for c in configurations if c.config_digest]
+    )
+    ran: dict[tuple[str, str, str | None], set[str]] = defaultdict(set)
+    for c in configurations:
+        key = (c.model_provider, c.model_name, c.reasoning_effort)
+        ran[key] |= logged_levels(
+            c.harness, c.model_name, observed.get(c.config_digest, ())
+        )
     identities = [
-        ModelIdentity(model_provider=p, model_name=m, reasoning_effort=r)
-        for p, m, r in {
-            (c.model_provider, c.model_name, c.reasoning_effort) for c in configurations
-        }
+        ModelChoice(
+            model_provider=p,
+            model_name=m,
+            reasoning_effort=r,
+            effective_reasoning_effort=None
+            if r is None
+            else effective_effort(r, levels),
+        )
+        for (p, m, r), levels in ran.items()
         if p and m
     ]
     identities.sort(key=_model_identity_key)
@@ -651,7 +671,9 @@ def _model_rows(
                 include_pass_at_1=True,
                 round_group=round_group,
             )
-            merge_original_configurations(row, merged[str(group.group_id)])
+            merge_original_configurations(
+                row, merged[str(group.group_id)], scored[str(group.group_id)].observed
+            )
         else:
             harnesses = group.harness_versions
             versions = {v for allowed in harnesses.values() for v in allowed}
@@ -672,7 +694,7 @@ def _model_rows(
             # names rows with at least one finished attempt (plan 2026-11-02, Q2).
             row = LeaderboardModelRow(
                 configuration_id=identity,
-                configuration=public_configuration(placeholder_config, []),
+                configuration=public_configuration(placeholder_config, [], levels=()),
                 mean_score=None,
                 completed_rounds=0,
                 task_count=len(task_keys),

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 from uuid import UUID
@@ -38,6 +38,11 @@ from ge_api.services.agent_receipts import (
     agent_receipt_lineage,
     counted_receipt_sql,
     replaces_its_ancestors,
+)
+from ge_api.services.effective_effort import (
+    effective_effort,
+    logged_levels,
+    observed_efforts,
 )
 from ge_api.services.evaluation_config import (
     ROUND_EXCLUDED_KEYS,
@@ -1211,13 +1216,30 @@ async def dataset_leaderboard(
     )
     result_rows = result.mappings().all()
     total = int(result_rows[0]["total"]) if result_rows else 0
+    observed = await observed_efforts(
+        session,
+        {
+            digest
+            for row in result_rows
+            for digest in (row["config_digest"], row["progress_config_digest"])
+            if digest
+        },
+    )
     rows = []
     for row in result_rows:
         # The total row survives an offset past the last page through the outer
         # join; no leaderboard item does.
         if row["config_digest"] is None:
             continue
-        configuration = public_configuration(row["config"], row["judges"])
+        configuration = public_configuration(
+            row["config"],
+            row["judges"],
+            levels=logged_levels(
+                row["config"]["harness"],
+                row["config"]["model_name"],
+                observed.get(row["config_digest"], ()),
+            ),
+        )
         rows.append(
             DatasetLeaderboardRow(
                 configuration=configuration,
@@ -1253,6 +1275,11 @@ async def dataset_leaderboard(
                 candidate["progress_config_digest"],
                 candidate["progress_judges"],
                 candidate["progress_credential_sources"],
+                levels=logged_levels(
+                    candidate["progress_config"]["harness"],
+                    candidate["progress_config"]["model_name"],
+                    observed.get(candidate["progress_config_digest"], ()),
+                ),
             ),
             contributors=_contributors(candidate["progress_contributors"]),
             round_number=candidate["progress_round_number"],
@@ -1309,6 +1336,8 @@ def progress_configuration(
     digest: str,
     judges: list[dict[str, Any]],
     credential_sources: list[str],
+    *,
+    levels: Iterable[str],
 ) -> DatasetLeaderboardProgressConfigurationRead:
     """Project the route identity a contributor needs to add runs to this round; its
     credential route only when every trial so far ran on the same one."""
@@ -1325,6 +1354,9 @@ def progress_configuration(
             "harness": document["harness"],
             "harness_version": document["harness_version"],
             "reasoning_effort": document["reasoning_effort"],
+            "effective_reasoning_effort": effective_effort(
+                document["reasoning_effort"], levels
+            ),
             "agent_options": document["agent_options"],
             "credential_source": (
                 credential_sources[0] if len(credential_sources) == 1 else None
@@ -1343,7 +1375,13 @@ def progress_configuration(
         configuration.digest = public_evaluation_configuration_digest(
             {
                 **configuration.model_dump(
-                    mode="json", exclude={"digest", "judges", "credential_source"}
+                    mode="json",
+                    exclude={
+                        "digest",
+                        "judges",
+                        "credential_source",
+                        "effective_reasoning_effort",
+                    },
                 ),
                 "environment": document["environment"],
             }

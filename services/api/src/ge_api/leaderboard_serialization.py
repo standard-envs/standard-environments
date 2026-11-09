@@ -1,8 +1,10 @@
 """Shared public leaderboard configuration and judge serialization."""
 
+from collections.abc import Iterable
 from typing import Any
 
 from ge_api.schemas import DatasetLeaderboardConfigurationRead
+from ge_api.services.effective_effort import effective_effort
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_core.models.load_settings import published_load_settings
 
@@ -34,9 +36,10 @@ def _public_judges(judges: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
 
 def public_configuration(
-    document: dict[str, Any], judges: list[dict[str, Any]]
+    document: dict[str, Any], judges: list[dict[str, Any]], *, levels: Iterable[str]
 ) -> DatasetLeaderboardConfigurationRead:
-    """The round's model identity, its digest over those fields, and its judges."""
+    """The round's model identity, its digest over those fields, and its judges; the
+    effort to show comes from `levels` its run group ran at, outside the digest."""
     public_document: dict[str, Any] = {
         "model_provider": document["model_provider"],
         "model_name": document["model_name"],
@@ -59,6 +62,9 @@ def public_configuration(
         {
             "digest": public_evaluation_configuration_digest(public_document),
             **public_document,
+            "effective_reasoning_effort": effective_effort(
+                document["reasoning_effort"], levels
+            ),
             "judges": _public_judges(judges),
         }
     )
