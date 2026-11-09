@@ -1,7 +1,0 @@
-- note: "okf/architectures/code-review-plugin.md"
-  by: "claude/fix-temporal-download-retry"
-  at: "2026-11-09T05:38:06Z"
-  kind: reread
-  status: pass
-  method: "Read the one changed sentence in the Open Code Review section against .github/workflows/open-code-review.yml on this branch. The rest of the note was not re-read."
-  details: "Records that the agy download retries with curl's doubling backoff."
