@@ -9,6 +9,7 @@ sources:
   - resource: "packages/plugins/code-review/ACTION.md"
   - resource: ".github/workflows/code-review.yml"
   - resource: ".github/workflows/code-review-base-change.yml"
+  - resource: ".github/workflows/open-code-review.yml"
 verified:
   by: "claude/code-review-eval-builder"
   at: "2026-10-12T12:17:00Z"
@@ -39,6 +40,7 @@ covers:
   - "packages/plugins/code-review/generator/team/*.py"
   - ".github/workflows/code-review.yml"
   - ".github/workflows/code-review-base-change.yml"
+  - ".github/workflows/open-code-review.yml"
 ---
 
 `packages/plugins/code-review` is the pull-request review general-environments runs on itself, and the evals that measure that review. The workflow runs this folder as its action, so a pull request that edits a prompt here is reviewed by the edited prompt. General-environments maintains this copy. `davidbzyk/code_review` (public) and `code_review_private` are where it started, and changes there are ported here by hand.
@@ -66,6 +68,15 @@ Nine skills in `src/plugin/skills/` make up the team:
 - **Findings at one place.** Findings on overlapping lines share one inline comment, a section each, anchored at the most severe one's lines. Each section's hidden marker names the finding's fingerprint and reviewer. A later push leaves out a finding whose reviewer already posted on that quote; a marker from before 2026-10-27, which names no reviewer, leaves out every finding on that quote. `review_core.ci.history` reads each section back as its own finding for the next review.
 - **Signing in.** `CODE_REVIEW_AUTH` (a repository variable) picks how Codex signs in: the ChatGPT subscription (the `CODEX_AUTH_JSON_B64` secret) or an API key (`OPENAI_API_KEY`).
 - **Model and effort.** This repository reviews with `gpt-6-luna` at `xhigh`, chosen by the principal on 2026-10-19 from the code-review benchmark runs on this repository's own PRs. `code-review.yml` passes them to the action, and the repository variables `CODE_REVIEW_MODEL` and `CODE_REVIEW_EFFORT` override them without a code change. The action's own defaults (`gpt-6-luna`, `high`) stay as they are for other repositories.
+
+## A second reviewer: Open Code Review
+
+`.github/workflows/open-code-review.yml` runs Alibaba's Open Code Review (OCR) beside this team so the two can be compared. It is separate from this plugin and shares none of its code.
+
+- **When it runs.** Only when the repository variable `OPEN_CODE_REVIEW_ENABLED` is `true`, on `opened`, `synchronize`, `reopened` and `ready_for_review`, with the same skips as `code-review.yml`. Unlike that reviewer, it does not rerun when a PR changes its base branch.
+- **What it runs.** OCR's own GitHub Action from the `davidbzyk/open-code-review` fork, pinned by commit. The fork adds an `agent-cli` protocol: each model call is one headless session of the CLI named in `OCR_AGENT_CLI_COMMAND`, and that session reads the code with its own tools. Today that CLI is `agy` at a pinned, checksummed release, signed in from the `AGY_OAUTH_TOKEN_B64` secret, with the model from `OPEN_CODE_REVIEW_MODEL` (default `gemini-3.8-flash-low`, a placeholder until the evals choose one).
+- **Posting.** OCR posts through its own poster, with its own summary comment, so neither reviewer edits the other's comments. `review_core.ci.github` is not involved.
+- **What a session can reach.** Unlike the CI rows above, whose commands have no network, a session has a shell, the `agy` login and network. Upstream's action keeps PR files out of the working tree. On `agent-cli` the action removes the job token the checkout persisted, then checks out the PR head, because the session reads files from there. The job's `if:` admits only branches in this repository, whose authors already have write access.
 
 ## The evals
 
