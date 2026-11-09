@@ -90,6 +90,20 @@ def test_the_download_is_staged_outside_the_checkout_and_removed(
     assert not list((tmp_path / ".ge-data").rglob("download.*"))
 
 
+def test_the_download_retries_a_transient_failure(tmp_path: Path) -> None:
+    """A 5xx from GitHub's release host is retried with curl's doubling backoff, about
+    four minutes, because five retries two seconds apart all failed on 2026-11-09."""
+    home = tmp_path / "home"
+    home.mkdir()
+
+    result = _linux_run(tmp_path, home)
+
+    assert result.returncode == 0, result.stderr
+    arguments = (tmp_path / "calls" / "curl").read_text().split()
+    assert arguments[arguments.index("--retry") + 1] == "8"
+    assert "--retry-delay" not in arguments
+
+
 def test_a_staging_folder_that_cannot_be_made_stops_the_download(
     tmp_path: Path,
 ) -> None:
