@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/chat-cli-restyle"
+  at: "2026-11-09T02:01:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for paper, composer, bubble, status line, header carries, Export menu and monospace, the terms task-qa.md changed: no matches. Neither note was re-read in full."
+  details: "task-qa.md changed how the conversation looks and where its status sits; these notes describe neither."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/chat-cli-restyle"
+  at: "2026-11-09T02:01:36Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for paper, composer, bubble, status line, header carries, Export menu and monospace, the terms task-qa.md changed: no matches. Neither note was re-read in full."
+  details: "task-qa.md changed how the conversation looks and where its status sits; these notes describe neither."

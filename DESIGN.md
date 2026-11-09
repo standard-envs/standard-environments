@@ -231,7 +231,7 @@ Gently rounded and consistent. Controls use 10px corners, cards and panels 12px,
 
 ### Task QA conversation
 
-Task QA message bubbles and the message input use white paper with neutral near-black text in both themes. The empty suggestions, conversation status, evidence and proposal details, export links, and Stop/Send controls stay in the surrounding slate chrome. Links, focus and error states retain their contrasting colors on paper, and fenced code stays dark.
+The Task QA and Benchmark builder conversation is a terminal screen on the chrome tokens, so it follows the theme, and it is the one surface where running text is monospace. A user message is a `>` prompt line in Signal Sky with its text in bold, and the answer is indented to the same column at one type size, with Markdown headings marked by weight alone. The composer has a 2px Signal Sky left bar and no other border, and the status line under it names the model and the state. The evidence rail, header and export links stay in the surrounding chrome.
 
 ### Docs reader
 

@@ -8,6 +8,7 @@ import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-
 import { useIdentity } from "@/lib/identity";
 import { Conversation, useConversationLayout } from "./conversation";
 import { conversationOptions } from "./conversation-title";
+import styles from "./conversation.module.css";
 import type { TaskQaProps } from "./types";
 import { AnalyzeSelection } from "./analyze-selection";
 import { GroupPicker } from "./group-picker";
@@ -380,7 +381,7 @@ export function TaskQaWorkspace({
               plugin={plugin}
             />
           ) : (
-            <div className="mx-auto w-full max-w-3xl space-y-4 p-6 text-sm">
+            <div className={`${styles.startView} mx-auto w-full max-w-3xl space-y-4 p-6`}>
               <h2 className="font-semibold">
                 {plugin?.heading ?? "Understand a task. Test a better prompt."}
               </h2>

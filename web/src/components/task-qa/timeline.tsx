@@ -65,18 +65,18 @@ export function TurnView({ turn, onFeedback, title = "Task QA", sources = true }
 }) {
   const running = ["queued", "running"].includes(turn.status);
   const feedback = (
-    <div className="flex gap-2">
+    <div className={styles.turnActions}>
       <button className="button-secondary" aria-pressed={turn.feedback === "positive"} onClick={() => onFeedback("positive")}>Useful</button>
       <button className="button-secondary" aria-pressed={turn.feedback === "negative"} onClick={() => onFeedback("negative")}>Needs work</button>
     </div>
   );
   return (
     <div className="space-y-3">
-      <div className={`${styles.userMessage} ml-auto max-w-[75ch] rounded-lg p-3`}>
-        <div className="mb-1 text-xs text-muted">You</div>
+      <div className={styles.userMessage}>
+        <div className="sr-only">You</div>
         <MarkdownText text={turn.message} />
       </div>
-      <div className={`${styles.assistantMessage} p-1`} aria-busy={running || undefined}>
+      <div className={styles.assistantMessage} aria-busy={running || undefined}>
         <div className="mb-1 text-xs text-muted">{title}</div>
         <MarkdownText text={answerText(turn, sources)} />
         {running ? null : !sources ? feedback : (
