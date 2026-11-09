@@ -14,8 +14,7 @@ is a 403 rather than a 404 -- an admin who reaches for someone else's
 credential gets told no, not told it does not exist.
 
 **No route returns a stored secret**: plaintext resolves only via `resolve_for_run`;
-`POST /settings/api-keys` shows a new CLI key once and stores only its hash, and
-`POST /settings/gateway-keys` shows a new gateway key once and stores none of it.
+`POST /settings/api-keys` shows a new CLI key once and stores only its hash.
 """
 
 from __future__ import annotations
@@ -43,7 +42,6 @@ from starlette.concurrency import iterate_in_threadpool
 from ge_api.analysis_targets import AnalysisTarget, PluginLaunch
 from ge_api.db.tables import (
     Analysis,
-    GatewayKey,
     PluginRoleSettings,
     PluginSettings,
     User,
@@ -74,12 +72,6 @@ from ge_api.schemas import (
     CredentialModelsRefreshRead,
     CredentialOptionRead,
     CredentialUsageRead,
-    GatewayEnvLine,
-    GatewayKeyCreate,
-    GatewayKeyCreated,
-    GatewayKeyCredentialOption,
-    GatewayKeyRead,
-    GatewayKeysRead,
     PluginOwnPickWrite,
     PluginPickWrite,
     PluginRoleRead,
@@ -124,14 +116,6 @@ from ge_api.services.credentials import (
     unusable_reason,
     validate_credential_material,
 )
-from ge_api.services.gateway_keys import (
-    GatewayKeyRefused,
-    gateway_key_options,
-    issue_gateway_key,
-    list_gateway_keys,
-    revoke_own_gateway_key,
-    sync_gateway_credential,
-)
 from ge_api.services.model_catalogs import credential_models_catalog
 from ge_api.services.plugin_runs import (
     PluginPick,
@@ -149,7 +133,6 @@ from ge_api.services.plugin_runs import (
 from ge_api.services.profile import read_profile, save_profile
 from ge_api.services.user_cli_models import request_relisting
 from ge_core.adapters.factory import Services
-from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.gcp_batch.objects import NamedObjectMissing
 from ge_core.models.compute_providers import COMPUTE_DELIVERY, COMPUTE_PROVIDERS
 from ge_core.models.credential import (
@@ -173,10 +156,6 @@ from ge_core.pinned_clis import pinned_cli
 # Shared with the worker and plugin_results (Codex, PR 883, shown invalid): the API
 # already imports plugin_exec's names and limits; Harbor loads only inside functions.
 from ge_core.plugin_exec import run_files
-from ge_core.ports.gateway_route import (
-    GATEWAY_PROTOCOL_DEFINITIONS,
-    GatewayRouteLifecycle,
-)
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.run_plugins import DEFAULT_ROLE, Plugin, published_skill_files
@@ -838,16 +817,7 @@ async def update_user_credential(
             await services.secrets.delete(replaced)
         except Exception:
             logger.exception("credential edit: cleanup pending for %s", replaced)
-    # Built first: a gateway failure rolls the session back and expires this row.
-    edited = _read(credential)
-    if replaced is not None:
-        await sync_gateway_credential(
-            session,
-            services.gateway_route_lifecycle,
-            services.secrets,
-            credential_id,
-        )
-    return edited
+    return _read(credential)
 
 
 @router.delete(
@@ -886,13 +856,7 @@ async def delete_user_credential(
                 "not imply access to it"
             ),
         ) from exc
-    # Committed first, so the gateway is never ahead of a revoke that rolled back.
-    await session.commit()
-    revoked = _read(credential)
-    await sync_gateway_credential(
-        session, services.gateway_route_lifecycle, services.secrets, credential_id
-    )
-    return revoked
+    return _read(credential)
 
 
 @router.post(
@@ -1016,175 +980,6 @@ async def delete_api_key(
     if not await revoke_own_key(session, principal.user_id, prefix):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
-        )
-    await session.commit()  # before 204, for the same reason as create
-
-
-def _gateway_key_read(row: GatewayKey, credential: UserCredential) -> GatewayKeyRead:
-    """One gateway key for Settings, with the saved key it uses."""
-    return GatewayKeyRead(
-        key_id=row.key_id,
-        label=row.label,
-        credential_id=row.credential_id,
-        credential_label=credential.label,
-        provider=credential.provider,
-        last_four=row.last_four,
-        created_at=row.created_at,
-        expires_at=row.expires_at,
-    )
-
-
-def _gateway_base_url(services: Services) -> str | None:
-    """The address a gateway key calls: the public name, else the runtime address."""
-    meter = services.settings.meter
-    # Review (PR 1650): both are deployment settings we write as bare origins, so no
-    # trailing slash reaches a key's env lines.
-    return meter.litellm_public_base_url or meter.litellm_runtime_base_url
-
-
-def _gateway_env(base_url: str, key: str) -> list[GatewayEnvLine]:
-    """What a tool reads to call the gateway, from the protocols it speaks."""
-    return [
-        GatewayEnvLine(name=name, value=value)
-        for channel in GATEWAY_PROTOCOL_DEFINITIONS.values()
-        for name, value in channel.runtime_env(key=key, base_url=base_url).items()
-    ]
-
-
-def _gateway(services: Services) -> GatewayRouteLifecycle:
-    """This deployment's gateway, or 409 when it has none."""
-    lifecycle = services.gateway_route_lifecycle
-    if lifecycle is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="this deployment has no model gateway",
-        )
-    return lifecycle
-
-
-@router.get(
-    "/gateway-keys",
-    response_model=GatewayKeysRead,
-    summary="Your own gateway keys that still work, newest first",
-)
-async def read_gateway_keys(
-    principal: SessionUser, session: DbSession, services: CoreServices
-) -> GatewayKeysRead:
-    """Names and dates only; a key's text is shown once, at creation."""
-    base_url = _gateway_base_url(services)
-    return GatewayKeysRead(
-        enabled=(
-            services.gateway_route_lifecycle is not None
-            and services.settings.cheaperinference_byok_enabled
-            and base_url is not None
-        ),
-        base_url=base_url,
-        credentials=[
-            GatewayKeyCredentialOption(
-                credential_id=credential.credential_id,
-                label=credential.label,
-                provider=credential.provider,
-                hint=credential.hint,
-            )
-            for credential in await gateway_key_options(session, principal.user_id)
-        ],
-        items=[
-            _gateway_key_read(row, credential)
-            for row, credential in await list_gateway_keys(session, principal.user_id)
-        ],
-    )
-
-
-@router.post(
-    "/gateway-keys",
-    response_model=GatewayKeyCreated,
-    status_code=status.HTTP_201_CREATED,
-    summary="Create a key that calls models on one of your saved API keys",
-)
-async def create_gateway_key(
-    principal: SessionUser,
-    session: DbSession,
-    services: CoreServices,
-    body: GatewayKeyCreate,
-) -> GatewayKeyCreated:
-    """Session only, so a leaked key mints nothing; the owner's key funds each call."""
-    # Review (PR 1650): no per-user count or rate limit on purpose. The owner's own
-    # provider key funds every call, and we add no cap without a measured problem.
-    # As with a Settings API key (ADR-0013), a key outlives the session that made it.
-    lifecycle = _gateway(services)
-    if not services.settings.cheaperinference_byok_enabled:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="user-funded routing is not enabled",
-        )
-    base_url = _gateway_base_url(services)
-    if base_url is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="this deployment has no address for a gateway key to call",
-        )
-    try:
-        row, credential, key = await issue_gateway_key(
-            session,
-            lifecycle,
-            services.secrets,
-            user_id=principal.user_id,
-            credential_id=body.credential_id,
-            label=body.label,
-            expires_in_days=body.expires_in_days,
-        )
-    except CredentialNotFound as exc:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND) from exc
-    except CredentialForbidden as exc:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=(
-                "a credential belongs to the user who registered it; admin does "
-                "not imply access to it"
-            ),
-        ) from exc
-    except (GatewayKeyRefused, CredentialUnusable) as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
-        ) from exc
-    except LiteLlmProxyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="the model gateway did not answer; no key was made",
-        ) from exc
-    # Commit before the key is sent, as for a CLI key.
-    await session.commit()
-    return GatewayKeyCreated(
-        key=key,
-        gateway_key=_gateway_key_read(row, credential),
-        env=_gateway_env(base_url, key),
-    )
-
-
-@router.delete(
-    "/gateway-keys/{key_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    summary="Revoke one of your gateway keys",
-)
-async def delete_gateway_key(
-    principal: SessionUser, session: DbSession, services: CoreServices, key_id: UUID
-) -> None:
-    """404 for a key that is not the caller's or is already revoked."""
-    try:
-        revoked = await revoke_own_gateway_key(
-            session,
-            _gateway(services),
-            user_id=principal.user_id,
-            key_id=key_id,
-        )
-    except LiteLlmProxyError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="the model gateway did not answer; the key still works",
-        ) from exc
-    if not revoked:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {key_id}"
         )
     await session.commit()  # before 204, for the same reason as create
 

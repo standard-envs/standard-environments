@@ -141,8 +141,6 @@ invoker IAM check because organization policy made an `allUsers` binding alone
 insufficient for public reachability. They can be the same only locally: the laptop
 reaches it at `127.0.0.1:4000`, a Docker Desktop container at
 `host.docker.internal:4000`, and a GCP Batch VM not at all.
-`GE_METER__LITELLM_PUBLIC_BASE_URL` is the name Settings shows beside a gateway key
-(Gateway keys, below); unset, it shows the runtime address.
 
 ## The runtime address flows to the sandbox
 
@@ -711,20 +709,6 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
 - **Plugin runs (2026-11-07).** A plugin run on an API key takes the own-key route, and only that route: a key of any provider with an upstream row reaches any CLI whose row takes a key, the CLI speaking its own protocol (`gateway_channel`, from the row's `api_key_env`) and the key's provider being the upstream, as for a job. The settings page saves such a pick by the roster's gateway selection id (`openai/gpt-6-luna`, or OpenRouter's bare id), and `plugin_runs.picked_model` reads it as a job does (`own_key_model`): the route's model is `<prefix>/<id>`, the run and its key use `<id>`. A CLI row's `gateway_files` (path under HOME to text with `{base_url}`) are written beside its env; Codex's is a named-provider `.codex/config.toml`, since its built-in provider sends a compaction item gateways reject (Harbor `codex.py`, harbor-patches#38). A deployment with no gateway, or user-funded routing off, refuses the run (`gateway_required`); a sign-in is the only plugin credential that stays direct. `freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use while its current key's 16-day lifetime lasts, aged from `minted_at`, which each activation sets, so a conversation's old row with a fresh key still holds its entry. A plugin that declares roles has one route per role, keyed (run, role): each route's `route_id` (`role_route_id`) is the run's own id for the `default` role and an id derived from the run and the role otherwise, and the gateway names the key alias (`ge-job-<route_id>`), the secret and the revoke backoff by it, so two roles never share a key. Task QA conversations take the same route, keyed on the session and minted per generation (`okf/architectures/task-qa.md`). Activation honours the user-funded routing switch as job activation does, and prices a route again with `admit_own_key_price` when its frozen price is past the freshness limit or the credential's key was replaced since, rather than refusing it. Finish marks the route `ended_at` before it revokes. The worker's gateway reconcile (`_sweep_ended_plugin_routes`, beside the job-route sweep and under its per-tick cap) retries an ended route whose revoke failed. `PluginRunGatewayRoute` references are in the vault registry the orphan sweep and `migrate_secret_store` read; a route owns material only once `minted_at` is set (`_SECRET_OWNER_WRITTEN`), so an unminted route never blocks a migration. The reconcile revokes ended routes concurrently and on any gateway the lifecycle reaches, within the per-tick budget the job sweep leaves.
 
-## Gateway keys (2026-11-08)
-
-A gateway key is made under Settings -> Gateway keys (`/settings/gateway-keys`, `ge_api/services/gateway_keys.py`) and lets a tool on any machine call models on one saved API key, with no provider key on that machine. The run stays on that machine; the app only issues the key. Proof: `.notes/plans/probes/2026-11-08-gateway-keys/RESULT.md`, on LiteLLM 1.100.4.
-
-- **Shape (`ge_core/models/gateway_keys.py`).** Per saved key: one named credential `ge-gw-cred-<id>` holding its `api_key`, and two catch-all entries naming it, `ge-gw-<id>/*` and `ge-gw-<id>/<prefix>/*`, so a caller may write the model with or without its provider prefix. Per key: one LiteLLM key with the text `sk-ge-gw-<id>-<secret>` and `models: ["ge-gw-<id>/*"]`. `<id>` is the credential's UUID hex. Provider, base URL and prefix come from the provider's row (`gateway_key_route`), so a new provider is a row.
-- **Facade (`services/gateway-runtime`).** When a key has that shape, it prepends `ge-gw-<id>/` to the `model` of a POST body and removes the prefix from the response, across stream chunks, so callers see only real model names. The prefix is written as the body streams (`_EntryNamer`), so no request body is held in memory for any key; a public caller with a made-up key costs the facade only what a job's call costs. A body with no top-level string `model` (not JSON, compressed) goes as sent and LiteLLM refuses it. `GET /v1/models/{id}` cannot be prefixed, because LiteLLM's route takes no slash.
-- **The boundary is LiteLLM's allowlist on the key.** The facade holds no secrets and only rewrites the model name, so a forged id or a facade bug gets a 403 from LiteLLM.
-- **Replacing a saved key is one `PATCH /credentials/<name>`; entries are never updated.** `Router.delete_deployment` removes a deployment from `model_list` but never from the global `pattern_router`, so `/model/update` and `/model/delete` do not reach a running catch-all, even after a reload.
-- **Revoking a saved key revokes its keys first, then overwrites the credential with `ge-revoked`, then removes the entries' rows.** The credential row is never deleted: a named credential that is missing makes LiteLLM fall back to the gateway's own provider key (the proof sent `OPENROUTER_API_KEY` upstream). A stale catch-all stays in a running instance's memory until it restarts, unreachable and holding no usable key.
-- **Guard.** `ServingProviderStamp.async_pre_call_deployment_hook` (`infra/litellm/callbacks/ge_callbacks.py`) refuses any call naming a credential that holds no key, so that fallback cannot happen on any route or instance.
-- **Repair.** The Settings edit commits, then tells the gateway; a failure still answers, and the worker's gateway reconcile (`sweep_gateway_keys`) finishes it from `gateway_key_credentials`: credential revoked and not retired, or `synced_fingerprint` out of date. It runs first and in its own transaction, so a failed route release cannot hold back a revoke, and it takes up to the per-tick limit in random order, so rows that keep failing cannot hide the others. It also revokes the live keys of an owner who can no longer sign in (inactive or tombstoned) and leaves that saved key registered. Each key records the gateway that minted it and each saved key the gateway holding it, so after a cutover a revoke goes to the retired gateway instead of counting a missing key on the new one as done. A replace or retire reaches every reachable gateway that holds a copy of the saved key, read from the gateway on record and the gateways its keys were minted on. A saved key's plaintext stays in the vault and LiteLLM (encrypted there); these tables hold only its fingerprint and each key's last four characters.
-- **Rules.** A key needs a saved API key with an own-key provider row, so a sign-in cannot back one; the owner's session makes and revokes it, never a CLI key. 90 days unless chosen, a year at most. `GE_CHEAPERINFERENCE_BYOK_ENABLED` gates creation. No per-model list, price check or spend limit: the provider bills the key's owner and refuses what the account cannot reach. The list shows a key until the gateway has revoked it, so a saved-key revoke the gateway missed leaves its keys visible, and individually revocable, until the sweep finishes it.
-- **Not covered, by decision.** Automatic prompt-cache markers (a catch-all has no per-model rule; tools that mark their own requests are unaffected), a real `GET /v1/models` (LiteLLM's map for the provider, not the account's), per-key spend in the app, and company-owned keys.
-
 ## Prompt caching (2026-10-18)
 
 `ProviderUpstream.cache_control_points` is the one marker rule. A model is marked when
@@ -869,6 +853,16 @@ Whether a model caches, and whether marking helps, is measured with the
 [prompt-cache probe](../runbooks/prompt-cache-probe.md). It is one manual command
 (no schedule). It prints rows in the shape of this table, each with `evidence` and
 `probed_on`, and it does not edit the table.
+
+## Named credential guard (2026-11-08)
+
+`ServingProviderStamp.async_pre_call_deployment_hook` (`infra/litellm/callbacks/ge_callbacks.py`)
+refuses any call naming a credential that holds no key, because LiteLLM falls back to the
+gateway's own provider key when a named credential is missing.
+
+The one-key-per-saved-key feature from #1650 was removed on 2026-11-09 because it did not do
+what was asked. `gateway.standardenvs.com`, this guard and the `gateway_keys` and
+`gateway_key_credentials` tables stay for its replacement, one SE key that reaches every saved key.
 
 ## Compute usage metering (2026-10-18)
 

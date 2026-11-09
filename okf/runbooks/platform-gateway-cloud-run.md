@@ -300,10 +300,8 @@ handful of instances.
   deletion protection. An intentional teardown needs a reviewed change disabling
   both protections first. Backups and point-in-time recovery are on since gateway
   keys (2026-11-08); no restore has been rehearsed.
-- Gateway keys: replacing or revoking a saved API key reaches the gateway at once,
-  and the worker's gateway reconcile (`sweep_gateway_keys`) finishes any that failed,
-  so nothing here is by hand. Never delete a `ge-gw-cred-*` row: a missing credential
-  falls back to the gateway's own provider key (platform-gateway.md, Gateway keys).
+- Never delete a `ge-gw-cred-*` row: a missing credential falls back to the gateway's
+  own provider key. Overwrite its value with `ge-revoked` instead.
 - The facade's public name: `runtime_public_domain` maps it with a Cloud Run domain
   mapping; `terraform output runtime_public_domain_records` gives the DNS record to
   add at Cloudflare, DNS only so Google can issue the certificate.
