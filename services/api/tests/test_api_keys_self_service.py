@@ -157,7 +157,7 @@ async def test_a_lab_account_cannot_make_push_keys(client, users):
 
 
 async def test_the_list_holds_live_keys_only(client, session, users):
-    """Revoked and expired keys leave the list, so it stays within the live cap."""
+    """Revoked and expired keys leave the list, so it shows live keys only."""
     live = (await create(client, label="live")).json()["api_key"]["prefix"]
     revoked = (await create(client, label="revoked")).json()["api_key"]["prefix"]
     expired = (await create(client, label="expired")).json()["api_key"]["prefix"]

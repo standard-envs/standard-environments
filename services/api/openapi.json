@@ -51739,7 +51739,7 @@
         ]
       },
       "post": {
-        "description": "Session, OIDC and push-capable roles only; capped and audited (ADR-0013).",
+        "description": "Session, OIDC and push-capable roles only; rate-limited, audited (ADR-0013).",
         "operationId": "createApiKey",
         "requestBody": {
           "content": {
