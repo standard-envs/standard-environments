@@ -26,8 +26,7 @@ _PREFIX_ATTEMPTS = 5
 #: `last_used_at` is a health signal, not an audit log -- one write per
 #: window keeps a hot CLI key from writing on every single request.
 _LAST_USED_THROTTLE = timedelta(minutes=5)
-#: Self-service bounds (TM-01): live keys one user may hold, and keys made per hour.
-MAX_ACTIVE_KEYS = 10
+#: Self-service bound (TM-01): keys one user may make per hour.
 MAX_KEYS_PER_HOUR = 5
 _RATE_WINDOW = timedelta(hours=1)
 
@@ -82,12 +81,7 @@ class ApiKeyRefused(RuntimeError):
 
 
 class ApiKeyLimited(ApiKeyRefused):
-    """Self-service issuance refused by the active-key cap or the hourly rate."""
-
-    def __init__(self, message: str, *, rate: bool) -> None:
-        """Carry whether the hourly rate (429) or the active cap (409) refused it."""
-        super().__init__(message)
-        self.rate = rate
+    """Self-service issuance refused by the hourly rate."""
 
 
 class ApiKeyRepository:
@@ -202,7 +196,7 @@ def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
 
 
 async def list_own_keys(session: AsyncSession, user_id: str) -> list[ApiKey]:
-    """*user_id*'s live keys, newest first; the live cap bounds the list."""
+    """*user_id*'s live keys, newest first."""
     now = datetime.now(UTC)
     rows = await session.scalars(
         sa.select(ApiKey)
@@ -224,9 +218,9 @@ async def issue_own_key(
     label: str,
     expires_in_days: int | None,
 ) -> tuple[ApiKey, str]:
-    """Issue a key for its owner from Settings: capped, rate-limited and audited.
+    """Issue a key for its owner from Settings: rate-limited and audited.
 
-    A per-user advisory lock serializes one user's creates, so the counts hold."""
+    A per-user advisory lock serializes one user's creates, so the count holds."""
     if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
     await session.execute(
@@ -234,24 +228,16 @@ async def issue_own_key(
         {"scope": f"ge:api-key-issue:{user_id}"},
     )
     now = datetime.now(UTC)
-    active, recent = (
+    recent = (
         await session.execute(
-            sa.select(
-                sa.func.count().filter(
-                    ApiKey.revoked_at.is_(None),
-                    sa.or_(ApiKey.expires_at.is_(None), ApiKey.expires_at > now),
-                ),
-                sa.func.count().filter(ApiKey.created_at > now - _RATE_WINDOW),
-            ).where(ApiKey.user_id == user_id)
+            sa.select(sa.func.count()).where(
+                ApiKey.user_id == user_id, ApiKey.created_at > now - _RATE_WINDOW
+            )
         )
-    ).one()
-    if active >= MAX_ACTIVE_KEYS:
-        raise ApiKeyLimited(
-            f"you hold {MAX_ACTIVE_KEYS} active keys; revoke one first", rate=False
-        )
+    ).scalar_one()
     if recent >= MAX_KEYS_PER_HOUR:
         raise ApiKeyLimited(
-            f"at most {MAX_KEYS_PER_HOUR} keys an hour; try again later", rate=True
+            f"at most {MAX_KEYS_PER_HOUR} keys an hour; try again later"
         )
     secret, salt = _new_secret()
     expires_at = (

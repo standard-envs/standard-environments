@@ -38,7 +38,6 @@ from ge_api.services.credentials import (
     CredentialSelectionAmbiguous,
     CredentialUnusable,
 )
-from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP
 
 
@@ -743,79 +742,6 @@ async def test_single_gate_only_authorizes_oracle_after_bounded_opt_in(
             await connection.execute(
                 sa.text("DELETE FROM users WHERE user_id = :user"), {"user": user_id}
             )
-
-
-async def test_credentials_import_forwards_the_configured_cap_and_reports_a_full_vault(
-    monkeypatch, capsys
-) -> None:
-    """Codex (PR 427): the CLI import honours the deployment's cap instead of
-    the default, and a full vault is a per-row refusal, not a crash."""
-    from ge_api.services import credential_import
-    from ge_api.services.credentials import CredentialLimitExceeded
-
-    captured: dict[str, object] = {}
-
-    @asynccontextmanager
-    async def fake_scope():
-        yield SimpleNamespace()
-
-    settings = api_cli.get_settings().model_copy(update={"max_credentials_per_user": 7})
-    monkeypatch.setattr(api_cli, "get_settings", lambda: settings)
-    monkeypatch.setattr(api_cli, "session_scope", fake_scope)
-    monkeypatch.setattr(api_cli, "build_secret_store", lambda _settings: object())
-    monkeypatch.setattr(
-        api_cli,
-        "_ensure_user",
-        lambda session, user: _async_value(SimpleNamespace(user_id=user)),
-    )
-
-    async def fake_import(session, store, **kwargs):
-        captured.update(kwargs)
-        return credential_import.ImportReport(
-            outcomes=[
-                credential_import.ImportOutcome(
-                    source="keychain",
-                    provider="anthropic",
-                    kind="oauth_subscription",
-                    label="Claude",
-                    status="skipped",
-                    detail="dry run",
-                )
-            ]
-        )
-
-    monkeypatch.setattr(api_cli, "import_credentials", fake_import)
-    args = build_parser().parse_args(["credentials", "import", "--dry-run"])
-    assert await api_cli._run_credentials_import(args) == 0
-    capsys.readouterr()
-    assert captured["max_credentials"] == 7
-
-    # The import itself: a cap refusal is one refused row, and the sweep continues.
-    candidate = SimpleNamespace(
-        source="keychain",
-        provider=CredentialProvider.ANTHROPIC,
-        kind=CredentialKind.OAUTH_SUBSCRIPTION,
-        label="Claude",
-        secret="sk-ant-oat01-full-vault-A9x_Kd3Qw8Ex2m",
-        expires_at=None,
-    )
-    monkeypatch.setattr(
-        credential_import, "discover", lambda include_env=False: [candidate, candidate]
-    )
-
-    async def refuse(*args, **kwargs):
-        raise CredentialLimitExceeded("at most 7 active credentials per user")
-
-    monkeypatch.setattr(credential_import, "register_credential", refuse)
-    report = await credential_import.import_credentials(
-        SimpleNamespace(),
-        object(),
-        user_id="dev-contributor",
-        salt="s",
-        max_credentials=7,
-    )
-    assert [o.status for o in report.outcomes] == ["refused", "refused"]
-    assert "at most 7" in (report.outcomes[0].detail or "")
 
 
 async def test_a_cli_built_vault_writes_under_tmp_not_the_checkout() -> None:

@@ -32,7 +32,6 @@ from ge_api.db.tables import (
 )
 from ge_api.services.credentials import (
     CredentialForbidden,
-    CredentialLimitExceeded,
     CredentialUnusable,
     CredentialValidationUnavailable,
     live_secrets,
@@ -1217,177 +1216,26 @@ async def test_re_registering_after_revocation_is_rotation_not_a_conflict(
     assert again.status_code == 201
 
 
-# ── registration cap (ticket 424 follow-up, Codex security review) ─────────
+# ── no per-user registration limit ─────────────────────────────────────────
 
 
-async def test_registration_refuses_past_the_per_user_cap(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
+async def test_registration_has_no_per_user_limit(
+    client: httpx.AsyncClient, users: dict[str, str]
 ) -> None:
-    """PR 423 bounded the listing route; registration itself was unbounded.
-
-    The cap is a `Settings` value (default 20); lowered here so the test does
-    not need twenty round trips to prove it.
-    """
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        settings=api_app.state.services.settings.model_copy(
-            update={"max_credentials_per_user": 3}
-        ),
-    )
+    """A user can hold more credentials than the retired limit of 20 allowed."""
     headers = as_user(users["contributor"])
-    for index in range(3):
+    for index in range(25):
         response = await client.post(
             "/settings/credentials",
-            json=_body(secret=f"sk-ant-oat01-cap-{index}-A9x_Kd3Qw8Ex2m"),
+            json=_body(secret=f"sk-ant-oat01-many-{index}-A9x_Kd3Qw8Ex2m"),
             headers=headers,
         )
         assert response.status_code == 201, response.text
 
-    over_cap = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-cap-3-A9x_Kd3Qw8Ex2m"),
-        headers=headers,
-    )
+    listed = await client.get("/settings/credentials", headers=headers)
 
-    assert over_cap.status_code == 409, over_cap.text
-    assert "at most 3" in over_cap.json()["detail"]
-
-    # A different user's registrations are untouched by the first user's cap.
-    other = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-cap-other-A9x_Kd3Qw8Ex2m"),
-        headers=as_user(users["reviewer"]),
-    )
-    assert other.status_code == 201, other.text
-
-
-async def test_revoking_a_credential_frees_a_cap_slot(
-    client: httpx.AsyncClient, api_app, users: dict[str, str]
-) -> None:
-    """Revoked rows do not count -- the cap is on *active* credentials."""
-    api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        settings=api_app.state.services.settings.model_copy(
-            update={"max_credentials_per_user": 2}
-        ),
-    )
-    headers = as_user(users["contributor"])
-    first = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-slot-0-A9x_Kd3Qw8Ex2m"),
-        headers=headers,
-    )
-    second = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-slot-1-A9x_Kd3Qw8Ex2m"),
-        headers=headers,
-    )
-    assert first.status_code == 201, first.text
-    assert second.status_code == 201, second.text
-
-    blocked = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-slot-2-A9x_Kd3Qw8Ex2m"),
-        headers=headers,
-    )
-    assert blocked.status_code == 409, blocked.text
-
-    revoke = await client.delete(
-        f"/settings/credentials/{first.json()['credential_id']}", headers=headers
-    )
-    assert revoke.status_code == 200, revoke.text
-
-    after_revoke = await client.post(
-        "/settings/credentials",
-        json=_body(secret="sk-ant-oat01-slot-3-A9x_Kd3Qw8Ex2m"),
-        headers=headers,
-    )
-
-    assert after_revoke.status_code == 201, after_revoke.text
-
-
-async def test_concurrent_registrations_at_the_cap_yield_exactly_one_success(
-    isolated_engine, tmp_path
-) -> None:
-    """Two writers race `register_credential` at N-1: the registry's advisory
-    lock makes the second count the first's committed row, so one is refused."""
-    factory = async_sessionmaker(isolated_engine, expire_on_commit=False)
-    store = LocalFileSecretStore(tmp_path / "cap-race-secrets")
-    user_id = "cap-race-owner"
-    cap = 3
-
-    async with factory() as setup:
-        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
-        await setup.flush()
-        for index in range(cap - 1):
-            await register_credential(
-                setup,
-                store,
-                user_id=user_id,
-                provider=CredentialProvider.ANTHROPIC,
-                kind=CredentialKind.OAUTH_SUBSCRIPTION,
-                secret=f"sk-ant-oat01-race-seed-{index}-A9x_Kd3Qw8Ex2m",
-                salt=SALT,
-                max_credentials=cap,
-            )
-        await setup.commit()
-
-    async def register(tag: str) -> UserCredential:
-        async with factory() as session:
-            credential = await register_credential(
-                session,
-                store,
-                user_id=user_id,
-                provider=CredentialProvider.ANTHROPIC,
-                kind=CredentialKind.OAUTH_SUBSCRIPTION,
-                secret=f"sk-ant-oat01-race-{tag}-A9x_Kd3Qw8Ex2m",
-                salt=SALT,
-                max_credentials=cap,
-            )
-            await session.commit()
-            return credential
-
-    results = await asyncio.gather(register("a"), register("b"), return_exceptions=True)
-
-    successes = [r for r in results if not isinstance(r, BaseException)]
-    failures = [r for r in results if isinstance(r, BaseException)]
-    assert len(successes) == 1, results
-    assert len(failures) == 1, results
-    assert isinstance(failures[0], CredentialLimitExceeded)
-
-    async with factory() as verify:
-        active = await verify.scalar(
-            sa.select(sa.func.count())
-            .select_from(UserCredential)
-            .where(
-                UserCredential.user_id == user_id,
-                UserCredential.revoked_at.is_(None),
-            )
-        )
-        assert active == cap
-
-
-async def test_a_full_vault_still_reports_a_duplicate_not_the_cap(
-    session: AsyncSession, secret_store, users: dict[str, str]
-) -> None:
-    """Codex (PR 427): re-registering a stored credential at the cap must be
-    the conflict `import_credentials` handles, not a limit error."""
-    from ge_api.services.credentials import CredentialConflict
-
-    kwargs = {
-        "user_id": users["contributor"],
-        "provider": CredentialProvider.ANTHROPIC,
-        "kind": CredentialKind.OAUTH_SUBSCRIPTION,
-        "salt": SALT,
-        "max_credentials": 1,
-    }
-    await register_credential(
-        session, secret_store, secret=FAKE_ANTHROPIC_OAUTH, label="only", **kwargs
-    )
-    with pytest.raises(CredentialConflict):
-        await register_credential(
-            session, secret_store, secret=FAKE_ANTHROPIC_OAUTH, label="again", **kwargs
-        )
+    assert listed.status_code == 200, listed.text
+    assert len(listed.json()) == 25
 
 
 # ── scoping: admin is deliberately not an exception ────────────────────────
@@ -2715,7 +2563,7 @@ async def test_a_losing_duplicate_registration_leaves_no_material(
 
     async def _blind_duplicate_check(*args, **kwargs_):
         seen["n"] += 1
-        # The duplicate check is the first read; the 424 cap count follows it.
+        # The duplicate check is the first read.
         if seen["n"] == 1:
             return None  # the duplicate check misses, as a racing writer's does
         return await original(*args, **kwargs_)
