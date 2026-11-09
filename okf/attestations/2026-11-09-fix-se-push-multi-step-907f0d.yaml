@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T14:52:14Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section of docs-authoring.md against docs_seed/validate-and-push.json and cli/src/ge_cli/main.py _push_one; read the solution and instruction sections of harbor-task-shape.md against cli/src/ge_cli/_profile.py _check_steps. Did not re-read the rest of either note."
+  details: "Added what stops se push and the per-step structure check."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T14:52:14Z"
+  kind: reread
+  status: pass
+  method: "Read the Initial guides section of docs-authoring.md against docs_seed/validate-and-push.json and cli/src/ge_cli/main.py _push_one; read the solution and instruction sections of harbor-task-shape.md against cli/src/ge_cli/_profile.py _check_steps. Did not re-read the rest of either note."
+  details: "Added what stops se push and the per-step structure check."
