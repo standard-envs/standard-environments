@@ -568,7 +568,11 @@ builds a "Cost, tokens and time" table, one row per target (harness, model, reas
 from `ra_metrics.execution`, the reader `metrics.json` uses. Its columns are the `USAGE_COLUMNS`
 registry: agent and wall minutes, input, cached, output and thinking tokens, the cached share,
 and cost per execution and in total. A value no execution recorded reads `unknown`, one only
-some recorded reads `n of m`, and a partly recorded one reads `partial`. `stats_markdown` appends
+some recorded reads `n of m`, and a partly recorded one reads `partial`. A step Harbor marked
+`agent_skipped` owes no usage, agent time or transcript (`ra_metrics.agent_steps`, because the
+plugin cannot import `ge_core.harbor.step_agents`), so it never makes a row `partial`, and its
+grading stays in the per-step record. The app's trace reader asks only the steps that started an
+agent for a transcript, for the same reason. `stats_markdown` appends
 the table, so the group briefs, the master brief, `SUMMARY.md` and the one-job summary all copy
 it. The task table adds each execution's agent minutes and cost. Both briefs ask for a `## Cost
 and time` section. `metrics.json` is now written when the briefs are (and again by `finish`). The

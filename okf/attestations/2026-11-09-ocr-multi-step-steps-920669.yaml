@@ -122,3 +122,10 @@
   status: pass
   method: "Re-read the Grouping paragraph, the phase table row and the diagram's groupDiffs box against GroupingPlan and groupWithoutLLM in the fork at 6b070c1 (internal/config/template/template.go, internal/agent/grouping.go). The rest of the note was not re-read in this pass."
   details: "Grouping now states the two decisions separately: file count alone decides the model call, and churn only picks the shape below that count."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:48:15Z"
+  kind: reread
+  status: pass
+  method: "Read the usage-table paragraph against ra_metrics.agent_steps, extract, step_records and execution, and against the step_names filter in trace_metrics.py. The rest of the note was not re-read in this pass."
+  details: "States that a step Harbor marked agent_skipped owes no usage, agent time or transcript in metrics.json and in the app's trace reader."
