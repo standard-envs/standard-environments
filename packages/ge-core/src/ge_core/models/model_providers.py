@@ -7,6 +7,7 @@ and the DB CHECK parity test all read these rows rather than restating them.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -138,6 +139,21 @@ class ProviderPrice:
         )
 
 
+_EFFORT_LOG_FIELD = re.compile(
+    r"([A-Za-z][A-Za-z0-9_-]*):([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)"
+)
+
+
+def effort_log_field(spec: str) -> tuple[str, tuple[str, ...]]:
+    """Split one `effort_log_fields` entry into its log entry type and key path."""
+    match = _EFFORT_LOG_FIELD.fullmatch(spec)
+    if match is None:
+        raise ValueError(
+            f"an effort log field is '<entry type>:<dotted path>': {spec!r}"
+        )
+    return match.group(1), tuple(match.group(2).split("."))
+
+
 @dataclass(frozen=True)
 class ModelProvider:
     """One provider, on every axis the platform asks about it."""
@@ -180,6 +196,9 @@ class ModelProvider:
     )
     #: Harbor ``agents[].kwargs`` name that carries the run's reasoning effort.
     effort_agent_kwarg: str | None = None
+    #: Where the CLI's own session log states the level it ran, best source first, as
+    #: "<entry type>:<dotted path>" under `agent/sessions/**/*.jsonl`; empty when none.
+    effort_log_fields: tuple[str, ...] = ()
     #: Launch options whose choices come from a catalog field, as (option, field).
     catalog_option_bindings: tuple[tuple[str, str], ...] = ()
     #: A CLI that lists one slug per tier (`<base>-<tier>`): the listing folds them
@@ -224,6 +243,10 @@ class ModelProvider:
             raise ValueError(
                 "a per-slug effort rule needs the provider's effort selector"
             )
+        if self.effort_log_fields and self.harness is None:
+            raise ValueError("a session-log effort field needs a run harness")
+        for spec in self.effort_log_fields:
+            effort_log_field(spec)
         bindings = dict(self.catalog_option_bindings)
         if any(field != "efforts" for field in bindings.values()):
             raise ValueError("a launch option may bind only to the catalog's efforts")
@@ -379,6 +402,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_env="CODEX_MODEL_EFFORT",
                 effort_values=CODEX_MODEL_EFFORTS,
                 effort_agent_kwarg="reasoning_effort",
+                #: Codex logs the level only when one was set (null for a default run).
+                effort_log_fields=("turn_context:payload.effort",),
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
                 #: Both sign-ins list through the CLI at the picked version.
                 catalog_credential_kinds=(
@@ -401,6 +426,13 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 harbor_model_prefix=CredentialProvider.ANTHROPIC.value,
                 harness="claude-code",
                 admits=is_claude_judge_model,
+                #: What the request sent, then the CLI's per-turn level, then its older
+                #: `effort` key (2.1.263 writes only that one).
+                effort_log_fields=(
+                    "api-request:params.output_config.effort",
+                    "assistant:perTurnEffort",
+                    "assistant:effort",
+                ),
                 catalog_credential_kinds=(
                     CredentialKind.API_KEY,
                     CredentialKind.OAUTH_SUBSCRIPTION,
@@ -454,6 +486,8 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
                 effort_env="GROK_BUILD_REASONING_EFFORT",
                 effort_values=GROK_EFFORT_VALUES,
                 effort_agent_kwarg="reasoning_effort",
+                #: Seen on an explicit run; no default-effort trial kept its logs.
+                effort_log_fields=("assistant:reasoning_effort",),
                 catalog_option_bindings=(("reasoning_effort", "efforts"),),
             ),
             ModelProvider(
