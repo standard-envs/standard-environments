@@ -52,11 +52,11 @@ The principal required a design that works for any term, looks each term up once
 
 ## Method
 
-- **Data.** One read-only production export, 18.7 s: 169,620 public tasks, 169,615 with generated metadata, and 287 benchmarks. Each task's text is its searchable columns plus its generated `search_text` lines. Benchmark names, organizations and descriptions, which `search_benchmarks` also matches today, were left out. The vocabulary is 515,617 tokens.
+- **Data.** One read-only production export, 18.7 s: 169,620 public tasks, 169,615 with generated metadata, and 287 benchmarks. Each task's text is its searchable columns plus its generated `search_text` lines. Benchmark names, organizations and descriptions, and taxonomy assignment labels, which today's search also matches, were left out. The vocabulary is 515,617 tokens.
 - **Queries.** One fixed set of 969 from the real vocabulary, drawn with a fixed seed and run once per measurement: 600 single words (100 from each of six frequency bands), 100 substrings, 100 two-word, 50 three-word, 30 with punctuation (`c++`, `node.js`, `.net`), 30 with no match, 28 taxonomy labels, 20 short (`ai`, `go`, `r`) and 11 full-sentence asks from the builder eval cases.
 - **Answer key.** A full scan where every query word must appear as a case-insensitive substring. Today's search matches the whole query as one phrase within a field, so all-words matching is a planned change and these totals do not show unchanged results for multi-word queries. The key covers the 958 queries that are not sentences.
 - **What a search returned.** The matching set, per-benchmark counts and a fair-sample first page of 100. File candidates did the counting outside the index, and their times include it.
-- **Machine.** Apple M5 Max, 18 cores, 128 GB. Local Postgres 18.6 with 128 MB `shared_buffers`, shared with other sessions. Production is Postgres 18.4 with about 4.3 GB. No cache was cleared before or between passes, so every timing is warm. Page counts are `EXPLAIN (ANALYZE, BUFFERS)` hits plus reads, which count pages touched whatever the buffer size. Hits and reads were not recorded separately.
+- **Machine.** Apple M5 Max, 18 cores, 128 GB. Local Postgres 18.6 with 128 MB `shared_buffers`, shared with other sessions. Production is Postgres 18.4 with about 4.3 GB. Cache state was not controlled: no cache was cleared or deliberately warmed, and candidates ran in one order after the index builds. Page counts are `EXPLAIN (ANALYZE, BUFFERS)` hits plus reads, which count pages touched whatever the buffer size. Hits and reads were not recorded separately.
 - **Not judged.** Index build time, because the index is rebuilt only when the catalog changes.
 
 ## Exact search
@@ -134,15 +134,15 @@ What this showed:
 ## Decision
 
 - Exact catalog search moves to a Tantivy index over the public catalog, each term looked up once, with per-benchmark counts rolled up from that one result.
-- The index file lives in GCS and each API container keeps a read-only copy, swapped after every catalog import. This is an exception to the standing rules against state on the host and files held in memory. The principal accepted it on 2026-11-09 because the index is 31 MB and is rebuilt from the catalog.
+- The index file lives in GCS and each API container keeps a read-only copy, swapped after every change to the indexed text, including a metadata-only import. This is an exception to the standing rules against state on the host and files held in memory. The principal accepted it on 2026-11-09 because the index is 31 MB and is rebuilt from the catalog.
 - Vector or hybrid search for full-sentence asks is later work.
 
 ## Not measured
 
 - Production hardware, or a Rust index called from the API process. These runs used Python threads in one process.
-- Cold starts. Every pass ran with warm caches on a machine with 128 GB of memory.
+- Controlled cold or warm cache state. Results may reflect run order on a machine with 128 GB of memory.
 - A person's private tasks and the taxonomy filters, which are not in the test index.
-- Benchmark name, organization and description matching, which today's `search_benchmarks` ORs with task text.
+- Benchmark name, organization and description matching, and taxonomy assignment labels, which today's search ORs with task text.
 - Parity with today's whole-phrase results on multi-word queries.
 - Trigram with the planner left alone, and `pg_bigm`, which is available in production.
 - Query embedding on CPU.
