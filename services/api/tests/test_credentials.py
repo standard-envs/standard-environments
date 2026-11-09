@@ -331,6 +331,32 @@ def test_a_pasted_auth_json_keeps_the_whitespace_inside_it() -> None:
     assert UserCredentialUpdate(secret=f"\n {blob}\n").secret == blob
 
 
+def test_an_imported_secret_loses_the_whitespace_a_paste_would(monkeypatch) -> None:
+    """PR 1666: the CLI import writes to the vault without the request schemas, and
+    its dedupe fingerprint must see the same clean value registration stores."""
+    from ge_api.services import credential_import
+
+    blob = '{\n  "tokens": {"access_token": "a-token"}\n}\n'
+    codex = credential_import.Discovered(
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.OAUTH_SUBSCRIPTION,
+        label="codex auth.json",
+        secret=blob,
+        source="auth.json",
+    )
+    monkeypatch.setattr(credential_import, "_discover_claude", lambda: [])
+    monkeypatch.setattr(credential_import, "_discover_codex", lambda: [codex])
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-api03-A9x_Kd3Qw8-AAAA\n")
+
+    found = {
+        item.source: item.secret
+        for item in credential_import.discover(include_env=True)
+    }
+
+    assert found["env:ANTHROPIC_API_KEY"] == "sk-ant-api03-A9x_Kd3Qw8-AAAA"
+    assert found["auth.json"] == blob.strip()
+
+
 DEEPSEEK_MODELS_BODY = (
     Path(__file__).resolve().parents[3]
     / "packages/ge-core/tests/fixtures/deepseek-models-2026-09-22.json"

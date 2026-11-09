@@ -129,6 +129,7 @@ from ge_core.ports.model_gateway import CatalogFreshness, CatalogUnavailableReas
 from ge_core.ports.runner import RunStatus
 from ge_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_core.retry_policy import SystemErrorKind
+from ge_core.scrubber import without_stray_whitespace
 from ge_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
 
 #: A launch option value as Harbor's flag kinds take it (str, int, bool, enum).
@@ -3175,6 +3176,13 @@ class ComponentRead(ORMModel):
 # --------------------------------------------------------------------------
 
 
+#: A saved secret as it was issued: a line break left in a key reaches the auth
+#: header, and the request is refused. Length is checked after the cleanup.
+CredentialSecret = Annotated[
+    str, AfterValidator(without_stray_whitespace), Field(min_length=1)
+]
+
+
 class EndpointCreate(BaseModel):
     """Register a self-hosted model server the platform may route to."""
 
@@ -3188,7 +3196,7 @@ class EndpointCreate(BaseModel):
     public_url: str | None = Field(default=None, max_length=2048)
     #: Write-only bearer the server itself requires (LM Studio token, vLLM
     #: --api-key, a LiteLLM virtual key). Never returned.
-    upstream_api_key: str | None = Field(default=None, min_length=1)
+    upstream_api_key: CredentialSecret | None = None
 
     @model_validator(mode="after")
     def access_names_its_route(self) -> EndpointCreate:
@@ -3210,7 +3218,7 @@ class EndpointUpdate(BaseModel):
 
     label: str | None = Field(default=None, min_length=1, max_length=120)
     public_url: str | None = Field(default=None, max_length=2048)
-    upstream_api_key: str | None = Field(default=None, min_length=1)
+    upstream_api_key: CredentialSecret | None = None
 
     @model_validator(mode="after")
     def some_field_was_set(self) -> EndpointUpdate:
@@ -3445,19 +3453,6 @@ class StudioLoadStatus(BaseModel):
 # --------------------------------------------------------------------------
 # credential vault (SPEC 5.3c, 8.4j -- ticket 101)
 # --------------------------------------------------------------------------
-
-
-def _without_paste_whitespace(secret: str) -> str:
-    """Drop a paste's whitespace: all of it in a token, the ends of a JSON blob."""
-    trimmed = secret.strip()
-    return trimmed if trimmed.startswith("{") else "".join(trimmed.split())
-
-
-#: A saved secret as its provider issued it: a line break left in a key reaches the
-#: auth header, and the request to the provider is refused.
-CredentialSecret = Annotated[
-    str, Field(min_length=1), AfterValidator(_without_paste_whitespace)
-]
 
 
 class UserCredentialCreate(BaseModel):

@@ -43,7 +43,7 @@ import json
 import os
 import shutil
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -63,7 +63,11 @@ from ge_core.models.credential import (
     CredentialShapeRejected,
 )
 from ge_core.ports.secrets import SecretStore
-from ge_core.scrubber import CredentialTooShort, fingerprint
+from ge_core.scrubber import (
+    CredentialTooShort,
+    fingerprint,
+    without_stray_whitespace,
+)
 
 __all__ = [
     "Discovered",
@@ -311,11 +315,13 @@ def _discover_env() -> list[Discovered]:
 
 
 def discover(*, include_env: bool = False) -> list[Discovered]:
-    """Everything importable on this machine, in a stable order."""
+    """Everything importable on this machine, in a stable order, each secret clean."""
     found = [*_discover_claude(), *_discover_codex()]
     if include_env:
         found.extend(_discover_env())
-    return found
+    return [
+        replace(item, secret=without_stray_whitespace(item.secret)) for item in found
+    ]
 
 
 async def _backfill_expiry(

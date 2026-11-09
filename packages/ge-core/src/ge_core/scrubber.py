@@ -140,6 +140,12 @@ def has_credential_shape(value: str) -> bool:
     )
 
 
+def without_stray_whitespace(secret: str) -> str:
+    """Drop a paste's whitespace: all of it in a token, the ends of a JSON blob."""
+    trimmed = secret.strip()
+    return trimmed if trimmed.startswith("{") else "".join(trimmed.split())
+
+
 def require_credential_shape(value: str) -> None:
     """Raise `CredentialTooShort` unless *value* is safe to scrub.
 

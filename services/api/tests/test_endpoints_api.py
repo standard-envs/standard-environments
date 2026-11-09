@@ -14,6 +14,7 @@ from uuid import UUID
 import httpx
 import pytest
 import sqlalchemy as sa
+from pydantic import ValidationError
 
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -189,6 +190,21 @@ def relay_services(api_app, tmp_path):
     yield seen
     api_app.state.endpoint_transport = None
     api_app.state.endpoint_resolver = None
+
+
+def test_a_pasted_upstream_key_loses_its_whitespace() -> None:
+    """PR 1666: this key is sent as a bearer, so a pasted line break fails the call."""
+    from ge_api.schemas import EndpointCreate, EndpointUpdate
+
+    pasted = "\n  lm-studio-token\n-abcdef\r\n"
+
+    created = EndpointCreate(access="relay", local_port=1234, upstream_api_key=pasted)
+    assert created.upstream_api_key == "lm-studio-token-abcdef"
+    assert EndpointUpdate(upstream_api_key=pasted).upstream_api_key == (
+        "lm-studio-token-abcdef"
+    )
+    with pytest.raises(ValidationError):
+        EndpointCreate(access="relay", local_port=1234, upstream_api_key=" \n ")
 
 
 async def test_relay_endpoint_gets_the_next_port_and_a_one_time_connector(
