@@ -20,14 +20,24 @@ from step_world import ALERT, DECISION, REPORT
 
 READ_TOKEN = "github-read-token-0123456789"
 GOOGLE_TOKEN = "google-reader-token-0123456789"
+GAP = "The plan names no file."
+
+
+def grade(result: str, iteration: int, gap: str = GAP) -> dict:
+    """One `RubricEvaluation`, the object deepagents hands `on_evaluation` after each pass."""
+    criteria: list[dict] = [{"name": "sources", "passed": True}]
+    if result != "satisfied":
+        criteria.append({"name": "plan", "passed": False, "gap": gap})
+    return {"iteration": iteration, "result": result, "explanation": "Graded the report.", "criteria": criteria}
 
 
 class Triage:
     """A triage agent that records a decision and writes the report, as the deep agent does."""
 
-    def __init__(self, decision: dict | None, run_dir: Path, on_grade, status: str | None) -> None:
-        """Keep the decision to record, the run folder, the grade callback and the status to report."""
-        self.decision, self.run_dir, self.input, self.on_grade, self.status = decision, run_dir, None, on_grade, status
+    def __init__(self, decision: dict | None, run_dir: Path, on_grade, status: str | None, gap: str) -> None:
+        """Keep the decision to record, the run folder, the grade callback and what the grader will say."""
+        self.decision, self.run_dir, self.input, self.on_grade = decision, run_dir, None, on_grade
+        self.status, self.gap = status, gap
 
     async def ainvoke(self, input_value, config=None):
         """Keep the input; write the decision and report when there is one, and report the grade status."""
@@ -36,7 +46,8 @@ class Triage:
             (self.run_dir / "decision.json").write_text(json.dumps(self.decision))
             (self.run_dir / "SUMMARY.md").write_text(REPORT)
         if self.status is not None:
-            self.on_grade(self.status)
+            for iteration, result in enumerate(("needs_revision", self.status), start=1):
+                self.on_grade(grade(result, iteration, self.gap))
         return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
 
 
@@ -58,7 +69,9 @@ class Fixer:
 class Run:
     """One run of the role in a HOME, with the agents replaced."""
 
-    def __init__(self, tmp_path: Path, repo: Path, monkeypatch, decision: dict | None, status: str | None) -> None:
+    def __init__(
+        self, tmp_path: Path, repo: Path, monkeypatch, decision: dict | None, status: str | None, gap: str
+    ) -> None:
         """Lay out a HOME with the alert, the run file and a repo copy, and replace the agents."""
         self.home = tmp_path / "home"
         self.home.mkdir()
@@ -82,7 +95,7 @@ class Run:
 
         def build(**kwargs):
             """Stand in for `build_triage_agent`: make the scripted triage agent and keep it as `self.agent`."""
-            self.agent = Triage(decision, kwargs["run_dir"], kwargs["on_grade"], status)
+            self.agent = Triage(decision, kwargs["run_dir"], kwargs["on_grade"], status, gap)
             return self.agent
 
         monkeypatch.setattr(triage_run, "github_tools", hub)
@@ -104,9 +117,9 @@ class Run:
 def run_for(tmp_path, repo, monkeypatch):
     """A factory for runs with the given decision and grade status."""
 
-    def make(decision: dict | None, status: str | None = "satisfied") -> Run:
-        """Build a `Run` whose triage agent records `decision` and reports `status`."""
-        return Run(tmp_path, repo, monkeypatch, decision, status)
+    def make(decision: dict | None, status: str | None = "satisfied", gap: str = GAP) -> Run:
+        """Build a `Run` whose triage agent records `decision` and reports `status`, naming `gap` when it fails."""
+        return Run(tmp_path, repo, monkeypatch, decision, status, gap)
 
     return make
 
@@ -120,12 +133,27 @@ def test_the_grader_never_stops_a_real_alert_from_reaching_its_actor(run_for, st
     assert (run.out / "executor-prompt.md").exists() or (run.out / "outcome.json").exists()
 
 
-@pytest.mark.parametrize(("status", "kept"), [("max_iterations_reached", ["max_iterations_reached"]), (None, [])])
+@pytest.mark.parametrize(
+    ("status", "kept"),
+    [
+        ("max_iterations_reached", [grade("needs_revision", 1), grade("max_iterations_reached", 2)]),
+        ("satisfied", [grade("needs_revision", 1), grade("satisfied", 2)]),
+        (None, []),
+    ],
+)
 def test_every_verdict_the_grader_gave_is_kept_in_the_report(run_for, status, kept):
-    """A run can be audited afterwards: the report holds what the grader said."""
+    """A run can be audited afterwards: the report holds each pass's result, criteria and gaps, in order."""
     run = run_for(DECISION, status)
     run.invoke()
     assert json.loads((run.out / "grades.json").read_text()) == kept
+
+
+def test_a_token_the_grader_quotes_is_masked_in_the_report(run_for):
+    """What the grader quotes from the run is masked, like every other exit from the job."""
+    run = run_for(DECISION, "needs_revision", gap=f"The plan pastes {READ_TOKEN} from a tool result.")
+    run.invoke()
+    text = (run.out / "grades.json").read_text()
+    assert READ_TOKEN not in text and "[redacted]" in text
 
 
 def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruction(run_for):

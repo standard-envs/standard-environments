@@ -25,7 +25,7 @@ from .github import github_server, github_tools
 from .layout import EVENT, EXECUTOR_PROMPT, GRADES, REPO, RUN_FILE, TRIAGE
 from .monitoring import MonitoringClient
 from .monitoring.logs import LoggingClient
-from .redact import remember
+from .redact import redact_json, remember
 from .targets import Target, branch_name, load_target
 from .triage.decision import fix_title
 from .triage.gate import read_decision, read_plan
@@ -102,7 +102,7 @@ class TriageRun:
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")
         # The grader advises and is recorded; it never stops a run (principal, 2026-11-09).
-        (out / GRADES).write_text(json.dumps(grades, default=str, indent=1))
+        (out / GRADES).write_text(json.dumps(redact_json(grades), default=str, indent=1))
         if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}
         plan, title = read_plan(out), fix_title(decision)
