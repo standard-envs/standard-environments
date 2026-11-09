@@ -767,11 +767,6 @@ class SecretsSettings(BaseModel):
         return (self.kms_key or "").split("/")[1]
 
 
-#: Ticket 424 follow-up (Codex security review, PR 423): the per-credential
-#: listing route is rate-limited, but registration itself was unbounded.
-DEFAULT_MAX_CREDENTIALS_PER_USER = 20
-
-
 def _is_loopback(host: str) -> bool:
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -1012,11 +1007,6 @@ class Settings(BaseSettings):
     #: Hidden until switched on: the worker's listing sweep runs vendor CLIs for
     #: users' model lists. On the main VM only; laptops read the same rows.
     cli_model_listing_enabled: bool = False
-    #: Ticket 424 follow-up: caps unrevoked credentials per user at
-    #: registration (0 refuses every registration; negative is a config error).
-    max_credentials_per_user: int = Field(
-        default=DEFAULT_MAX_CREDENTIALS_PER_USER, ge=0
-    )
 
     @field_validator("openrouter_base_url")
     @classmethod

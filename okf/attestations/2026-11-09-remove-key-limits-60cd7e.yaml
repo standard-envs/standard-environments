@@ -1,0 +1,63 @@
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/remove-key-limits"
+  at: "2026-11-09T13:32:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for claims about a per-user credential or API-key limit (credential cap or limit, credentials per user, active credentials, live keys, max_credentials, _reject_over_cap, CredentialLimitExceeded); the only hit, skill2env-authoring's 'live credential capabilities', is not a limit. The notes were not otherwise re-read."
+  details: "The per-user limits on stored credentials and platform API keys were removed; these notes state neither limit, so their text is unchanged."

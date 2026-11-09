@@ -100,7 +100,6 @@ from ge_api.services.credential_usage import (
 from ge_api.services.credentials import (
     CredentialConflict,
     CredentialForbidden,
-    CredentialLimitExceeded,
     CredentialNotFound,
     CredentialUnusable,
     CredentialValidationUnavailable,
@@ -478,7 +477,7 @@ def _material_refusals() -> Iterator[None]:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)
         ) from exc
-    except (CredentialConflict, CredentialLimitExceeded) as exc:
+    except CredentialConflict as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
@@ -590,7 +589,6 @@ async def create_user_credential(
             secret=body.secret,
             salt=salt,
             expires_at=body.expires_at,
-            max_credentials=services.settings.max_credentials_per_user,
         )
     return _read(credential)
 
@@ -931,7 +929,7 @@ async def create_api_key(
     durable_keys: DurableKeys,
     _pusher: Contributor,
 ) -> ApiKeyCreated:
-    """Session, OIDC and push-capable roles only; capped and audited (ADR-0013)."""
+    """Session, OIDC and push-capable roles only; rate-limited, audited (ADR-0013)."""
     if not durable_keys:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -950,12 +948,7 @@ async def create_api_key(
         )
     except ApiKeyLimited as exc:
         raise HTTPException(
-            status_code=(
-                status.HTTP_429_TOO_MANY_REQUESTS
-                if exc.rate
-                else status.HTTP_409_CONFLICT
-            ),
-            detail=str(exc),
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
     except ApiKeyRefused as exc:
         raise HTTPException(

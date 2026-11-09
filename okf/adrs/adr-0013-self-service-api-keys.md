@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
-description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, ten live keys per user, every key expiring within a year (90 days unless chosen); the API also caps each user at two uploads at once, per process, which is the whole service while it runs as one process."
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API also caps each user at two uploads at once, per process, which is the whole service while it runs as one process."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr
@@ -98,9 +98,10 @@ available for CLI identity lookup. This applies to existing keys as well as new 
 4. **Push-capable roles only.** Creating a key needs the role `ge push` needs (contributor, or an
    admin); a lab account gets 403 and the page hides the create form. Listing and revoking
    stay open to every role, so anyone can revoke a key an operator issued them.
-5. **Ten live keys, five an hour.** Counted under a per-user advisory lock, so concurrent
-   creates cannot pass either limit (409 for the live cap, 429 for the rate). The list shows
-   live keys only, so the cap bounds it; every create and revoke stays in `api_key_events`.
+5. **Five keys an hour.** Counted under a per-user advisory lock, so concurrent creates cannot
+   pass the limit (429). The ten-live-key cap was removed on 2026-11-09 because no incident or
+   measurement required it. The list shows live keys only; every create and revoke stays in
+   `api_key_events`.
 6. **Two uploads at once per user.** `deps.upload_slot` holds one of two slots per user id on
    every streaming upload route (bundles, skill overlays, analyses, Skill2Env sources),
    whatever key or session the user presents. The web bridge keeps its own per-bearer and

@@ -1,4 +1,4 @@
-"""Self-service API keys: session only, capped, rate-limited, audited (TM-01)."""
+"""Self-service API keys: session only, rate-limited, audited (TM-01)."""
 
 from __future__ import annotations
 
@@ -72,10 +72,10 @@ async def test_an_api_key_cannot_manage_keys(client, users, method, path):
     assert "browser session" in response.json()["detail"]
 
 
-async def test_the_active_key_cap_refuses_with_409(client, session, users):
-    """At the cap a create is refused until one is revoked; revoked keys never count."""
+async def test_the_live_key_count_is_unlimited(client, session, users):
+    """A user can hold more live keys than the retired limit of 10 allowed."""
     old = datetime.now(UTC) - timedelta(days=2)
-    for n in range(api_keys_module.MAX_ACTIVE_KEYS):
+    for n in range(25):
         session.add(
             ApiKey(
                 prefix=f"{n:012x}",
@@ -87,13 +87,7 @@ async def test_the_active_key_cap_refuses_with_409(client, session, users):
         )
     await session.flush()
     response = await create(client)
-    assert response.status_code == 409
-    assert "revoke one first" in response.json()["detail"]
-    revoked = await client.delete(
-        f"{KEYS}/{0:012x}", headers=as_user("dev-contributor")
-    )
-    assert revoked.status_code == 204
-    assert (await create(client)).status_code == 201
+    assert response.status_code == 201, response.text
 
 
 async def test_the_hourly_rate_refuses_with_429(client, users):
@@ -163,7 +157,7 @@ async def test_a_lab_account_cannot_make_push_keys(client, users):
 
 
 async def test_the_list_holds_live_keys_only(client, session, users):
-    """Revoked and expired keys leave the list, so it stays within the live cap."""
+    """Revoked and expired keys leave the list, so it shows live keys only."""
     live = (await create(client, label="live")).json()["api_key"]["prefix"]
     revoked = (await create(client, label="revoked")).json()["api_key"]["prefix"]
     expired = (await create(client, label="expired")).json()["api_key"]["prefix"]

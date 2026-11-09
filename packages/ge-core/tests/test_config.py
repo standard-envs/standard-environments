@@ -253,13 +253,3 @@ def test_a_prefix_starting_with_the_jwt_marker_is_rejected() -> None:
     with pytest.raises(ValueError, match="api_key_prefix"):
         IdentitySettings(api_key_prefix="eyJ-")
     assert IdentitySettings(api_key_prefix="ge-sk-").api_key_prefix == "ge-sk-"
-
-
-def test_a_negative_credential_cap_is_a_startup_error() -> None:
-    """Codex (PR 427): `-1` used to load and then refuse every registration."""
-    with pytest.raises(ValueError, match="max_credentials_per_user"):
-        Settings(_env_file=None, max_credentials_per_user=-1)  # type: ignore[call-arg]
-    assert (
-        Settings(_env_file=None, max_credentials_per_user=0).max_credentials_per_user
-        == 0
-    )  # type: ignore[call-arg]
