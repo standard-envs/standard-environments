@@ -117,6 +117,20 @@ def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen
     assert "Pull request to approve: https://github.test/pull/7" in seen.slack[0]
 
 
+def test_the_step_returns_how_the_run_ended_for_the_log(world, seen):
+    """The next alert about this issue reads this: the label, the pull request and the verdict."""
+    triage = world.report(
+        "triage",
+        {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)},
+    )
+    reported = step_module("step.closing").after(world.ctx, world.outcome(triage=triage))
+    assert (reported["label"], reported["pr_url"], reported["verdict"]) == (
+        "triage/pr",
+        "https://github.test/pull/7",
+        "real",
+    )
+
+
 def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, seen):
     """L5 goes to the executor and ends in a pull request to approve."""
     triage = good_triage(world, level="L5", signals=["secret or token named"])
@@ -190,6 +204,14 @@ def test_a_no_action_verdict_labels_the_email_and_opens_no_pull_request(world, s
     assert seen.host.opened == [] and seen.permissions == []
 
 
+def test_a_duplicate_reports_the_pull_request_that_covers_it(world, seen):
+    """The log needs the pull request, or it cannot tell when that pull request is closed."""
+    triage = good_triage(world, verdict="duplicate", level="L0", signals=["package absent"], covered_by=7)
+    reported = step_module("step.closing").after(world.ctx, world.outcome(triage=triage))
+    assert reported["pr_url"].endswith("/pull/7")
+    assert reported["label"] == "triage/no-action"
+
+
 def test_a_role_that_failed_labels_the_email_needs_you(world, seen):
     """A role that failed labels the email needs you."""
     failed = world.report("triage", {}, error="boom")
@@ -209,6 +231,14 @@ def test_a_failed_gate_is_not_pushed(world, seen):
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/needs-you")]
     assert seen.host.opened == [] and "refs" not in git(world.origin, "branch", "--list", "bot/*")
+
+
+def test_an_open_pull_request_found_at_the_end_is_reported_for_the_log(world, seen):
+    """The pull request found before the push is what the next alert checks."""
+    seen.host.found = "https://github.test/pull/3"
+    triage = world.report("triage", {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **actor_files(world)})
+    reported = step_module("step.closing").after(world.ctx, world.outcome(triage=triage))
+    assert reported["pr_url"] == "https://github.test/pull/3"
 
 
 def test_an_open_pull_request_for_the_alert_stops_the_run_before_the_push(world, seen):

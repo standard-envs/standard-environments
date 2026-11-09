@@ -31,6 +31,7 @@ from .triage.decision import fix_title
 from .triage.gate import read_decision, read_plan
 from .triage.graph import build_triage_agent, triage_input
 from .triage.policy import load_policy, route
+from .triage.proof import settle
 from .triage.tools import read_tools
 
 #: The folder the runner loads this graph from: policy, skills and target rows sit beside the library.
@@ -96,8 +97,8 @@ class TriageRun:
             )
             limits = {**(config or {}), "recursion_limit": 200}
             state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
+            decision = await settle(read_decision(out), out, hub, target.repo, alert.ref, alert.text)
         messages = list(state["messages"])
-        decision = read_decision(out)
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")

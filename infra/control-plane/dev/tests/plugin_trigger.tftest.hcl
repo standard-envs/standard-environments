@@ -83,13 +83,13 @@ run "the_worker_account_consumes_the_subscriptions_and_reads_only_the_intakes_se
 
   assert {
     condition = (
-      toset([for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets : grant.secret_id]) == toset(["alert-triage-gmail-oauth-client", "alert-triage-gmail-refresh-token"])
+      toset([for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets : grant.secret_id]) == toset(["alert-triage-gmail-oauth-client", "alert-triage-gmail-refresh-token", "alert-triage-github-app"])
       && alltrue([
         for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets :
         grant.role == "roles/secretmanager.secretAccessor"
         && grant.member == "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
       ])
     )
-    error_message = "ge-batch-worker reads exactly the two Gmail secrets the intake names, once however many deployments there are."
+    error_message = "ge-batch-worker reads exactly the two Gmail secrets and the GitHub App secret the intake names, once however many deployments there are."
   }
 }

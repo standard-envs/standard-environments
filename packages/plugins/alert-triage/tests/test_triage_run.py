@@ -164,6 +164,14 @@ def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruct
     assert "Aikido found undici 7.30.0" in first and "Triage the alert." not in first
 
 
+def test_a_retry_tells_the_agent_how_the_last_attempt_ended(run_for):
+    """An issue tried before arrives with its history, for the agent to read as part of the alert."""
+    run = run_for(DECISION)
+    (run.inputs / "event.json").write_text(json.dumps({**ALERT, "history": "triage/needs-you: the gate failed"}))
+    run.invoke()
+    assert "triage/needs-you: the gate failed" in run.agent.input["messages"][0]["content"]
+
+
 def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_it(run_for):
     """The read tokens are taken from the run file before any agent can read it."""
     run = run_for(DECISION)
@@ -201,11 +209,22 @@ def test_l5_goes_to_the_executor_with_a_prompt(run_for):
     assert (run.out / "executor-prompt.md").exists()
 
 
-def test_a_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
-    """A no action verdict leaves neither a prompt nor a patch."""
+def test_a_proven_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
+    """A no action verdict the scan proves leaves neither a prompt nor a patch."""
+    run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
+    (run.out / "evidence").mkdir(parents=True)
+    (run.out / "evidence" / "locked-copies.json").write_text(json.dumps(dict.fromkeys(DECISION["packages"], [])))
+    run.invoke()
+    assert sorted(p.name for p in run.out.iterdir()) == ["SUMMARY.md", "decision.json", "evidence", "grades.json"]
+
+
+def test_an_already_fixed_verdict_with_no_proof_goes_on_to_a_fix(run_for):
+    """The model's word alone never closes an alert: with no proof it is fixed like any real one."""
     run = run_for({**DECISION, "verdict": "already_fixed", "level": "L0", "signals": ["package absent"]})
     run.invoke()
-    assert sorted(p.name for p in run.out.iterdir()) == ["SUMMARY.md", "decision.json", "grades.json"]
+    assert json.loads((run.out / "decision.json").read_text())["verdict"] == "real"
+    assert (run.out / "patch.diff").exists()
+    assert "no proof" in run.seen["plan"] and "no proof" in (run.out / "SUMMARY.md").read_text()
 
 
 def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):
