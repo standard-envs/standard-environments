@@ -12,3 +12,10 @@
   status: pass
   method: "Read the Initial guides section of docs-authoring.md against docs_seed/validate-and-push.json and cli/src/ge_cli/main.py _push_one; read the solution and instruction sections of harbor-task-shape.md against cli/src/ge_cli/_profile.py _check_steps. Did not re-read the rest of either note."
   details: "Added what stops se push and the per-step structure check."
+- note: "okf/datasets/harbor-task-shape.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T16:48:10Z"
+  kind: reread
+  status: pass
+  method: "Read the solution section against cli/src/ge_cli/_profile.py _check_verifier_images and harbor/models/task/verifier_mode.py. Did not re-read the rest of the note."
+  details: "Added the per-step verifier image check."

@@ -357,7 +357,7 @@ def check_profile(task_dir: Path) -> list[Finding]:
         )
     )
 
-    findings.append(_check_verifier_image(task_dir, config))
+    findings.extend(_check_verifier_images(task_dir, config))
     findings.append(_check_artifacts(config))
     return findings
 
@@ -377,12 +377,18 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
             "agent's container",
         )
 
-    dockerfile = task_dir / "tests" / "Dockerfile"
+    return _pinned_image(
+        task_dir / "tests" / "Dockerfile", "verifier image", "tests/Dockerfile"
+    )
+
+
+def _pinned_image(dockerfile: Path, name: str, shown: str) -> Finding:
+    """The finding *name* for *dockerfile*, which must exist and pin its base image."""
     if not dockerfile.is_file():
         return Finding(
-            "verifier image",
+            name,
             False,
-            "separate verifier declared but tests/Dockerfile is missing; "
+            f"separate verifier declared but {shown} is missing; "
             "harbor has nothing to build the verifier from",
         )
 
@@ -393,17 +399,48 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
         if line.strip().upper().startswith("FROM ")
     ]
     if not from_lines:
-        return Finding("verifier image", False, "tests/Dockerfile has no FROM line")
+        return Finding(name, False, f"{shown} has no FROM line")
 
     base = from_lines[0]
     if base.endswith(":latest") or ":" not in base:
         return Finding(
-            "verifier image",
+            name,
             False,
-            f"tests/Dockerfile bases on {base!r}, which is unpinned; a task "
+            f"{shown} bases on {base!r}, which is unpinned; a task "
             "graded by a floating tag is not reproducible",
         )
-    return Finding("verifier image", True, f"tests/Dockerfile FROM {base}")
+    return Finding(name, True, f"{shown} FROM {base}")
+
+
+def _runs_separately(config: dict, step: dict) -> bool:
+    """Harbor's precedence: the step's mode, its environment, then the task's."""
+    for verifier in (step.get("verifier", {}), config.get("verifier", {})):
+        mode = verifier.get("environment_mode")
+        if mode is not None:
+            return mode == "separate"
+        if "environment" in verifier:
+            return True
+    return False
+
+
+def _check_verifier_images(task_dir: Path, config: dict) -> list[Finding]:
+    """The task's verifier image or, in a multi-step task, each separate step's."""
+    names = [n for n in declared_step_names(config) if is_step_name(n)]
+    if not names:
+        return [_check_verifier_image(task_dir, config)]
+    steps = {s.get("name"): s for s in config.get("steps", []) if isinstance(s, dict)}
+    findings = []
+    for name in names:
+        if _runs_separately(config, steps[name]):
+            own = task_dir / "steps" / name / "tests" / "Dockerfile"
+            dockerfile = own if own.is_file() else task_dir / "tests" / "Dockerfile"
+            shown = dockerfile.relative_to(task_dir).as_posix()
+            findings.append(
+                _pinned_image(dockerfile, f"step {name} verifier image", shown)
+            )
+    return findings or [
+        Finding("verifier image", True, "shared verifier on every step")
+    ]
 
 
 def _check_artifacts(config: dict) -> Finding:

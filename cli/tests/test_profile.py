@@ -12,8 +12,10 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from ge_cli import _profile
+from ge_cli.main import app
 
 
 @pytest.fixture
@@ -313,3 +315,78 @@ def test_structure_rejects_a_root_instruction_standing_in_for_a_declared_step(
     toml.write_text(toml.read_text() + '\n[[steps]]\nname = "turn1"\n')
 
     assert not _by_name(_profile.check_structure(task_dir), "file instruction.md").ok
+
+
+def _step_verifiers(
+    task_dir, *, dockerfile="FROM ge-verifier:0.4.6\n", step_table=None
+):
+    """A step-scoped task with a `[ge]` profile and team-task-shaped verifiers."""
+    _step_scoped(task_dir)
+    table = step_table or (
+        '[steps.verifier]\nenvironment_mode = "separate"\n\n'
+        "[steps.verifier.environment]\ncpus = 1\n"
+    )
+    toml = task_dir / "task.toml"
+    text = toml.read_text()
+    for name in ("turn1", "turn2"):
+        text = text.replace(f'name = "{name}"\n', f'name = "{name}"\n\n{table}\n')
+    profile = f'[ge]\nprofile_version = "{_profile.PROFILE_VERSION}"\n\n[[steps]]\n'
+    toml.write_text(text.replace("[[steps]]\n", profile, 1))
+    if dockerfile is not None:
+        for name in ("turn1", "turn2"):
+            (task_dir / "steps" / name / "tests" / "Dockerfile").write_text(dockerfile)
+
+
+def test_a_floating_step_verifier_image_fails_the_profile(task_dir):
+    _step_verifiers(task_dir, dockerfile="FROM ge-verifier:latest\n")
+    finding = _by_name(_profile.check_profile(task_dir), "step turn1 verifier image")
+    assert not finding.ok
+    assert "unpinned" in finding.detail
+
+
+def test_a_separate_step_with_no_dockerfile_fails_the_profile(task_dir):
+    _step_verifiers(task_dir, dockerfile=None)
+    finding = _by_name(_profile.check_profile(task_dir), "step turn2 verifier image")
+    assert not finding.ok
+    assert "tests/Dockerfile is missing" in finding.detail
+
+
+def test_pinned_step_verifiers_need_no_root_tests_folder(task_dir):
+    _step_verifiers(task_dir, step_table="[steps.verifier.environment]\ncpus = 1\n")
+    for name in ("turn1", "turn2"):
+        finding = _by_name(
+            _profile.check_profile(task_dir), f"step {name} verifier image"
+        )
+        assert finding.ok, finding.detail
+
+
+def test_a_step_set_to_shared_needs_no_image_despite_a_task_level_environment(task_dir):
+    _step_verifiers(
+        task_dir,
+        dockerfile=None,
+        step_table='[steps.verifier]\nenvironment_mode = "shared"\n',
+    )
+    toml = task_dir / "task.toml"
+    toml.write_text(
+        toml.read_text().replace(
+            "[verifier]\ntimeout_sec = 600.0\n",
+            "[verifier]\ntimeout_sec = 600.0\n\n[verifier.environment]\ncpus = 1\n",
+        )
+    )
+    assert _by_name(_profile.check_profile(task_dir), "verifier image").ok
+
+
+def test_a_step_falls_back_to_the_dockerfile_at_the_task_root(task_dir):
+    _step_verifiers(task_dir, dockerfile=None)
+    (task_dir / "tests").mkdir()
+    (task_dir / "tests" / "Dockerfile").write_text("FROM ge-verifier:0.4.6\n")
+    assert _by_name(_profile.check_profile(task_dir), "step turn1 verifier image").ok
+
+
+def test_validate_reports_each_steps_verifier_image(task_dir):
+    _step_verifiers(task_dir)
+    result = CliRunner().invoke(
+        app, ["task", "validate", str(task_dir), "--skip-run", "--skip-quality"]
+    )
+    assert "PASS  step turn1 verifier image" in result.output
+    assert "FAIL  verifier image" not in result.output
