@@ -1,0 +1,28 @@
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/runner-receipts-from-history"
+  at: "2026-11-09T11:48:24Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/api/src/ge_api/temporal_client.py (_retained_receipt and runner_publication) and services/orchestrator/src/ge_orchestrator/main.py (which worker serves the dataset queue); the rest of each note was not re-read."
+  details: "Runner receipts are now read from the publication workflow's Temporal history, so verifying one needs no worker on its queue."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/runner-receipts-from-history"
+  at: "2026-11-09T11:48:24Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/api/src/ge_api/temporal_client.py (_retained_receipt and runner_publication) and services/orchestrator/src/ge_orchestrator/main.py (which worker serves the dataset queue); the rest of each note was not re-read."
+  details: "Runner receipts are now read from the publication workflow's Temporal history, so verifying one needs no worker on its queue."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/runner-receipts-from-history"
+  at: "2026-11-09T11:48:24Z"
+  kind: reread
+  status: pass
+  method: "Read each changed paragraph against services/api/src/ge_api/temporal_client.py (_retained_receipt and runner_publication) and services/orchestrator/src/ge_orchestrator/main.py (which worker serves the dataset queue); the rest of each note was not re-read."
+  details: "Runner receipts are now read from the publication workflow's Temporal history, so verifying one needs no worker on its queue."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/runner-receipts-from-history"
+  at: "2026-11-09T11:49:52Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because temporal-orchestration.md changed. Searched capacity-model.md for runner publication, runner receipt, publication receipt, dataset queue and ge-dataset-publish: no matches. The rest of the note was not read."
+  details: "Attestation only: no text changes; runner receipts are read from Temporal history."
