@@ -59,6 +59,8 @@ resource "google_cloud_run_v2_job" "plugin_run" {
         resources {
           limits = {
             # A web build in a fixer's sandbox died at 8 GiB on 2026-11-09 (analysis c3f9ef74).
+            # Review (Greptile): Terraform ignores this on the existing job, which gcloud set to
+            # these limits; a release changes only its image, so they stay. A new job starts here.
             cpu    = "4"
             memory = "16Gi"
           }

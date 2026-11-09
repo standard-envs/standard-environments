@@ -64,14 +64,22 @@ def test_a_duplicate_on_a_closed_or_unrelated_pull_request_is_treated_as_real(tm
     assert decide(tmp_path, body, verdict="duplicate", covered_by=7).verdict == "real"
 
 
-def test_already_fixed_stands_on_a_merged_pull_request(tmp_path) -> None:
-    """A fix made by hand does not name the alert, so merged is enough."""
-    assert decide(tmp_path, {"merged": True}, verdict="already_fixed", covered_by=7).verdict == "already_fixed"
+def test_already_fixed_stands_on_a_merged_pull_request_naming_this_alert(tmp_path) -> None:
+    """Merged, and about this alert, is the proof."""
+    body = {"merged": True, "title": f"Fix Aikido {REF}", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "already_fixed"
+
+
+def test_already_fixed_on_an_unrelated_merged_pull_request_is_treated_as_real(tmp_path) -> None:
+    """Any merged number proves nothing: it must be about this alert, or the scan must be clean."""
+    body = {"merged": True, "title": "Unrelated", "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "real"
 
 
 def test_already_fixed_on_an_unmerged_pull_request_is_treated_as_real(tmp_path) -> None:
     """An unmerged change has fixed nothing."""
-    assert decide(tmp_path, {"merged": False}, verdict="already_fixed", covered_by=7).verdict == "real"
+    body = {"merged": False, "title": REF, "body": "", "head": {"ref": "x"}}
+    assert decide(tmp_path, body, verdict="already_fixed", covered_by=7).verdict == "real"
 
 
 def scan(tmp_path, rows: dict) -> None:

@@ -77,6 +77,8 @@ def alert_ref(message: Message, sender: Sender) -> str | None:
 
 def issue_of(message: Message, sender: Sender, ref: str | None) -> str | None:
     """The key every alert about one problem shares: its source and the issue it names."""
+    # Review (Gitar, 2026-11-09): an email with no key does skip the log, but all 69 recorded
+    # events have one, so a fallback key would guard a case production has not shown.
     value = ref
     if sender.issue_pattern:
         found = re.search(sender.issue_pattern, message.headers.get("subject", ""))

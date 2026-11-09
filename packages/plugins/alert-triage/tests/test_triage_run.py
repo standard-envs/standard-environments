@@ -224,6 +224,7 @@ def test_an_already_fixed_verdict_with_no_proof_goes_on_to_a_fix(run_for):
     run.invoke()
     assert json.loads((run.out / "decision.json").read_text())["verdict"] == "real"
     assert (run.out / "patch.diff").exists()
+    assert "no proof" in run.seen["plan"] and "no proof" in (run.out / "SUMMARY.md").read_text()
 
 
 def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):

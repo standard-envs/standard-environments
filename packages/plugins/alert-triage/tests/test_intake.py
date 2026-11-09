@@ -405,3 +405,15 @@ def test_a_google_policy_closed_as_handled_can_fire_again_the_next_day(ingest, m
     batch = ingest(_context(issues={GCP_POLICY: record}), [NOTICE])
 
     assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("state", "runs"), [("open", False), ("merged", False), ("closed", True)])
+def test_an_issue_closed_as_covered_by_a_pull_request_follows_that_pull_request(
+    ingest, mailbox, pull_is, state, runs
+) -> None:
+    """Handled because a pull request covers it holds only while that pull request stands."""
+    pull_is(state)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(label="triage/no-action")}), [NOTICE])
+
+    assert bool(batch.events) is runs

@@ -3,16 +3,23 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
 from langchain_core.tools import BaseTool
 
+from ..layout import TRIAGE
 from .decision import TriageDecision
 from .gate import DECISION_FILE, LOCKED_COPIES_FILE
 
 PULL_TOOL = "pull_request_read"
+#: Goes at the top of the plan, which was written to justify changing nothing.
+UNPROVEN = (
+    "Triage judged this alert already handled, but there was no proof of that. Treat it as a live "
+    "alert: investigate it and fix it, even where the plan below says no change is needed."
+)
 
 
 async def _pull(tools: Sequence[BaseTool], repo: str, number: int) -> dict[str, Any] | None:
@@ -21,10 +28,9 @@ async def _pull(tools: Sequence[BaseTool], repo: str, number: int) -> dict[str, 
     if tool is None:
         return None
     owner, name = repo.split("/")
-    call = {"type": "tool_call", "name": PULL_TOOL, "id": PULL_TOOL}
     args = {"method": "get", "owner": owner, "repo": name, "pullNumber": number}
     try:
-        reply = await tool.ainvoke({**call, "args": args})
+        reply = await tool.ainvoke({"type": "tool_call", "name": PULL_TOOL, "id": PULL_TOOL, "args": args})
         content = reply.content if hasattr(reply, "content") else reply
         body: dict[str, Any] = json.loads(content[0]["text"] if isinstance(content, list) else content)
     except Exception:  # an unreadable pull request proves nothing
@@ -42,15 +48,21 @@ def _scan_is_clean(out: Path, packages: Sequence[str]) -> bool:
     return all(rows is not None and not any(row["vulnerable"] for row in rows) for rows in named)
 
 
+def _names_alert(body: dict[str, Any], ref: str) -> bool:
+    """Whether a pull request's title, body or branch names this alert."""
+    text = " ".join(str(body.get(key, "")) for key in ("title", "body"))
+    head = body.get("head")
+    branch = str(head.get("ref", "")) if isinstance(head, dict) else ""
+    return ref in f"{text} {branch}"
+
+
 async def _proven(decision: TriageDecision, out: Path, tools: Sequence[BaseTool], repo: str, ref: str) -> bool:
-    """Whether the verdict holds: an open pull request naming this alert, or a merged fix or clean scan."""
+    """Whether the verdict holds: an open or merged pull request naming this alert, or a clean scan."""
     body = await _pull(tools, repo, decision.covered_by) if decision.covered_by else None
+    named = body is not None and _names_alert(body, ref)
     if decision.verdict == "duplicate":
-        text = " ".join(str((body or {}).get(key, "")) for key in ("title", "body"))
-        head = (body or {}).get("head")
-        branch = str(head.get("ref", "")) if isinstance(head, dict) else ""
-        return body is not None and body.get("state") == "open" and ref in f"{text} {branch}"
-    return bool(body and body.get("merged")) or _scan_is_clean(out, decision.packages)
+        return named and body is not None and body.get("state") == "open"
+    return (named and body is not None and bool(body.get("merged"))) or _scan_is_clean(out, decision.packages)
 
 
 async def settle(
@@ -62,4 +74,8 @@ async def settle(
     note = f"{decision.reason} (No proof it was already handled, so it is treated as real.)"
     changed = decision.model_copy(update={"verdict": "real", "reason": note})
     (out / DECISION_FILE).write_text(changed.model_dump_json(indent=1))
+    report = out / TRIAGE
+    if report.exists():
+        plan = re.compile(r"^## Plan[ \t]*$", re.MULTILINE)
+        report.write_text(plan.sub(lambda heading: f"{heading.group(0)}\n\n{UNPROVEN}", report.read_text(), count=1))
     return changed
