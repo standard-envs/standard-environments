@@ -14,12 +14,16 @@ from ge_core.task_tree import TaskPath
 
 
 def agent_outputs_recorded(payload: Mapping[str, Any]) -> bool:
-    """True when every agent run of the trial recorded a result: each step's for a
-    multi-step trial (Harbor leaves the top level null there), else the trial's own."""
+    """True when every agent run of the trial recorded a result: each step that ran an
+    agent for a multi-step trial (Harbor leaves the top null), else the trial's own."""
     steps = payload.get("step_results")
     if isinstance(steps, list) and steps:
         return all(
-            isinstance(step, Mapping) and step.get("agent_result") is not None
+            isinstance(step, Mapping)
+            and (
+                step.get("agent_result") is not None
+                or step.get("agent_skipped") is True
+            )
             for step in steps
         )
     return payload.get("agent_result") is not None

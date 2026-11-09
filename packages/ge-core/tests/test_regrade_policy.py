@@ -79,6 +79,16 @@ def test_a_step_without_an_agent_result_is_not_recorded() -> None:
     assert not agent_outputs_recorded(payload)
 
 
+def test_a_step_whose_agent_was_skipped_needs_no_agent_result() -> None:
+    """A step whose setup.sh said no agent work ran no agent, so nothing is missing."""
+    skipped = {**_step("report", None), "agent_skipped": True}
+    payload = {
+        "agent_result": None,
+        "step_results": [_step("call_01", {"n_input_tokens": 10}), skipped],
+    }
+    assert agent_outputs_recorded(payload)
+
+
 def test_a_single_step_trial_reads_the_top_level_agent_result() -> None:
     """A trial without steps keeps today's rule."""
     assert agent_outputs_recorded({"agent_result": {"n_input_tokens": 1}})

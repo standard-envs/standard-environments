@@ -1,0 +1,57 @@
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note and diagram against open-code-review-evals 407d157, the generated ge-d07 task, the fork at 6b070c1, Harbor c85b1c7d and a real nop trial's result.json. Not re-read: the code-review grader internals, which this change copies unchanged."
+  details: "The note and diagram now describe one Harbor step and one fresh agent per OCR model call in place of the launch wrapper."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:37Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against packages/ge-core/pyproject.toml at c85b1c7d and the diff of harbor-patches PR 81. The rest of the note was not re-read."
+  details: "Adds the 2026-11-09 pin move for steps with no agent work."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:38Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Rules that keep it honest' list against classify_agent_phase, agent_outputs_recorded and trial_policy.agent_output. The rest of the note was not re-read."
+  details: "Adds the rule that a step with agent_skipped is not a missing agent."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trial_policy.py is a listed source. Searched the body for agent_output, trial_policy and agent_result; only the source list names the file, and the changed rule is not described here. The note was not read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."

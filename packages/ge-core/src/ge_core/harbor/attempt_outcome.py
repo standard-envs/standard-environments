@@ -145,8 +145,16 @@ def classify_agent_phase(
         return None
     steps = trial_result.get("step_results")
     records = (
-        steps if graded_error and isinstance(steps, list) and steps else [trial_result]
+        [
+            s
+            for s in steps
+            if not (isinstance(s, Mapping) and s.get("agent_skipped") is True)
+        ]
+        if graded_error and isinstance(steps, list) and steps
+        else [trial_result]
     )
+    if not records:
+        return None
     counts: list[Any] = []
     for record in records:
         if not isinstance(record, Mapping):

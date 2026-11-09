@@ -1485,8 +1485,8 @@ requires-dist = [
     { name = "google-cloud-secret-manager", specifier = "==2.30.0" },
     { name = "google-cloud-storage", specifier = "==3.13.1" },
     { name = "google-crc32c", specifier = "==1.8.0" },
-    { name = "harbor", extras = ["dspy"], git = "https://github.com/davidbzyk/harbor-patches?rev=a60b492711a5d8d25d2b39daa2fe41f37baaf05b" },
-    { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a60b492711a5d8d25d2b39daa2fe41f37baaf05b" },
+    { name = "harbor", extras = ["dspy"], git = "https://github.com/davidbzyk/harbor-patches?rev=c85b1c7d3bfe7b218b48404316feb1acd4403fbf" },
+    { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=c85b1c7d3bfe7b218b48404316feb1acd4403fbf" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "jsonschema", specifier = "==4.26.0" },
     { name = "langchain-anthropic", marker = "extra == 'langgraph-runner'", specifier = "==1.7.6" },
@@ -1568,7 +1568,7 @@ requires-dist = [
     { name = "duckdb", marker = "extra == 'database'", specifier = "==1.5.5" },
     { name = "ge-core", editable = "packages/ge-core" },
     { name = "ge-criteria", extras = ["spreadsheet", "documents", "database", "structured"], marker = "extra == 'all'", editable = "packages/ge-criteria" },
-    { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a60b492711a5d8d25d2b39daa2fe41f37baaf05b" },
+    { name = "harbor-rewardkit", git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=c85b1c7d3bfe7b218b48404316feb1acd4403fbf" },
     { name = "icalendar", marker = "extra == 'structured'", specifier = "==7.2.2" },
     { name = "jsonpath-ng", marker = "extra == 'structured'", specifier = "==1.8.0" },
     { name = "jsonschema", marker = "extra == 'structured'", specifier = "==4.26.0" },
@@ -2175,7 +2175,7 @@ wheels = [
 [[package]]
 name = "harbor"
 version = "0.24.0"
-source = { git = "https://github.com/davidbzyk/harbor-patches?rev=a60b492711a5d8d25d2b39daa2fe41f37baaf05b#a60b492711a5d8d25d2b39daa2fe41f37baaf05b" }
+source = { git = "https://github.com/davidbzyk/harbor-patches?rev=c85b1c7d3bfe7b218b48404316feb1acd4403fbf#c85b1c7d3bfe7b218b48404316feb1acd4403fbf" }
 dependencies = [
     { name = "dirhash" },
     { name = "fastapi" },
@@ -2210,7 +2210,7 @@ dspy = [
 [[package]]
 name = "harbor-rewardkit"
 version = "0.2.1"
-source = { git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=a60b492711a5d8d25d2b39daa2fe41f37baaf05b#a60b492711a5d8d25d2b39daa2fe41f37baaf05b" }
+source = { git = "https://github.com/davidbzyk/harbor-patches?subdirectory=packages%2Frewardkit&rev=c85b1c7d3bfe7b218b48404316feb1acd4403fbf#c85b1c7d3bfe7b218b48404316feb1acd4403fbf" }
 dependencies = [
     { name = "litellm" },
 ]
