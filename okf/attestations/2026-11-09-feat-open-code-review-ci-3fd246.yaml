@@ -1,0 +1,7 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/feat-open-code-review-ci"
+  at: "2026-11-09T04:35:50Z"
+  kind: reread
+  status: pass
+  method: "Read the new section against .github/workflows/open-code-review.yml and action.yml at davidbzyk/open-code-review@bc7b189, and CI runs 42561837460 and 42562286837. The rest of the note was not re-read; the diff adds a section and touches no existing text."
+  details: "Added the Open Code Review section: when it runs, the fork's agent-cli protocol, its own poster, and what a session can reach."

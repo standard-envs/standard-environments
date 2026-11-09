@@ -15,7 +15,7 @@ jobs:
     # code-review.yml's guards: forks, Dependabot and alert-triage's `bot/` branches get no secrets.
     if: >-
       vars.OPEN_CODE_REVIEW_ENABLED == 'true' &&
-      (!github.event.pull_request.draft || github.event.pull_request.head.ref == 'feat/open-code-review-ci') &&
+      !github.event.pull_request.draft &&
       !startsWith(github.event.pull_request.head.ref, 'bot/') &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.user.login != 'dependabot[bot]'
@@ -25,8 +25,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
+      # agy has replaced a pinned binary during a run; only the value true turns that off.
+      AGY_CLI_DISABLE_AUTO_UPDATE: "true"
       # Each model call is one headless session of this command, on the CLI's own subscription
-      # login. The session has a shell, the login and network, which is why the guards above matter.
+      # login. The session has a shell, the login and network, so `if:` admits only this repository's branches.
       OCR_AGENT_CLI_COMMAND: >-
         "$HOME/.local/bin/agy" --dangerously-skip-permissions --print-timeout 24h
         --output-format stream-json --add-dir "$PWD" --model {model} --prompt={prompt} </dev/null
@@ -61,27 +63,3 @@ jobs:
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
           github_token: ${{ github.token }}
-      - name: TEMPORARY prove the token removal and login behaviour
-        if: always()
-        env:
-          AGY_OAUTH_TOKEN_B64: ${{ secrets.AGY_OAUTH_TOKEN_B64 }}
-          PR_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          git config --local --get-regexp 'includeif|extraheader' | cut -d' ' -f1 || echo "no persisted credentials in .git/config"
-          echo "working tree is the PR head: $([ "$(git rev-parse HEAD)" = "$PR_HEAD" ] && echo yes || echo no)"
-          python3 - <<'PY'
-          import base64, json, os
-          saved = base64.b64decode(os.environ["AGY_OAUTH_TOKEN_B64"]).decode()
-          now = open(os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token")).read()
-          print("login file changed:", saved.strip() != now.strip())
-          try:
-              a, b = json.loads(saved), json.loads(now)
-          except ValueError:
-              print("login file is not JSON")
-          else:
-              def tok(d):
-                  return d.get("token", d)
-              print("keys:", sorted(tok(a)))
-              for k in ("refresh_token", "access_token", "expiry"):
-                  print(k, "changed:", tok(a).get(k) != tok(b).get(k))
-          PY
