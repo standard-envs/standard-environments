@@ -221,12 +221,18 @@ def _state(result: dict[str, Any]) -> dict[str, Any]:
     ids=json.dumps,
 )
 async def test_a_task_search_reads_the_same(
-    session, users, bundle_storage, tmp_path, args
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    args,
+    index_catalog,
 ) -> None:
     """Rows, order, counts and paging all match, for every filter."""
     _, chat, world = await _worlds(session, bundle_storage, tmp_path)
     tools = await _turn(session, bundle_storage, chat)
 
+    await index_catalog(session)
     assert world.call("search_tasks", args) == await _app(tools, "search_tasks", args)
 
 
@@ -307,12 +313,18 @@ async def test_a_task_read_gives_the_same_metadata(
     ids=json.dumps,
 )
 async def test_a_benchmark_search_reads_the_same(
-    session, users, bundle_storage, tmp_path, args
+    session,
+    users,
+    bundle_storage,
+    tmp_path,
+    args,
+    index_catalog,
 ) -> None:
     """Order, counts and which benchmarks a filter keeps all match."""
     _, chat, world = await _worlds(session, bundle_storage, tmp_path)
     tools = await _turn(session, bundle_storage, chat)
 
+    await index_catalog(session)
     found = await _app(tools, "search_benchmarks", args)
 
     assert world.call("search_benchmarks", args) == found

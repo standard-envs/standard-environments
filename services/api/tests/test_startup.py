@@ -491,6 +491,11 @@ async def test_lifespan_closes_the_secret_store(monkeypatch, tmp_path) -> None:
 
 async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
     """Register live and worker channels with their connection lifecycle."""
+    from ge_api.services.catalog_search import (
+        CHANGED_CHANNEL,
+        READY_CHANNEL,
+        CatalogSearchHolder,
+    )
     from ge_api.services.live_changes import LIVE_CHANNEL, live_wakes
     from ge_api.services.site_counts import SITE_COUNTS_CHANNEL, SiteCountsPublisher
     from ge_api.services.task_qa_commands import COMMAND_CHANNEL, command_wakes
@@ -544,16 +549,22 @@ async def test_lifespan_listens_for_task_qa_events(monkeypatch) -> None:
         SITE_COUNTS_CHANNEL,
         LIVE_CHANNEL,
         QUEUE_CHANNEL,
+        CHANGED_CHANNEL,
+        READY_CHANNEL,
     }
     assert channels[TASK_QA_EVENT_CHANNEL] == task_qa_wakes.receive
     assert channels[COMMAND_CHANNEL] == command_wakes.receive
     assert channels[LIVE_CHANNEL] == main_module._receive_live_change
     assert channels[QUEUE_CHANNEL] == worker_wakes.receive
-    assert seen["on_reconnect"] == (
+    assert seen["on_reconnect"][:3] == (
         live_wakes.resync,
         command_wakes.resync,
         worker_wakes.resync,
     )
+    # A reconnect may have lost a catalog notice, so search re-reads and asks too.
+    assert seen["on_reconnect"][3].__func__ is CatalogSearchHolder.resync
+    assert channels[CHANGED_CHANNEL].__func__ is CatalogSearchHolder.receive_changed
+    assert channels[READY_CHANNEL].__func__ is CatalogSearchHolder.receive_ready
     assert seen["on_disconnect"] == (command_wakes.resync, worker_wakes.disconnect)
     # The landing's counts recount on catalog notifications through the same connection.
     assert channels[SITE_COUNTS_CHANNEL].__func__ is SiteCountsPublisher.receive

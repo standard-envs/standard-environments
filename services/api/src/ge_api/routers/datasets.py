@@ -78,6 +78,7 @@ from ge_api.services.dataset_filters import (
     controlled_filter_keys,
     matching_members,
     publication_conditions,
+    with_text_task_ids,
 )
 from ge_api.services.dataset_groups import (
     DatasetGroupForbidden,
@@ -197,6 +198,7 @@ async def dataset_facets(
     filters: Filters,
 ) -> DatasetFacets:
     """Count facets from shared visible members and their pinned legacy labels."""
+    filters = await with_text_task_ids(filters)
     queries = []
     members_by_filter: dict[PublicationFilters, sa.CTE] = {}
     for axis in (TaxonomyAxis.DOMAIN, TaxonomyAxis.CAPABILITY):

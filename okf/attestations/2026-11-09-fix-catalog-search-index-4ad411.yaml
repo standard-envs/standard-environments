@@ -1,0 +1,157 @@
+- note: "okf/architectures/task-qa.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/architectures/benchmark-builder-evals.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: reread
+  status: pass
+  method: "Read each passage this PR changes against the code: plugin_session.py Broker.tool and routers/task_qa.py _until_caller_leaves; workflows/catalog_search.py and temporal_control.start_catalog_search_build; evals world/catalog.py _matches and _index_rank; services/catalog_search.py and catalog_search_build.py; dataset_filters.py and task_catalog_search.py search paths. The rest of each note was not re-read."
+  details: "Catalog text search moved to a Tantivy index built by one workflow; a timed-out tool call is reported once; a caller that leaves cancels its tool call."
+- note: "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T22:29:31Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because main.py, tasks.py, db/tables/__init__.py, pyproject.toml, uv.lock or temporal_control.py changed. Searched these notes for channel lists, tmpfs, GE_DATA_DIR, search and q; none describes what this PR changes. Their bodies were not read."

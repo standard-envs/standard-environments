@@ -42,7 +42,8 @@ check reads it. A reply with no such line counts as not accepting the list.
 
 `world/catalog.py` answers each operation over a SQLite file. `generate.py` hands it the app's page
 size, chunk size, window and form rules; the status names and refusal text it repeats are held to the
-app's by the parity test below. A reply advances the turn counter, which is all `not_confirmed` reads,
+app's by the parity test below. A text search needs every word of `q`, and it orders pages the way the
+app's search index does (`okf/architectures/catalog-search-index.md`). A reply advances the turn counter, which is all `not_confirmed` reads,
 as in the app. The MCP layer's own argument check is off, so an operation the agent does not have
 reaches the log. A trial whose simulated user or judge failed writes no reward, so it comes back void
 rather than as a zero. `RewardFileNotFoundError` is not retried automatically, and Retry failed reruns it.

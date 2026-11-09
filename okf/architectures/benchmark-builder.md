@@ -8,6 +8,7 @@ tags: [architecture, plugins, custom-benchmarks]
 sources:
   - "okf/architectures/task-qa.md"
   - "okf/datasets/custom-benchmarks.md"
+  - "okf/architectures/catalog-search-index.md"
 depends_on: []
 covers:
   - "services/api/src/ge_api/services/benchmark_builder_tools.py"
@@ -51,30 +52,30 @@ broker checks on every call.
 `task_catalog_search.search_catalog` reads members of current publications, joined on the pinned
 digest. It takes no principal: `public_catalog_task` requires `visibility = benchmark` and no
 successor, so an admin's own and private tasks stay out and an admin sees what an ordinary user would.
-A task in two current benchmarks counts once, under the first by name. It shares its taxonomy and
-text conditions with dataset listing (`dataset_filters`).
+A task in two current benchmarks counts once, under the first by name.
 
-Finding the matches is the slow part of a search over the whole catalog, so one statement returns both
-the per-benchmark counts and the page. Every filter is a set Postgres can join instead of a check per
-task. `taxonomy_match` is one select, because a `UNION`'s output has no statistics and two filters
-then planned past 15 seconds. `task_text_set` is `task_text_match` as a set; dataset listing keeps the
-per-row form, because it sits under an `OR` with benchmark metadata, where an `IN` that outgrows
-`hash_mem` scans the whole set once per task.
+A `q` is answered by the catalog search index (`okf/architectures/catalog-search-index.md`), and the
+counts and the page come from that one result. Postgres then reads only the page's rows, which is where
+`public_catalog_task` catches a task made private since the index was built. A search with no `q` still
+runs as SQL: one statement returns the per-benchmark counts and the page, and every filter is a set
+Postgres can join instead of a check per task. `taxonomy_match` is one select, because a `UNION`'s output
+has no statistics and two filters then planned past 15 seconds.
 
 Each `max_*` filter bounds a `declared_*` column, listed in `LIMIT_COLUMNS`; the bounds are the agent's
 numbers and none is written in code. A limit a task does not declare is unknown, so a bound leaves
 that task out. The exception is GPUs, where no declaration means none. `no_required_keys` leaves out a
 task with an unindexed name list as well. Search excludes tasks failing admission unless asked,
 through `admitted_by_columns`, a SQL form of `run_readiness`'s image and accepted branches that treats
-a generated task as not admitted. Order is an md5 of the task id and a digest of the seed, so a page is a fair sample of its
-matches and not the newest ingest. A session's id is the default seed.
+a generated task as not admitted. Order is a hash of the task id mixed with a digest of the seed (an md5
+when there is no `q`), so a page is a fair sample of its matches and not the newest ingest. A session's
+id is the default seed.
 
-The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). A `q`
-also matches `search_text`, but only in a field's value: every document has a `software` line, so
-matching line names would return them all for that word. `search_benchmarks` asks for the same match through `search_metadata`, so a metadata-only match
-counts there too. Benchmark counts do not apply admission, for column matches either, so one can
-exceed what a default `search_tasks` returns when a member fails admission. The dataset listing page
-leaves that flag off and is unchanged. `grep_tasks`
+The builder reads `task_metadata_documents` (`okf/architectures/task-metadata-documents.md`). Its
+searches also read generated metadata, but only a field's value: every document has a `software` line,
+so matching line names would return them all for that word. `search_benchmarks` reads the same text
+through `search_metadata`, so a metadata-only match counts there too. Benchmark counts do not apply
+admission, so one can exceed what a default `search_tasks` returns when a member fails admission. The
+dataset listing page leaves that flag off. `grep_tasks`
 adds `patterns` to the same filters: each is a case-insensitive regular expression run newline-sensitive,
 so `^mcp_servers:.*slack` holds to one field, and all of them must match. `\b` and `\B` are rewritten to
 Postgres's `\y` and `\Y`, because Postgres reads them as a backspace and a backslash and the usual
@@ -84,11 +85,12 @@ survives. Each statement of a grep runs under `GREP_TIME_LIMIT_MS` (30 s), set i
 back after it, so the rest of the turn keeps its own setting; one past the limit answers 422 naming the
 patterns. Postgres only backtracks on a back-reference, so that is what reaches the limit: three took
 9.5 s over all 152,842 real records and four passed 30 s, while an ordinary pattern took 0.71 s at most
-with no index. A `q` runs an escaped literal, which holds no back-reference, so it has no limit. The
-page is `PAGE_SIZE` rows, the same as a search's. Both reads use the trigram index on `search_text`,
-because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves. A `q` also
-tests the bare word, which is what the index narrows by: on its own, the field pattern had it return
-163,078 of 163,465 production documents to recheck.
+with no index. The page is `PAGE_SIZE` rows, the same as a search's. A grep uses the trigram index on
+`search_text`, because `regexp_match(..., flags="i")` renders as `~*`, the operator `gin_trgm_ops` serves.
+
+A tool call the API takes too long to answer is reported to the agent once and never sent again, and
+the route cancels the handler when the broker goes away, which cancels its query. A connection failure
+still counts as an API that is away, as during a deploy.
 
 ## The list and the build
 
@@ -149,6 +151,12 @@ tab.
   the list is what they want; any other reply gets a revised list. There is no confirm button.
 - Grep cannot find a task with no generated metadata, including a new version of a public task until
   the next import. Ordinary search still returns it, with its author's summary and no `metadata` block.
+- Several words in `q` find tasks holding all of them, in any order. Before, the whole string had to
+  appear as one phrase.
+- A search that times out is reported to the agent and not retried, in every builder chat on every
+  harness, since the broker enforces it and none of it reads the lane.
+- If an API container has no usable index, a search says it is unavailable instead of scanning the
+  database.
 - A grep that runs past 30 s stops and tells the agent which patterns did it, in every builder chat on
   every harness, since the broker tool enforces it and none of it reads the lane.
 - A search result shows the model-written summary when one exists. It can be wrong, and the agent

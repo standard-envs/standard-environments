@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -215,8 +215,31 @@ async def runtime_event(
     return {"accepted": True}
 
 
+async def _disconnected(request: Request) -> None:
+    """Wait for the caller to go away; each message is the server's own event."""
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+
+
+async def _until_caller_leaves(request: Request, work: Coroutine[Any, Any, Any]) -> Any:
+    """Await *work*; a caller that leaves cancels it, and with it any running query."""
+    task = asyncio.ensure_future(work)
+    gone = asyncio.ensure_future(_disconnected(request))
+    try:
+        await asyncio.wait({task, gone}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        gone.cancel()
+        if not task.done():
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+    if task.cancelled():
+        raise HTTPException(499, "The caller left before the tool call finished")
+    return task.result()
+
+
 @router.post("/runtime/{session_id}/{generation}/tools")
-async def runtime_tool(
+async def runtime_tool_while_listening(
+    request: Request,
     session_id: UUID,
     generation: int,
     body: QaToolCall,
@@ -225,6 +248,25 @@ async def runtime_tool(
     config: ApiConfig,
     github: OptionalGithub,
     x_qa_capability: Annotated[str, Header()],
+) -> Any:
+    """One tool call for as long as the broker that sent it is listening."""
+    return await _until_caller_leaves(
+        request,
+        runtime_tool(
+            session_id, generation, body, db, services, config, github, x_qa_capability
+        ),
+    )
+
+
+async def runtime_tool(
+    session_id: UUID,
+    generation: int,
+    body: QaToolCall,
+    db: DbSession,
+    services: CoreServices,
+    config: ApiConfig,
+    github: OptionalGithub,
+    x_qa_capability: str,
 ) -> Any:
     """A container capability grants only this active turn's registered tool set."""
     row = await broker_session(db, session_id, generation, x_qa_capability, lock=False)

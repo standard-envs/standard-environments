@@ -322,6 +322,18 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
             start_signal_args=[True] if run_finished else [],
         )
 
+    async def start_catalog_search_build(self) -> None:
+        """Start the one catalog search build, or ask the running one for one more."""
+        client = await self._client()
+        await client.start_workflow(
+            "CatalogSearchIndexWorkflow",
+            {},
+            id="catalog-search-index",
+            task_queue=self._settings.control_task_queue,
+            id_conflict_policy=WorkflowIDConflictPolicy.USE_EXISTING,
+            start_signal="ask",
+        )
+
     async def start_analyze_follow(
         self, kind: str, owner_id: UUID, changes: list[tuple[str, str, list[str]]]
     ) -> None:

@@ -27,6 +27,9 @@ ALLOWED = {
     "workflows/analyze_rebuild.py:AnalyzeBoardRebuildWorkflow._wait_out_the_gap": (
         "one owner's rebuild gap after a pass, so job ends in it share the next pass"
     ),
+    "workflows/catalog_search.py:CatalogSearchIndexWorkflow.run": (
+        "one builder's gap after a catalog change, so a burst shares one snapshot"
+    ),
     "service.py:JobService._sweep_bundle_cache_later": (
         "one deferred cache sweep per worker after a throttled burst"
     ),

@@ -7,8 +7,13 @@ in a root conftest, and putting it there would load this module for every suite
 in the monorepo -- including packages that have nothing to do with the API.
 """
 
+from types import SimpleNamespace
+from uuid import uuid4
+
 import pytest
 
+from ge_api.services.catalog_search import CatalogIndex, set_catalog_search
+from ge_api.services.catalog_search_build import read_catalog_into
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
     _reset_settings_cache,
     anyio_backend,
@@ -140,3 +145,19 @@ def fake_catalogs(request):
 
     yield install
     app.dependency_overrides.pop(get_model_catalogs, None)
+
+
+@pytest.fixture
+def index_catalog(tmp_path_factory):
+    """Build the real search index from what a test's session sees, and serve it."""
+    root = tmp_path_factory.mktemp("catalog-index")
+
+    async def build(db) -> None:
+        """Index the catalog as it stands; call again after changing it."""
+        target = root / uuid4().hex
+        await db.flush()
+        await read_catalog_into(db, target)
+        set_catalog_search(SimpleNamespace(index=CatalogIndex(target, target.name)))
+
+    yield build
+    set_catalog_search(None)

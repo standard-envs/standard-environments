@@ -510,6 +510,7 @@ __all__ = [
     "RepoImportTask",
     "RepoSource",
     "SiteCounts",
+    "CatalogSearchIndexVersion",
     "Skill2EnvGeneration",
     "Skill2EnvShareRequest",
     "Skill2EnvSource",
@@ -547,6 +548,7 @@ __all__ = [
     "ZeroPublicationRevision",
 ]
 
+from ge_api.db.tables.catalog_search import CatalogSearchIndexVersion
 from ge_api.db.tables.leaderboard_model_groups import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,

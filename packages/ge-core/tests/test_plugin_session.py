@@ -1035,3 +1035,80 @@ def test_an_api_key_generation_with_no_gateway_address_is_refused(
         )
 
     assert seen == [] and not list(tmp_path.glob(".plugin-api-key"))
+
+
+def _broker_answering(respond) -> runtime.Broker:
+    """A broker whose API answers through *respond*."""
+    broker = runtime.Broker(order(), "capability")
+    broker.client = httpx.AsyncClient(
+        base_url="https://api.invalid/", transport=httpx.MockTransport(respond)
+    )
+    return broker
+
+
+async def test_a_tool_call_that_times_out_is_reported_once():
+    """The agent hears about it, and the search is never sent a second time."""
+    calls = []
+
+    def respond(request):
+        """The API took the request and never answered."""
+        calls.append(request)
+        raise httpx.ReadTimeout("slow", request=request)
+
+    broker = _broker_answering(respond)
+    try:
+        result = await broker.tool({"name": "search_tasks"})
+    finally:
+        await broker.client.aclose()
+
+    assert result == {
+        "error": "The tool call timed out and was not retried.",
+        "status": 504,
+    }
+    assert len(calls) == 1
+
+
+async def test_a_tool_call_the_api_never_received_is_still_retried(monkeypatch):
+    """A connection failure is an API that is away, as during a deploy."""
+    calls = []
+
+    def respond(request):
+        """Refuse the connection once, then answer."""
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ConnectError("down", request=request)
+        return httpx.Response(200, json={"ok": True})
+
+    async def no_wait(_seconds):
+        """Skip the backoff."""
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", no_wait)
+    broker = _broker_answering(respond)
+    try:
+        assert await broker.tool({"name": "search_tasks"}) == {"ok": True}
+    finally:
+        await broker.client.aclose()
+    assert len(calls) == 2
+
+
+async def test_other_broker_calls_still_retry_a_read_timeout(monkeypatch):
+    """Events keep a stable identity, so resending one is safe."""
+    calls = []
+
+    def respond(request):
+        """Time out once, then answer."""
+        calls.append(request)
+        if len(calls) == 1:
+            raise httpx.ReadTimeout("slow", request=request)
+        return httpx.Response(200, json={"accepted": True})
+
+    async def no_wait(_seconds):
+        """Skip the backoff."""
+
+    monkeypatch.setattr(runtime.asyncio, "sleep", no_wait)
+    broker = _broker_answering(respond)
+    try:
+        assert await broker.post("events", {}) == {"accepted": True}
+    finally:
+        await broker.client.aclose()
+    assert len(calls) == 2

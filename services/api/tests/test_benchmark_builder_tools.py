@@ -171,7 +171,11 @@ async def test_search_tasks_keeps_one_order_across_a_sessions_pages(
     assert first["items"] == again["items"]
 
 
-async def test_search_benchmarks_counts_matching_members(session, users) -> None:
+async def test_search_benchmarks_counts_matching_members(
+    session,
+    users,
+    index_catalog,
+) -> None:
     """A benchmark found through its tasks says how many of them matched."""
     dataset = await _publication(session, name="ledgers", seed="m", task_count=2)
     match = await _member(session, dataset, ordinal=0, seed="m")
@@ -179,10 +183,27 @@ async def test_search_benchmarks_counts_matching_members(session, users) -> None
     match.title = "Quarterly reconciliation"
     await session.flush()
 
+    await index_catalog(session)
     found = await _tools(session).call("search_benchmarks", {"q": "quarterly"})
 
     assert [row["name"] for row in found["items"]] == ["ledgers"]
     assert found["items"][0]["matching_task_count"] == 1
+
+
+async def test_search_benchmarks_finds_a_benchmark_by_its_own_description(
+    session, users, index_catalog
+) -> None:
+    """A word in the benchmark's text counts each of its tasks, in any word order."""
+    dataset = await _publication(session, name="ledgers", seed="own", task_count=2)
+    await _member(session, dataset, ordinal=0, seed="own")
+    await _member(session, dataset, ordinal=1, seed="own")
+    await session.flush()
+    await index_catalog(session)
+
+    found = await _tools(session).call("search_benchmarks", {"q": "corpus ledgers"})
+
+    assert [row["name"] for row in found["items"]] == ["ledgers"]
+    assert found["items"][0]["matching_task_count"] == 2
 
 
 async def test_read_task_marks_its_text_untrusted(session, users) -> None:
@@ -263,7 +284,11 @@ async def test_search_tasks_keeps_the_authors_summary_without_metadata(
     assert (row["summary"], row["metadata"]) == ("An author's one-liner", None)
 
 
-async def test_search_benchmarks_counts_what_metadata_finds(session, users) -> None:
+async def test_search_benchmarks_counts_what_metadata_finds(
+    session,
+    users,
+    index_catalog,
+) -> None:
     """The per-benchmark count agrees with what a task search would return."""
     dataset = await _publication(session, name="bench", seed="cnt", task_count=2)
     match = _admit(await _member(session, dataset, ordinal=0, seed="cnt"))
@@ -271,6 +296,7 @@ async def test_search_benchmarks_counts_what_metadata_finds(session, users) -> N
     describe(session, match, summary="Recover a Postgres replica")
     await session.flush()
 
+    await index_catalog(session)
     found = await _tools(session).call("search_benchmarks", {"q": "postgres"})
 
     assert [row["matching_task_count"] for row in found["items"]] == [1]

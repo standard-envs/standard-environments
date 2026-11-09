@@ -1,0 +1,119 @@
+---
+type: architecture
+title: "Catalog search index"
+description: "A Tantivy index of the public catalog, copied to each API process, so a text search reads no task text from Postgres; how it is built, stored, refreshed and rebuilt by hand."
+resource: "services/api/src/ge_api/services/catalog_search.py"
+status: draft
+tags: [architecture, search, catalog, benchmark-builder, performance]
+sources:
+  - "okf/research/catalog-search-bakeoff-2026-11-09.md"
+  - "okf/architectures/benchmark-builder.md"
+depends_on: []
+covers:
+  - "services/api/src/ge_api/services/catalog_search.py"
+  - "services/api/src/ge_api/services/catalog_search_build.py"
+  - "services/api/src/ge_api/db/tables/catalog_search.py"
+  - "services/api/migrations/versions/20261109_catalog_search.py"
+  - "services/worker/src/ge_worker/catalog_search.py"
+  - "services/worker/src/ge_worker/workflows/catalog_search.py"
+  - "services/api/tests/test_catalog_search_index.py"
+  - "services/api/tests/test_catalog_search_build.py"
+  - "services/api/tests/test_catalog_search_holder.py"
+  - "services/worker/tests/test_catalog_search_workflow.py"
+---
+
+# Catalog search index
+
+Every catalog text search answers from one lookup in a Tantivy index, and Postgres reads only the
+rows a page shows. Before this, one word made Postgres read the text of every task: a builder search
+for "biology" took 620.9 s on 2026-11-09. `okf/research/catalog-search-bakeoff-2026-11-09.md` has the
+designs measured and why this one won.
+
+## What it holds
+
+The index holds every task with `visibility = benchmark`, superseded ones included. A private task
+stays in Postgres: production has 1,055, from one contributor, and none is a benchmark member, so
+only the task list can show one, and it matches them there.
+
+A token is a whitespace-separated piece of the lowercased text, and a word from the query matches
+when it lies inside a token. A word holds no whitespace, so inside a token is the same as inside the
+text, with no special case for `c++`, `.net` or `&`. A word too long for one regex is split into
+pieces that must each appear, so there is no length limit.
+
+| Field | Text |
+|---|---|
+| `names` | Title and name. |
+| `body` | Summary, domain, category, tags and taxonomy labels. |
+| `meta` | Generated metadata values, with each line's name removed. |
+| `bench` | Name, organization and description of the task's current benchmarks. |
+
+A `SearchScope` row names the fields a path reads, and a new path is one more row. Each word must be
+found in at least one of them, and every word must be found.
+
+| Path | Fields |
+|---|---|
+| Task list | `names` |
+| Builder `search_tasks` | `names`, `body`, `meta` |
+| Benchmarks page and its facets | `names`, `body`, `bench` |
+| Builder `search_benchmarks` | all four |
+
+Filters live in the index too, so a common word needs no 100,000-row join in Postgres. A raw `facet`
+field holds taxonomy, benchmark and flag terms, and each `LIMIT_COLUMNS` row gets a numeric field. The
+builder takes their values from the same SQL the unindexed path uses (`admitted_by_columns`,
+`LIMIT_COLUMNS`, the legacy taxonomy rule). Facets and the task list pass the found IDs to their own
+queries instead, and the benchmark list and `search_tasks` count from the result.
+
+Files beside Tantivy's, memory-mapped and keyed by document number, hold task IDs, an order hash and
+benchmark membership. A seed mixes the stored hash into one order across pages, so a page stays a
+fair sample of its matches. This order differs from the md5 order an unindexed listing uses.
+
+## Build
+
+Catalog triggers on `tasks`, `task_metadata_documents`, `task_taxonomy_assignments`, the publication
+and membership tables, `datasets` and `skill2env_task_origins` send `catalog_search_changed`. They do
+no other work at commit. The `tasks` trigger names the columns the builder reads, and
+`test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
+
+The API starts `CatalogSearchIndexWorkflow` with a fixed ID and an `ask` signal, so there is one
+builder however many replicas ask. It waits 60 s so a burst shares one snapshot, then the
+`catalog_search_build` activity reads one repeatable-read snapshot and writes the index on the worker.
+An ask during a build causes exactly one more pass.
+
+On 2026-11-09 the production catalog of 203,095 tasks built in 28.5 s into 54.3 MB.
+
+`put_dir` stores the folder in the CAS, a row in `catalog_search_indexes` names it, and
+`catalog_search_index_ready` announces it. The worker keeps the newest two versions and deletes older
+rows and objects. An empty catalog builds byte-identical files, so a repeated digest refreshes its row.
+
+## Serving
+
+Each API process extracts the newest version under `data_dir/catalog-search/` (the container's
+tmpfs), opens it and swaps one reference. A search in flight finishes on the files it holds, and a
+failed download keeps the old version serving. The API start removes any copy an earlier process
+left there (a laptop's `.ge-data` outlives each `--reload`), then awaits one load.
+
+A notice can be lost only while LISTEN reconnects or while no API is up, so each API start and each
+listener reconnect ask for a build and re-read the newest version. No timer runs, and a failed ask
+retries with failure-only backoff. A deploy therefore costs one read-only build.
+
+With no usable index, a search answers 503 and there is no fallback to a database scan.
+
+## Rebuild by hand
+
+Send the same notice the triggers send, from any connection to the application database:
+
+```sql
+NOTIFY catalog_search_changed;
+```
+
+The build starts within about a minute. `SELECT digest, task_count, built_at FROM
+catalog_search_indexes ORDER BY built_at DESC` shows the versions.
+
+## Rules users see
+
+These apply to every builder chat on every harness, the benchmarks page and the task list.
+
+- Several words find tasks holding all of them, in any order, and each may match inside a longer word.
+- A task imported into the public catalog appears shortly after the import finishes. No time is
+  promised, and counts may lag until the next version is swapped in.
+- A container with no usable index answers that search is unavailable.
