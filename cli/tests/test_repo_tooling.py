@@ -2202,8 +2202,9 @@ def _built_in_review_receipt(result: str) -> str:
         f"```json\n{json.dumps([BUILT_IN_FINDING], indent=2)}\n```",
         "```json\n[]\n```",
         "[]",
+        "Reviewed:\n\n```python\nx = 1\n```\n\n```json\n[]\n```",
     ],
-    ids=["fenced-findings", "fenced-empty", "bare-empty"],
+    ids=["fenced-findings", "fenced-empty", "bare-empty", "earlier-code-fence"],
 )
 def test_review_receipt_accepts_the_built_in_review_findings_array(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, result: str
@@ -2235,7 +2236,7 @@ def test_review_receipt_accepts_the_built_in_review_findings_array(
 def test_review_receipt_refuses_what_is_not_a_built_in_findings_array(
     tmp_path: Path, result: str
 ) -> None:
-    """Only the built-in's documented finding shape counts as its finished report."""
+    """Only an array of objects with file, line and summary counts as its report."""
     path = tmp_path / f"{HEAD}.json"
     path.write_text(_built_in_review_receipt(result))
 

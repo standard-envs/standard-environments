@@ -23,7 +23,7 @@ _NOT_JSON = object()
 # none, as all 14 receipts saved on 2026-10-26 show.
 _PATH = re.compile(r"/[\w.@/-]+")
 # A fence opens and closes on a line of its own, so a ``` inside a string never ends it.
-_FENCE = re.compile(r"^```(?:json)?[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
+_FENCE = re.compile(r"^```[\w-]*[ \t]*\r?\n(.*?)\r?\n```[ \t]*$", re.DOTALL | re.M)
 # The review runs once and its findings are fixed after it (Git rule 8), so a
 # receipt for any commit the push contains counts, whatever it found.
 
@@ -47,6 +47,9 @@ def reviewed_head(receipt: Path, base: str) -> tuple[str | None, str]:
     if not any(m.startswith(REVIEW_MODELS) for m in used):
         return None, f"the review did not run on {' or '.join(REVIEW_MODELS)}"
     report = _report(final, events, receipt.stem)
+    # A findings array names no base and `[]` is a clean review; a failed run is refused
+    # above. A receipt catches a forgotten review and is no lock (--no-verify exists),
+    # and a stale local main only widens the diff reviewed, so no base is required here.
     if report is None and _findings_array(str(final.get("result") or "")):
         report = {"status": "complete"}
     if report is None:
@@ -267,9 +270,9 @@ def _completed(report: dict) -> bool:
 def _findings_array(text: str) -> bool:
     """Whether text is the built-in `/review` report: an array of findings, maybe empty,
     bare or fenced. It has no status or scope, so the receipt's file name binds it."""
-    fenced = _FENCE.search(text)
+    fences = _FENCE.findall(text)
     try:
-        value = json.loads(fenced[1] if fenced else text)
+        value = json.loads(fences[-1] if fences else text)
     except ValueError:
         return False
     return isinstance(value, list) and all(
