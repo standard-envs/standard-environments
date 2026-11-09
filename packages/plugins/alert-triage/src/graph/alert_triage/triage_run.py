@@ -97,7 +97,7 @@ class TriageRun:
             )
             limits = {**(config or {}), "recursion_limit": 200}
             state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
-            decision = await settle(read_decision(out), out, hub, target.repo, alert.ref)
+            decision = await settle(read_decision(out), out, hub, target.repo, alert.ref, alert.text)
         messages = list(state["messages"])
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE

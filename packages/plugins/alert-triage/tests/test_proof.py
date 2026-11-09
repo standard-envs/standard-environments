@@ -11,6 +11,7 @@ from alert_triage.triage.proof import settle
 from langchain_core.tools import StructuredTool
 
 REF = "52083655"
+ALERT_TEXT = "A new critical open-source issue was detected in Undici and qs."
 BASE = {"severity": "high", "level": "L0", "signals": ["package absent"], "affected": [], "reason": "It is handled."}
 
 
@@ -30,7 +31,7 @@ def decide(tmp_path, tool_body: dict | None, **fields) -> TriageDecision:
     """Settle a decision over a run folder and a GitHub tool answering *tool_body*."""
     decision = TriageDecision(**{**BASE, "packages": [], **fields})
     (tmp_path / "decision.json").write_text(decision.model_dump_json())
-    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF))
+    settled = asyncio.run(settle(decision, tmp_path, [pull_tool(tool_body)], "o/r", REF, ALERT_TEXT))
     assert settled is not None
     return settled
 
@@ -92,6 +93,12 @@ def test_already_fixed_stands_on_a_full_scan_with_no_vulnerable_copy(tmp_path) -
     """Every named package was scanned and none is vulnerable, including one that is absent."""
     scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": False}], "qs": []})
     assert decide(tmp_path, None, verdict="already_fixed", packages=["undici", "qs"]).verdict == "already_fixed"
+
+
+def test_a_clean_scan_of_a_package_the_alert_does_not_name_proves_nothing(tmp_path) -> None:
+    """Scanning some other name, by mistake or steered by the alert's text, must not close the alert."""
+    scan(tmp_path, {"lodash": []})
+    assert decide(tmp_path, None, verdict="already_fixed", packages=["lodash"]).verdict == "real"
 
 
 def test_already_fixed_with_a_vulnerable_copy_left_is_treated_as_real(tmp_path) -> None:

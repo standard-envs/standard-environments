@@ -38,10 +38,11 @@ async def _pull(tools: Sequence[BaseTool], repo: str, number: int) -> dict[str, 
     return body
 
 
-def _scan_is_clean(out: Path, packages: Sequence[str]) -> bool:
-    """Whether every package the alert names was scanned and no copy of it is vulnerable."""
+def _scan_is_clean(out: Path, packages: Sequence[str], alert_text: str) -> bool:
+    """Whether every package, each named in the alert itself, was scanned and no copy is vulnerable."""
     path = out / LOCKED_COPIES_FILE
-    if not packages or not path.exists():
+    text = alert_text.lower()
+    if not packages or not path.exists() or not all(name.lower() in text for name in packages):
         return False
     scans = json.loads(path.read_text())
     named = [scans.get(name) for name in packages]
@@ -65,12 +66,12 @@ async def _pull_proves(decision: TriageDecision, tools: Sequence[BaseTool], repo
 
 
 async def settle(
-    decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str
+    decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str, alert_text: str
 ) -> TriageDecision | None:
     """Return the decision to act on; an "already handled" verdict without proof becomes `real`."""
     if decision is None or decision.verdict == "real" or await _pull_proves(decision, tools, repo, ref):
         return decision
-    if decision.verdict == "already_fixed" and _scan_is_clean(out, decision.packages):
+    if decision.verdict == "already_fixed" and _scan_is_clean(out, decision.packages, alert_text):
         kept = decision.model_copy(update={"covered_by": None})
         (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))
         return kept
