@@ -1,0 +1,7 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs/gateway-keys-concise"
+  at: "2026-11-08T23:56:22Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the changed guide file. Its Initial guides section holds for settings-gateway-keys: a child of the credentials guide by parent_slug, listed after its parent in docs_seed.json, its targets bound to its own slug in DOCS_TARGETS."
+  details: "No note text changed: the change only shortens one guide's text and keeps its slug, parent, block targets and sources."
