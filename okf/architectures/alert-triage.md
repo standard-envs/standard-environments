@@ -85,7 +85,7 @@ Slack is notifications only. `before` posts one message per run to the channel i
 
 `infra/control-plane/dev/alert_triage.tf` grants the plugin job's account `secretAccessor` on four secrets, by name: `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. The secrets are created outside Terraform. It also creates `alert-triage-reader` with `roles/monitoring.viewer` and `roles/logging.viewer` and lets only the job's account mint its tokens. This is the first Terraform grant of a Secret Manager role to the job's account; `test_plugin_run_access.py` allows a secret grant to the job's account only as a per-secret accessor binding in this file, for names starting `alert-triage-`, and fails on any other. `test_infra_names.py` ties the names the code reads to the names Terraform grants.
 
-`images/plugin-run/Dockerfile` adds `git` and `github-mcp-server` v2.0.3 (SHA-256 pinned; the digest was checked against the release archive on 2026-11-08). The image was not built in this change.
+`images/plugin-run/Dockerfile` adds `git` and `github-mcp-server` v2.0.3 (SHA-256 pinned; the digest was checked against the release archive on 2026-11-08). The image was not built in this change. Every merge rebuilds this layer, so the download uses `curl --retry 8`, which keeps retrying for about four minutes when GitHub's release host fails.
 
 ## Known gaps
 

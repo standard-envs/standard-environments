@@ -53,6 +53,23 @@ def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
         assert image.dockerfile.is_file(), image.dockerfile
 
 
+def test_every_image_row_retries_its_downloads_with_doubling_backoff() -> None:
+    """A merge builds every row, so a download that gives up on one 504 stops a release;
+    curl's backoff waits about four minutes; flat retries all failed on 2026-11-09."""
+    mod = _load()
+    downloads = [
+        command
+        for image in mod.IMAGES.values()
+        for command in re.findall(
+            r"\bcurl\s+-[^;&]*", image.dockerfile.read_text().replace("\\\n", " ")
+        )
+    ]
+    assert downloads
+    for command in downloads:
+        assert "--retry 8" in command, command
+        assert "--retry-delay" not in command, command
+
+
 def test_the_plugin_run_image_builds_on_the_same_versions_control_plane(
     tmp_path: Path,
 ) -> None:
