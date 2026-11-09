@@ -116,6 +116,9 @@ class RunnerPublicationClient:
         """The receipt a publication workflow holds, replayed from its history so
         reading it needs only the Temporal server, never a worker on its queue."""
         receipt: RunnerImagePublication | None = None
+        # Review finding shown invalid: all 69 open receipt workflows held 4 events
+        # and no `record` signals on 2026-11-09 (at most 125 ms to read), since a
+        # contract is built once; a query on a cold worker replays this history anyway.
         async for event in client.get_workflow_handle(
             workflow_id
         ).fetch_history_events():
