@@ -42,8 +42,10 @@ def validate_task_compose(root: TaskPath) -> None:
         ):
             raise ValueError(f"{compose}: over {MAX_STEP_COMPOSE_BYTES} bytes")
         try:
-            privileged = privileged_environment_unlocked(
-                root, phase, egress_controlled=phase in egress
+            privileged = compose.endswith("compose.yaml") and (
+                privileged_environment_unlocked(
+                    root, phase, egress_controlled=phase in egress
+                )
             )
             validate_compose_networks(
                 path,

@@ -134,6 +134,28 @@ def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network
         task_resources(tmp_path)
 
 
+async def test_the_opt_in_opens_only_the_compose_file_harbor_loads(
+    tmp_path, monkeypatch
+):
+    """Harbor loads environment/docker-compose.yaml; a .yml beside it stays refused."""
+    directory = task(tmp_path, OPT_IN)
+    (directory / "docker-compose.yaml").rename(directory / "docker-compose.yml")
+    with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
+        validate_task_compose(tmp_path)
+    with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
+        task_resources(tmp_path)
+    monkeypatch.setattr(DockerEnvironment, "start", AsyncMock())
+    env = GuardedDockerEnvironment(
+        environment_dir=directory,
+        environment_name="privileged-optin",
+        session_id="privileged-optin",
+        trial_paths=TrialPaths(tmp_path / "trial"),
+        task_env_config=EnvironmentConfig(docker_image="task:test"),
+    )
+    with pytest.raises(ValueError, match="key 'privileged' on service 'docker'"):
+        await env.start(False)
+
+
 def test_the_opt_in_never_reaches_a_shared_verifier_directory(tmp_path):
     """Only the agent environment is unlocked; a tests folder keeps its own policy."""
     task(

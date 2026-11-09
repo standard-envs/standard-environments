@@ -56,9 +56,8 @@ def _compose_resources(
             path,
             dedicated_verifier=phase in dedicated_verifier_phases(root),
             egress_controlled=name.endswith(".yaml") and egress,
-            privileged_environment=privileged_environment_unlocked(
-                root, phase, egress_controlled=egress
-            ),
+            privileged_environment=name.endswith(".yaml")
+            and privileged_environment_unlocked(root, phase, egress_controlled=egress),
         )
         if not isinstance(document, dict) or document.get("include"):
             raise ValueError("compose resources require a self-contained service map")

@@ -96,7 +96,8 @@ class GuardedDockerEnvironment(DockerEnvironment):
                 path,
                 egress_controlled=self._enable_egress_control and path in loaded,
                 dedicated_verifier=dedicated,
-                privileged_environment=privileged,
+                privileged_environment=privileged
+                and path == self.environment_dir / "docker-compose.yaml",
             )
 
     async def start(self, force_build: bool) -> None:
