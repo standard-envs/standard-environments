@@ -51,6 +51,8 @@ jobs:
           umask 077
           mkdir -p "$HOME/.gemini/antigravity-cli"
           printf '%s' "$AGY_OAUTH_TOKEN_B64" | base64 -d > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token"
+      # Our fork, pinned by commit, because upstream's release has no agent-cli protocol.
+      # The action checks out the repository itself, so this job has no checkout step.
       - uses: davidbzyk/open-code-review@bc7b189da8dd3455a2780302840c22cdd474332b # agent-cli-protocol, from v1.13.6
         with:
           ocr_version: source
@@ -59,3 +61,27 @@ jobs:
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
           github_token: ${{ github.token }}
+      - name: TEMPORARY prove the token removal and login behaviour
+        if: always()
+        env:
+          AGY_OAUTH_TOKEN_B64: ${{ secrets.AGY_OAUTH_TOKEN_B64 }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git config --local --get-regexp 'includeif|extraheader' | cut -d' ' -f1 || echo "no persisted credentials in .git/config"
+          echo "working tree is the PR head: $([ "$(git rev-parse HEAD)" = "$PR_HEAD" ] && echo yes || echo no)"
+          python3 - <<'PY'
+          import base64, json, os
+          saved = base64.b64decode(os.environ["AGY_OAUTH_TOKEN_B64"]).decode()
+          now = open(os.path.expanduser("~/.gemini/antigravity-cli/antigravity-oauth-token")).read()
+          print("login file changed:", saved.strip() != now.strip())
+          try:
+              a, b = json.loads(saved), json.loads(now)
+          except ValueError:
+              print("login file is not JSON")
+          else:
+              def tok(d):
+                  return d.get("token", d)
+              print("keys:", sorted(tok(a)))
+              for k in ("refresh_token", "access_token", "expiry"):
+                  print(k, "changed:", tok(a).get(k) != tok(b).get(k))
+          PY
