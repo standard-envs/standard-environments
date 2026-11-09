@@ -25,3 +25,21 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check because ge_core/task_layout.py gained step_verifier_separate. Searched the note for task_layout, step_files, declared_step and verifier: task_layout.py appears only in its covers list and the two verifier lines describe staging files, so neither touches how a step's verifier mode is resolved. The rest of the note was not read."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T17:28:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because ge_core/harbor/image_sources.py changed: its private _separate moved to ge_core/task_layout.py as step_verifier_separate, with the same precedence and no change to what step_verifier_roles returns. Searched these notes for _separate, step_verifier, environment_mode and verifier mode to find any text the move affects. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T17:28:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because ge_core/harbor/image_sources.py changed: its private _separate moved to ge_core/task_layout.py as step_verifier_separate, with the same precedence and no change to what step_verifier_roles returns. Searched these notes for _separate, step_verifier, environment_mode and verifier mode to find any text the move affects. The rest of each note was not read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/fix-se-push-multi-step"
+  at: "2026-11-09T17:28:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because ge_core/harbor/image_sources.py changed: its private _separate moved to ge_core/task_layout.py as step_verifier_separate, with the same precedence and no change to what step_verifier_roles returns. Searched these notes for _separate, step_verifier, environment_mode and verifier mode to find any text the move affects. The rest of each note was not read."
