@@ -2657,7 +2657,7 @@
       "containerId": "s7_grp",
       "textAlign": "center",
       "verticalAlign": "middle",
-      "text": "groupDiffs\nbelow the thresholds: groupWithoutLLM,\none group, \"small change set\"\nabove them: callGroupingLLM, one session",
+      "text": "groupDiffs\nunder GroupingMinFiles: groupWithoutLLM,\n\"small change set\" or one group per file\notherwise: callGroupingLLM, one session",
       "fontSize": 15,
       "fontFamily": 3,
       "strokeColor": "#374151"

@@ -115,3 +115,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md, which they depend on, changed one sentence about agent time. Searched each body for agent time, agent_execution, agent_seconds and step_results; neither states the rule that changed. The notes were not read."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:33:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Grouping paragraph, the phase table row and the diagram's groupDiffs box against GroupingPlan and groupWithoutLLM in the fork at 6b070c1 (internal/config/template/template.go, internal/agent/grouping.go). The rest of the note was not re-read in this pass."
+  details: "Grouping now states the two decisions separately: file count alone decides the model call, and churn only picks the shape below that count."

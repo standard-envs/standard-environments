@@ -107,7 +107,9 @@ function phaseTotal(whole: z.infer<typeof phaseSchema>, steps: readonly z.infer<
 function agentSeconds(payload: unknown) {
   const parsed = payloadSchema.safeParse(payload);
   if (!parsed.success) return measured(null, "result.agent_execution");
-  // A step Harbor skipped started no agent, so it has no agent time to miss.
+  // A step Harbor skipped started no agent, so it has no agent time to miss. With every step skipped
+  // `phaseTotal` reports 0 of 1 covered, which shows nothing wrong: the value is null, and `completeValue`,
+  // the only reader of this metric's coverage, returns null for it however `eligible` reads.
   const steps = (parsed.data.step_results ?? []).filter((step) => step.agent_skipped !== true);
   const total = phaseTotal(parsed.data.agent_execution, steps.map((step) => step.agent_execution));
   return { ...total, source: phaseSeconds(parsed.data.agent_execution) != null || !steps.length ? "result.agent_execution" : "result.step_results.agent_execution" };

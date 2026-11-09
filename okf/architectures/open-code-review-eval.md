@@ -159,13 +159,13 @@ A task declares enough `call_NN` steps for the most calls its files could need, 
 
 **Selection.** `selectFiles` calls `whyExcluded` on each changed file: binary files, built-in secret paths, user excludes, the extension allowlist and default-path patterns. It also drops deleted files and files too large for the token limit. On these cases the default filter skips Markdown and test files, as each task's `README.md` lists. One of ge-d04's six golden issues is in `infra/beast/runner-publications.md`, so OCR cannot find it.
 
-**Grouping.** `groupDiffs` partitions the remaining files. Below `GroupingMinFiles` and `GroupingBundleLineThreshold`, `groupWithoutLLM` makes one group labelled `small change set`. Above them, `callGroupingLLM` spends one model call on the grouping.
+**Grouping.** `groupDiffs` partitions the remaining files, and `GroupingPlan` picks how in two separate decisions. At `GroupingMinFiles` changed files or more, `callGroupingLLM` spends one model call on the grouping, whatever the churn. Below that count no model call is made, and `GroupingBundleLineThreshold` picks the shape: `groupWithoutLLM` makes one group labelled `small change set` when total churn is under the threshold, and one group per file when it is not.
 
 **Sessions.** Every model call is one Harbor step and one fresh agent, so no session remembers another. They run one at a time under this protocol; the CI's `agent-cli` path runs up to eight groups at once (`MaxConcurrency` defaults to 8).
 
 | Phase | Function | When it runs | The prompt opens with |
 |---|---|---|---|
-| Grouping | `callGroupingLLM` | Once, above the grouping thresholds | "You are a file grouping assistant for code review." |
+| Grouping | `callGroupingLLM` | Once, at `GroupingMinFiles` changed files or more | "You are a file grouping assistant for code review." |
 | Plan | `executeGroupPlanPhase` | Per group, skipped below the plan line thresholds | "You are an expert in code review task planning." |
 | Review | Main task loop | Per group, once per round (`ReviewRounds()`, 1 to 3 by effort) | "You are a code review assistant." |
 | Fact-check | `executeGroupReviewFilter` | After a review round that left comments to check | "You are a fact-checker for code review comments." |
