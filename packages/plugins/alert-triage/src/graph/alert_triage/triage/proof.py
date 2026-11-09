@@ -56,21 +56,24 @@ def _names_alert(body: dict[str, Any], ref: str) -> bool:
     return ref in f"{text} {branch}"
 
 
-async def _proven(decision: TriageDecision, out: Path, tools: Sequence[BaseTool], repo: str, ref: str) -> bool:
-    """Whether the verdict holds: an open or merged pull request naming this alert, or a clean scan."""
+async def _pull_proves(decision: TriageDecision, tools: Sequence[BaseTool], repo: str, ref: str) -> bool:
+    """Whether the named pull request names this alert and is open (a duplicate) or merged (already fixed)."""
     body = await _pull(tools, repo, decision.covered_by) if decision.covered_by else None
-    named = body is not None and _names_alert(body, ref)
-    if decision.verdict == "duplicate":
-        return named and body is not None and body.get("state") == "open"
-    return (named and body is not None and bool(body.get("merged"))) or _scan_is_clean(out, decision.packages)
+    if body is None or not _names_alert(body, ref):
+        return False
+    return body.get("state") == "open" if decision.verdict == "duplicate" else bool(body.get("merged"))
 
 
 async def settle(
     decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str
 ) -> TriageDecision | None:
     """Return the decision to act on; an "already handled" verdict without proof becomes `real`."""
-    if decision is None or decision.verdict == "real" or await _proven(decision, out, tools, repo, ref):
+    if decision is None or decision.verdict == "real" or await _pull_proves(decision, tools, repo, ref):
         return decision
+    if decision.verdict == "already_fixed" and _scan_is_clean(out, decision.packages):
+        kept = decision.model_copy(update={"covered_by": None})
+        (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))
+        return kept
     note = f"{decision.reason} (No proof it was already handled, so it is treated as real.)"
     changed = decision.model_copy(update={"verdict": "real", "reason": note})
     (out / DECISION_FILE).write_text(changed.model_dump_json(indent=1))

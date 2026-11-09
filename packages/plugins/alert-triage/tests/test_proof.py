@@ -110,3 +110,12 @@ def test_already_fixed_naming_no_package_and_no_pull_request_is_treated_as_real(
     """An empty package list used to pass the scan by default."""
     scan(tmp_path, {})
     assert decide(tmp_path, None, verdict="already_fixed").verdict == "real"
+
+
+def test_a_clean_scan_does_not_keep_a_pull_request_that_proved_nothing(tmp_path) -> None:
+    """The log follows a recorded pull request, so one the scan had to overrule must not be recorded."""
+    scan(tmp_path, {"undici": []})
+    body = {"merged": False, "title": "Unrelated", "body": "", "head": {"ref": "x"}}
+    settled = decide(tmp_path, body, verdict="already_fixed", packages=["undici"], covered_by=7)
+    assert (settled.verdict, settled.covered_by) == ("already_fixed", None)
+    assert json.loads((tmp_path / "decision.json").read_text())["covered_by"] is None
