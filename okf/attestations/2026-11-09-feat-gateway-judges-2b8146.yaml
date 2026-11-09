@@ -145,3 +145,38 @@
   status: pass
   method: "Read platform-gateway in full, the credential, regrade, add-a-judge and plugin sections of run-submission, and the BYOK section of oidc-byok-vaulting against own_key_judge_row, freeze_judge_route, activate_gateway, _judge_gateway_runtime, _credential_channels and ensure_login_model."
   details: "Own-key judges through the gateway (2026-11-09): added Own-key judges and Fields a provider refuses to platform-gateway, Judges on a saved key to run-submission, and the judge path to oidc-byok-vaulting; removed DeepSeek being run-only."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/gateway-judges"
+  at: "2026-11-09T22:42:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each body for harbor-patches and the old pin a60b4927 and found neither; the bodies were not read otherwise. uv.lock's diff is five lines, the harbor and harbor-rewardkit git revisions."
+  details: "Harbor pin move to 36ead1fd (2026-11-09): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."

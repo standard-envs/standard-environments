@@ -665,6 +665,37 @@ def test_the_pin_reaches_agy_url_servers_through_the_post_only_relay(
     assert Path(antigravity_cli.__file__).with_name("agy_mcp_relay.py").is_file()
 
 
+def test_the_pin_lets_a_run_add_a_host_to_a_verifier_allowlist() -> None:
+    """A judge on the gateway reaches it through this field; fail on the pin move if a
+    later replay loses it, not at grading."""
+    from harbor.models.job.config import JobConfig
+    from harbor.models.task.config import TaskConfig, VerifierEnvironmentMode
+    from harbor.models.trial.config import AgentConfig, EnvironmentConfig
+    from harbor.trial.network_policy import resolve_trial_network_plan
+
+    job = JobConfig.model_validate({"verifier": {"extra_allowed_hosts": ["gw.test"]}})
+
+    plan = resolve_trial_network_plan(
+        TaskConfig.model_validate_toml(
+            """
+[verifier]
+environment_mode = "separate"
+
+[verifier.environment]
+network_mode = "allowlist"
+allowed_hosts = ["*.anthropic.com"]
+"""
+        ),
+        AgentConfig(),
+        EnvironmentConfig(),
+        None,
+        verifier_mode=VerifierEnvironmentMode.SEPARATE,
+        trial_verifier_cfg=job.verifier,
+    )
+
+    assert plan.verifier_phase.allowed_hosts == ["*.anthropic.com", "gw.test"]
+
+
 def test_the_pin_runs_setup_clear_of_a_task_preload() -> None:
     """A task's frozen clock failed apt and TLS during Grok's setup; it is meant for the
     agent's run, so a replay that loses the clear fails on the pin move."""
