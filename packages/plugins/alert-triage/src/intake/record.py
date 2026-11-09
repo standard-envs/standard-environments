@@ -48,7 +48,10 @@ class PullStates:
             repo = _target_repo()
             if not self._token:
                 app = GithubApp(self._secrets.read(GITHUB_APP_SECRET), transport=self._transport)
-                self._token = app.token(repo, READ)
+                try:
+                    self._token = app.token(repo, READ)
+                finally:
+                    app.close()
             with httpx.Client(transport=self._transport, timeout=30.0) as http:
                 reply = http.get(
                     f"https://api.github.com/repos/{repo}/pulls/{found.group(1)}",

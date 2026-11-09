@@ -427,3 +427,33 @@ def test_an_issue_closed_as_covered_by_a_pull_request_follows_that_pull_request(
     batch = ingest(_context(issues={AIKIDO_ISSUE: _ended(label="triage/no-action")}), [NOTICE])
 
     assert bool(batch.events) is runs
+
+
+def test_the_github_client_is_closed_once_the_token_is_minted(ingest, monkeypatch) -> None:
+    """The intake runs in a long-lived worker, so each lookup must give its connections back."""
+    made: list[Any] = []
+
+    class App:
+        """Stands in for the GitHub App client, noting whether it was closed."""
+
+        def __init__(self, credentials: str, *, transport: Any = None) -> None:
+            """Take the same arguments as the real client and start open."""
+            self.closed = False
+            made.append(self)
+
+        def token(self, repo: str, permissions: Any) -> str:
+            """Return a fixed token."""
+            return "tok"
+
+        def close(self) -> None:
+            """Note the close."""
+            self.closed = True
+
+    states = ingest.__globals__["PullStates"]
+    record = states.__call__.__globals__
+    monkeypatch.setitem(record, "GithubApp", App)
+    monkeypatch.setitem(record, "_target_repo", lambda: "o/r")
+    reply = httpx.MockTransport(lambda request: httpx.Response(200, json={"state": "open", "merged": False}))
+
+    assert states(type("Secrets", (), {"read": lambda self, name: "{}"})(), reply)(RECORDED_PR) == "open"
+    assert [app.closed for app in made] == [True]

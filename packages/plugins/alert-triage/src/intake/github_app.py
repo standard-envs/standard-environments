@@ -38,6 +38,10 @@ class GithubApp:
         self._private_key = fields["private_key"]
         self._http = httpx.Client(base_url=base_url, transport=transport, timeout=30.0)
 
+    def close(self) -> None:
+        """Give back the client's connections."""
+        self._http.close()
+
     def _assertion(self) -> str:
         """Sign the short claim GitHub takes as proof of being the App."""
         now = int(time.time())
