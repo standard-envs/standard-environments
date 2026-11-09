@@ -16,7 +16,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 
-from ..layout import EXECUTOR_PROMPT, OUTCOME, PATCH
+from ..layout import EXECUTOR_PROMPT, GRADES, OUTCOME, PATCH
 from ..masking import MaskToolResults, masked_subagents
 from ..targets import Target
 from .decision import TriageDecision
@@ -77,7 +77,7 @@ def build_triage_agent(
     max_turns: int = 40,
     max_grading_passes: int = 3,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
-    on_grade: Callable[[str], None] | None = None,
+    on_grade: Callable[[Any], None] | None = None,
 ) -> Any:
     """Build the agent: repository, policy and skills read-only, /SUMMARY.md kept in `run_dir`."""
     # `tools` stays an input: the job passes read_tools() plus github_tools(), whose read-only sets a test pins;
@@ -97,7 +97,7 @@ def build_triage_agent(
             *(f"{mount}**" for mount in mounts),
             f"/{DECISION_FILE}",
             f"/{LOCKED_COPIES_FILE}",
-            *(f"/{name}" for name in (EXECUTOR_PROMPT, OUTCOME, PATCH)),  # only code makes something act
+            *(f"/{name}" for name in (EXECUTOR_PROMPT, GRADES, OUTCOME, PATCH)),  # only code makes something act
         ],
         mode="deny",
     )
@@ -122,7 +122,7 @@ def build_triage_agent(
             system_prompt=GRADER_PROMPT,
             tools=[*FilesystemMiddleware(backend=backend, tools=["read_file"]).tools, check_triage],
             max_iterations=max_grading_passes,
-            on_evaluation=(lambda graded: on_grade(graded["result"])) if on_grade else None,
+            on_evaluation=on_grade,
         )
     middleware: list[Any] = [
         ModelCallLimitMiddleware(run_limit=max_turns, exit_behavior="end"),

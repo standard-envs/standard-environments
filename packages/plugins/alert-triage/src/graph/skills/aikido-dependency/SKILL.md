@@ -12,7 +12,7 @@ write follows it.
    link. The email names no CVE and no version, so those come from the steps below.
 2. Call `locked_copies` for the package. It lists every copy, checked against OSV.dev, with the
    floor that clears each one. No floor on a vulnerable copy means no release clears every advisory,
-   so the plan says so instead of naming a version. No rows means `not_affecting` with the signal
+   so the plan says so instead of naming a version. No rows means `already_fixed` with the signal
    `package absent`.
 3. Look for earlier work: `search_pull_requests` for the issue ID and for the package, and
    `git_history` for the package. A merged fix makes it `already_fixed` only if every copy now reads

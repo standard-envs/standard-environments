@@ -15,7 +15,7 @@ FIXTURES = DATA / "triage"
 TARGET = load_target(ROOT / "targets/general-environments.toml")
 CRITERIA = ("sources", "locked_copies", "level", "plan")
 DECISION = {
-    "verdict": "resolved",
+    "verdict": "already_fixed",
     "severity": "low",
     "level": "L0",
     "signals": ["alert state closed"],
@@ -83,7 +83,7 @@ def test_code_reads_the_decision_the_agent_recorded(run_dir):
     _run(_call("record_decision", DECISION, "decide"), run_dir=run_dir)
     decision = read_decision(run_dir)
     assert decision is not None
-    assert decision.verdict == "resolved"
+    assert decision.verdict == "already_fixed"
 
 
 def test_a_decision_outside_the_schema_goes_back_to_the_model(run_dir):
@@ -116,7 +116,7 @@ def test_the_run_hears_how_the_grader_ended(run_dir):
         on_grade=heard.append,
     )
     agent.invoke(triage_input("alert", ROOT))
-    assert heard == ["failed"]
+    assert [graded["result"] for graded in heard] == ["failed"]
 
 
 def test_the_model_is_told_the_target_repository(run_dir):

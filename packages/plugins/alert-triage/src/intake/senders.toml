@@ -11,6 +11,7 @@ ref_pattern = 'app\.aikido\.dev/issues/(\d+)'
 address = "alerting-noreply@google.com"
 source = "gcp"
 label = "Google Cloud Error Messages"
-# The service's own failure alerts: the agent never triages itself.
-ignored_subject = "alert-triage:"
+# The service's own failure alerts, which the agent never triages, and Google's notice that an
+# incident cleared: its firing email already started the run.
+ignored_subjects = ["alert-triage:", "[RESOLVED"]
 ref_pattern = 'monitoring/alerting/alerts/([\w.]+)'

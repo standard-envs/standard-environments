@@ -168,6 +168,22 @@ def test_a_google_alert_is_an_event_unless_it_is_the_agents_own(ingest, mailbox)
     assert batch.events[0].verdict["source_ref"] == "0.oeo5ywy8j87u"
 
 
+def test_a_recovered_google_alert_starts_no_event_and_the_cursor_still_moves(ingest, mailbox) -> None:
+    """Google sends a second email when an incident clears; the firing one already started the run."""
+    mailbox.added = {AIKIDO_LABEL: [], GCP_LABEL: ["m-firing", "m-recovered"]}
+    mailbox.messages = {
+        "m-firing": _recorded("message-google-cloud-error-messages.json"),
+        "m-recovered": _recorded("message-google-cloud-error-messages.json"),
+    }
+    mailbox.header("m-firing", "subject", "[ALERT - No severity] Failed jobs by kind and reason")
+    mailbox.header("m-recovered", "subject", "[RESOLVED - No severity] Failed jobs by kind and reason")
+
+    batch = ingest(_context(), [NOTICE])
+
+    assert [e.key for e in batch.events] == ["m-firing"]
+    assert int(next(iter(batch.state.values()))) > 3862249
+
+
 def test_a_failed_dmarc_starts_no_event_and_the_cursor_still_moves(ingest, mailbox) -> None:
     """Mail that claims a pinned sender without passing for its domain is dropped."""
     mailbox.header(

@@ -174,16 +174,17 @@ def test_a_label_failure_does_not_hide_the_runs_real_crash(world, seen, monkeypa
         run_after(world, world.outcome(triage=triage))
 
 
-def test_a_real_alert_at_the_no_action_level_is_not_labeled_no_action(world, seen):
-    """A real alert at the no action level is not labeled no action."""
-    triage = good_triage(world, verdict="real", level="L0", signals=["package absent"])
+def test_a_real_alert_placed_at_the_no_action_level_is_raised_and_opens_a_pull_request(world, seen):
+    """A real alert placed at the no action level goes to a fixer and ends as a pull request."""
+    decision = {**DECISION, "level": "L0", "signals": ["package absent"]}
+    triage = world.report("triage", {"decision.json": json.dumps(decision), "SUMMARY.md": REPORT, **actor_files(world)})
     run_after(world, world.outcome(triage=triage))
-    assert seen.labels == [("m-1", "triage/needs-you")] and seen.host.opened == []
+    assert seen.labels == [("m-1", "triage/pr")] and len(seen.host.opened) == 1
 
 
 def test_a_no_action_verdict_labels_the_email_and_opens_no_pull_request(world, seen):
     """A no action verdict labels the email and opens no pull request."""
-    triage = good_triage(world, verdict="not_affecting", level="L0", signals=["package absent"])
+    triage = good_triage(world, verdict="already_fixed", level="L0", signals=["package absent"])
     run_after(world, world.outcome(triage=triage))
     assert seen.labels == [("m-1", "triage/no-action")]
     assert seen.host.opened == [] and seen.permissions == []

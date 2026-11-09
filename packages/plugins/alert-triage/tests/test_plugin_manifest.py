@@ -67,7 +67,15 @@ def test_both_step_functions_load(found):
 
 def test_the_report_records_every_file_a_role_writes(found):
     """The report records every file a role writes."""
-    written = {layout.TRIAGE, layout.EXECUTOR_PROMPT, layout.VALIDATION, layout.OUTCOME, layout.PATCH, "decision.json"}
+    written = {
+        layout.TRIAGE,
+        layout.GRADES,
+        layout.EXECUTOR_PROMPT,
+        layout.VALIDATION,
+        layout.OUTCOME,
+        layout.PATCH,
+        "decision.json",
+    }
     assert written <= set(found.manifest.report.files)
     assert found.records("evidence/locked-copies.json")
 

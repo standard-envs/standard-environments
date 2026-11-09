@@ -13,6 +13,7 @@ RUN_FILE = ".alert-triage/run.json"
 
 #: In a role's report folder; the plugin's `[report]` records them.
 TRIAGE = "SUMMARY.md"
+GRADES = "grades.json"
 EXECUTOR_PROMPT = "executor-prompt.md"
 VALIDATION = "validation.json"
 OUTCOME = "outcome.json"
