@@ -253,6 +253,9 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
                 routes.add(f"{decorator.func.attr} {prefix + first.value}")
         keys = {_route_key(route.partition(" ")[2]) for route in routes} - {""}
         if keys:
+            # A review asked to follow local helpers too. On 43 replayed merges that
+            # moved 6, one from 9 test files to 34, the largest from 127 to 152, all for
+            # tests that only pass through a helper, which the gate does not aim at.
             uses = _references(node)
             handlers[node.name] = {
                 "keys": sorted(keys),
@@ -620,15 +623,20 @@ def _typing_only(node: ast.stmt) -> bool:
     return isinstance(node, ast.If) and _name_of(node.test) == "TYPE_CHECKING"
 
 
-def _reached_unnamed(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-    """Whether existing code can reach this new method unnamed: Python calls a dunder,
-    and a decorator that is not a plain one can register it, as a validator's does."""
-    dunder = node.name.startswith("__") and node.name.endswith("__")
-    return dunder or any(
+def _registers(node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> bool:
+    """Whether a decorator on *node* does something where the definition is written."""
+    return any(
         _name_of(item.func if isinstance(item, ast.Call) else item)
         not in PLAIN_DECORATORS
         for item in node.decorator_list
     )
+
+
+def _reached_unnamed(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Whether existing code can reach this new method unnamed: Python calls a dunder,
+    and a decorator that is not a plain one can register it, as a validator's does."""
+    dunder = node.name.startswith("__") and node.name.endswith("__")
+    return dunder or _registers(node)
 
 
 @dataclass(frozen=True)
@@ -642,6 +650,7 @@ class _Unit:
     references: frozenset[str]
     owner: str = ""
     reached: str = ""
+    registers: bool = False
 
 
 def _units(source: str) -> dict[str, _Unit] | None:
@@ -673,6 +682,7 @@ def _units(source: str) -> dict[str, _Unit] | None:
                     node.name,
                     frozenset(_references(node)),
                     reached=owner if owner and _reached_unnamed(node) else "",
+                    registers=_registers(node),
                 )
             elif isinstance(node, ast.ClassDef):
                 header = ast.ClassDef(
@@ -687,6 +697,7 @@ def _units(source: str) -> dict[str, _Unit] | None:
                     frozenset({node.name}),
                     "",
                     frozenset(_references(header)),
+                    registers=_registers(node),
                 )
                 add(f"{prefix}{node.name}.", node.body, node.name)
             elif isinstance(node, ast.Import | ast.ImportFrom):
@@ -727,21 +738,25 @@ def _units(source: str) -> dict[str, _Unit] | None:
 
 def _with_public_callers(
     names: set[str], units: dict[str, _Unit], constants: set[str]
-) -> set[str]:
+) -> tuple[set[str], set[str]]:
     """*names* plus the code in the file using a private one or a changed constant: both
-    are reached only through their users. A generic method counts as its class."""
+    are reached only through their users. A generic method counts as its class. Second,
+    the classes whose fields were reached."""
     grown = set(names)
+    owners: set[str] = set()
     pending = [name for name in names if name.startswith("_") or name in constants]
     while pending:
         used = pending.pop()
         for key, unit in units.items():
             if used in unit.references:
                 built = not unit.function and not key.endswith("#header")
+                if unit.owner:
+                    owners.add(unit.owner)
                 for caller in unit.names - grown:
                     grown.add(caller)
                     if caller.startswith("_") or built:
                         pending.append(caller)
-    return grown
+    return grown, owners
 
 
 def _routes(source: str | None) -> set[str]:
@@ -760,8 +775,8 @@ def _reordered(old: dict[str, _Unit], new: dict[str, _Unit]) -> list[str]:
         """The kept statements of each module or class scope, in written order."""
         scopes: dict[str, list[str]] = {}
         for key, unit in units.items():
-            definition = (
-                unit.function or key.startswith(IMPORT) or key.endswith("#header")
+            definition = key.startswith(IMPORT) or (
+                (unit.function or key.endswith("#header")) and not unit.registers
             )
             if key in other and not definition:
                 scopes.setdefault(key.rpartition(".")[0], []).append(key)
@@ -837,11 +852,12 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         and not old[key].owner
         for name in old[key].names
     }
+    reached, owners = _with_public_callers(names - GENERIC, new or old, constants)
     return Change(
         path,
-        frozenset(_with_public_callers(names - GENERIC, new or old, constants)),
+        frozenset(reached),
         behaves_differently=True,
-        classes=frozenset(classes),
+        classes=frozenset(classes | owners),
         fields=frozenset(fields),
         gone=after is None,
         routes=frozenset(

@@ -408,6 +408,28 @@ def test_a_moved_route_is_found_when_a_sibling_keeps_its_key(
     assert caller in _chosen(current, sm.change_in(router, before, after))
 
 
+def test_swapping_registered_definitions_changes_behaviour() -> None:
+    """A decorator runs where it is written, so route order picks the handler."""
+    latest = '@router.get("/runs/latest")\ndef latest(): ...\n\n'
+    one = '@router.get("/runs/{run_id}")\ndef one(run_id): ...\n\n'
+    change = sm.change_in(SOURCE, latest + one, one + latest)
+    assert change.behaves_differently and {"latest", "one"} <= change.names
+
+
+def test_swapping_plain_definitions_changes_nothing() -> None:
+    """Nothing runs when a plain function or a property is merely written elsewhere."""
+    first = "@property\ndef first(self): ...\n\n"
+    second = "def second(): ...\n\n"
+    assert not sm.change_in(SOURCE, first + second, second + first).behaves_differently
+
+
+def test_a_constant_behind_a_class_field_counts_as_changing_the_class() -> None:
+    """A route naming the class serves the new default as surely as an edited field."""
+    before = "LIMIT = 100\n\nclass Choices(Model):\n    limit: int = LIMIT\n"
+    change = sm.change_in(SOURCE, before, before.replace("100", "200"))
+    assert "Choices" in change.classes
+
+
 def test_deleting_an_empty_module_changes_behaviour() -> None:
     """A test importing it now fails to collect, so it has to run."""
     assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently

@@ -161,8 +161,8 @@ def wrapper(budget: Budget) -> list[str]:
 def held_to_free_lanes(budget: Budget) -> Budget:
     """*budget* cut to the slots free now: the run takes its slots inside the scope this
     sizes, so it looks first and leaves the restarted run the same lane count."""
-    # Two gates starting at once can count one slot, making one scope a lane too large;
-    # holding slots across the restart would mean passing locks through exec.
+    # Two gates starting at once can count the same slots, leaving a scope up to three
+    # lanes too large; holding slots across the restart would pass locks through exec.
     if budget.lanes == 1 or (lanes := max(1, free_slots())) >= budget.lanes:
         return budget
     os.environ[LANE_LIMIT] = str(lanes)
