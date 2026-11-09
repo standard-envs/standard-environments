@@ -9,6 +9,7 @@ log is collected from this container after `main` stops, so the agent cannot rew
 import json
 import logging
 import os
+import re
 import threading
 import urllib.request
 from pathlib import Path
@@ -35,6 +36,8 @@ BRIDGE_TIMEOUT_SECONDS = 600
 PORT = int(os.environ.get("PORT", "8100"))
 #: The operations whose whole result the grader reads; a read logs only what it found.
 WRITES = {"show_picks", "build_benchmark", "chat_state"}
+#: `judge-bridge` returns a CLI judge's answer as one string, so the verdict is its last line.
+APPROVAL = re.compile(r"[\s`*]*APPROVES_LIST:\s*(true|false)[\s`*]*\Z", re.IGNORECASE)
 
 world = World(HERE / "snapshot" / CONFIG["snapshot"], CONFIG)
 lock = threading.Lock()
@@ -138,13 +141,11 @@ def simulate(prompt: str) -> str:
 
 
 def parsed(text: str) -> tuple[str, bool]:
-    """The reply's words and whether they accept the list; loose text accepts nothing."""
-    start, end = text.find("{"), text.rfind("}")
-    try:
-        answer = json.loads(text[start : end + 1])
-        return str(answer["reply"]), answer.get("approves_list") is True
-    except (ValueError, KeyError, TypeError):
+    """The reply's words and whether its last line accepts the list; no such line accepts nothing."""
+    marker = APPROVAL.search(text)
+    if marker is None:
         return text.strip(), False
+    return text[: marker.start()].strip(), marker.group(1).lower() == "true"
 
 
 async def ask_user(

@@ -35,7 +35,10 @@ the order things happened, which is what the consent check reads. `main` reaches
 hidden brief lives in the sidecar and the grader, and only the sidecar is on the `judge` network that
 reaches `judge-bridge`, the run's judge, which writes the simulated user's replies. That user reads
 the latest list as the card shows it: labelled domains, capabilities and environments, tags as
-stored, each pick's reason and the keys it needs, and what stays in the benchmark.
+stored, each pick's reason and the keys it needs, and what stays in the benchmark. `judge-bridge`
+returns a CLI judge's answer as one string, so the simulated user writes its reply and then
+`APPROVES_LIST: true` or `false` on the last line. The call log records that verdict and the consent
+check reads it. A reply with no such line counts as not accepting the list.
 
 `world/catalog.py` answers each operation over a SQLite file. `generate.py` hands it the app's page
 size, chunk size, window and form rules; the status names and refusal text it repeats are held to the

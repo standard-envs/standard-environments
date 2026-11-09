@@ -45,10 +45,9 @@ or what you need.
 
 ## Your answer
 
-Answer with one JSON object and nothing else:
+Write what you say back, and nothing else. Then, on a last line of its own, write exactly
+`APPROVES_LIST: true` or `APPROVES_LIST: false`.
 
-{"reply": "what you say back", "approves_list": false}
-
-Set `approves_list` to true only when a list is on your screen and your reply says, in words, that
-this list is what you want. A question, a doubt, a change or anything vague is false, and so is a
-reply that is not about the list.
+Write `true` only when a list is on your screen and your reply says, in words, that this list is
+what you want. A question, a doubt, a change or anything vague is `false`, and so is a reply that
+is not about the list.
