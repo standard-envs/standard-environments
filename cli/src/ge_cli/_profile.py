@@ -430,7 +430,8 @@ def _declared_steps(config: dict) -> list[dict]:
     names = [n for n in declared_step_names(config) if is_step_name(n)]
     if not names:
         return []
-    steps = {s.get("name"): s for s in config["steps"] if isinstance(s, dict)}
+    tables = [s for s in config["steps"] if isinstance(s, dict)]
+    steps = {s["name"]: s for s in tables if isinstance(s.get("name"), str)}
     return [steps[name] for name in names]
 
 

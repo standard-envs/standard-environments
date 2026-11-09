@@ -470,3 +470,9 @@ def test_a_non_table_verifier_on_a_single_step_task_is_reported_not_raised(task_
     assert not finding.ok
     assert "not a table" in finding.detail
     assert _profile._check_artifacts({"verifier": 1}).ok
+
+
+def test_a_non_string_step_name_is_skipped_not_raised():
+    """A list-valued step name beside a valid step must not raise while indexing."""
+    config = {"steps": [{"name": ["turn1"]}, {"name": "a"}]}
+    assert [s["name"] for s in _profile._declared_steps(config)] == ["a"]
