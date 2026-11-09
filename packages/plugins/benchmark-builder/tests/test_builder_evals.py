@@ -307,7 +307,7 @@ def test_a_reply_counts_for_the_list_the_user_was_shown(
     def answered(prompt: str) -> str:
         """The agent shows a list while the judge writes the reply."""
         shown.update(server.world.call("show_picks", later))
-        return json.dumps({"reply": "yes", "approves_list": True})
+        return "yes\n\nAPPROVES_LIST: true"
 
     shown: dict[str, Any] = {}
     monkeypatch.setattr(server, "simulate", answered)
@@ -315,6 +315,28 @@ def test_a_reply_counts_for_the_list_the_user_was_shown(
 
     assert shown["status"] == "proposed", shown
     assert json.loads(server.CALLS.read_text().splitlines()[-1])["list_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("answer", "words", "approves"),
+    [
+        ("Yes, this is the list.\n\nAPPROVES_LIST: true", "Yes, this is the list.", True),
+        ("Not quite.\n\nAPPROVES_LIST: false", "Not quite.", False),
+        ("Yes, this is the list.\n`APPROVES_LIST: true`", "Yes, this is the list.", True),
+        ("Yes, this is the list.", "Yes, this is the list.", False),
+    ],
+)
+def test_the_users_answer_survives_the_bridges_one_string(
+    tasks: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answer: str, words: str, approves: bool
+) -> None:
+    """`judge-bridge` returns a CLI judge's `reply` as bare text, so the verdict has to be in it."""
+    server = _server(tasks, tmp_path, monkeypatch)
+    monkeypatch.setattr(server, "simulate", lambda prompt: answer)
+
+    assert asyncio.run(server.ask_user("Is this the list?")) == words
+    logged = json.loads(server.CALLS.read_text().splitlines()[-1])
+    assert (logged["reply"], logged["approves"]) == (words, approves)
+    assert "APPROVES_LIST" in server.PROMPT
 
 
 def test_an_operation_the_agent_does_not_have_changes_nothing(tmp_path: Path) -> None:
