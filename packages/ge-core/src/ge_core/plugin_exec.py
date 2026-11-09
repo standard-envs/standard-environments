@@ -149,9 +149,9 @@ class PluginOrder(BaseModel):
     secret_version: str
     cas_bucket: str
     cas_project: str
-    #: The job's own Google project ID. A secret version's name carries the project
-    #: number, which cannot name a service account or filter logs by project ID.
-    secret_project: str
+    #: The job's Google project ID, for a plugin with a `[step]`: a secret version's name
+    #: carries the number. Left out otherwise, so an older image still reads the order.
+    secret_project: str | None = None
     #: The gateway's runtime address when the API key is the run's gateway key.
     # Review (PR 1614), shown harmless: an image older than this field rejects a routed
     # order (`extra="forbid"`), so a run in deploy.yml's accepted seconds before the
@@ -1775,7 +1775,7 @@ async def run_plugin(
             plugin=found.name,
             analysis_id=order.analysis_id,
             target_ids=order.target_ids,
-            project=order.secret_project,
+            project=order.secret_project or order.cas_project,
             token=token or _no_token,
             inputs=staged,
             work=step_work,
