@@ -131,6 +131,7 @@ def agent_output(trial: type[Trial]) -> sa.ColumnElement[bool]:
             # Not `$.step_results[0]`: lax mode wraps a single-step `null` as an array.
             has('$ ? (@.step_results.type() == "array" && @.step_results.size() > 0)'),
             ~has(
+                # Lax mode: a step with no `agent_skipped` key stays (see step_agents).
                 f"{STEPS_WITH_AGENT_JSONPATH}"
                 " ? (!(exists(@.agent_result)) || @.agent_result == null)"
             ),

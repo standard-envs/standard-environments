@@ -5,7 +5,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
-# The same rule for SQL readers of Harbor's trial payload.
+# The same rule for SQL readers of Harbor's trial payload. Lax mode, the default, treats
+# a comparison on a missing field as false, not unknown, so `!` keeps a step with no
+# `agent_skipped` key: run on Postgres, ordinary steps stay and only skipped ones drop.
 STEPS_WITH_AGENT_JSONPATH = "$.step_results[*] ? (!(@.agent_skipped == true))"
 
 

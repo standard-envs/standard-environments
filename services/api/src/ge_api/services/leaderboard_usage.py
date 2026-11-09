@@ -73,6 +73,7 @@ def root_metric_columns(root: Any) -> list[Any]:
         agent_step_count(root.harbor_payload).label("source_step_count"),
         sa.func.jsonb_path_query_array(
             root.harbor_payload,
+            # Lax mode: a step with no `agent_skipped` key stays in (see step_agents).
             sa.cast(f"{STEPS_WITH_AGENT_JSONPATH}.agent_execution", JSONPATH),
         ).label("source_step_executions"),
     ]
