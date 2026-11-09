@@ -60,7 +60,6 @@ import {
 import type { ActionEnvelope, ResourceEnvelope } from "@/modules/types";
 
 import * as api from "./client";
-import { gatewayKeyKeys } from "./gateway-keys-hooks";
 import { taskPreviewQuery } from "./task-preview-query";
 import { trialDetailQuery } from "./trial-detail-query";
 import { usePreparedDisplay, type TranscriptReadState } from "./prepared-display-hooks";
@@ -2338,8 +2337,6 @@ export function useVault(
         queryClient.invalidateQueries({
           queryKey: queryKeys.judgeCatalog(devUserId),
         }),
-        // The Gateway keys picker lists saved keys under its own query.
-        queryClient.invalidateQueries({ queryKey: gatewayKeyKeys.own(devUserId) }),
       ]),
     [credentialKey, devUserId, endpointKey, queryClient],
   );

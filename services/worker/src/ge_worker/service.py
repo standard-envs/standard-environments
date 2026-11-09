@@ -106,7 +106,6 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
-from ge_api.services.gateway_keys import sweep_gateway_keys
 from ge_api.services.gateway_login_models import (
     ensure_login_model,
     sweep_stale_login_models,
@@ -6295,23 +6294,7 @@ class JobService:
         await asyncio.gather(*(revoke(route) for route in routes))
         return len(routes)
 
-    async def _sweep_gateway_keys(self) -> None:
-        """Finish saved-key edits in their own transaction, ahead of the route releases,
-        so a failure there can never hold back or undo a revoke."""
-        lifecycle = self._services.gateway_route_lifecycle
-        if lifecycle is None:
-            return
-        async with self._sessionmaker() as session:
-            await sweep_gateway_keys(
-                session,
-                lifecycle,
-                self._services.secrets,
-                limit=self._settings.max_gateway_releases_per_tick,
-            )
-            await session.commit()
-
     async def sweep_gateway_routes(self) -> int:
-        await self._sweep_gateway_keys()
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
             # Both route kinds share one per-tick release budget; job routes go first.

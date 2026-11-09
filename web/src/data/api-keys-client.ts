@@ -55,23 +55,18 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   };
 }
 
-/** One call under a Settings key route; a refusal throws `ApiKeyRequestError` with the API's detail. */
-export async function settingsKeyRequest(route: string, path: string, init: RequestInit): Promise<unknown> {
-  const result = await fetch(`${API_BASE_URL}/settings/${route}${path}`, init);
+/** One call under `/settings/api-keys`; a refusal throws `ApiKeyRequestError` with the API's detail. */
+async function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
+  const result = await fetch(`${API_BASE_URL}/settings/api-keys${path}`, init);
   const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
   if (!result.ok) {
     const detail = z.object({ detail: z.unknown() }).safeParse(payload);
     const message = detail.success && typeof detail.data.detail === "string"
       ? detail.data.detail
-      : `Key request failed with HTTP ${result.status}`;
+      : `API key request failed with HTTP ${result.status}`;
     throw new ApiKeyRequestError(message, result.status);
   }
   return payload;
-}
-
-/** One call under `/settings/api-keys`. */
-function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
-  return settingsKeyRequest("api-keys", path, init);
 }
 
 /** The caller's live keys: the API leaves out revoked and expired ones. */

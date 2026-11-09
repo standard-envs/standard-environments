@@ -282,11 +282,6 @@ class RecordingGatewayRoutes:
     def gateway_id(self) -> str:
         return "https://gateway.test"
 
-    @property
-    def gateway_ids(self) -> frozenset[str]:
-        """The gateways the key sweep may reach."""
-        return frozenset({self.gateway_id})
-
     def secret_ref(self, job_id: UUID) -> str:
         return f"vault:gateway:{job_id}"
 
@@ -8115,29 +8110,6 @@ async def test_the_reconcile_backs_off_one_roles_failed_revoke_not_its_sibling(
     assert failed.released_at is not None and revoked.released_at is not None
     released = sorted(route.job_id for route in lifecycle.released)
     assert released == sorted([routes[0].route_id, routes[1].route_id, failed.route_id])
-
-
-async def test_a_failed_route_release_does_not_hold_back_gateway_key_repairs(
-    session, users, bundle_storage, tmp_path, monkeypatch
-) -> None:
-    """PR 1650 review: revoking a leaked saved key must not wait on unrelated sweeps."""
-    from unittest.mock import AsyncMock
-
-    _, service, _ = await _own_key_service(
-        session, bundle_storage, tmp_path, "ci-gateway-key-repair"
-    )
-    repair = AsyncMock(return_value=1)
-    monkeypatch.setattr("ge_worker.service.sweep_gateway_keys", repair)
-    monkeypatch.setattr(
-        service,
-        "_sweep_terminal_gateway_routes",
-        AsyncMock(side_effect=RuntimeError("route release failed")),
-    )
-
-    with pytest.raises(RuntimeError, match="route release failed"):
-        await service.sweep_gateway_routes()
-
-    repair.assert_awaited_once()
 
 
 async def test_job_and_plugin_route_revokes_share_one_per_tick_budget(

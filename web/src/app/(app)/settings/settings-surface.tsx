@@ -28,7 +28,6 @@ import { cn } from "@/lib/utils";
 
 import { Activity } from "./activity";
 import { ApiKeys } from "./api-keys";
-import { GatewayKeys } from "./gateway-keys";
 import { ComputeUsage } from "./compute-usage";
 import { CredentialsSettingsSection } from "./credentials-settings-section";
 import { DatasetImports } from "./dataset-imports";
@@ -52,7 +51,6 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   profile: () => <Profile />,
   credentials: () => <CredentialsSettingsSection />,
   "api-keys": () => <ApiKeys />,
-  "gateway-keys": () => <GatewayKeys />,
   repositories: () => <Repositories />,
   organizations: () => <Organizations />,
   "dataset-imports": () => <DatasetImports />,
