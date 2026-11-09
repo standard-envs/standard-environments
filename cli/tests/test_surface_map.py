@@ -306,6 +306,30 @@ def test_a_head_route_is_a_route() -> None:
     assert handlers["source_archive_head"]["keys"] == ["/harnesses/archive"]
 
 
+def test_a_route_handler_using_an_imported_alias_uses_the_original_name() -> None:
+    """`routers/studio_control.py` imports `progress as studio_progress`."""
+    source = (
+        "from ge_core.control import progress as studio_progress\n\n"
+        'router = APIRouter(prefix="/studio")\n\n'
+        '@router.get("/status")\n'
+        "async def status():\n    return studio_progress()\n"
+    )
+    uses = sm.extract(source, "ge_api.routers")["handlers"]["status"]["uses"]
+    assert {"progress", "studio_progress"} <= set(uses)
+
+
+def test_deleting_an_empty_module_changes_behaviour() -> None:
+    """A test importing it now fails to collect, so it has to run."""
+    assert sm.change_in("scripts/a.py", "# only a comment\n", None).behaves_differently
+
+
+def test_a_changed_constant_reaches_the_constants_built_from_it() -> None:
+    """`FINAL` is what a test reads; `BASE` is only how it is built."""
+    before = "BASE = 1\nDERIVED = BASE + 1\nFINAL = DERIVED * 2\n"
+    after = before.replace("BASE = 1", "BASE = 2")
+    assert {"BASE", "DERIVED", "FINAL"} <= sm.change_in(SOURCE, before, after).names
+
+
 def test_editing_a_property_getter_is_seen_beside_its_setter() -> None:
     """A setter repeats its getter's name; only the setter used to be compared."""
     before = (
@@ -434,6 +458,20 @@ def test_a_changed_initializer_reaches_tests_importing_its_submodules() -> None:
     )
     change = sm.Change(package, frozenset({"READY"}), behaves_differently=True)
     assert _chosen(current, change) == {"services/api/tests/test_rows.py"}
+
+
+def test_a_changed_initializer_reaches_a_test_importing_exactly_its_package() -> None:
+    """`import pkg` runs `pkg/__init__.py` as much as `import pkg.mod` does."""
+    package = "services/api/src/ge_api/db/__init__.py"
+    current = _map(
+        {package: "READY = 1\n", "services/api/src/ge_api/db/rows.py": "R = 1\n"},
+        {
+            "services/api/tests/test_rows.py": "from ge_api.db.rows import R\n",
+            "services/api/tests/test_package.py": "import ge_api.db\n",
+        },
+    )
+    change = sm.Change(package, frozenset({"READY"}), behaves_differently=True)
+    assert "services/api/tests/test_package.py" in _chosen(current, change)
 
 
 def test_a_new_initializer_selects_the_tests_importing_its_folder() -> None:

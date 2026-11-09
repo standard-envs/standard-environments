@@ -46,3 +46,10 @@
   status: pass
   method: "Read the code-layer paragraph against load_surface_map and add_code_layer in surface.py."
   details: "The layer runs ge-okf's own copy of the map, never the checked-out branch's, and a copy without git metadata skips it."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat/surface-map"
+  at: "2026-11-09T00:13:00Z"
+  kind: reread
+  status: pass
+  method: "Read the behaviour-change paragraph against _with_public_callers and change_in in scripts/surface_map.py."
+  details: "A changed module constant now also reaches the constants built from it."

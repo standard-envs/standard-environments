@@ -144,6 +144,33 @@ def test_surface_ignores_commits_the_base_gained_since_the_branch_left_it(
     assert "later.py" not in result.output
 
 
+def test_surface_counts_a_renamed_file_as_changed_throughout(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The picture shows what the gate runs, and the gate treats a rename as new."""
+    base = _git(repo, "rev-parse", "HEAD")
+    moved = "services/api/src/ge_api/seen.py"
+    _git(repo, "mv", SOURCE, moved)
+    (repo / AIMED).write_text("from ge_api.seen import count\n\nassert count()\n")
+    (repo / PASSING).write_text("from ge_api import seen\n")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "rename")
+    monkeypatch.chdir(repo)
+    result = runner.invoke(app, ["surface", base, "-o", "drawn.html"])
+    assert result.exit_code == 0, result.output
+    assert f"{moved}  [behaviour changed]" in result.output
+    assert AIMED in result.output
+
+
+def test_a_test_a_note_cites_still_joins_the_tests_domain(repo: Path) -> None:
+    """A note's citation makes a synthetic node first; the code layer replaces it."""
+    (repo / "okf/note.md").write_text(
+        f"---\ntitle: Note\ntype: reference\nsources:\n  - {AIMED}\n---\n# Note\n"
+    )
+    graph = build_knowledge_graph(repo / "okf", repo, code_layer=True)
+    assert {node.id: node for node in graph.nodes}[AIMED].domain == "tests"
+
+
 def test_surface_refuses_a_base_git_does_not_know(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

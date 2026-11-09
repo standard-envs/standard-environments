@@ -144,7 +144,7 @@ decorator (any but `@property`, `@staticmethod` and the like), because existing 
 reaches it unnamed. A new method that only overrides an inherited one is not seen: the
 file alone cannot say that a base defines the name. A private helper counts as its
 public callers, since no other file names it. A changed module constant counts as the
-code reading it, for the same reason, and a moved file counts as changed throughout.
+code and constants built from it, for the same reason, and a moved file counts as changed throughout.
 
 The hook selects the changed tests, the tests that name each changed path, and the
 tests whose child Python starts the file: its `-m` target, a script it runs, or what a

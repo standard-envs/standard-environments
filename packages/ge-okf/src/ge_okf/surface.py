@@ -66,6 +66,12 @@ def _aimed_at(source: str, target: str, kind: str) -> GraphEdge:
     )
 
 
+def _place(builder: KnowledgeGraphBuilder, node: GraphNode) -> None:
+    """Add *node*, replacing the synthetic node a note's citation of the file left."""
+    builder._add_node(node)
+    builder._nodes[node.id] = node
+
+
 def add_code_layer(builder: KnowledgeGraphBuilder, root: Path) -> None:
     """Add every source and test file, and each test's edges to what it is aimed at."""
     module = load_surface_map(root)
@@ -77,33 +83,11 @@ def add_code_layer(builder: KnowledgeGraphBuilder, root: Path) -> None:
         return
     current = module.build(files)
     for source in sorted(current.sources):
-        builder._add_node(_node(source, Path(source).name, "SourceCode", "codebase"))
+        _place(builder, _node(source, Path(source).name, "SourceCode", "codebase"))
     for test, sources in current.aimed().items():
-        builder._add_node(_node(test, Path(test).name, "TestCode", "tests"))
+        _place(builder, _node(test, Path(test).name, "TestCode", "tests"))
         for source in sorted(sources):
             builder._add_edge(_aimed_at(test, source, "aimed"))
-
-
-def branch_point(root: Path, base: str) -> str:
-    """The commit where the checkout left *base*, so later commits on it don't count."""
-    found = subprocess.run(
-        ["git", "-C", str(root), "merge-base", base, "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return found.stdout.strip()
-
-
-def changed_paths(root: Path, base: str) -> list[str]:
-    """The files that differ between *base* and the checked-out commit."""
-    listed = subprocess.run(
-        ["git", "-C", str(root), "diff", "--name-only", base, "HEAD"],
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return listed.stdout.split()
 
 
 def draw_surface(

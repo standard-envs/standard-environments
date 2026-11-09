@@ -24,7 +24,7 @@ from typing import Any
 
 MAP_NAME = "ge-surface-map.json"
 #: A test is aimed at the few files it links to that the fewest other tests link to.
-#: 3 selected a median of 11 test files over 45 merges when measured on 2026-11-08;
+#: 3 selected a median of 10 test files over 44 merges when measured on 2026-11-08;
 #: that dated figure is the reason for the value, so it stays beside it.
 AIM = 3
 #: A source this many tests link to is scaffolding, unless a test is named after it:
@@ -215,6 +215,13 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
     prefixes = _router_prefixes(module)
     if not prefixes:
         return {}
+    aliases = {
+        alias.asname: alias.name.rpartition(".")[2]
+        for node in ast.walk(module)
+        if isinstance(node, ast.Import | ast.ImportFrom)
+        for alias in node.names
+        if alias.asname
+    }
     handlers: dict[str, dict[str, list[str]]] = {}
     for node in ast.walk(module):
         if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -240,9 +247,12 @@ def _handlers(module: ast.Module) -> dict[str, dict[str, list[str]]]:
                 if literal:
                     keys.add("/" + "/".join(literal[:2]))
         if keys:
+            uses = _references(node)
             handlers[node.name] = {
                 "keys": sorted(keys),
-                "uses": sorted(_references(node)),
+                "uses": sorted(
+                    uses | {aliases[name] for name in uses & aliases.keys()}
+                ),
             }
     return handlers
 
@@ -709,11 +719,12 @@ def _with_public_callers(
     pending = [name for name in names if name.startswith("_") or name in constants]
     while pending:
         used = pending.pop()
-        for unit in units.values():
-            if unit.function and used in unit.references:
+        for key, unit in units.items():
+            if used in unit.references:
+                built = not unit.function and not key.endswith("#header")
                 for caller in unit.names - grown:
                     grown.add(caller)
-                    if caller.startswith("_"):
+                    if caller.startswith("_") or built:
                         pending.append(caller)
     return grown
 
@@ -751,7 +762,7 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         # New definitions touch nothing existing; a new bare statement runs at import.
         # Added code selects no test of its own by the gate's approved rule, even where
         # it runs at import: a new route is the usual case and its tests ship with it.
-        runs = any(
+        runs = after is None or any(
             key not in old and not unit.names and not unit.function
             for key, unit in new.items()
         )
@@ -779,6 +790,36 @@ def change_in(path: str, before: str | None, after: str | None) -> Change:
         classes=frozenset(classes),
         fields=frozenset(fields),
     )
+
+
+def changed_since(tree: Path, base: str) -> tuple[str, list[str], list[str]]:
+    """Where the checkout left *base*, the files changed since, and those renamed in."""
+    git = ["git", "-C", str(tree)]
+    start = subprocess.run(
+        [*git, "merge-base", base, "HEAD"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout.strip()
+    listed = subprocess.run(
+        [*git, "diff", "--name-status", "-z", "--find-renames", start, "HEAD"],
+        check=True,
+        capture_output=True,
+    ).stdout
+    fields = iter(os.fsdecode(field) for field in listed.split(b"\0") if field)
+    paths: list[str] = []
+    moved: list[str] = []
+    for status in fields:
+        if status.startswith("R"):
+            paths.append(next(fields))
+            moved.append(next(fields))
+            paths.append(moved[-1])
+        elif status.startswith("C"):
+            next(fields)
+            paths.append(next(fields))
+        else:
+            paths.append(next(fields))
+    return start, paths, moved
 
 
 def _show(tree: Path, revision: str, path: str) -> str | None:
@@ -837,11 +878,14 @@ def _through_package(current: SurfaceMap, path: str) -> dict[str, str]:
     """Tests importing anything from a package whose initializer is *path*."""
     if Path(path).name != "__init__.py":
         return {}
-    packages = tuple(f"{name}." for name in dotted_names(path))
+    packages = dotted_names(path)
+    below = tuple(f"{name}." for name in packages)
     return {
         test: "package"
         for test in current.tests
-        if any(name.startswith(packages) for name in current.imports[test])
+        if any(
+            name in packages or name.startswith(below) for name in current.imports[test]
+        )
     }
 
 
@@ -969,20 +1013,8 @@ def main() -> int:
     args = parser.parse_args()
     tree = Path.cwd()
     if args.explain:
-        git = ["git", "-C", str(tree)]
-        base = subprocess.run(
-            [*git, "merge-base", args.explain, "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.strip()
-        names = subprocess.run(
-            [*git, "diff", "--name-only", base, "HEAD"],
-            check=True,
-            capture_output=True,
-            text=True,
-        ).stdout.split()
-        print(explain(pick(tree, base, names)))
+        base, names, moved = changed_since(tree, args.explain)
+        print(explain(pick(tree, base, names, moved)))
         return 0
     started = time.perf_counter()
     files, parsed = read_facts(tree, cache_path(tree))
