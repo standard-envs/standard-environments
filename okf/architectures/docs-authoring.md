@@ -50,6 +50,8 @@ distill the cited OKF notes in application navigation order and are maintained m
 Each navigation section has a top-level guide (`tasks` is titled `Evaluations`, `credentials`
 is titled `Settings`), and its detail guides are children by `parent_slug`. Section-level
 context targets bind to the guide that explains them, and `DOCS_TARGETS` names that guide's slug.
+`validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
+it; a missing `[ge]` profile or canary only prints a note) and how `--allow` globs clear a checked file.
 An operator can import missing guides as private drafts; import never publishes or
 replaces an existing page, and a target key an existing guide still holds stays with that
 guide, so a new draft can arrive without it. **Update from repo** (`POST /docs/seed/update`, operators only) is
