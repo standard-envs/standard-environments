@@ -1,5 +1,4 @@
-"""One catalog snapshot becomes one index version: what goes in, how it is stored, and
-the notice every catalog change sends."""
+"""One catalog snapshot becomes one index version: what goes in and how it is stored."""
 
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from test_task_catalog_search import _admit, _catalog, describe
 
 from ge_api.db.tables import CatalogSearchIndexVersion, Task
 from ge_api.services.catalog_search import (
-    CHANGED_CHANNEL,
     READY_CHANNEL,
     CatalogIndex,
     CatalogQuery,
@@ -37,15 +35,6 @@ from ge_core.models.task import TaskVisibility
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 _WORD = "sharedword"
-_SOURCES = (
-    "tasks",
-    "task_metadata_documents",
-    "task_taxonomy_assignments",
-    "canonical_dataset_publications",
-    "canonical_dataset_tasks",
-    "datasets",
-    "skill2env_task_origins",
-)
 
 
 async def _names(session, filters: CatalogFilters) -> set[str]:
@@ -218,48 +207,6 @@ def test_every_task_column_the_index_reads_notifies() -> None:
     assert read - {"task_id"} <= set(
         word.strip(' ",()\n') for word in migration.read_text().split()
     )
-
-
-@pytest.fixture
-async def listen(database_url, migrated_database):
-    """Collect `catalog_search_changed` notices on a connection of their own."""
-    dsn = database_url.replace("postgresql+asyncpg", "postgresql")
-    connection = await asyncpg.connect(dsn)
-    heard: list[str] = []
-    await connection.add_listener(CHANGED_CHANNEL, lambda *args: heard.append(args[3]))
-    writer = await asyncpg.connect(dsn)
-    yield writer, heard
-    await writer.close()
-    await connection.close()
-
-
-async def _heard_after(writer, heard, statement: str) -> bool:
-    """Whether *statement* sends a notice; it matches no rows, so nothing changes."""
-    heard.clear()
-    await writer.execute(statement)
-    await asyncio.sleep(0.2)
-    return bool(heard)
-
-
-@pytest.mark.parametrize("table", _SOURCES)
-async def test_a_write_to_each_source_table_notifies(listen, table) -> None:
-    """R14: every table the index reads announces a change."""
-    writer, heard = listen
-    assert await _heard_after(writer, heard, f"DELETE FROM {table} WHERE false")
-
-
-async def test_a_write_to_a_searched_task_column_notifies(listen) -> None:
-    """A task's searchable text changing reaches search."""
-    writer, heard = listen
-    statement = "UPDATE tasks SET summary = summary WHERE false"
-    assert await _heard_after(writer, heard, statement)
-
-
-async def test_a_write_to_an_unsearched_task_column_stays_quiet(listen) -> None:
-    """Bookkeeping on a task row does not rebuild the index."""
-    writer, heard = listen
-    statement = "UPDATE tasks SET created_at = created_at WHERE false"
-    assert not await _heard_after(writer, heard, statement)
 
 
 class _Storage:

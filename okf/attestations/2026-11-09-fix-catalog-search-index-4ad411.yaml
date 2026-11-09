@@ -176,3 +176,10 @@
   status: pass
   method: "Re-read the workflow ID sentences against TemporalSettings.for_deployment and temporal_control.start_catalog_search_build. The rest of each note was not re-read."
   details: "The catalog search build workflow ID is now per deployment."
+- note: "okf/architectures/catalog-search-index.md"
+  by: "claude/fix-catalog-search-index"
+  at: "2026-11-09T23:32:42Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Build section's trigger paragraph and the covers list against migration 20261109_catalog_search and test_catalog_search_notices. The rest of the note was not re-read."
+  details: "A catalog notice now fires only when the row, or the task it names, is public."

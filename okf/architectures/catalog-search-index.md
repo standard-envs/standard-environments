@@ -19,6 +19,7 @@ covers:
   - "services/api/tests/test_catalog_search_index.py"
   - "services/api/tests/test_catalog_search_build.py"
   - "services/api/tests/test_catalog_search_holder.py"
+  - "services/api/tests/test_catalog_search_notices.py"
   - "services/worker/tests/test_catalog_search_workflow.py"
 ---
 
@@ -71,7 +72,11 @@ fair sample of its matches. This order differs from the md5 order an unindexed l
 
 Catalog triggers on `tasks`, `task_metadata_documents`, `task_taxonomy_assignments`, the publication
 and membership tables, `datasets` and `skill2env_task_origins` send `catalog_search_changed`. They do
-no other work at commit. The `tasks` trigger names the columns the builder reads, and
+no other work at commit. A change counts only when it can change what the index holds: a `tasks` row fires when
+it is or was `benchmark`, and a row in a table that names a task fires when that task is `benchmark`
+(one primary-key lookup per row). So a private task, a fork's labels or a move between private and
+shared starts no build, which matters because production creates up to 269 private tasks a day. The
+`tasks` trigger names the columns the builder reads, and
 `test_every_task_column_the_index_reads_notifies` fails when that list falls behind.
 
 The API starts `CatalogSearchIndexWorkflow` with one ID per deployment and an `ask` signal, so there
