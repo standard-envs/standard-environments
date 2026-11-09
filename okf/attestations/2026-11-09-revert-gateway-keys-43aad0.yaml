@@ -1,0 +1,84 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/revert-gateway-keys"
+  at: "2026-11-09T12:06:19Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for gateway_keys, settings/gateway-keys, sk-ge-gw, LITELLM_PUBLIC_BASE_URL and settings-gateway-keys and found nothing from PR 1650; the two 'gateway keys' lines in harbor-harness-matrix.md describe the launch form's older route list. Notes were not re-read: this change only removes what PR 1650 added."
