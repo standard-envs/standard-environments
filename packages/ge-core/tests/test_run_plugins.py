@@ -483,3 +483,19 @@ def test_a_plugin_whose_report_does_not_record_the_entry_file_is_refused(tmp_pat
 
     with pytest.raises(PluginManifestError, match="SUMMARY.md"):
         plugin("no-entry", tmp_path)
+
+
+def test_a_plugin_that_omits_the_entry_file_from_its_report_is_refused(tmp_path):
+    """An `omit_prefixes` matching SUMMARY.md drops the entry from the stored report."""
+    from ge_core.run_plugins import PluginManifestError, plugin
+
+    folder = _write_plugin(tmp_path, "hidden-entry")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(
+        manifest.read_text().replace(
+            "dirs = []\n", 'dirs = []\nomit_prefixes = ["SUMM"]\n'
+        )
+    )
+
+    with pytest.raises(PluginManifestError, match="SUMMARY.md"):
+        plugin("hidden-entry", tmp_path)
