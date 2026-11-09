@@ -401,6 +401,8 @@ def _pinned_image(dockerfile: Path, name: str, shown: str) -> Finding:
     if not from_lines:
         return Finding(name, False, f"{shown} has no FROM line")
 
+    # Catches the usual slip, a missing tag or `:latest`. Stage aliases and
+    # registry ports go unparsed: no verifier Dockerfile here uses either form.
     base = from_lines[0]
     if base.endswith(":latest") or ":" not in base:
         return Finding(
@@ -423,24 +425,69 @@ def _runs_separately(config: dict, step: dict) -> bool:
     return False
 
 
+def _declared_steps(config: dict) -> list[dict]:
+    """The `[[steps]]` tables Harbor runs; empty for a single-step task."""
+    names = [n for n in declared_step_names(config) if is_step_name(n)]
+    steps = {s.get("name"): s for s in config.get("steps", []) if isinstance(s, dict)}
+    return [steps[name] for name in names]
+
+
+def _verifier_is_table(config: dict, step: dict) -> bool:
+    """False when `verifier` on the task or this step is not a TOML table."""
+    return all(isinstance(t.get("verifier", {}), dict) for t in (config, step))
+
+
 def _check_verifier_images(task_dir: Path, config: dict) -> list[Finding]:
     """The task's verifier image or, in a multi-step task, each separate step's."""
-    names = [n for n in declared_step_names(config) if is_step_name(n)]
-    if not names:
+    steps = _declared_steps(config)
+    if not steps:
         return [_check_verifier_image(task_dir, config)]
-    steps = {s.get("name"): s for s in config.get("steps", []) if isinstance(s, dict)}
     findings = []
-    for name in names:
-        if _runs_separately(config, steps[name]):
-            own = task_dir / "steps" / name / "tests" / "Dockerfile"
+    for step in steps:
+        label = f"step {step['name']} verifier image"
+        if not _verifier_is_table(config, step):
+            findings.append(Finding(label, False, "`verifier` is not a table"))
+        elif _runs_separately(config, step):
+            own = task_dir / "steps" / step["name"] / "tests" / "Dockerfile"
             dockerfile = own if own.is_file() else task_dir / "tests" / "Dockerfile"
             shown = dockerfile.relative_to(task_dir).as_posix()
-            findings.append(
-                _pinned_image(dockerfile, f"step {name} verifier image", shown)
-            )
+            findings.append(_pinned_image(dockerfile, label, shown))
     return findings or [
         Finding("verifier image", True, "shared verifier on every step")
     ]
+
+
+def _feeds_verifier(config: dict, step: dict) -> bool:
+    """True when the task or step declares `artifacts` or a verifier collect hook."""
+    return any(
+        table.get("artifacts") or table.get("verifier", {}).get("collect")
+        for table in (config, step)
+    )
+
+
+def _check_step_artifacts(config: dict, steps: list[dict]) -> Finding:
+    """Name each step whose separate verifier would be handed no files."""
+    separate = [
+        s
+        for s in steps
+        if _verifier_is_table(config, s) and _runs_separately(config, s)
+    ]
+    if not separate:
+        return Finding(
+            "artifacts", True, "no separate verifier; artifacts not required"
+        )
+    empty = [s["name"] for s in separate if not _feeds_verifier(config, s)]
+    if empty:
+        return Finding(
+            "artifacts",
+            False,
+            f"separate verifier on {', '.join(empty)} with no `artifacts` or collect "
+            "hook -- the verifier will see an empty workspace and every criterion "
+            "will score 0.0",
+        )
+    return Finding(
+        "artifacts", True, f"{len(separate)} separate verifier steps receive files"
+    )
 
 
 def _check_artifacts(config: dict) -> Finding:
@@ -451,6 +498,10 @@ def _check_artifacts(config: dict) -> Finding:
     none grades an empty workspace and every criterion scores 0.0 -- which
     looks exactly like a hard task rather than a misconfigured one.
     """
+    steps = _declared_steps(config)
+    if steps:
+        return _check_step_artifacts(config, steps)
+
     if "environment" not in config.get("verifier", {}):
         return Finding("artifacts", True, "shared verifier; artifacts not required")
 

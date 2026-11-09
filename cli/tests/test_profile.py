@@ -401,3 +401,55 @@ def test_validate_reports_each_steps_verifier_image(task_dir):
     )
     assert "PASS  step turn1 verifier image" in result.output
     assert "FAIL  verifier image" not in result.output
+
+
+def test_a_malformed_step_verifier_is_reported_not_raised(task_dir):
+    """A non-table `verifier` on a step is a failed finding, not a traceback."""
+    _step_verifiers(task_dir, dockerfile=None, step_table='verifier = "separate"\n')
+    finding = _by_name(_profile.check_profile(task_dir), "step turn1 verifier image")
+    assert not finding.ok
+    assert "not a table" in finding.detail
+
+
+def test_a_malformed_task_verifier_is_reported_not_raised(task_dir):
+    """A non-table task-level `verifier` must not raise when a step defers to it."""
+    config = {"verifier": "separate", "steps": [{"name": "turn1"}]}
+    assert _profile._check_verifier_images(task_dir, config) == [
+        _profile.Finding(
+            "step turn1 verifier image", False, "`verifier` is not a table"
+        )
+    ]
+    assert _profile._check_artifacts(config).ok
+
+
+def test_a_separate_step_with_nothing_to_grade_fails_the_artifact_check(task_dir):
+    """No artifacts and no collect hook leaves a separate step an empty workspace."""
+    _step_verifiers(task_dir)
+    finding = _by_name(_profile.check_profile(task_dir), "artifacts")
+    assert not finding.ok
+    assert "turn1" in finding.detail and "turn2" in finding.detail
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        '[steps.verifier]\nenvironment_mode = "separate"\n\n'
+        '[[steps.verifier.collect]]\nservice = "main"\ncommand = "true"\n',
+        'artifacts = ["/app/o"]\n\n[steps.verifier]\nenvironment_mode = "separate"\n',
+    ],
+    ids=["collect-hook", "step-artifacts"],
+)
+def test_a_separate_step_with_its_own_files_passes_the_artifact_check(task_dir, table):
+    """A collect hook or the step's own `artifacts` both reach its verifier."""
+    _step_verifiers(task_dir, step_table=table)
+    assert _by_name(_profile.check_profile(task_dir), "artifacts").ok
+
+
+def test_task_artifacts_cover_separate_steps(task_dir):
+    """Artifacts declared for the task reach every separate step."""
+    _step_verifiers(task_dir)
+    toml = task_dir / "task.toml"
+    toml.write_text(
+        toml.read_text().replace("artifacts = []", 'artifacts = ["/app/o"]')
+    )
+    assert _by_name(_profile.check_profile(task_dir), "artifacts").ok
