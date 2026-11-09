@@ -22,7 +22,6 @@
   "docs_seed/credentials.json",
   "docs_seed/settings-credentials.json",
   "docs_seed/settings-api-keys.json",
-  "docs_seed/settings-gateway-keys.json",
   "docs_seed/settings-repositories.json",
   "docs_seed/settings-organizations.json",
   "docs_seed/settings-plugins.json",

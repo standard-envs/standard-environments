@@ -2080,61 +2080,6 @@ class ApiKeyCreated(BaseModel):
     api_key: ApiKeyRead
 
 
-class GatewayKeyCreate(BaseModel):
-    """A key the caller makes to call models from any machine on one saved API key."""
-
-    label: str = Field(min_length=1, max_length=100)
-    credential_id: UUID
-    #: 90 days unless chosen, a year at most, as CLI keys are (ADR-0013).
-    expires_in_days: int = Field(default=90, ge=1, le=365)
-
-
-class GatewayKeyRead(BaseModel):
-    """One gateway key as Settings lists it: never its text."""
-
-    key_id: UUID
-    label: str
-    credential_id: UUID
-    credential_label: str | None
-    provider: CredentialProvider
-    last_four: str
-    created_at: datetime
-    expires_at: datetime
-
-
-class GatewayKeyCredentialOption(BaseModel):
-    """A saved API key a new gateway key can be made on."""
-
-    credential_id: UUID
-    label: str | None
-    provider: CredentialProvider
-    hint: str
-
-
-class GatewayKeysRead(BaseModel):
-    """The caller's working keys, what can back a new one, and the address to call."""
-
-    enabled: bool
-    base_url: str | None
-    credentials: list[GatewayKeyCredentialOption]
-    items: list[GatewayKeyRead]
-
-
-class GatewayEnvLine(BaseModel):
-    """One environment variable a tool reads to call the gateway."""
-
-    name: str
-    value: str
-
-
-class GatewayKeyCreated(BaseModel):
-    """The new key, shown this once, with the lines that put it to use."""
-
-    key: str
-    gateway_key: GatewayKeyRead
-    env: list[GatewayEnvLine]
-
-
 class ShareCreate(BaseModel):
     """Grant one user access to one task version."""
 

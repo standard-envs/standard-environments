@@ -209,30 +209,6 @@ class ByokModelRegistration(BaseModel):
         }
 
 
-class GatewayCatchAllRegistration(BaseModel):
-    """One catch-all entry of a saved key; the key itself stays in a named credential,
-    because LiteLLM cannot update or delete a catch-all in memory (proof 2026-11-08)."""
-
-    entry_id: str = Field(min_length=1, max_length=120)
-    model_name: str = Field(min_length=1, max_length=500)
-    upstream_model: str = Field(min_length=1, max_length=500)
-    api_base: str = Field(min_length=1, max_length=2048)
-    credential_name: str = Field(min_length=1, max_length=120)
-
-    def payload(self) -> dict[str, Any]:
-        """The LiteLLM body naming the credential instead of carrying a key."""
-        return {
-            "model_name": self.model_name,
-            "litellm_params": {
-                "model": self.upstream_model,
-                "api_base": self.api_base,
-                "litellm_credential_name": self.credential_name,
-                "drop_params": True,
-            },
-            "model_info": {"id": self.entry_id, "ge_provenance": "byo_api_key"},
-        }
-
-
 class VirtualKeyGrant(BaseModel):
     secret: SecretStr
     token_id: str = Field(min_length=1)
@@ -398,9 +374,7 @@ class LiteLlmProxyClient:
         duration: str,
         metadata: Mapping[str, str],
         aliases: Mapping[str, str] | None = None,
-        key: str | None = None,
     ) -> VirtualKeyGrant:
-        """Create a key limited to `models`; `key` picks its text, else LiteLLM."""
         payload: dict[str, Any] = {
             "key_alias": alias,
             "duration": duration,
@@ -408,8 +382,6 @@ class LiteLlmProxyClient:
             "metadata": dict(metadata),
             "key_type": "llm_api",
         }
-        if key is not None:
-            payload["key"] = key
         if aliases:
             payload["aliases"] = dict(aliases)
         if max_budget_usd is not None:
@@ -445,24 +417,8 @@ class LiteLlmProxyClient:
             max_budget_usd=max_budget_usd,
         )
 
-    async def set_named_credential(self, name: str, api_key: SecretStr) -> None:
-        """Create or overwrite one named credential: a repeated create is a 500."""
-        body = {
-            "credential_name": name,
-            "credential_info": {},
-            "credential_values": {"api_key": api_key.get_secret_value()},
-        }
-        response = await self._request(
-            "PATCH", f"/credentials/{name}", json=body, accept_missing_credential=True
-        )
-        if response.status_code == httpx.codes.NOT_FOUND:
-            await self._request("POST", "/credentials", json=body)
-
     async def add_model(
-        self,
-        registration: ModelRegistration
-        | ByokModelRegistration
-        | GatewayCatchAllRegistration,
+        self, registration: ModelRegistration | ByokModelRegistration
     ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
@@ -780,7 +736,6 @@ class LiteLlmProxyClient:
         json: Mapping[str, Any] | None = None,
         accept_missing_key: bool = False,
         accept_missing_model: bool = False,
-        accept_missing_credential: bool = False,
         accept_saved_not_live: bool = False,
     ) -> httpx.Response:
         headers = {"Authorization": f"Bearer {self._master_key}"}
@@ -815,10 +770,6 @@ class LiteLlmProxyClient:
             missing_model = accept_missing_model and self._is_missing_model_response(
                 response
             )
-            missing_credential = (
-                accept_missing_credential
-                and response.status_code == httpx.codes.NOT_FOUND
-            )
             saved = accept_saved_not_live and self._is_saved_not_live_response(response)
             if saved:
                 # The write is durable; a degraded pod is still worth seeing.
@@ -828,7 +779,7 @@ class LiteLlmProxyClient:
                 logger.warning(
                     "gateway saved %s but its pod lagged: %s", endpoint, said[:600]
                 )
-            if not (missing_key or missing_model or missing_credential or saved):
+            if not (missing_key or missing_model or saved):
                 response.raise_for_status()
         except httpx.HTTPError as exc:
             status = (
