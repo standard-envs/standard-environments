@@ -372,7 +372,10 @@ def _check_verifier_image(task_dir: Path, config: dict) -> Finding:
     key: setting that key makes harbor skip uploading ``tests/`` entirely, and
     grading dies on a missing ``/tests/test.sh``.
     """
-    if "environment" not in config.get("verifier", {}):
+    verifier = config.get("verifier", {})
+    if not isinstance(verifier, dict):
+        return Finding("verifier image", False, "`verifier` is not a table")
+    if "environment" not in verifier:
         return Finding(
             "verifier image",
             True,
@@ -423,9 +426,11 @@ def _runs_separately(config: dict, step: dict) -> bool:
 
 
 def _declared_steps(config: dict) -> list[dict]:
-    """The `[[steps]]` tables Harbor runs; empty for a single-step task."""
+    """The `[[steps]]` tables Harbor runs; empty for a single-step or malformed task."""
     names = [n for n in declared_step_names(config) if is_step_name(n)]
-    steps = {s.get("name"): s for s in config.get("steps", []) if isinstance(s, dict)}
+    if not names:
+        return []
+    steps = {s.get("name"): s for s in config["steps"] if isinstance(s, dict)}
     return [steps[name] for name in names]
 
 
@@ -445,6 +450,8 @@ def _check_verifier_images(task_dir: Path, config: dict) -> list[Finding]:
         if not _verifier_is_table(config, step):
             findings.append(Finding(label, False, "`verifier` is not a table"))
         elif _runs_separately(config, step):
+            # Harbor's resolve_verifier_environment_definition tries the step's folder
+            # then the root by whether the Dockerfile exists, not the folder.
             own = task_dir / "steps" / step["name"] / "tests" / "Dockerfile"
             dockerfile = own if own.is_file() else task_dir / "tests" / "Dockerfile"
             shown = dockerfile.relative_to(task_dir).as_posix()
@@ -499,7 +506,8 @@ def _check_artifacts(config: dict) -> Finding:
     if steps:
         return _check_step_artifacts(config, steps)
 
-    if "environment" not in config.get("verifier", {}):
+    verifier = config.get("verifier", {})
+    if not isinstance(verifier, dict) or "environment" not in verifier:
         return Finding("artifacts", True, "shared verifier; artifacts not required")
 
     artifacts = config.get("artifacts") or []

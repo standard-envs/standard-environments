@@ -453,3 +453,20 @@ def test_task_artifacts_cover_separate_steps(task_dir):
         toml.read_text().replace("artifacts = []", 'artifacts = ["/app/o"]')
     )
     assert _by_name(_profile.check_profile(task_dir), "artifacts").ok
+
+
+def test_a_malformed_steps_value_is_reported_not_raised(task_dir):
+    """`steps = 1` fails the structure check and must not raise in the profile."""
+    toml = task_dir / "task.toml"
+    profile = f'[ge]\nprofile_version = "{_profile.PROFILE_VERSION}"\n'
+    toml.write_text(f"steps = 1\n{toml.read_text()}\n{profile}")
+    assert not _by_name(_profile.check_structure(task_dir), "file instruction.md").ok
+    assert _by_name(_profile.check_profile(task_dir), "[ge] profile").ok
+
+
+def test_a_non_table_verifier_on_a_single_step_task_is_reported_not_raised(task_dir):
+    """A task without steps gets the same treatment as a step-level `verifier = 1`."""
+    finding = _profile._check_verifier_image(task_dir, {"verifier": 1})
+    assert not finding.ok
+    assert "not a table" in finding.detail
+    assert _profile._check_artifacts({"verifier": 1}).ok
