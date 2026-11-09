@@ -21,6 +21,7 @@ class Seen:
     """What `before` did outside the files it returned."""
 
     def __init__(self) -> None:
+        """Start with nothing permitted, cloned, posted or read."""
         self.permissions: list[dict[str, str]] = []
         self.cloned: list[tuple[str, str]] = []
         self.posted: list[str] = []
@@ -29,6 +30,7 @@ class Seen:
 
 @pytest.fixture
 def world(tmp_path):
+    """A world whose step clone is removed, so `before` has to clone it itself."""
     made = make_world(tmp_path)
     subprocess.run(["rm", "-rf", str(made.clone)], check=True)
     return made
@@ -42,26 +44,36 @@ def seen(world, monkeypatch) -> Seen:
     secrets = {"alert-triage-github-app": APP_CREDENTIALS, "alert-triage-slack-bot-token": SLACK_TOKEN}
 
     class App:
+        """A GitHub App that records the permissions asked for and returns the read token."""
+
         def __init__(self, credentials: str) -> None:
+            """Check the credentials are the ones read from Secret Manager."""
             assert credentials == APP_CREDENTIALS
 
         def token(self, repo: str, permissions: dict[str, str]) -> str:
+            """Record the permissions asked for and return the read token."""
             state.permissions.append(permissions)
             return READ_TOKEN
 
     class Client:
+        """A Slack client that records what is posted and returns a fixed timestamp."""
+
         def __init__(self, token: str, channel: str) -> None:
+            """Check the bot token is the one read from Secret Manager."""
             assert token == SLACK_TOKEN
 
         def post(self, text: str) -> str:
+            """Record the text and return a fixed message timestamp."""
             state.posted.append(text)
             return "1794175346.192179"
 
     def clone(target, token, dest):
+        """Record the repository and token, then clone the local origin into `dest`."""
         state.cloned.append((target.repo, token))
         subprocess.run(["git", "clone", "-q", str(world.origin), str(dest)], check=True)
 
     def reader(project: str, account: str) -> str:
+        """Record the project and account and return the Google reader token."""
         state.reader.append((project, account))
         return GOOGLE_TOKEN
 
@@ -91,6 +103,7 @@ def everything_in(home: Path) -> str:
 
 
 def test_triage_gets_the_clone_and_its_read_tokens(world, seen):
+    """Triage gets the clone and its read tokens."""
     files = step_module("step.opening").before(world.ctx)
     assert set(files) == {"triage", "executor"}
     triage = homes(world, files)["triage"]
@@ -100,6 +113,7 @@ def test_triage_gets_the_clone_and_its_read_tokens(world, seen):
 
 
 def test_the_executor_gets_a_copy_of_the_clone_and_no_token(world, seen):
+    """The executor gets a copy of the clone and no token."""
     files = step_module("step.opening").before(world.ctx)
     assert set(files["executor"]) == {"repo"}
     executor = homes(world, files)["executor"]
@@ -109,6 +123,7 @@ def test_the_executor_gets_a_copy_of_the_clone_and_no_token(world, seen):
 
 
 def test_only_a_read_token_is_ever_minted_and_the_reader_is_a_service_account_of_its_own(world, seen):
+    """Only a read token is ever minted and the reader is a service account of its own."""
     step_module("step.opening").before(world.ctx)
     assert seen.permissions == [{"contents": "read", "pull_requests": "read"}]
     assert seen.cloned == [("davidbzyk/ge-smoke-target", READ_TOKEN)]
@@ -116,6 +131,7 @@ def test_only_a_read_token_is_ever_minted_and_the_reader_is_a_service_account_of
 
 
 def test_a_value_the_step_keeps_is_in_no_home(world, seen):
+    """A value the step keeps is in no home."""
     files = step_module("step.opening").before(world.ctx)
     for home in homes(world, files).values():
         text = everything_in(home)
@@ -123,12 +139,14 @@ def test_a_value_the_step_keeps_is_in_no_home(world, seen):
 
 
 def test_the_opening_message_says_what_the_run_is_looking_at(world, seen):
+    """The opening message says what the run is looking at."""
     step_module("step.opening").before(world.ctx)
     assert seen.posted == ["*Alert triage* · aikido 52083655 · looking at: Critical issue: undici"]
     assert (world.ctx.work / "slack.json").read_text() == '{"ts": "1794175346.192179"}'
 
 
 def test_alert_text_in_the_message_is_masked_and_cannot_mention_anyone(world, seen):
+    """Alert text in the message is masked and cannot mention anyone."""
     text = step_module("step.opening").opening_text(
         {**ALERT, "subject": "<!channel> token ghp_" + "a1B2c3D4" * 5}, "52083655"
     )
@@ -136,5 +154,6 @@ def test_alert_text_in_the_message_is_masked_and_cannot_mention_anyone(world, se
 
 
 def test_the_step_keeps_the_clone_for_after(world, seen):
+    """The step keeps the clone for after."""
     step_module("step.opening").before(world.ctx)
     assert (world.ctx.work / "repo/.git").is_dir()

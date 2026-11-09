@@ -86,10 +86,10 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
         """A Published that carries the verdict and the level code settled on."""
         return Published(label, why, url, decision.verdict, chosen.level)
 
-    if chosen.actor == "label":
-        return done(NO_ACTION, chosen.why)
     if chosen.needs_you:
         return done(NEEDS_YOU, chosen.why)
+    if chosen.actor == "label":
+        return done(NO_ACTION, chosen.why)
     actor = ROLE_EXECUTOR if chosen.actor == "executor" else ROLE_TRIAGE
     role = outcome.roles.get(actor)
     if (failed := unfinished(role, actor)) is not None or role is None:

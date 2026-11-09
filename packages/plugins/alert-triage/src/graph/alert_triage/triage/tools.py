@@ -26,6 +26,7 @@ def _reported(body: Callable[..., str]) -> Callable[..., str]:
 
     @functools.wraps(body)
     def run(*args: object, **kwargs: object) -> str:
+        """Call the tool body, turning a configured argument or API error into a ToolException."""
         try:
             return body(*args, **kwargs)
         except _REPORTED as error:

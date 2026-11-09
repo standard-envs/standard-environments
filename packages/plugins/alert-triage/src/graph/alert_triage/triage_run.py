@@ -81,6 +81,7 @@ class TriageRun:
             run_dir=out,
             record_start=re.compile(target.log_record_start),
         )
+        grades: list[str] = []
         async with github_tools(github_server(token=run["github"])) as hub:
             agent = build_triage_agent(
                 model=self.model,
@@ -91,6 +92,7 @@ class TriageRun:
                 run_dir=out,
                 target=target,
                 checkpointer=InMemorySaver(),
+                on_grade=grades.append,
             )
             limits = {**(config or {}), "recursion_limit": 200}
             state = await agent.ainvoke(triage_input(alert.text, AGENT_DIR), config=limits)
@@ -99,7 +101,8 @@ class TriageRun:
         chosen = route(decision, load_policy(AGENT_DIR / "policy" / "complexity.toml")) if decision else None
         report = out / TRIAGE
         emit("triage", report.read_text() if report.exists() else "")
-        if decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
+        passed = bool(grades) and grades[-1] == "satisfied"
+        if not passed or decision is None or chosen is None or chosen.needs_you or chosen.actor == "label":
             return {"messages": messages}
         plan, title = read_plan(out), fix_title(decision)
         if chosen.actor == "executor":

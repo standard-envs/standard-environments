@@ -26,22 +26,27 @@ CREDENTIALS = json.dumps({"app_id": "42", "installation_id": 169715718, "private
 
 @pytest.fixture(autouse=True)
 def nothing_remembered(monkeypatch):
+    """Start each test with no minted token remembered by the redactor."""
     monkeypatch.setattr(redact_module, "_known", set())
 
 
 def _app(handler) -> GithubApp:
+    """A GitHub App built from the test credentials, answering through `handler`."""
     return GithubApp(CREDENTIALS, base_url="https://g.test", transport=httpx.MockTransport(handler))
 
 
 def _minted(value: str = "0a1b2c3d4e5f") -> httpx.Response:
+    """GitHub's recorded token response, carrying `value` as the token."""
     recorded = json.loads((PROBES / "access-token-scoped.json").read_text())
     return httpx.Response(recorded["status"], json={**recorded["body"], "token": value})
 
 
 def test_a_token_is_scoped_to_one_repository_and_the_asked_permissions():
+    """A token is scoped to one repository and the asked permissions."""
     seen = []
 
     def handler(request):
+        """Record the request and answer with a minted token."""
         seen.append(request)
         return _minted()
 
@@ -54,9 +59,11 @@ def test_a_token_is_scoped_to_one_repository_and_the_asked_permissions():
 
 
 def test_the_request_is_signed_as_the_app():
+    """The request is signed as the app."""
     seen = []
 
     def handler(request):
+        """Record the request and answer with a minted token."""
         seen.append(request)
         return _minted()
 
@@ -72,11 +79,13 @@ def test_the_request_is_signed_as_the_app():
 
 
 def test_a_minted_token_is_masked_by_value():
+    """A minted token is masked by value."""
     _app(lambda request: _minted()).token("davidbzyk/general-environments", READ)
     assert redact("clone with 0a1b2c3d4e5f failed") == "clone with [redacted] failed"
 
 
 def test_a_refused_token_names_the_status():
+    """A refused token names the status."""
     handler = lambda request: httpx.Response(422, json={"message": "no access"})  # noqa: E731
     with pytest.raises(GithubAppError, match="422"):
         _app(handler).token("davidbzyk/general-environments", READ)

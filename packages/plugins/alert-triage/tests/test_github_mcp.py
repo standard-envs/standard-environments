@@ -16,10 +16,12 @@ WRITE_WORDS = ("add_", "create", "delete", "dismiss", "merge", "push", "update",
 
 
 def test_the_read_list_names_no_write_tool():
+    """The read list names no write tool."""
     assert not [n for n in READ_TOOLS if any(word in n for word in WRITE_WORDS)]
 
 
 def test_the_server_is_told_its_host_token_and_tools(monkeypatch):
+    """The server is told its host token and tools."""
     monkeypatch.delenv("SSL_CERT_FILE", raising=False)
     server = github_server(token="t", host="https://github.world", tools=("issue_read",))
     assert server.args == ["stdio"]
@@ -31,6 +33,7 @@ def test_the_server_is_told_its_host_token_and_tools(monkeypatch):
 
 
 def test_the_world_ca_reaches_the_server(monkeypatch):
+    """The world ca reaches the server."""
     monkeypatch.setenv("SSL_CERT_FILE", "/etc/ssl/certs/ca-certificates.crt")
     assert github_server(token="t").env["SSL_CERT_FILE"] == "/etc/ssl/certs/ca-certificates.crt"
 
@@ -41,6 +44,7 @@ class _Recorded(http.server.BaseHTTPRequestHandler):
     seen: list[str] = []
 
     def do_GET(self):
+        """Record the path; send the recorded search body, as 200 on the search path and 404 elsewhere."""
         self.seen.append(self.path)
         body = (PROBES / "search-aikido-52083655.json").read_bytes()
         self.send_response(200 if self.path.startswith("/api/v3/search/issues") else 404)
@@ -50,11 +54,13 @@ class _Recorded(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def log_message(self, *args):
+        """Keep the server quiet."""
         pass
 
 
 @pytest.fixture
 def recorded_github():
+    """Serve the recorded GitHub search on loopback and yield its base URL."""
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Recorded)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_port}"
@@ -63,7 +69,10 @@ def recorded_github():
 
 @needs_server
 def test_the_real_server_exposes_only_the_list_and_answers_from_the_host(recorded_github):
+    """The real server exposes only the list and answers from the host."""
+
     async def run():
+        """List the real server's tool names and call its pull request search; return both."""
         server = github_server(token="t", host=recorded_github, command=SERVER)
         async with github_tools(server) as tools:
             by_name = {t.name: t for t in tools}

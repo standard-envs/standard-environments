@@ -8,18 +8,25 @@ module = step_module("step.reader_token")
 
 
 def test_the_token_is_the_reader_accounts_with_read_scopes_alone(monkeypatch):
+    """The token is the reader accounts with read scopes alone."""
     seen = {}
 
     class Source:
+        """The default credentials, standing in for the job's account."""
+
         pass
 
     class Reader:
+        """The impersonated credentials, recording how they are built and refreshed."""
+
         token = "reader-token"
 
         def __init__(self, **fields):
+            """Record the fields the credentials are built with."""
             seen.update(fields)
 
         def refresh(self, request):
+            """Note that the credentials were refreshed."""
             seen["refreshed"] = True
 
     monkeypatch.setattr(module, "default", lambda scopes: (Source(), "p"))

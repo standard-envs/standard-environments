@@ -17,16 +17,19 @@ BRANCH = "bot/aikido-1"
 
 
 def finish_in(repo, run_dir, *, target=TARGET, note=""):
+    """Run `finish` on the repo with the test branch and title, writing into the run folder's `out`."""
     return finish(
         repo, run_dir / "out", target=target, branch=BRANCH, title="Fix: a", note=note, log=run_dir / "work/gate.log"
     )
 
 
 def outcome_file(run_dir) -> Outcome:
+    """The outcome `finish` left in the run folder, parsed."""
     return Outcome.model_validate_json((run_dir / "out/outcome.json").read_text())
 
 
 def test_a_change_is_committed_and_left_as_a_patch_that_applies_to_the_default_branch(repo, run_dir):
+    """A change is committed and left as a patch that applies to the default branch."""
     (repo / "hook.sh").write_text("exit 0\n")
     (repo / "a.txt").write_text("fixed\n")
     outcome = finish_in(repo, run_dir)
@@ -40,12 +43,14 @@ def test_a_change_is_committed_and_left_as_a_patch_that_applies_to_the_default_b
 
 
 def test_the_patch_keeps_its_final_newline(repo, run_dir):
+    """The patch keeps its final newline."""
     (repo / "hook.sh").write_text("exit 0\n")
     finish_in(repo, run_dir)
     assert (run_dir / "out/patch.diff").read_bytes().endswith(b"\n")
 
 
 def test_a_passing_gate_is_reported_with_the_tail_of_its_log(repo, run_dir):
+    """A passing gate is reported with the tail of its log."""
     (repo / "hook.sh").write_text("cat; echo selected a.txt\n")
     outcome = finish_in(repo, run_dir)
     assert (outcome.gate_ran, outcome.gate_passed) == (True, True)
@@ -54,6 +59,7 @@ def test_a_passing_gate_is_reported_with_the_tail_of_its_log(repo, run_dir):
 
 
 def test_a_failing_gate_is_reported_and_the_patch_is_still_left(repo, run_dir):
+    """A failing gate is reported and the patch is still left."""
     (repo / "hook.sh").write_text("echo red; exit 1\n")
     outcome = finish_in(repo, run_dir)
     assert (outcome.gate_ran, outcome.gate_passed) == (True, False)
@@ -61,6 +67,7 @@ def test_a_failing_gate_is_reported_and_the_patch_is_still_left(repo, run_dir):
 
 
 def test_the_gate_sees_no_credential(repo, run_dir, monkeypatch):
+    """The gate sees no credential."""
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_" + "a1B2c3D4" * 5)
     (repo / "hook.sh").write_text("env > hook.env\n")
     finish_in(repo, run_dir)
@@ -68,12 +75,14 @@ def test_the_gate_sees_no_credential(repo, run_dir, monkeypatch):
 
 
 def test_a_target_without_a_hook_runs_no_gate(repo, run_dir):
+    """A target without a hook runs no gate."""
     (repo / "b.txt").write_text("new\n")
     outcome = finish_in(repo, run_dir, target=replace(TARGET, pre_push_hook=""))
     assert (outcome.changed, outcome.gate_ran) == (True, False)
 
 
 def test_nothing_changed_leaves_no_patch_and_a_masked_note(repo, run_dir):
+    """Nothing changed leaves no patch and a masked note."""
     leaked = "ghp_" + "a1B2c3D4" * 5
     outcome = finish_in(repo, run_dir, note=f"held back by the age rule {leaked}")
     assert (outcome.changed, outcome.head) == (False, None)
@@ -82,6 +91,7 @@ def test_nothing_changed_leaves_no_patch_and_a_masked_note(repo, run_dir):
 
 
 def test_the_command_finishes_a_repository_by_its_target_row(repo, run_dir):
+    """The command finishes a repository by its target row."""
     (repo / "a.txt").write_text("fixed\n")
     out = run_dir / "out"
     argv = [
@@ -102,5 +112,6 @@ def test_the_command_finishes_a_repository_by_its_target_row(repo, run_dir):
 
 
 def test_the_command_refuses_a_target_that_has_no_row(repo, run_dir):
+    """The command refuses a target that has no row."""
     with pytest.raises(FileNotFoundError):
         main(["--repo", str(repo), "--out", str(run_dir), "--target", "nowhere", "--branch", BRANCH, "--title", "t"])

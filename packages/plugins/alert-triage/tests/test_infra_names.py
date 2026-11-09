@@ -18,6 +18,7 @@ def _granted_secrets() -> set[str]:
 
 
 def test_every_secret_the_step_and_intake_read_is_granted():
+    """Every secret the step and intake read is granted."""
     credentials = step_module("step.credentials")
     store = step_module("intake.secret_store")
     read = {
@@ -30,6 +31,7 @@ def test_every_secret_the_step_and_intake_read_is_granted():
 
 
 def test_the_reader_account_the_step_impersonates_is_the_one_terraform_creates():
+    """The reader account the step impersonates is the one terraform creates."""
     settings = step_module("step.settings").load_settings()
     created = re.search(
         r'resource "google_service_account" "alert_triage_reader" \{.*?account_id\s*=\s*"([^"]+)"', TERRAFORM, re.S

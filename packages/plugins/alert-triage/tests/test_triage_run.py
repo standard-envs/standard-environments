@@ -25,14 +25,18 @@ GOOGLE_TOKEN = "google-reader-token-0123456789"
 class Triage:
     """A triage agent that records a decision and writes the report, as the deep agent does."""
 
-    def __init__(self, decision: dict | None, run_dir: Path) -> None:
-        self.decision, self.run_dir, self.input = decision, run_dir, None
+    def __init__(self, decision: dict | None, run_dir: Path, on_grade, status: str | None) -> None:
+        """Keep the decision to record, the run folder, the grade callback and the status to report."""
+        self.decision, self.run_dir, self.input, self.on_grade, self.status = decision, run_dir, None, on_grade, status
 
     async def ainvoke(self, input_value, config=None):
+        """Keep the input; write the decision and report when there is one, and report the grade status."""
         self.input = input_value
         if self.decision is not None:
             (self.run_dir / "decision.json").write_text(json.dumps(self.decision))
             (self.run_dir / "triage.md").write_text(REPORT)
+        if self.status is not None:
+            self.on_grade(self.status)
         return {"messages": [HumanMessage("alert"), AIMessage("triaged")]}
 
 
@@ -40,9 +44,11 @@ class Fixer:
     """A fixer that edits a.txt in its worktree and answers, as the shell-backed agent does."""
 
     def __init__(self, worktree: Path, home: Path, seen: dict) -> None:
+        """Keep the worktree, the HOME and the dict the run's observations go into."""
         self.worktree, self.home, self.seen = worktree, home, seen
 
     def stream(self, input_value, config, stream_mode):
+        """Note the run file and plan it was given, edit a.txt and yield the fixer's messages."""
         self.seen["run_file_present"] = (self.home / RUN_FILE).exists()
         self.seen["plan"] = input_value["messages"][0]["content"]
         (self.worktree / "a.txt").write_text("fixed\n")
@@ -52,7 +58,8 @@ class Fixer:
 class Run:
     """One run of the role in a HOME, with the agents replaced."""
 
-    def __init__(self, tmp_path: Path, repo: Path, monkeypatch, decision: dict | None) -> None:
+    def __init__(self, tmp_path: Path, repo: Path, monkeypatch, decision: dict | None, status: str | None) -> None:
+        """Lay out a HOME with the alert, the run file and a repo copy, and replace the agents."""
         self.home = tmp_path / "home"
         self.home.mkdir()
         shutil.copytree(repo, self.home / "repo", symlinks=True)
@@ -70,10 +77,12 @@ class Run:
 
         @asynccontextmanager
         async def hub(server):
+            """Stand in for `github_tools`, offering no tools."""
             yield []
 
         def build(**kwargs):
-            self.agent = Triage(decision, kwargs["run_dir"])
+            """Stand in for `build_triage_agent`: make the scripted triage agent and keep it as `self.agent`."""
+            self.agent = Triage(decision, kwargs["run_dir"], kwargs["on_grade"], status)
             return self.agent
 
         monkeypatch.setattr(triage_run, "github_tools", hub)
@@ -86,19 +95,33 @@ class Run:
         )
 
     def invoke(self) -> dict:
+        """Run `TriageRun` once on the staged inputs and return its result."""
         message = f"inputs: {self.inputs}\nreport: {self.out}\nTriage the alert."
         return asyncio.run(triage_run.TriageRun(object()).ainvoke({"messages": [{"role": "user", "content": message}]}))
 
 
 @pytest.fixture
 def run_for(tmp_path, repo, monkeypatch):
-    def make(decision: dict | None) -> Run:
-        return Run(tmp_path, repo, monkeypatch, decision)
+    """A factory for runs with the given decision and grade status."""
+
+    def make(decision: dict | None, status: str | None = "satisfied") -> Run:
+        """Build a `Run` whose triage agent records `decision` and reports `status`."""
+        return Run(tmp_path, repo, monkeypatch, decision, status)
 
     return make
 
 
+@pytest.mark.parametrize("status", ["failed", "max_iterations_reached", "grader_error", None])
+def test_a_plan_the_grader_did_not_pass_reaches_no_actor(run_for, status):
+    """A plan the grader did not pass reaches no actor."""
+    run = run_for(DECISION, status)
+    run.invoke()
+    assert not (run.out / "patch.diff").exists() and not (run.out / "executor-prompt.md").exists()
+    assert not (run.out / "outcome.json").exists()
+
+
 def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruction(run_for):
+    """The agent is given the alert from the staged file not from the instruction."""
     run = run_for(DECISION)
     run.invoke()
     first = run.agent.input["messages"][0]["content"]
@@ -106,6 +129,7 @@ def test_the_agent_is_given_the_alert_from_the_staged_file_not_from_the_instruct
 
 
 def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_it(run_for):
+    """The read tokens are taken from the run file before any agent can read it."""
     run = run_for(DECISION)
     run.invoke()
     assert not (run.home / RUN_FILE).exists() and run.seen["run_file_present"] is False
@@ -113,6 +137,7 @@ def test_the_read_tokens_are_taken_from_the_run_file_before_any_agent_can_read_i
 
 
 def test_a_fixer_route_leaves_a_patch_and_an_outcome_and_counts_the_fixers_messages(run_for):
+    """A fixer route leaves a patch and an outcome and counts the fixers messages."""
     run = run_for(DECISION)
     result = run.invoke()
     outcome = json.loads((run.out / "outcome.json").read_text())
@@ -124,6 +149,7 @@ def test_a_fixer_route_leaves_a_patch_and_an_outcome_and_counts_the_fixers_messa
 
 
 def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothing_itself(run_for):
+    """An executor route writes the prompt the executor runs and changes nothing itself."""
     run = run_for({**DECISION, "level": "L3", "signals": ["major jump"]})
     run.invoke()
     prompt = (run.out / "executor-prompt.md").read_text()
@@ -133,24 +159,28 @@ def test_an_executor_route_writes_the_prompt_the_executor_runs_and_changes_nothi
 
 
 def test_l5_goes_to_the_executor_with_a_prompt(run_for):
+    """L5 goes to the executor with a prompt."""
     run = run_for({**DECISION, "level": "L5", "signals": ["secret or token named"]})
     run.invoke()
     assert (run.out / "executor-prompt.md").exists()
 
 
 def test_a_no_action_verdict_leaves_neither_a_prompt_nor_a_patch(run_for):
+    """A no action verdict leaves neither a prompt nor a patch."""
     run = run_for({**DECISION, "verdict": "not_affecting", "level": "L0", "signals": ["package absent"]})
     run.invoke()
     assert sorted(p.name for p in run.out.iterdir()) == ["decision.json", "triage.md"]
 
 
 def test_a_run_that_recorded_no_decision_acts_on_nothing(run_for):
+    """A run that recorded no decision acts on nothing."""
     run = run_for(None)
     result = run.invoke()
     assert not list(run.out.iterdir()) and len(result["messages"]) == 2
 
 
 def test_the_runner_builds_the_graph_from_the_model_it_picked(monkeypatch):
+    """The runner builds the graph from the model it picked."""
     seen = []
     monkeypatch.setattr(triage_run, "init_chat_model", lambda model, **kwargs: seen.append((model, kwargs)) or "chat")
     graph = triage_run.make_graph({"configurable": {"model": "anthropic:claude-haiku-5-5", "model_kwargs": {"x": 1}}})

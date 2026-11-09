@@ -66,6 +66,7 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 - **The route** is derived again from `decision.json` and `policy/complexity.toml`, not taken from what a role says it did. A verdict other than `real` changes nothing; level 5 routes to the executor (`needs_you` was removed from it in this PR).
 - **The patch** is untrusted bytes. `apply_patch` checks out a fresh branch of the clone, applies the patch with `git apply --index` and reads the paths git staged: it refuses `.git/`, a path outside the repository, and the target's `protected_paths`: `.github/workflows/` and `packages/plugins/code-review/`, the code a same-repository pull request's secret-bearing workflows run from its own head before anyone approves it. An alert about one of those files ends as `triage/needs-you`. It commits with the target's identity and `--no-verify`.
 - **No hook runs.** Every git call in `after` sets `core.hooksPath=/dev/null` and `core.fsmonitor=false`, reads no system or user config, and works in the clone `before` made, which no role ever held (each role gets a copy). The push goes from a clean bare repository, with the token only in that one command's environment.
+- **The grader.** A plan the rubric grader did not pass (it failed, ran out of passes, or errored) reaches no fixer or executor, so the run ends as `triage/needs-you`.
 - **The gate result** (the target's pre-push hook, run by the actor in its sandbox) is the actor's own report, when a target names a hook. The pull request body says so; `after` does not rerun it. Both targets name none today (`pre_push_hook = ""`, 2026-11-08): the repository's gate needs Postgres, Node and pnpm, which the plugin image lacks, so a bot pull request says no gate ran and is checked by its review bots and the person who approves it.
 
 ## How a run ends
@@ -74,7 +75,7 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 | --- | --- | --- |
 | `triage/pr` | a verdict `real`, a routed actor finished, the patch applied and pushed | opened ready (not a draft) |
 | `triage/no-action` | a verdict other than `real`, or the alert already has an open pull request | none |
-| `triage/needs-you` | a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
+| `triage/needs-you` | a `real` verdict triage placed at the no-action level, or a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
 
 A crash in `after` still labels the email and updates Slack, then fails the run.
 

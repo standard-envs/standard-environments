@@ -75,4 +75,6 @@ def route(decision: TriageDecision, policy: Policy) -> Route:
                 f"{hit} is under {floor.path_prefix}, which sets {floor.level}",
             )
     row = policy.levels[level]
+    if row.actor == "label":  # the verdict says a change is needed, the level says none
+        return Route(level, row.actor, True, f"verdict real but {why}, which changes nothing")
     return Route(level, row.actor, row.needs_you, why)

@@ -2,6 +2,7 @@
 
 import json
 import warnings
+from collections.abc import Callable
 from dataclasses import asdict
 from pathlib import Path
 from typing import Any
@@ -75,6 +76,7 @@ def build_triage_agent(
     max_turns: int = 40,
     max_grading_passes: int = 3,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    on_grade: Callable[[str], None] | None = None,
 ) -> Any:
     """Build the agent: repository, policy and skills read-only, /triage.md kept in `run_dir`."""
     # `tools` stays an input: the job passes read_tools() plus github_tools(), whose read-only sets a test pins;
@@ -114,6 +116,7 @@ def build_triage_agent(
             system_prompt=GRADER_PROMPT,
             tools=[*FilesystemMiddleware(backend=backend, tools=["read_file"]).tools, check_triage],
             max_iterations=max_grading_passes,
+            on_evaluation=(lambda graded: on_grade(graded["result"])) if on_grade else None,
         )
     middleware: list[Any] = [
         ModelCallLimitMiddleware(run_limit=max_turns, exit_behavior="end"),

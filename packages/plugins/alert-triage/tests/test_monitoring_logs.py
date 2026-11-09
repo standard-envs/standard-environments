@@ -16,11 +16,15 @@ END = datetime(2026, 11, 5, 19, 4, tzinfo=UTC)
 
 
 def _body(name: str) -> dict:
+    """A recorded Logging API response by file name."""
     return json.loads((PROBES / name).read_text())
 
 
 def _client(handler, seen: list[httpx.Request] | None = None) -> LoggingClient:
+    """A Logging client that sends every request through `handler`, and into `seen` when given."""
+
     def record(request: httpx.Request) -> httpx.Response:
+        """Remember the request in `seen`, if any, and answer it with `handler`."""
         if seen is not None:
             seen.append(request)
         return handler(request)
@@ -29,6 +33,7 @@ def _client(handler, seen: list[httpx.Request] | None = None) -> LoggingClient:
 
 
 def test_entries_parse_the_recorded_error_lines():
+    """Entries parse the recorded error lines."""
     client = _client(lambda r: httpx.Response(200, json=_body("error-lines-2026-11-05T1854.json")))
     entries = client.entries('logName="x"', start=START, end=END)
     assert len(entries) == 3
@@ -40,11 +45,13 @@ def test_entries_parse_the_recorded_error_lines():
 
 
 def test_entries_send_the_window_and_follow_the_page_token():
+    """Entries send the window and follow the page token."""
     first = _body("finish-worker-context-2026-11-05T190117.json")
     first["nextPageToken"] = "page-2"
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer the second page when the request asks for it, the first page otherwise."""
         sent = json.loads(request.content)
         if sent.get("pageToken") == "page-2":
             return httpx.Response(200, json=_body("error-lines-2026-11-05T1854.json"))
@@ -63,6 +70,7 @@ def test_entries_send_the_window_and_follow_the_page_token():
 
 
 def test_a_traceback_split_one_line_per_entry_merges_into_its_record():
+    """A traceback split one line per entry merges into its record."""
     client = _client(lambda r: httpx.Response(200, json=_body("finish-worker-context-2026-11-05T190117.json")))
     records = merge_continuations(client.entries('logName="x"', start=START, end=END), GE_RECORD_START)
     assert len(records) == 2
@@ -74,18 +82,21 @@ def test_a_traceback_split_one_line_per_entry_merges_into_its_record():
 
 
 def test_an_invalid_filter_raises_with_the_api_message():
+    """An invalid filter raises with the api message."""
     client = _client(lambda r: httpx.Response(400, json=_body("invalid-filter.json")))
     with pytest.raises(LoggingError, match="Unparseable filter"):
         client.entries("jsonPayload.message=~(", start=START, end=END)
 
 
 def test_naive_datetimes_are_refused():
+    """Naive datetimes are refused."""
     client = _client(lambda r: httpx.Response(200, json={}))
     with pytest.raises(ValueError, match="timezone"):
         client.entries('logName="x"', start=datetime(2026, 11, 5), end=END)
 
 
 def test_plain_text_entries_without_a_container_are_never_merged():
+    """Plain text entries without a container are never merged."""
     body = _body("text-payload-mixed-sources-2026-11-05T1900.json")
     last_page: dict = {}
     client = _client(lambda r: httpx.Response(200, json=last_page if b"pageToken" in r.content else body))

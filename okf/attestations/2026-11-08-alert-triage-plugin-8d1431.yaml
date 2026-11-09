@@ -131,3 +131,10 @@
   status: pass
   method: "Re-read the patch and labels text in alert-triage.md and TM-30's patch sentence against patch.check_paths, ending.end and both target rows; not the rest of either note."
   details: "Bot patches refuse the code PR workflows run with secrets; an executor with no verdict ends as needs-you."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-plugin"
+  at: "2026-11-09T00:21:50Z"
+  kind: reread
+  status: pass
+  method: "Re-read the grader and label text against triage_run, policy.route and ending.end; not the rest of the note."
+  details: "A plan the grader did not pass reaches no actor; a real verdict at the no-action level goes to a person."

@@ -20,7 +20,10 @@ GE_RECORD_START = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2},\d{3} [A-Z]+
 
 
 def _serve(routes: dict[str, str]) -> httpx.MockTransport:
+    """A transport that serves the recorded file whose needle appears in the request, else 404."""
+
     def handler(request: httpx.Request) -> httpx.Response:
+        """Answer 200 with the first matching recorded file, or 404 when no route matches."""
         for needle, name in routes.items():
             if needle in str(request.url) + request.content.decode():
                 return httpx.Response(200, json=json.loads((PROBES / name).read_text()))
@@ -30,6 +33,7 @@ def _serve(routes: dict[str, str]) -> httpx.MockTransport:
 
 
 def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Path = ROOT) -> dict:
+    """The read tools by name, built over clients that answer from the recorded `routes`."""
     transport = _serve(routes)
     tools = read_tools(
         monitoring=MonitoringClient("p", token=lambda: "t", base_url="https://m.test", transport=transport),
@@ -43,6 +47,7 @@ def _tools(routes: dict[str, str], run_dir: Path = Path("unused"), repo_dir: Pat
 
 
 def test_the_agent_gets_read_tools_only():
+    """The agent gets read tools only."""
     assert set(_tools({})) == {
         "gcp_alerts",
         "metric_summary",
@@ -53,6 +58,7 @@ def test_the_agent_gets_read_tools_only():
 
 
 def test_gcp_alerts_lists_each_alert_with_its_policy_name_then():
+    """Gcp alerts lists each alert with its policy name then."""
     out = json.loads(
         _tools({"/alerts": "monitoring/alerts-2026-11-02_03.json"})["gcp_alerts"].invoke(
             {"opened_after": "2026-11-02T00:00:00Z"}
@@ -64,6 +70,7 @@ def test_gcp_alerts_lists_each_alert_with_its_policy_name_then():
 
 
 def test_metric_summary_reports_counts_extremes_and_false_samples():
+    """Metric summary reports counts extremes and false samples."""
     tools = _tools({"timeSeries": "monitoring/uptime-check-passed-2026-11-03-outage.json"})
     out = json.loads(
         tools["metric_summary"].invoke({"filter": "x", "start": "2026-11-03T01:09:00Z", "end": "2026-11-03T01:14:00Z"})
@@ -73,6 +80,7 @@ def test_metric_summary_reports_counts_extremes_and_false_samples():
 
 
 def test_metric_summary_gives_the_last_wal_value():
+    """Metric summary gives the last wal value."""
     tools = _tools({"timeSeries": "monitoring/wal-timeseries-2026-11-03.json"})
     (series,) = json.loads(
         tools["metric_summary"].invoke({"filter": "x", "start": "2026-11-03T00:00:00Z", "end": "2026-11-04T00:00:00Z"})
@@ -83,6 +91,7 @@ def test_metric_summary_gives_the_last_wal_value():
 
 
 def test_log_records_join_a_traceback_onto_its_record():
+    """Log records join a traceback onto its record."""
     tools = _tools({"entries:list": "logging/finish-worker-context-2026-11-05T190117.json"})
     out = json.loads(
         tools["log_records"].invoke({"filter": "x", "start": "2026-11-05T19:01:17Z", "end": "2026-11-05T19:01:21Z"})
@@ -94,6 +103,7 @@ def test_log_records_join_a_traceback_onto_its_record():
 
 def test_a_credential_in_a_log_line_never_reaches_the_agent():
     # GE's error lines can carry a provider's response, headers included.
+    """A credential in a log line never reaches the agent."""
     recorded = json.loads((PROBES / "logging/finish-worker-context-2026-11-05T190117.json").read_text())
     secret = "Authorization: Bearer " + "abcdEFGH1234" * 3
     recorded["entries"][0]["jsonPayload"]["message"] += f" {secret}"
@@ -123,6 +133,7 @@ def test_a_credential_in_a_log_line_never_reaches_the_agent():
 
 
 def test_locked_copies_checks_each_copy_and_keeps_the_evidence(run_dir, monkeypatch):
+    """Locked copies checks each copy and keeps the evidence."""
     copies = [LockedCopy("web/pnpm-lock.yaml", "7.30.0", "npm")]
     monkeypatch.setattr("alert_triage.triage.tools.find_locked_copies", lambda *args: copies)
     tool = _tools({"/v1/query": "osv/query-undici-7.30.0.json"}, run_dir)["locked_copies"]
@@ -138,6 +149,7 @@ def test_locked_copies_checks_each_copy_and_keeps_the_evidence(run_dir, monkeypa
 
 def test_evidence_keeps_every_package_the_run_checked(run_dir, monkeypatch):
     # A single Aikido alert can group several packages, as #741 did.
+    """Evidence keeps every package the run checked."""
     copies = [LockedCopy("web/pnpm-lock.yaml", "7.30.1", "npm")]
     monkeypatch.setattr("alert_triage.triage.tools.find_locked_copies", lambda *args: copies)
     tool = _tools({"/v1/query": "osv/query-undici-7.30.1.json"}, run_dir)["locked_copies"]
@@ -150,9 +162,11 @@ def test_evidence_keeps_every_package_the_run_checked(run_dir, monkeypatch):
 
 def test_parallel_scans_keep_every_package(run_dir, monkeypatch):
     # The tool node runs a turn's tool calls on threads, so both scans can overlap.
+    """Parallel scans keep every package."""
     together = threading.Barrier(2)
 
     def no_copies(*args):
+        """Wait until both scans are running, then find no locked copies."""
         together.wait(timeout=5)
         return []
 
@@ -165,6 +179,7 @@ def test_parallel_scans_keep_every_package(run_dir, monkeypatch):
 
 
 def test_a_scan_that_finds_no_copies_is_still_recorded(run_dir, monkeypatch):
+    """A scan that finds no copies is still recorded."""
     monkeypatch.setattr("alert_triage.triage.tools.find_locked_copies", lambda *args: [])
     tool = _tools({"/v1/query": "osv/query-undici-7.30.1.json"}, run_dir)["locked_copies"]
     assert json.loads(tool.invoke({"package": "sharp"})) == []
@@ -173,6 +188,7 @@ def test_a_scan_that_finds_no_copies_is_still_recorded(run_dir, monkeypatch):
 
 
 def test_a_copy_with_no_advisory_reads_not_vulnerable(run_dir, monkeypatch):
+    """A copy with no advisory reads not vulnerable."""
     copies = [LockedCopy("web/pnpm-lock.yaml", "7.30.1", "npm")]
     monkeypatch.setattr("alert_triage.triage.tools.find_locked_copies", lambda *args: copies)
     tool = _tools({"/v1/query": "osv/query-undici-7.30.1.json"}, run_dir)["locked_copies"]
@@ -181,11 +197,13 @@ def test_a_copy_with_no_advisory_reads_not_vulnerable(run_dir, monkeypatch):
 
 
 def test_git_history_finds_a_commit_by_its_message(repo):
+    """Git history finds a commit by its message."""
     out = _tools({}, repo_dir=repo)["git_history"].invoke({"text": "base"})
     assert out.split()[-1] == "base"
 
 
 def test_a_bad_time_comes_back_to_the_model_as_an_error():
+    """A bad time comes back to the model as an error."""
     tool = _tools({})["gcp_alerts"]
     message = tool.invoke({"opened_after": "2026-11-02T00:00:00"})
     assert "timezone" in message
