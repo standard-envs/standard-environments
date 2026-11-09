@@ -49,7 +49,6 @@ from ge_api.schemas import (
 from ge_api.services.campaign_cells import carried_tile, open_cell, recount_campaigns
 from ge_api.services.credentials import read_credential
 from ge_api.services.dataset_leaderboard import contributor_label
-from ge_api.services.effective_effort import effective_effort
 from ge_api.services.evaluation_config import (
     campaign_judge_refusal,
     launch_options,
@@ -861,7 +860,7 @@ async def start_campaign(
         shown = converting.progress.configuration
         raise CampaignRefused(
             f"this round ran {shown.model_name} on {shown.harness}"
-            f" {shown.harness_version} at {effective_effort(shown.reasoning_effort)};"
+            f" {shown.harness_version} at {shown.effective_reasoning_effort};"
             " its campaign runs the same setup"
         )
     launched = body.run.model_dump(mode="json", exclude_none=True)

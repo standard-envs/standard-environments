@@ -65,6 +65,8 @@ def _default_trials(harnesses: list[str]) -> tuple[Any, ...]:
     """A default request with no level stored on a logging harness (an empty list means
     the logs were read), or with stored levels its digest does not hold yet."""
     stored = Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY]
+    # A digest row ends the copy: one default trial retains a level (2026-11-09) and
+    # ingest records the rest, so no digest has a second level left to merge.
     uncopied = sa.and_(
         stored != sa.text("'[]'::jsonb"),
         Trial.evaluation_config_digest.is_not(None),

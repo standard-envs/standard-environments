@@ -158,6 +158,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
   // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
+  // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
   const shownEfforts = useMemo(() => new Map((query.data?.items ?? []).flatMap((row) => ("model_group_id" in row ? [[String(row.model_group_id), effortLabel(row.configuration)] as const] : []))), [query.data]);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);

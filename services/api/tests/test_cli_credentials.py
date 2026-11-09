@@ -220,6 +220,66 @@ async def test_job_submit_freezes_harness_versions_like_the_api(
     assert captured["harness_versions"] == {"codex": "0.156.1"}
 
 
+@pytest.mark.parametrize(
+    ("flags", "options"),
+    [([], None), (["--reasoning-effort", "high"], {"reasoning_effort": "high"})],
+)
+async def test_job_submit_passes_on_the_level_it_is_given(
+    monkeypatch, capsys, flags, options
+) -> None:
+    """A launch must name a level, so the command has to be able to name one."""
+    task_id = uuid4()
+    captured: dict[str, object] = {}
+
+    class Session:
+        """The one session the command opens."""
+
+        async def scalars(self, statement):
+            """The submitted task has no generated-origin row."""
+            return []
+
+        async def get(self, model, identity):
+            """The submitted task."""
+            return SimpleNamespace(
+                task_id=task_id,
+                qualified_name="acme/widget",
+                version="1",
+                digest="sha256:" + "a" * 64,
+                archive_digest=None,
+            )
+
+    @asynccontextmanager
+    async def fake_scope():
+        """Yield the fake session."""
+        yield Session()
+
+    async def fake_submit(session, task, **kwargs):
+        """Record what the command launches."""
+        captured.update(kwargs)
+        return SimpleNamespace(job_id=uuid4(), estimated_usd=2.5, env=[])
+
+    async def fake_freeze(session, **kwargs):
+        """Freeze nothing."""
+        return {}
+
+    monkeypatch.setattr(api_cli, "session_scope", fake_scope)
+    monkeypatch.setattr(
+        api_cli,
+        "_ensure_user",
+        lambda session, user: _async_value(SimpleNamespace(user_id=user)),
+    )
+    monkeypatch.setattr(api_cli, "submit_task_job", fake_submit)
+    monkeypatch.setattr(api_cli, "freeze_launch_versions", fake_freeze)
+
+    args = build_parser().parse_args(
+        ["job-submit", str(task_id), "--agent", "claude-code", *flags]
+    )
+    assert await api_cli._run_job_submit(args) == 0
+    capsys.readouterr()
+
+    assert captured["agent_options"] == options
+
+
 async def _async_value(value):
     return value
 

@@ -383,6 +383,7 @@ def _collect_agent_metadata(
                     scans[name] = scan
             if isinstance(name, str) and name in scans:
                 # Only Codex's session lines carry token totals; the rest add effort.
+                # A Harbor trial runs one agent, so no other CLI spends this budget.
                 usage = _session_metrics(path, session_budget=budget, scan=scans[name])
                 for field, value in usage.items():
                     if field == "extra":

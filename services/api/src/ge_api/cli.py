@@ -286,6 +286,7 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
 )
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
+from ge_core.harbor.launch_options import EFFORT_OPTION
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
@@ -1275,6 +1276,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Exact ordered OpenRouter target; repeat for a non-Cartesian matrix. "
             "Cannot be combined with --agent or --model."
+        ),
+    )
+    submit.add_argument(
+        "--reasoning-effort",
+        default=None,
+        help=(
+            "Level to run at, one launch target per job. Required by a CLI that "
+            "lists its own levels and by a model listed with tiers."
         ),
     )
     submit.add_argument(
@@ -4908,6 +4917,11 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 ),
                 env=_parse_env(args.env),
                 models=args.models,
+                agent_options=(
+                    {EFFORT_OPTION: args.reasoning_effort}
+                    if args.reasoning_effort
+                    else None
+                ),
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,
                 estimated_usd=args.estimated_usd,

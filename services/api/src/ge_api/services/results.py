@@ -1045,6 +1045,8 @@ async def _backfill_replayed_usage(
             provider=trial.model_provider,
         )
         payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        # A trial that already has metrics skips this; the effort backfill reads its
+        # logs, since it selects on the missing levels alone.
         if candidate.evidence.reasoning_efforts:
             payload[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts

@@ -779,7 +779,8 @@ a gateway route whose CLI can pass one), so nothing new is left to a CLI's defau
 tier-bound CLI with a model listing no tiers, a CLI with no level option, or a route that
 cannot pass a level has nothing to choose and runs as before; so do a judge's effort and
 an option named `thinking` (Pi, Cline), which this rule does not cover. Every launch goes through
-this, a round fill or Run again of an earlier default configuration included; a retry
+this, `ge-ingest job-submit` (which names one with `--reasoning-effort`) and a round fill or
+Run again of an earlier default configuration included; a retry
 of a launched run keeps its stored configuration. Launch options fit one model, so a
 job of several agy bases is refused with the way out of naming each tier in its
 slug. The launcher's effort control offers no "model default" and picks no tier for the
