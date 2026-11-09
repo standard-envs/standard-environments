@@ -237,6 +237,19 @@ and fails until the pin moves to a commit that has them. When it moves, re-deriv
 rows of the harness registry and `okf/research/harbor-gateway-route-matrix.md`: the adapter now
 forwards a base URL.
 
+## 2026-11-09 pin move for offline verifiers
+
+The pin moved from `60847aaa` to `a60b4927`, the head of `patched/v0.24.0` after harbor-patches PR
+80 merged, and `pinned_clis.toml` moved `claude-code` from 2.1.296 to 2.1.319.
+`verifier-judge-cli-minimum`: a grader with no network could not download its pinned judge CLI, so
+trials on images baking an older `claude-code` failed `judge_cli_stale`. When that check says stale,
+the verifier now fetches the same digest-checked artifact on the runner, copies it into the
+container, and runs the check again with `REWARDKIT_JUDGE_MIN_STAGED` naming the copy. If staging
+fails, the original `judge_cli_stale` reason stands.
+`test_the_pin_stages_the_judge_cli_for_a_verifier_with_no_network` in
+`packages/ge-core/tests/test_harbor_pin.py` runs the installed verifier's check, so a later replay
+that loses this fails at the pin move.
+
 ## 2026-11-05 pin move for the stale judge reason
 
 The pin moved from `1d2f441c` to `1ce49a2d`, the head of `patched/v0.24.0` after harbor-patches PR

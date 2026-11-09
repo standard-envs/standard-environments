@@ -713,7 +713,7 @@ model input.
 
 The image installs every pinned row with run instructions and a download into
 `/opt/ge/conversation-clis`:
-Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.296,
+Codex 0.159.2 with its separately checksummed code-mode host, Claude Code 2.1.319,
 Antigravity 1.4.2 and Grok 1.0.70, which serves one-shot plugins only. The `langgraph`
 row (2026-11-07) is a runner row for one-shot plugins only: it names an interpreter the
 image already holds (`[cli.run] command`), so nothing is installed or version-checked for
