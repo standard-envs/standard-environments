@@ -83,7 +83,7 @@ The next case costs one word in `cases`, then `import_cases.py` and `generate.py
 
 | Route | How | Result |
 |---|---|---|
-| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` posts to `/uploads` and `_upload_packed` to `/bundles` | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt. The scan opens each `repo.tar.gz`, so `--allow` clears the test fixtures it flags inside one |
+| `se push <folder>` | `cli/src/ge_cli/_push.py`: `unsafe_reasons` scans, `pack` builds the bundle, `upload` opens a session at `/uploads`, or `_upload_packed` posts to `/bundles` when the file list is too large for a session | Private draft tasks tied to no repository; [#1690](https://github.com/davidbzyk/general-environments/issues/1690) asks for the repository connection or a prompt. The scan opens each `repo.tar.gz`, so `--allow` clears the test fixtures it flags inside one |
 | Import evals | Settings > Repositories, `repo_sources.py` and `repo_manifest.py` | One task per folder holding a `task.toml` under `generate.output`, and a benchmark ([repository imports](repo-imports.md)). The scan does not open archives, so `scan.allow` applies only to the task folder's own files |
 | `harbor run` on beast | `/home/dave/HDD14TB/my-tasks/open-code-review-evals/evals`, jobs under `/mnt/HDD14TB/datasets/jobs/open-code-review/` | Local job folders only: the nop and oracle gates and the Haiku debug runs |
 
