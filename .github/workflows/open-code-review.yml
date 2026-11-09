@@ -34,6 +34,8 @@ jobs:
         --disable memories --disable image_generation -s workspace-write -m {model}
         -c model_reasoning_effort=${{ vars.OPEN_CODE_REVIEW_EFFORT || 'high' }} {prompt} </dev/null
     steps:
+      # Pinned here, not read from the code-review action: this job has no checkout to read it from,
+      # and each reviewer is a complete install that works at its own version.
       - name: Install Codex
         env:
           CODEX_VERSION: 0.161.0
