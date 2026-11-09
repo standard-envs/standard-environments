@@ -47,6 +47,7 @@ from ge_api.db.tables import (
     GatewayLoginModel,
     JobGatewayRoute,
     JobSubmission,
+    PluginRunGatewayRoute,
     Trial,
     User,
 )
@@ -65,6 +66,7 @@ from ge_api.services.jobs import (
     HARBOR_RUN_KIND,
     DraftRunSubject,
     JobSubmissionRefused,
+    OwnKeyPrice,
     prepare_task_job,
     submit_task_job,
     task_job_config,
@@ -93,6 +95,7 @@ from ge_core.ports.gateway_route import (
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import CeilingDecision, SpendRefused
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
+from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.task_tree import ManifestPath, ManifestTree
 from ge_worker import store
 from ge_worker.activities import JobActivities
@@ -2528,6 +2531,264 @@ async def test_an_own_key_route_registers_on_its_providers_upstream(
     assert registration.upstream_model == upstream_model
     assert registration.api_base == api_base
     assert registration.cache_markers is markers
+
+
+def _own_key_price(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Stand in for the provider's live catalog; returns the model ids asked about."""
+    asked: list[str] = []
+
+    async def price(session, catalogs, row, credential, *, model_id):  # noqa: ANN001, ANN202
+        asked.append(model_id)
+        return OwnKeyPrice(
+            credential_secret_ref=credential.secret_ref,
+            input_cost_per_token=5e-6,
+            output_cost_per_token=25e-6,
+            cache_read_input_token_cost=None,
+            cache_creation_input_token_cost=None,
+            catalog_endpoint="https://api.anthropic.com/v1/models",
+            catalog_observed_at=datetime.now(UTC),
+            model=None,  # type: ignore[arg-type]
+        )
+
+    monkeypatch.setattr("ge_api.services.plugin_runs.admit_own_key_price", price)
+    return asked
+
+
+async def _saved_key(session, service, provider: CredentialProvider):
+    """A saved API key for dev-contributor, in the shape the vault stores."""
+    return await register_credential(
+        session,
+        service._services.secrets,
+        user_id="dev-contributor",
+        provider=provider,
+        kind=CredentialKind.API_KEY,
+        label=f"Saved {provider.value}",
+        secret=f"sk-{provider.value}-private-key-A9x_Kd3Qw8",
+        salt=f"saved-key-{provider.value}-test",
+    )
+
+
+async def test_a_saved_key_judge_launches_on_its_own_gateway_key(
+    session, users, ingested_task, bundle_storage, tmp_path, monkeypatch
+) -> None:
+    """The grader gets a key of its own, the provider key stays on the gateway, and the
+    key is revoked by the reconcile once the job ends."""
+    from ge_core.ports.model_gateway import ModelTarget
+
+    asked = _own_key_price(monkeypatch)
+    runner = FakeRunner(
+        job_result([rung_trial("goose", 0.0, task_name=ingested_task.qualified_name)])
+    )
+    runner.status_value = RunStatus.RUNNING
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        runner,
+        data_dir=tmp_path / "saved-key-judge",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await _saved_key(session, service, CredentialProvider.ANTHROPIC)
+    selector = "openai/byok/anthropic/claude-opus-5-5"
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+        env={"REWARDKIT_JUDGE": selector},
+        cheaperinference_byok_enabled=True,
+    )
+    await session.commit()
+
+    await drive(service)
+
+    route = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
+    assert route is not None
+    assert asked == ["claude-opus-5-5"]
+    assert route.cli_model == "byok/anthropic/claude-opus-5-5"
+    assert route.model == "anthropic/claude-opus-5-5"
+    assert route.upstream_model == "anthropic/claude-opus-5-5"
+    assert route.credential_id == judge.credential_id
+    assert route.route_id != job.job_id
+    minted = next(r for r in lifecycle.prepared if r.job_id == route.route_id)
+    assert minted.model == "byok/anthropic/claude-opus-5-5"
+    assert minted.deployment_alias == route.deployment_alias
+    registered = next(
+        r for r in lifecycle.registered if r.alias == route.deployment_alias
+    )
+    assert registered.api_base == "https://api.anthropic.com"
+    assert registered.api_key.get_secret_value().startswith("sk-anthropic-private")
+    spec = runner.submissions[0]
+    assert spec.judge_credential is None
+    assert spec.judge_gateway_runtime is not None
+    assert spec.judge_gateway_runtime.key == "sk-runtime-only"
+    assert spec.gateway_runtime is not None
+    assert route.ended_at is None
+
+    # A relaunch keeps the frozen route and mints a fresh key.
+    await service._judge_gateway_runtime(session, job, judge.credential_id)
+    assert sum(r.job_id == route.route_id for r in lifecycle.prepared) == 2
+    assert asked == ["claude-opus-5-5"]
+
+    runner.status_value = RunStatus.SUCCEEDED
+    await drive(service)
+    await session.refresh(route)
+    assert route.ended_at is not None
+    await service._sweep_ended_plugin_routes(session, 10)
+    await session.commit()
+    await session.refresh(route)
+    assert route.released_at is not None
+    assert any(r.job_id == route.route_id for r in lifecycle.released)
+
+
+async def test_a_deepseek_entry_saved_before_the_field_drop_is_rewritten(
+    session, users, bundle_storage, tmp_path
+) -> None:
+    """An entry written for an agent run gets the drop on the login's next launch."""
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "deepseek-entry",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    lifecycle.secret_ref = lambda job_id: service._services.secrets.reference_for(
+        f"gateway-test:{job_id}"
+    )
+    credential = await _saved_key(session, service, CredentialProvider.DEEPSEEK)
+    upstream_model = "deepseek/deepseek-flash"
+    alias = login_deployment_alias(credential.credential_id, upstream_model)
+    job_id = uuid4()
+    job = JobSubmission(
+        job_id=job_id,
+        submitted_by="dev-contributor",
+        status=RunStatus.RUNNING,
+        workflow_run_id="test-run-fixture",
+        harbor_job_config={
+            "agents": [{"name": "goose", "model_name": "openai/deepseek-flash"}]
+        },
+        gateway_route=JobGatewayRoute(
+            gateway_id=lifecycle.gateway_id,
+            key_alias=f"ge-job-{job_id}",
+            model="deepseek-flash",
+            secret_ref=lifecycle.secret_ref(job_id),
+            funding_route="byo_api_key",
+            credential_id=credential.credential_id,
+            provider=CredentialProvider.DEEPSEEK,
+            upstream_model=upstream_model,
+            deployment_alias=alias,
+            input_cost_per_token=0.0000003,
+            output_cost_per_token=0.0000012,
+            catalog_endpoint="https://api.deepseek.com/models",
+            catalog_observed_at=datetime.now(UTC),
+        ),
+    )
+    session.add(job)
+    await session.flush()
+
+    await service._gateway_runtime(session, job)
+    assert lifecycle.registered[0].drop_params == ("response_format",)
+
+    entry = await session.get(GatewayLoginModel, alias)
+    assert entry is not None and entry.drop_params == ["response_format"]
+    entry.drop_params = None
+    job.gateway_route.token_id = None
+    await session.flush()
+
+    await service._gateway_runtime(session, job)
+
+    assert len(lifecycle.registered) == 2
+    assert lifecycle.registered[1].drop_params == ("response_format",)
+
+
+async def test_a_typed_openrouter_judge_goes_through_the_gateway_when_it_is_on(
+    session, users, ingested_task, bundle_storage, tmp_path
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "typed-openrouter",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    judge = await _saved_key(session, service, CredentialProvider.OPENROUTER)
+
+    job = await submit_task_job(
+        session,
+        ingested_task,
+        meter=service._services.meter,
+        model_catalogs=[],
+        agents=[],
+        targets=[ModelTarget("goose", "openai/gpt-4.1")],
+        submitted_by="dev-contributor",
+        platform_gateway=lifecycle,
+        harness_registry=_smoke_proven_gateway_registry(),
+        judge_credential_id=judge.credential_id,
+        env={"REWARDKIT_JUDGE": "openrouter/anthropic/claude-opus-4.7"},
+        cheaperinference_byok_enabled=True,
+    )
+
+    assert {row.name: row.value for row in job.env} == {
+        "REWARDKIT_JUDGE": "openai/byok/openrouter/anthropic/claude-opus-4.7"
+    }
+
+
+@pytest.mark.parametrize(
+    ("byok", "key_provider", "named", "match"),
+    [
+        (False, CredentialProvider.ANTHROPIC, True, "gateway"),
+        (True, CredentialProvider.OPENAI, True, "anthropic required"),
+        (True, CredentialProvider.ANTHROPIC, False, "needs a judge credential"),
+    ],
+)
+async def test_a_saved_key_judge_is_refused_before_it_queues(
+    session,
+    users,
+    ingested_task,
+    bundle_storage,
+    tmp_path,
+    byok: bool,
+    key_provider: CredentialProvider,
+    named: bool,
+    match: str,
+) -> None:
+    from ge_core.ports.model_gateway import ModelTarget
+
+    lifecycle = RecordingGatewayRoutes()
+    service = make_service(
+        session,
+        FakeRunner(),
+        data_dir=tmp_path / "refused-judge",
+        storage=bundle_storage,
+        gateway_route_lifecycle=lifecycle,
+    )
+    key = await _saved_key(session, service, key_provider)
+
+    with pytest.raises(JobSubmissionRefused, match=match):
+        await submit_task_job(
+            session,
+            ingested_task,
+            meter=service._services.meter,
+            model_catalogs=[],
+            agents=[],
+            targets=[ModelTarget("goose", "openai/gpt-4.1")],
+            submitted_by="dev-contributor",
+            platform_gateway=lifecycle,
+            harness_registry=_smoke_proven_gateway_registry(),
+            judge_credential_id=key.credential_id if named else None,
+            env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+            cheaperinference_byok_enabled=byok,
+        )
 
 
 async def test_prepared_cheaperinference_route_rechecks_launch_policy(

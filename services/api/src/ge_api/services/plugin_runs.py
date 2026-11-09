@@ -78,17 +78,25 @@ from ge_core.models.credential import (
 from ge_core.models.model_providers import (
     ModelProvider,
     litellm_byok_provider,
+    own_key_judge_model,
+    own_key_judge_row,
     own_key_model,
     provider_for_harness,
 )
 from ge_core.models.model_shapes import login_deployment_alias
 from ge_core.pinned_clis import pinned_cli, plugin_harnesses_for
 from ge_core.plugin_exec import gateway_channel
-from ge_core.ports.gateway_route import GATEWAY_PROTOCOL_DEFINITIONS, GatewayChannel
+from ge_core.ports.gateway_route import (
+    GATEWAY_PROTOCOL_DEFINITIONS,
+    GatewayChannel,
+    GatewayProtocol,
+    GatewayRouteLifecycle,
+)
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import (
     DEFAULT_ROLE,
+    JUDGE_ROLE,
     Plugin,
     PluginManifestError,
     load_plugins,
@@ -1028,8 +1036,6 @@ async def freeze_gateway_route(
     row, channel = _gateway_pair(cli, credential)
     assert row.upstream is not None
     # The CLI runs the provider's own id, so that id is what the key must serve.
-    named = f"{row.harbor_model_prefix}/{cli_model}"
-    upstream_model = f"{row.upstream.litellm_provider}/{cli_model}"
     price = await admit_own_key_price(
         session, catalogs, row, credential, model_id=cli_model
     )
@@ -1038,6 +1044,81 @@ async def freeze_gateway_route(
         for protocol, definition in GATEWAY_PROTOCOL_DEFINITIONS.items()
         if definition == channel
     )
+    return _own_key_route(
+        lifecycle,
+        row,
+        credential,
+        price,
+        run_id=run_id,
+        role=role,
+        model_id=cli_model,
+        served_model=cli_model,
+        protocol=protocol,
+    )
+
+
+async def freeze_judge_route(
+    session: AsyncSession,
+    services: Services,
+    catalogs: ModelCatalogService | None,
+    credential: UserCredential,
+    *,
+    job_id: UUID,
+    selector: str,
+) -> PluginRunGatewayRoute:
+    """A job grader's own-key route, priced now: the gateway serves the name RewardKit
+    calls under `openai/`, on a key of its own, so the agent's spend stays separate."""
+    lifecycle = services.gateway_route_lifecycle
+    if (
+        lifecycle is None
+        or catalogs is None
+        or not services.settings.cheaperinference_byok_enabled
+    ):
+        raise PluginRunRefused(_NO_GATEWAY, code="gateway_required")
+    row = own_key_judge_row(selector)
+    if (
+        row is None
+        or row.upstream is None
+        or credential.kind is not CredentialKind.API_KEY
+        or credential.provider is not row.credential_provider
+    ):
+        raise PluginRunRefused(
+            "this judge route needs an API key of its own provider",
+            code="route_not_offered",
+        )
+    model_id = own_key_judge_model(selector)
+    price = await admit_own_key_price(
+        session, catalogs, row, credential, model_id=model_id
+    )
+    return _own_key_route(
+        lifecycle,
+        row,
+        credential,
+        price,
+        run_id=job_id,
+        role=JUDGE_ROLE,
+        model_id=model_id,
+        served_model=selector.removeprefix("openai/"),
+        protocol=GatewayProtocol.OPENAI_COMPATIBLE,
+    )
+
+
+def _own_key_route(
+    lifecycle: GatewayRouteLifecycle,
+    row: ModelProvider,
+    credential: UserCredential,
+    price: OwnKeyPrice,
+    *,
+    run_id: UUID,
+    role: str,
+    model_id: str,
+    served_model: str,
+    protocol: GatewayProtocol,
+) -> PluginRunGatewayRoute:
+    """The route row for one own-key model: *model_id* is the provider's name for it,
+    *served_model* the name its caller sends the gateway."""
+    assert row.upstream is not None
+    upstream_model = f"{row.upstream.litellm_provider}/{model_id}"
     route_id = role_route_id(run_id, role)
     return PluginRunGatewayRoute(
         run_id=run_id,
@@ -1045,8 +1126,8 @@ async def freeze_gateway_route(
         route_id=route_id,
         gateway_id=lifecycle.gateway_id,
         key_alias=f"ge-job-{route_id}",
-        model=named,
-        cli_model=cli_model,
+        model=f"{row.harbor_model_prefix}/{model_id}",
+        cli_model=served_model,
         protocol=protocol.value,
         secret_ref=lifecycle.secret_ref(route_id),
         credential_id=credential.credential_id,

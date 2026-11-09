@@ -385,7 +385,13 @@ function BenchmarkRunLauncherIntent({
       judge.judgeEffort,
       judge.judgeCredentialId,
     ) ??
-    judgeRouteRefusal(judge.judgeSources, judge.judgeBackend, roster, targets);
+    judgeRouteRefusal(
+      judge.judgeSources,
+      judge.judgeBackend,
+      roster,
+      targets,
+      judge.judgeCredentialId,
+    );
   // 423: the worker loads an unloaded Studio target; say what loads and what it evicts.
   const loadNotices = useMemo(
     () =>

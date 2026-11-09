@@ -48,6 +48,7 @@ from ge_core.harbor_runtime import signal_runtime
 from ge_core.models.credential import (
     PROVIDER_ENV_SURFACE,
     CredentialKind,
+    CredentialMaterial,
     CredentialProvider,
     env_for,
 )
@@ -3856,6 +3857,47 @@ def test_credential_material_never_prints_its_values() -> None:
 # --- platform gateway delivery channels (ticket 152) ------------------------
 
 _LING = "openrouter/inclusionai/ling-3.0-flash-fin:free"
+
+
+def test_a_saved_key_judge_reaches_the_gateway_on_its_own_key(
+    tmp_path: Path,
+) -> None:
+    """The grader holds a job-scoped gateway key; the agent never sees it."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        extra_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+        judge_gateway_runtime=GatewayRuntime(
+            key="sk-judge-runtime", base_url="https://gw.test"
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    agent, verifier = runner._credential_channels(spec, runner.job_dir(spec.job_id))
+
+    assert verifier.env["OPENAI_API_KEY"] == "sk-judge-runtime"
+    assert verifier.env["OPENAI_BASE_URL"] == "https://gw.test/v1"
+    assert verifier.env["REWARDKIT_JUDGE"] == "openai/byok/anthropic/claude-opus-5-5"
+    assert "sk-judge-runtime" not in agent.env.values()
+
+
+def test_a_saved_key_judge_refuses_to_carry_the_raw_key_too(tmp_path: Path) -> None:
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec(
+        extra_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+        judge_credential=CredentialMaterial(
+            env={"ANTHROPIC_API_KEY": "sk-ant-raw-A9x_Kd3Qw8Ex2mQw8Ex2m"},
+            source=CredentialSource.BYO_API_KEY,
+        ),
+        judge_gateway_runtime=GatewayRuntime(
+            key="sk-judge-runtime", base_url="https://gw.test"
+        ),
+    )
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true")
+
+    with pytest.raises(UnsafeModelRoute, match="saved key"):
+        runner._credential_channels(spec, runner.job_dir(spec.job_id))
 
 
 def _gateway_spec(agents: list[dict[str, Any]], **overrides: Any) -> JobSpec:

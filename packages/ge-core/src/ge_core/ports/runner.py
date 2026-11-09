@@ -105,6 +105,8 @@ class JobSpec(BaseModel):
     #: Ephemeral, route-manager-produced provider channels. Never persisted in
     #: Postgres; remote runners carry it only in their private secret payload.
     gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
+    #: The grader's own gateway key, when its judge spends a saved API key.
+    judge_gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
     gateway_credential_source: CredentialSource | None = None
     #: The reviewed per-job selectors (persisted as `job_env`). The API and
     #: runner accept only exact name/value pairs from the shared registry;

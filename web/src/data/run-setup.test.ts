@@ -3,7 +3,15 @@ import { describe, expect, it } from "vitest";
 import type { AgentRosterEntry, RunTargetSelection } from "@/contracts";
 import type { JudgeSourceCatalog } from "@/data/client";
 
-import { configuredRunRequest, judgePickFromEnvironment, judgeSelectionEnvironment } from "./run-setup";
+import type { Credential } from "@/contracts";
+
+import {
+  configuredRunRequest,
+  credentialsForJudge,
+  judgePickFromEnvironment,
+  judgeRouteRefusal,
+  judgeSelectionEnvironment,
+} from "./run-setup";
 
 // agy's judge list after the 2026-10-02 fold: one base, its tiers, no default tier.
 const agy: JudgeSourceCatalog = {
@@ -14,6 +22,78 @@ const agy: JudgeSourceCatalog = {
   credentialProvider: "antigravity",
   credentialRequired: true,
 };
+
+const cheaperinference: JudgeSourceCatalog = {
+  ...agy,
+  id: "cheaperinference",
+  models: [{ slug: "glm-5.3-flash", efforts: [] }],
+  credentialProvider: "cheaperinference",
+  credentialRequired: false,
+  judgeRoutePrefix: "openai/cheaperinference",
+  ownKeyRoutePrefix: "openai/byok/cheaperinference",
+  credentialKinds: ["api_key"],
+};
+
+describe("a judge on a saved API key", () => {
+  it("takes the own-key route only when a key is picked", () => {
+    expect(
+      judgeSelectionEnvironment([cheaperinference], "cheaperinference", "glm-5.3-flash", "", "key-1"),
+    ).toEqual({ REWARDKIT_JUDGE: "openai/byok/cheaperinference/glm-5.3-flash" });
+    expect(
+      judgeSelectionEnvironment([cheaperinference], "cheaperinference", "glm-5.3-flash", ""),
+    ).toEqual({ REWARDKIT_JUDGE: "openai/cheaperinference/glm-5.3-flash" });
+  });
+
+  it("uses the gateway route for an OpenRouter key", () => {
+    const openrouter: JudgeSourceCatalog = {
+      ...cheaperinference,
+      id: "openrouter",
+      credentialProvider: "openrouter",
+      credentialRequired: true,
+      judgeRoutePrefix: "openrouter",
+      ownKeyRoutePrefix: "openai/byok/openrouter",
+    };
+
+    expect(
+      judgeSelectionEnvironment([openrouter], "openrouter", "anthropic/claude-opus-5-5", "", "key-1"),
+    ).toEqual({ REWARDKIT_JUDGE: "openai/byok/openrouter/anthropic/claude-opus-5-5" });
+  });
+
+  it("reads a stored own-key route back to its row and model", () => {
+    expect(
+      judgePickFromEnvironment(
+        { REWARDKIT_JUDGE: "openai/byok/cheaperinference/glm-5.3-flash" },
+        [{ ...agy, id: "openai", judgeRoutePrefix: "openai" }, cheaperinference],
+      ),
+    ).toEqual({ backend: "cheaperinference", model: "glm-5.3-flash", effort: "" });
+  });
+
+  it("does not ask for a gateway target once a key is picked", () => {
+    const targets = [{ harness: "goose" }] as readonly RunTargetSelection[];
+
+    expect(judgeRouteRefusal([cheaperinference], "cheaperinference", [], targets, "key-1")).toBeNull();
+    expect(judgeRouteRefusal([cheaperinference], "cheaperinference", [], targets)).not.toBeNull();
+  });
+
+  it("lists only the kinds a row can run on", () => {
+    const apiKey = { id: "a", provider: "anthropic", kind: "api_key" } as Credential;
+    const signIn = { id: "b", provider: "anthropic", kind: "oauth_subscription" } as Credential;
+    const anthropic: JudgeSourceCatalog = {
+      ...agy,
+      id: "anthropic",
+      credentialProvider: "anthropic",
+      credentialKinds: ["api_key"],
+    };
+    const claudeCode: JudgeSourceCatalog = {
+      ...anthropic,
+      id: "claude-code",
+      credentialKinds: ["oauth_subscription", "api_key"],
+    };
+
+    expect(credentialsForJudge([apiKey, signIn], anthropic)).toEqual([apiKey]);
+    expect(credentialsForJudge([apiKey, signIn], claudeCode)).toEqual([apiKey, signIn]);
+  });
+});
 
 describe("judgePickFromEnvironment", () => {
   it("takes the longest route prefix a stored judge matches", () => {

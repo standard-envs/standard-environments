@@ -8,12 +8,14 @@ reason, never a stale pretend-list.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import replace
 from uuid import UUID
 
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from ge_api.db.tables import UserCredential
 from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs
 from ge_api.services.credentials import credential_health, list_credentials
 from ge_api.services.endpoints import endpoint_catalog, reprobe_stale_endpoints
@@ -25,7 +27,7 @@ from ge_api.services.model_catalogs import (
 )
 from ge_api.services.platform_spend import may_spend_platform
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
-from ge_core.models.credential import RUNNABLE_HEALTH
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
 from ge_core.models.model_providers import (
     AccessMode,
     CatalogSource,
@@ -34,6 +36,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
     judge_billed_by_platform_gateway,
 )
+from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -65,11 +68,39 @@ class JudgeSourceRead(BaseModel):
     #: The REWARDKIT_JUDGE prefix for provider-route judges (`openrouter/<slug>`,
     #: `openai/<alias>`), read off the provider row rather than a client table.
     judge_route_prefix: str | None = None
+    #: The prefix a picked saved API key uses instead: every key reaches its judge
+    #: through the gateway. `None` when the gateway cannot call this provider.
+    own_key_route_prefix: str | None = None
+    #: The stored kinds this row can run on, so an API-key row lists API keys only.
+    credential_kinds: list[CredentialKind] = []
     disabled_reason: str | None = None
 
 
 class JudgeCatalogRead(BaseModel):
     sources: list[JudgeSourceRead]
+
+
+def _holds_runnable_key(
+    provider: ModelProvider, credentials: Sequence[UserCredential]
+) -> bool:
+    """Whether the caller has a usable API key of this row's provider of their own."""
+    return any(
+        credential.provider is provider.credential_provider
+        and credential.kind is CredentialKind.API_KEY
+        and credential_health(credential) in RUNNABLE_HEALTH
+        for credential in credentials
+    )
+
+
+def _disabled_reason(
+    provider: ModelProvider, *, owners_only: bool, own_key_routing: bool
+) -> str | None:
+    """Why this judge row cannot be picked, if it cannot."""
+    if owners_only:
+        return OWNERS_JUDGE_REASON
+    if provider.judge_route_wrapper == OWN_KEY_JUDGE_WRAPPER and not own_key_routing:
+        return OWN_KEY_JUDGE_OFF_REASON
+    return provider.disabled_reason
 
 
 async def _platform_judge_catalog(
@@ -114,6 +145,9 @@ async def _platform_judge_catalog(
 
 
 OWNERS_JUDGE_REASON = "This judge is billed to the platform key, which is the owner's."
+OWN_KEY_JUDGE_OFF_REASON = (
+    "A judge on a saved API key needs the gateway, which is off here."
+)
 
 
 def _owners_judge_catalog(provider: ModelProvider) -> ModelCatalog:
@@ -190,20 +224,21 @@ async def judge_model_catalogs(
     selected = next((c for c in credentials if c.credential_id == credential_id), None)
     if selected is not None and credential_health(selected) in RUNNABLE_HEALTH:
         for provider in catalogs.providers_for(ModelSurface.JUDGE):
-            if (
-                provider not in platform_judges
-                and provider.credential_provider is selected.provider
-                and (
-                    (
-                        selected.kind in provider.catalog_credential_kinds
-                        and served[provider.id].credential_id != selected.credential_id
-                    )
-                    or borrowed_catalog(provider, served[provider.id], selected)
+            # A platform row with the caller's own key picked lists that key's models.
+            if provider.credential_provider is selected.provider and (
+                (
+                    selected.kind in provider.catalog_credential_kinds
+                    and served[provider.id].credential_id != selected.credential_id
                 )
+                or borrowed_catalog(provider, served[provider.id], selected)
             ):
                 served[provider.id] = await selected_account_catalog(
                     session, catalogs, provider, selected
                 )
+    own_key_routing = (
+        services.gateway_route_lifecycle is not None
+        and services.settings.cheaperinference_byok_enabled
+    )
     sources = []
     for provider in catalogs.providers_for(ModelSurface.JUDGE):
         catalog = served[provider.id]
@@ -243,10 +278,17 @@ async def judge_model_catalogs(
                     if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
                     else None
                 ),
-                disabled_reason=(
-                    OWNERS_JUDGE_REASON
-                    if provider.id in owners_judges
-                    else provider.disabled_reason
+                own_key_route_prefix=(
+                    provider.own_key_judge_prefix
+                    if own_key_routing and provider.serves(ModelSurface.JUDGE)
+                    else None
+                ),
+                credential_kinds=list(provider.credential_kinds),
+                disabled_reason=_disabled_reason(
+                    provider,
+                    owners_only=provider.id in owners_judges
+                    and not _holds_runnable_key(provider, credentials),
+                    own_key_routing=own_key_routing,
                 ),
             )
         )

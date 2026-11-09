@@ -13,6 +13,7 @@ from test_credential_models_api import (
     _service_with_real_cheaperinference,
 )
 
+from ge_api.routers.judges import OWN_KEY_JUDGE_OFF_REASON
 from ge_api.testing import as_user
 from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
@@ -20,6 +21,7 @@ from ge_core.models.model_providers import (
     JudgeSelector,
     ModelSurface,
 )
+from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
 
 
 async def test_judges_endpoint_serves_every_judge_row_with_metadata(
@@ -49,7 +51,12 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
             if provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
             else None
         )
-        assert row["disabled_reason"] == provider.disabled_reason
+        # A row with only the own-key route cannot run with this suite's gateway off.
+        assert row["disabled_reason"] == (
+            OWN_KEY_JUDGE_OFF_REASON
+            if provider.judge_route_wrapper == OWN_KEY_JUDGE_WRAPPER
+            else provider.disabled_reason
+        )
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values
             assert row["state"] == "static"
@@ -359,6 +366,89 @@ async def test_cheaperinference_judge_is_unavailable_without_a_platform_gateway(
     )
     assert source["state"] == "unavailable"
     assert source["models"] == []
+
+
+def _with_gateway(api_app, *, on: bool, **settings: object) -> None:
+    """Turn the deployment's gateway route lifecycle and own-key routing on or off."""
+    import dataclasses
+
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        gateway_route_lifecycle=object() if on else None,
+        settings=api_app.state.services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": on, **settings}
+        ),
+    )
+
+
+async def test_api_key_rows_offer_the_gateway_route_for_a_saved_key(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    _with_gateway(api_app, on=True)
+
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+
+    assert response.status_code == 200, response.text
+    sources = {row["id"]: row for row in response.json()["sources"]}
+    for provider_id in ("anthropic", "openai", "deepseek"):
+        assert sources[provider_id]["credential_kinds"] == ["api_key"]
+        assert sources[provider_id]["credential_required"] is True
+        assert (
+            sources[provider_id]["judge_route_prefix"] == f"openai/byok/{provider_id}"
+        )
+    assert sources["openrouter"]["own_key_route_prefix"] == "openai/byok/openrouter"
+    assert sources["openrouter"]["judge_route_prefix"] == "openrouter"
+    assert (
+        sources["cheaperinference"]["own_key_route_prefix"]
+        == "openai/byok/cheaperinference"
+    )
+    assert sources["codex"]["own_key_route_prefix"] is None
+    assert "google" not in sources
+
+
+async def test_the_own_key_only_rows_say_why_when_the_gateway_is_off(
+    client: httpx.AsyncClient, api_app, users: dict[str, str]
+) -> None:
+    _with_gateway(api_app, on=False)
+
+    response = await client.get("/judges/models", headers=as_user(users["contributor"]))
+
+    sources = {row["id"]: row for row in response.json()["sources"]}
+    assert "gateway" in sources["anthropic"]["disabled_reason"]
+    assert sources["anthropic"]["own_key_route_prefix"] is None
+    assert sources["openrouter"]["disabled_reason"] is None
+
+
+async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import dataclasses
+
+    class _PlatformCatalog:
+        async def platform_models(self, provider):
+            raise AssertionError("a non-owner's picker never lists the owner's rows")
+
+    await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, user_key="dev"
+    )
+    api_app.state.services = dataclasses.replace(
+        api_app.state.services,
+        litellm_proxy=_PlatformCatalog(),
+        settings=api_app.state.services.settings.model_copy(
+            update={"environment_name": "dev-hosted"}
+        ),
+    )
+
+    response = await client.get("/judges/models", headers=as_user(users["dev"]))
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["disabled_reason"] is None
 
 
 def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:

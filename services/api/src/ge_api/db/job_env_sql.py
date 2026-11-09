@@ -25,6 +25,8 @@ from ge_core.models.model_shapes import (
     CLAUDE_JUDGE_MODEL_PATTERN,
     CODEX_JUDGE_MODEL_PATTERN,
     OPENROUTER_JUDGE_ROUTE_PATTERN,
+    OWN_KEY_JUDGE_ROUTE_PATTERN,
+    OWN_KEY_JUDGE_WRAPPER,
     SELF_HOSTED_JUDGE_ROUTE_PATTERN,
 )
 
@@ -56,8 +58,8 @@ def _cli_judges() -> list:
 
 
 def render_exact_selector_check() -> str:
-    """The ``job_env`` row CHECK: exact registry pairs plus reviewed shapes; an
-    empty registry adds no clause (462), since ``value IN ()`` is a syntax error."""
+    """The ``job_env`` and ``run_group_env`` CHECK: registry pairs plus reviewed shapes;
+    an empty registry adds no clause (462), since ``value IN ()`` is a syntax error."""
     clauses = [
         "(name = '{name}' AND value IN ({values}))".format(
             name=name,
@@ -71,10 +73,15 @@ def render_exact_selector_check() -> str:
         for provider in MODEL_PROVIDERS.values()
         if provider.serves(ModelSurface.JUDGE)
         and provider.judge_selector is JudgeSelector.PROVIDER_ROUTE
+        # A row with only the own-key route shares the one clause below.
+        and provider.judge_route_wrapper != OWN_KEY_JUDGE_WRAPPER
     }
     if routed != {provider_id for provider_id, _ in _ROUTED_SQL_SHAPES}:
         raise ValueError("every routed judge row needs exactly one SQL shape")
-    for _provider_id, pattern in _ROUTED_SQL_SHAPES:
+    for pattern in (
+        *(pattern for _provider_id, pattern in _ROUTED_SQL_SHAPES),
+        OWN_KEY_JUDGE_ROUTE_PATTERN,
+    ):
         clauses.append(
             "(name = 'REWARDKIT_JUDGE'"
             f" AND value ~ '{pattern}'"

@@ -221,6 +221,17 @@ class PluginRunDeps:
     catalogs: ModelCatalogService | None = None
 
 
+@dataclass(frozen=True)
+class GatewayActivation:
+    """What minting a key on a frozen route needs, for a caller that is not a plugin
+    run: a job launch whose grader spends a saved API key."""
+
+    gateway: GatewayRouteLifecycle | None
+    byok_enabled: bool
+    store: SecretStore
+    catalogs: ModelCatalogService | None
+
+
 class PluginRunActivities:
     """`PluginRunWorkflow`'s steps, on the control queue."""
 
@@ -715,7 +726,7 @@ class PluginRunActivities:
 
 
 async def activate_gateway(
-    deps: PluginRunDeps,
+    deps: PluginRunDeps | GatewayActivation,
     session: AsyncSession,
     route: PluginRunGatewayRoute,
     *,
@@ -794,7 +805,9 @@ async def activate_gateway(
 
 
 async def _reprice(
-    deps: PluginRunDeps, session: AsyncSession, route: PluginRunGatewayRoute
+    deps: PluginRunDeps | GatewayActivation,
+    session: AsyncSession,
+    route: PluginRunGatewayRoute,
 ) -> None:
     """Price a route whose frozen price expired (a queued run, or a conversation
     resumed days later) the way launch admission did, so no key bills a stale price."""
@@ -804,7 +817,12 @@ async def _reprice(
         raise PluginRunUnavailable("the run's gateway price expired")
     try:
         price = await admit_own_key_price(
-            session, deps.catalogs, row, credential, model_id=route.cli_model
+            session,
+            deps.catalogs,
+            row,
+            credential,
+            # `model` is `<harbor prefix>/<provider id>`; `cli_model` is what's served.
+            model_id=route.model.partition("/")[2],
         )
     except JobSubmissionRefused as exc:
         raise PluginRunUnavailable(str(exc)) from exc

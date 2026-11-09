@@ -467,6 +467,29 @@ def test_gateway_judge_requires_persisted_route() -> None:
     )
 
 
+def test_a_saved_key_judge_records_its_gateway_env_without_an_agent_route() -> None:
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    trial["config"]["verifier"] = {
+        "env": {
+            "OPENAI_API_KEY": "[redacted:credential]",
+            "OPENAI_BASE_URL": "https://gateway.example/v1",
+            "REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5",
+        }
+    }
+
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_credential_source=CredentialSource.BYO_API_KEY,
+            judge_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+            uses_gateway_route=False,
+        )
+        is not None
+    )
+
+
 def test_additional_gateway_judge_model_exposure_requires_comparability() -> None:
     fresh_job = {"agents": [{"name": "claude-code"}]}
     grader_job = {"source_jobs": [{"source_job_id": "job"}]}

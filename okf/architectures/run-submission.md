@@ -2921,6 +2921,16 @@ records `upstream_model = deepseek/<model>`, the row's per-token prices and
 `catalog_endpoint = https://api.deepseek.com/models`. Refusal messages and the
 retry refusal name the route's own provider.
 
+**Judges on a saved key (2026-11-09).** Any saved API key judges with no CLI, through the
+gateway. The picker's API-key rows send `REWARDKIT_JUDGE=openai/byok/<provider>/<model>` and
+the row's credential as the JUDGE binding; a picked key on OpenRouter or CheaperInference takes
+that route too, and CheaperInference with no key keeps the owner's platform route. `POST
+/jobs` refuses such a judge when own-key routing is off, with no key, or with another provider's
+key; a regrade refuses it when no gateway is configured. The worker freezes and activates its
+route at launch, so a model the key cannot list or price fails the launch before the agent
+runs, as "gateway route unusable". A group copies its first job's selectors into `run_group_env`,
+so that table and `job_env` hold the same CHECK. See Own-key judges in [platform gateway](platform-gateway.md).
+
 **Every upstream (2026-10-22).** Anthropic, OpenAI and OpenRouter keys fund the same
 intent: each has an own-key row reading its endpoint and LiteLLM provider from
 `PROVIDER_UPSTREAMS`, and the route records `upstream_model = <litellm provider>/<model>`.

@@ -186,9 +186,12 @@ from ge_core.models.model_providers import (
     litellm_byok_provider,
     litellm_byok_provider_for_model,
     own_key_gateway_providers,
+    own_key_judge_row,
     own_key_model,
 )
 from ge_core.models.model_shapes import (
+    OWN_KEY_JUDGE_WRAPPER,
+    is_openrouter_judge_route,
     is_self_hosted_alias,
     login_deployment_alias,
     self_hosted_canonical_model,
@@ -238,6 +241,9 @@ GRADING_ACTIVE_REPLACEMENT = "grading replacement is active"
 GRADING_PURPOSES = (REPLACE_GRADING, ADDITIONAL_GRADING)
 ADDITIONAL_GRADING_UNSCORED = "another judge grades only a run that scored"
 JUDGE_REQUIRED = "name the judge to add (REWARDKIT_JUDGE)"
+OWN_KEY_JUDGE_REFUSAL = (
+    "a judge on a saved API key needs the gateway, which this deployment has off"
+)
 #: Why another user's grading of a run offers no Retry: a replace is the run owner's.
 OWNER_REGRADES_THE_RUN = "only the run's owner regrades it; add another judge instead"
 #: Why a counted regrade cannot leave the setup of a campaign that has not published.
@@ -555,6 +561,23 @@ def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
         if provider is not None and judge_billed_by_platform_gateway(provider)
         else None
     )
+
+
+def _judge_key_through_gateway(
+    env: dict[str, str] | None,
+    *,
+    judge_credential_id: UUID | None,
+    gateway_on: bool,
+) -> dict[str, str] | None:
+    """A typed `openrouter/...` judge named with a key takes the own-key route, so every
+    new judge on a saved key goes through the gateway when this deployment runs one."""
+    judge = (env or {}).get("REWARDKIT_JUDGE", "")
+    if not gateway_on or judge_credential_id is None:
+        return env
+    if not is_openrouter_judge_route(judge):
+        return env
+    assert env is not None
+    return {**env, "REWARDKIT_JUDGE": f"{OWN_KEY_JUDGE_WRAPPER}/{judge}"}
 
 
 def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
@@ -1884,6 +1907,11 @@ async def retry_grading_job(
     inherits = grading.submitted_by == submitted_by
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
+    env = _judge_key_through_gateway(
+        dict(env) if env is not None else None,
+        judge_credential_id=judge_credential_id,
+        gateway_on=gateway_route_lifecycle is not None,
+    )
     env_rows = regrade_env(grading.env if inherits else [], env)
     if purpose == ADDITIONAL_GRADING:
         # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
@@ -2045,6 +2073,8 @@ async def retry_grading_job(
     selected_judge_id = (
         None if routed_judge is not None else judge_credential_id or own_source_judge
     )
+    if own_key_judge_row(judge_selector or "") and gateway_route_lifecycle is None:
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     judge_row = judge_provider_for_selector(judge_selector)
     if (
         judge_row is not None
@@ -3523,7 +3553,14 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    env = _judge_key_through_gateway(
+        env,
+        judge_credential_id=judge_credential_id,
+        gateway_on=cheaperinference_byok_enabled,
+    )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
+    if own_key_judge_row(judge_selector or "") and not cheaperinference_byok_enabled:
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     named_aliases = {
         value
         for value in (
@@ -3754,6 +3791,16 @@ async def submit_task_job(
                 session, credential_id=judge_credential_id, user_id=submitted_by
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
+        if own_key_judge_row(judge_selector or ""):
+            # Refused here, so a wrong key does not wait for the launch to fail.
+            judge_key = selected.get(CredentialRole.JUDGE)
+            refusal = (
+                f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
+                if judge_key is None
+                else _judge_credential_refusal(judge_selector, judge_key)
+            )
+            if refusal is not None:
+                raise JobSubmissionRefused(refusal)
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(

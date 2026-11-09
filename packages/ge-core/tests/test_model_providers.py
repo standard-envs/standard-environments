@@ -22,6 +22,7 @@ from ge_core.models.model_providers import (
     ProviderModel,
     ProviderPrice,
 )
+from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
 from ge_core.ports.model_gateway import CatalogFreshness
 
 #: The migration whose trigger restates provider membership as SQL literals.
@@ -250,7 +251,7 @@ def test_deepseek_is_a_litellm_byok_row_with_a_native_provider_prefix() -> None:
     assert row.delivery is DeliveryMode.LITELLM_BYOK
     assert row.upstream is not None
     assert row.upstream.litellm_provider == "deepseek"
-    assert row.judge_route_wrapper is None
+    assert row.judge_route_wrapper == OWN_KEY_JUDGE_WRAPPER
     assert row.upstream.api_base == "https://api.deepseek.com"
     assert row.upstream.catalog_path == "/models"
     assert row.admits_model("deepseek-flash")

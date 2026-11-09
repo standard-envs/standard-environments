@@ -598,10 +598,13 @@ def scrub_materials(spec: Any) -> list[str]:
         env = getattr(credential, "env", None)
         if isinstance(env, dict):
             materials.extend(v for v in env.values() if has_credential_shape(v))
-    runtime = getattr(spec, "gateway_runtime", None)
-    key = getattr(runtime, "key", None)
-    if isinstance(key, str) and has_credential_shape(key):
-        materials.append(key)
+    for runtime in (
+        getattr(spec, "gateway_runtime", None),
+        getattr(spec, "judge_gateway_runtime", None),
+    ):
+        key = getattr(runtime, "key", None)
+        if isinstance(key, str) and has_credential_shape(key):
+            materials.append(key)
     litellm_key = getattr(spec, "litellm_key", None)
     if isinstance(litellm_key, str) and has_credential_shape(litellm_key):
         materials.append(litellm_key)

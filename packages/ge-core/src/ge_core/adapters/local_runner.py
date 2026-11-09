@@ -986,6 +986,17 @@ class LocalHarborRunner:
             ).runtime_env(
                 key=spec.gateway_runtime.key, base_url=spec.gateway_runtime.base_url
             )
+        if spec.judge_gateway_runtime is not None:
+            if spec.judge_credential is not None:
+                raise UnsafeModelRoute(
+                    "a judge spending a saved key on the gateway must not carry it"
+                )
+            verifier_env = gateway_protocol_definition(
+                GatewayProtocol.OPENAI_COMPATIBLE
+            ).runtime_env(
+                key=spec.judge_gateway_runtime.key,
+                base_url=spec.judge_gateway_runtime.base_url,
+            )
         agent_unset: frozenset[str] = frozenset()
         verifier_unset: frozenset[str] = frozenset()
         if spec.credential is not None:

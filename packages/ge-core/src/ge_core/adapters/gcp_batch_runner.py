@@ -2552,6 +2552,7 @@ class GcpBatchRunner:
             judge_credential=spec.judge_credential,
             litellm_key=spec.litellm_key,
             gateway_runtime=spec.gateway_runtime,
+            judge_gateway_runtime=spec.judge_gateway_runtime,
             task_secrets=spec.task_secrets,
         )
         secret_id = secret_id_for(spec.job_id)
@@ -2665,6 +2666,7 @@ class GcpBatchRunner:
             judge_credential=spec.judge_credential,
             litellm_key=spec.litellm_key,
             gateway_runtime=spec.gateway_runtime,
+            judge_gateway_runtime=spec.judge_gateway_runtime,
             task_secrets=spec.task_secrets,
         )
         secret_id = secret_id_for(spec.job_id)

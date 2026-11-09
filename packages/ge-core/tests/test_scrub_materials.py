@@ -43,6 +43,16 @@ def test_scrub_materials_collects_every_credential_shaped_value() -> None:
     assert "/root" in scrubbed
 
 
+def test_scrub_materials_collects_the_graders_own_gateway_key() -> None:
+    payload = SecretPayload(
+        judge_gateway_runtime=GatewayRuntime(
+            key="sk-judge-gw-0123456789abcdefghijklmnop", base_url="https://gw.example"
+        )
+    )
+
+    assert scrub_materials(payload) == ["sk-judge-gw-0123456789abcdefghijklmnop"]
+
+
 def test_scrub_materials_is_empty_for_a_credential_less_phase() -> None:
     assert scrub_materials(SecretPayload()) == []
     assert scrub_materials(SecretPayload(litellm_key="short")) == []

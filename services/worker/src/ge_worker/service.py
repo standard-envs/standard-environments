@@ -134,7 +134,11 @@ from ge_api.services.jobs import (
     publish_org,
     shipped_regrade_root,
 )
-from ge_api.services.plugin_runs import extra_role_payers, parties_active
+from ge_api.services.plugin_runs import (
+    extra_role_payers,
+    freeze_judge_route,
+    parties_active,
+)
 from ge_api.services.run_group_retries import (
     AutomaticRetryBatchResult,
     schedule_automatic_run_group_retries,
@@ -235,7 +239,7 @@ from ge_core.models.credential import (
     provider_display_name,
 )
 from ge_core.models.market import CredentialSource
-from ge_core.models.model_providers import litellm_byok_provider
+from ge_core.models.model_providers import litellm_byok_provider, own_key_judge_row
 from ge_core.models.model_shapes import (
     SELF_HOSTED_MODEL_PREFIX,
     is_self_hosted_model,
@@ -280,6 +284,7 @@ from ge_core.retry_policy import (
     grading_failure_is_retryable,
     retryable_per_policy,
 )
+from ge_core.run_plugins import JUDGE_ROLE
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -317,7 +322,11 @@ from ge_worker.metering import (
 )
 from ge_worker.phases import PREPARE_WAIT_REASONS, JobState, phase_of
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
-from ge_worker.plugin_runs import plugin_gateway_route
+from ge_worker.plugin_runs import (
+    GatewayActivation,
+    activate_gateway,
+    plugin_gateway_route,
+)
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,
@@ -496,6 +505,11 @@ def _route_model_identity(route: JobGatewayRoute | None) -> tuple[str, str] | No
         return None
     model_id = route.upstream_model.removeprefix(f"{row.upstream.litellm_provider}/")
     return row.harbor_model_name(model_id), route.provider.value
+
+
+def _judge_selector(job: JobSubmission) -> str | None:
+    """The job's `REWARDKIT_JUDGE` value, when it names a judge."""
+    return next((row.value for row in job.env if row.name == "REWARDKIT_JUDGE"), None)
 
 
 def _persisted_model_route(job: JobSubmission) -> ModelRoute | None:
@@ -784,15 +798,8 @@ class JobService:
         if lifecycle is None:
             raise RuntimeError("job requires a platform gateway route")
         current_gateway = row.gateway_id == lifecycle.gateway_id
-        if current_gateway and job.environment != RunnerEnvironment.DOCKER.value:
-            unreachable = self._services.settings.meter.cloud_unreachable_host(
-                job.environment
-            )
-            if unreachable is not None:
-                raise GatewayUnreachableFromLane(
-                    f"gateway address {unreachable} is not reachable from "
-                    f"{job.environment}; set GE_METER__LITELLM_RUNTIME_BASE_URLS"
-                )
+        if current_gateway:
+            self._require_lane_reaches_gateway(job)
         if row.gateway_id != lifecycle.gateway_id and row.token_id is None:
             raise RuntimeError("gateway route manager is unavailable")
         if row.token_id is None:
@@ -875,21 +882,11 @@ class JobService:
                     )
                 raise RuntimeError("gateway activation disagreed with durable intent")
             row.token_id = activated.token_id
-        runtime = await lifecycle.runtime(self._gateway_route(row))
-        meter = self._services.settings.meter
-        if current_gateway:
-            lane_url = meter.runtime_base_url_for(job.environment)
-            if lane_url:
-                runtime = replace(
-                    runtime, base_url=validated_runtime_base_url(lane_url)
-                )
-        elif job.environment != RunnerEnvironment.DOCKER.value:
-            unreachable = meter.unreachable_gateway_host(runtime.base_url)
-            if unreachable is not None:
-                raise GatewayUnreachableFromLane(
-                    f"gateway address {unreachable} is not reachable from "
-                    f"{job.environment}; configure the retired runtime base URL"
-                )
+        runtime = self._runtime_on_lane(
+            job,
+            await lifecycle.runtime(self._gateway_route(row)),
+            current_gateway=current_gateway,
+        )
         try:
             protocol = GatewayProtocol(row.protocol)
         except ValueError:
@@ -899,6 +896,93 @@ class JobService:
             protocol=protocol,
             # Compaction off carries no window, so the launch sends no setting.
             context_length=row.model_context_length if row.compaction else None,
+        )
+
+    def _require_lane_reaches_gateway(self, job: JobSubmission) -> None:
+        """Refuse a cloud lane the deployment's gateway address cannot serve."""
+        if job.environment == RunnerEnvironment.DOCKER.value:
+            return
+        unreachable = self._services.settings.meter.cloud_unreachable_host(
+            job.environment
+        )
+        if unreachable is not None:
+            raise GatewayUnreachableFromLane(
+                f"gateway address {unreachable} is not reachable from "
+                f"{job.environment}; set GE_METER__LITELLM_RUNTIME_BASE_URLS"
+            )
+
+    def _runtime_on_lane(
+        self, job: JobSubmission, runtime: GatewayRuntime, *, current_gateway: bool
+    ) -> GatewayRuntime:
+        """*runtime* with the address this job's lane reaches the gateway at."""
+        meter = self._services.settings.meter
+        if current_gateway:
+            lane_url = meter.runtime_base_url_for(job.environment)
+            if lane_url:
+                return replace(runtime, base_url=validated_runtime_base_url(lane_url))
+        elif job.environment != RunnerEnvironment.DOCKER.value:
+            unreachable = meter.unreachable_gateway_host(runtime.base_url)
+            if unreachable is not None:
+                raise GatewayUnreachableFromLane(
+                    f"gateway address {unreachable} is not reachable from "
+                    f"{job.environment}; configure the retired runtime base URL"
+                )
+        return runtime
+
+    async def _judge_gateway_runtime(
+        self, session: AsyncSession, job: JobSubmission, credential_id: UUID | None
+    ) -> GatewayRuntime | None:
+        """The grader's own gateway key when its judge spends a saved API key, which
+        stays on the gateway; a relaunch keeps the route and mints a fresh key."""
+        selector = _judge_selector(job)
+        if selector is None or own_key_judge_row(selector) is None:
+            return None
+        if credential_id is None or job.submitted_by is None:
+            raise RuntimeError("an own-key judge needs its credential and a submitter")
+        self._require_lane_reaches_gateway(job)
+        route = await session.get(
+            PluginRunGatewayRoute,
+            (job.job_id, JUDGE_ROLE),
+            with_for_update=True,
+            populate_existing=True,
+        )
+        if route is None:
+            credential = await session.get(UserCredential, credential_id)
+            if credential is None:
+                raise CredentialNotFound("the judge credential no longer exists")
+            route = await freeze_judge_route(
+                session,
+                self._services,
+                self._model_catalogs,
+                credential,
+                job_id=job.job_id,
+                selector=selector,
+            )
+            session.add(route)
+            await session.flush()
+        runtime = await activate_gateway(
+            GatewayActivation(
+                gateway=self._services.gateway_route_lifecycle,
+                byok_enabled=self._services.settings.cheaperinference_byok_enabled,
+                store=self._services.secrets,
+                catalogs=self._model_catalogs,
+            ),
+            session,
+            route,
+            payer=job.submitted_by,
+        )
+        return self._runtime_on_lane(job, runtime, current_gateway=True)
+
+    async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
+        """Mark a finished job's judge route ended; the reconcile revokes its key."""
+        await session.execute(
+            sa.update(PluginRunGatewayRoute)
+            .where(
+                PluginRunGatewayRoute.run_id == job_id,
+                PluginRunGatewayRoute.ended_at.is_(None),
+                PluginRunGatewayRoute.released_at.is_(None),
+            )
+            .values(ended_at=datetime.now(UTC))
         )
 
     async def _gateway_usage(self, job: JobSubmission) -> GatewayUsage | None:
@@ -1818,6 +1902,13 @@ class JobService:
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
         bindings = {b.role: b.credential_id for b in job.credentials}
+        # A judge on a saved API key reaches it through the gateway, so the key stays
+        # out of the job's spec; the route below reads it to write the gateway's entry.
+        gateway_judge_credential = (
+            bindings.pop(CredentialRole.JUDGE, None)
+            if own_key_judge_row(_judge_selector(job) or "") is not None
+            else None
+        )
         if bindings and job.submitted_by is None:
             # Every other credential failure in this block nacks with a reason;
             # this one used to fall through an `and` and launch the job
@@ -1926,6 +2017,9 @@ class JobService:
             environment_kwargs["dataset"] = await store.task_org(session, job)
         try:
             gateway_runtime = await self._gateway_runtime(session, job)
+            judge_gateway_runtime = await self._judge_gateway_runtime(
+                session, job, gateway_judge_credential
+            )
             if job.gateway_launch_retries:
                 job.gateway_launch_retries = 0
         except store.StaleRun:
@@ -1983,6 +2077,7 @@ class JobService:
             submitted_by=job.submitted_by,
             litellm_key=job.litellm_key,
             gateway_runtime=gateway_runtime,
+            judge_gateway_runtime=judge_gateway_runtime,
             gateway_credential_source=(
                 CredentialSource.BYO_API_KEY
                 if job.gateway_route is not None
@@ -3525,6 +3620,7 @@ class JobService:
             )
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
+        await self._end_judge_route(session, job.job_id)
         await self._discard_grading_retry_wrapper(job)
 
     async def _require_launch_owner(
@@ -6218,6 +6314,7 @@ class JobService:
             if row is None or row.workflow_run_id != run_id:
                 return
             await self._release_gateway_route(row)
+            await self._end_judge_route(session, job_id)
             await session.commit()
             if row.status is RunStatus.FAILED:
                 await self._schedule_automatic_retries(session, source_job_ids=[job_id])

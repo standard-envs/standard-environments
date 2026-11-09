@@ -17,6 +17,7 @@ second list here (ticket 138.A).
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from types import MappingProxyType
 
 from ge_core.models.model_providers import (
@@ -24,6 +25,7 @@ from ge_core.models.model_providers import (
     JudgeSelector,
     ModelProvider,
     ModelSurface,
+    own_key_judge_row,
 )
 from ge_core.models.model_shapes import (
     CLAUDE_JUDGE_MODEL_PATTERN,
@@ -68,9 +70,12 @@ _ROUTED_JUDGES = _judges(JudgeSelector.PROVIDER_ROUTE)
 
 #: The `<prefix>/` a routed judge's `REWARDKIT_JUDGE` value starts with, per routed row.
 ROUTED_JUDGE_PREFIXES: tuple[str, ...] = tuple(
-    provider.judge_route_prefix
-    for provider in _ROUTED_JUDGES
-    if provider.judge_route_prefix
+    dict.fromkeys(
+        prefix
+        for provider in _ROUTED_JUDGES
+        for prefix in (provider.judge_route_prefix, provider.own_key_judge_prefix)
+        if prefix
+    )
 )
 
 
@@ -88,6 +93,10 @@ def judge_provider_for_selector(selector: str | None) -> ModelProvider | None:
     row = MODEL_PROVIDERS.get(selector)
     if row is not None and row.serves(ModelSurface.JUDGE):
         return row
+    own_key = own_key_judge_row(selector)
+    if own_key is not None:
+        # The route spends the caller's key, so a row's platform route does not apply.
+        return replace(own_key, judge_via_platform_gateway=False)
     matches = [
         provider
         for provider in _ROUTED_JUDGES
@@ -160,7 +169,8 @@ def effort_selector(judge: str | None) -> str | None:
 JOB_ENV_SELECTOR_HELP = (
     "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
     "codex|claude-code|agy for a CLI judge, or openrouter/<vendor>/<model> "
-    "for a provider LLM judge; REWARDKIT_MODEL must name a value reviewed for "
+    "for a provider LLM judge, or openai/byok/<provider>/<model> for a judge on "
+    "a saved API key; REWARDKIT_MODEL must name a value reviewed for "
     "that CLI judge (codex: the account catalog, query with `codex debug "
     "models`; claude-code: claude CLI ids/aliases; agy: the live `agy "
     "models` catalog) and never accompanies a provider judge; "
