@@ -103,3 +103,15 @@
   status: pass
   method: "Re-read the changed paragraphs against ge_core.harbor.step_agents and each named reader. The rest of each note was not re-read."
   details: "One shared rule now covers every reader of a skipped step."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:06:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md, which they depend on, changed one sentence about agent time. Searched each body for agent time, agent_execution, agent_seconds and step_results; neither states the rule that changed. The notes were not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:06:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md, which they depend on, changed one sentence about agent time. Searched each body for agent time, agent_execution, agent_seconds and step_results; neither states the rule that changed. The notes were not read."
