@@ -25,7 +25,7 @@ function lineAt(text: string, index: number) {
   return text.slice(0, index).split("\n").length;
 }
 
-/** Name the lines of a TSX source whose class strings break the frame rule. */
+/** Name the lines of a TSX source whose class strings break a frame rule. */
 function tsxFrameFaults(source: string): number[] {
   return Array.from(source.matchAll(UNITS)).flatMap(/** Judge one className or string literal. */ (match) => {
     const classes = new Set(match[0].split(/[\s"'`{}$,?()&|]+/));
@@ -33,26 +33,33 @@ function tsxFrameFaults(source: string): number[] {
     const unbounded = classes.has("overflow-clip") && !(classes.has("min-h-0") && classes.has("min-w-0"));
     const split = FLOORED_COLUMNS.test(match[0]);
     const unreachable = split && !classes.has("overflow-x-auto");
-    if (!(hidden || unbounded || unreachable)) return [];
+    // A clipped grid with no column template sizes its one column to the widest child's min-content.
+    const widened = classes.has("overflow-clip") && classes.has("grid") && ![...classes].some(/** Spot a column template. */ (c) => c.startsWith("grid-cols-"));
+    // A fixed-height toolbar that neither wraps nor scrolls has its trailing controls clipped by the frame.
+    const toolbar = classes.has("workspace-header") && [...classes].some(/** Spot a fixed height. */ (c) => /^h-\[/.test(c));
+    const stranded = toolbar && !classes.has("overflow-x-auto") && !classes.has("flex-wrap");
+    if (!(hidden || unbounded || unreachable || widened || stranded)) return [];
     return [lineAt(source, match.index + Math.max(0, match[0].search(/overflow-|grid-cols-\[minmax/)))];
   });
 }
 
-/** Name the lines of a stylesheet whose rules break the frame rule. */
+/** Name the lines of a stylesheet whose rules break a frame rule. */
 function cssFrameFaults(source: string): number[] {
   return Array.from(source.matchAll(CSS_RULES)).flatMap(/** Judge one rule body. */ (match) => {
     const body = match[2]!;
     const frame = /min-height\s*:\s*0\b|(^|[\s;])height\s*:\s*100(%|vh|dvh|svh)/.test(body);
     const hidden = frame && /overflow\s*:\s*hidden/.test(body);
-    const unbounded = /overflow\s*:\s*clip/.test(body) && !(/min-height\s*:\s*0\b/.test(body) && /min-width\s*:\s*0\b/.test(body));
-    return hidden || unbounded ? [lineAt(source, match.index + match[1]!.length)] : [];
+    const clipped = /overflow\s*:\s*clip/.test(body);
+    const unbounded = clipped && !(/min-height\s*:\s*0\b/.test(body) && /min-width\s*:\s*0\b/.test(body));
+    const widened = clipped && /display\s*:\s*grid\b/.test(body) && !/grid-template-columns\s*:/.test(body);
+    return hidden || unbounded || widened ? [lineAt(source, match.index + match[1]!.length)] : [];
   });
 }
 
 describe("layout frames", () => {
   // Chrome's scrollIntoView and focus scroll overflow-hidden boxes, so an overflowing frame
   // scrolls its header off screen. An overflow-clip box cannot be scrolled at all.
-  it("clip, and keep zero minimums, in every TSX and CSS module", () => {
+  it("holds every frame rule in every TSX and CSS module", () => {
     const faults = modules(SRC).flatMap(/** Collect one module's faults as path:line. */ (path) => {
       const source = readFileSync(path, "utf8");
       const lines = path.endsWith(".css") ? cssFrameFaults(source) : tsxFrameFaults(source);
@@ -77,9 +84,22 @@ describe("layout frames", () => {
     expect(tsxFrameFaults('<div className="grid min-h-0 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),1fr)_1px_1fr]" />')).toEqual([]);
   });
 
+  it("requires a clipped grid frame to declare its columns, so a wide toolbar cannot widen the rows under it", () => {
+    expect(tsxFrameFaults('<div className="grid h-full grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip" />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip" />')).toEqual([]);
+  });
+
+  it("requires a fixed-height toolbar to scroll sideways or wrap", () => {
+    expect(tsxFrameFaults('<div className="workspace-header flex h-[45px] shrink-0 items-center px-3.5" />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className="workspace-header flex h-[45px] shrink-0 items-center overflow-x-auto px-3.5" />')).toEqual([]);
+    expect(tsxFrameFaults('<div className="workspace-header flex min-h-[64px] flex-wrap items-center" />')).toEqual([]);
+  });
+
   it("reads CSS module frames the same way", () => {
     expect(cssFrameFaults(".pane {\n  min-height: 0;\n  overflow: hidden;\n}")).toEqual([1]);
     expect(cssFrameFaults(".pane {\n  min-width: 0;\n  min-height: 0;\n  overflow: clip;\n}")).toEqual([]);
     expect(cssFrameFaults(".card { overflow: hidden; border-radius: 8px; }")).toEqual([]);
+    expect(cssFrameFaults(".pane { display: grid; min-width: 0; min-height: 0; overflow: clip; }")).toEqual([1]);
+    expect(cssFrameFaults(".pane { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; min-height: 0; overflow: clip; }")).toEqual([]);
   });
 });

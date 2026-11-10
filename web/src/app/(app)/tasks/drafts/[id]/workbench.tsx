@@ -151,8 +151,8 @@ export function DraftWorkbench({
 
   const draft = workspace.data;
   return (
-    <div className="grid h-full grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
-      <header className="workspace-header flex h-[45px] items-center gap-2.5 px-3.5">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
+      <header className="workspace-header flex h-[45px] items-center gap-2.5 overflow-x-auto px-3.5">
         <span className="text-[13px] text-muted">{draft.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{draft.name}</b>

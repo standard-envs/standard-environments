@@ -87,7 +87,7 @@ export function TaskTomlPanel({
 
   return (
     <section aria-label="task.toml" className="flex min-h-0 flex-col">
-      <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
+      <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 overflow-x-auto px-3">
         <span className="section-label">task.toml</span>
         {schema.data ? (
           <span className="font-mono text-[10px] text-faint">

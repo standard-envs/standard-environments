@@ -167,7 +167,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
   const verifierData = verifier.data ?? null;
 
   return (
-    <div className="grid h-full grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_auto_1fr] min-h-0 min-w-0 overflow-clip">
       <div className="workspace-header flex min-h-[64px] shrink-0 flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-2">
         <TrialIdentity key={trialId} trialId={trialId} taskName={transcript?.taskName} />
         {/* The header renders from whatever exists. A trial whose transcript

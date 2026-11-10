@@ -82,3 +82,10 @@
   status: pass
   method: "Review round 2 (2026-11-10): read the new split-row sentence against trial-review.tsx:252, bench-trial.tsx:101 and workbench.tsx:517 (now overflow-x-auto) and the floors in TRIAL_PANE_FLOORS (360/380) and bench-trial's minmax(420px)/minmax(400px); Chrome headless measured a focused right-pane button at x=711 in a 614 px pane under clip and scrolled into view under overflow-x-auto. The rest of the note was not re-read."
   details: "Review round 2 (2026-11-10): floored split rows on trial review, bench trial and the task workbench scroll sideways, and the guard requires it."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T20:11:04Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frame paragraph against the five clipped grid frames (app-shell.tsx:54, trial-review.tsx:170, bench-trial.tsx:73, both workbenches) now carrying grid-cols-1, the four fixed-height workspace-header toolbars (bench-trial already overflow-x-auto, trial-review flex-wrap, both workbenches and task-toml-panel now overflow-x-auto), the workbench footer's GateIndicator absolute bottom-full panel, and layout-frames.test.ts's five rules; widths are from the headless Chrome walk at 1024 and 1440 px"
+  details: "Adds the clipped-grid column rule, the fixed-height toolbar rule and the footer exception; the test now checks five rules"

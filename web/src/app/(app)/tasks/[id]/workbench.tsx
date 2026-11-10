@@ -342,8 +342,8 @@ export function Workbench({
   }
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
-      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 px-3.5">
+    <div className="grid h-full grid-cols-1 grid-rows-[auto_1fr_auto] min-h-0 min-w-0 overflow-clip">
+      <div className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
         <span className="text-[13px] text-muted">{task.org}</span>
         <span className="text-faint">/</span>
         <b className="font-mono text-[12.5px] font-medium">{task.name}</b>
@@ -517,7 +517,7 @@ export function Workbench({
         className="grid min-h-0 grid-cols-1 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
       >
         <section aria-label="Task definition" className="flex min-h-0 flex-col min-w-0 overflow-clip">
-          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">
+          <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 overflow-x-auto px-3">
             <span className="section-label">Task definition</span>
             <div className="flex-1" />
             <Button
