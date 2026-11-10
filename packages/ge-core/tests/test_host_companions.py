@@ -81,9 +81,10 @@ def test_github_row_adds_no_host_to_an_agent_setup_list():
 
 
 def test_huggingface_carries_its_cdn_hosts():
-    """An LFS or Xet `resolve` leaves huggingface.co for the caller's cloud CDN."""
+    """An Xet download asks cas-server, then the caller's cloud CDN, for the bytes."""
     assert with_companions(["huggingface.co"]) == (
         "huggingface.co",
+        "cas-server.xethub.hf.co",
         "us.aws.cdn.hf.co",
         "us.gcp.cdn.hf.co",
     )
