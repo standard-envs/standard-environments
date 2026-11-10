@@ -133,12 +133,14 @@ export function carryLaunchOptions(
   return Object.keys(kept).length > 0 ? { ...next, options: kept } : next;
 }
 
-/** The launch-time refusal for a target's options, mirroring the server's rules. */
+/** The launch-time refusal for a target's options, mirroring the server's rules;
+ *  `alone` says the target is the whole order, since options fit one target only. */
 export function launchOptionRefusal(
   agent: AgentRosterEntry,
   target: RunTargetSelection,
   model?: AgentCatalogModel,
   gatewayRouted: boolean = Boolean(target.gateway),
+  alone: boolean = true,
 ): string | null {
   const entries = Object.entries(target.options ?? {});
   const missing = offeredLaunchOptions(
@@ -147,7 +149,10 @@ export function launchOptionRefusal(
     model,
   ).find((option) => launchOptionRequired(option, model) && target.options?.[option.name] === undefined);
   if (missing) {
-    return `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}; pick one of its tiers.`;
+    const needs = `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
+    return alone
+      ? `${needs}; pick one of its tiers.`
+      : `${needs}; a level applies to one target per launch, so launch it on its own.`;
   }
   if (entries.length === 0) return null;
   if (gatewayRouted) {

@@ -829,6 +829,23 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
     ).toBe("Launch options apply to a single target.");
   });
 
+  it("tells a several-target order missing a level to launch that target on its own", () => {
+    const leveled = {
+      ...optioned,
+      launchOptions: [{ ...optioned.launchOptions![0], required: true }],
+    };
+    const targets = [
+      { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1" },
+      { harness: "goose", providerModelId: "acme/one", credentialId: "cred-1" },
+    ];
+    expect(runTargetRefusal([leveled, { ...leveled, name: "goose" }], targets)).toBe(
+      "acme/one needs a reasoning effort; a level applies to one target per launch, so launch it on its own.",
+    );
+    expect(runTargetRefusal([leveled], targets.slice(0, 1))).toBe(
+      "acme/one needs a reasoning effort; pick one of its tiers.",
+    );
+  });
+
   it("refuses options on a platform-gateway target", () => {
     const gatewayAgent = agent({
       launchOptions: optioned.launchOptions,
