@@ -176,7 +176,6 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
 async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path):
     """gost's 15 s default answered 503 to mirrors that send headers after 26-30 s."""
 
-    # The fake stays inline like the file's other tests; a shared one is its own change.
     async def command(*args, **kwargs):
         """Answer the inspections start makes."""
         if args[:2] == ("image", "inspect"):
