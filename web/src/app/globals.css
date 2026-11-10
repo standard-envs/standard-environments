@@ -32,6 +32,8 @@
 :root {
   color-scheme: dark;
   --bg: oklch(0.235 0.012 242);
+  /* The conversation's terminal screen, one tonal step darker than the page. */
+  --screen: oklch(0.19 0.012 245);
   --panel: oklch(0.27 0.015 242);
   --elev: oklch(0.305 0.018 242);
   --elev2: oklch(0.34 0.018 242);
@@ -95,6 +97,7 @@
   /* Light mode is a white working canvas. Baby blue signals navigation,
      focus, borders, and selected controls instead of tinting every pane. */
   --bg: oklch(1 0 0);
+  --screen: var(--bg);
   --panel: oklch(0.995 0.002 230);
   --elev: oklch(0.975 0.006 230);
   --elev2: oklch(0.945 0.012 230);
