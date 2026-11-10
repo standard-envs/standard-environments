@@ -1,4 +1,4 @@
-"""The triage agent's read-only tools over Monitoring, Logging, OSV.dev and the repository."""
+"""The triage agent's read-only tools over Monitoring, Logging, IAM, OSV.dev and the repository."""
 
 import functools
 import json
@@ -14,11 +14,12 @@ from langchain_core.tools import BaseTool, ToolException, tool
 
 from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
+from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from .gate import LOCKED_COPIES_FILE
 from .locked import locked_copies as find_locked_copies
 
-_REPORTED = (ValueError, MonitoringError, LoggingError, OSVError)
+_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError)
 
 
 def _reported(body: Callable[..., str]) -> Callable[..., str]:
@@ -62,6 +63,7 @@ def read_tools(
     *,
     monitoring: MonitoringClient,
     logs: LoggingClient,
+    iam: IamClient,
     osv: OSVClient,
     repo_dir: Path,
     run_dir: Path,
@@ -119,6 +121,13 @@ def read_tools(
 
     @tool
     @_reported
+    def iam_policy(member: str) -> str:
+        """List the live project IAM bindings (role, members, condition) whose members contain `member`, e.g.
+        `alert-triage-reader@` or `serviceAccount:ge-batch-worker@`; an empty `member` lists every binding."""
+        return json.dumps([b for b in iam.bindings() if any(member in m for m in b.get("members", []))])
+
+    @tool
+    @_reported
     def locked_copies(package: str) -> str:
         """List every lockfile copy of a package checked against OSV.dev: path, version, vulnerable, lowest fixing
         version (null: no fix) and advisory IDs. No rows: absent. Full list: /evidence/locked-copies.json."""
@@ -161,6 +170,7 @@ def read_tools(
         gcp_alerts,
         metric_summary,
         log_records,
+        iam_policy,
         locked_copies,
         git_history,
     ]

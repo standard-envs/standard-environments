@@ -24,6 +24,7 @@ from .execute.worktree import create_worktree
 from .github import github_server, github_tools
 from .layout import EVENT, EXECUTOR_PROMPT, GRADES, REPO, RUN_FILE, TRIAGE
 from .monitoring import MonitoringClient
+from .monitoring.iam import IamClient
 from .monitoring.logs import LoggingClient
 from .redact import redact_json, remember
 from .targets import Target, branch_name, load_target
@@ -77,6 +78,7 @@ class TriageRun:
         tools = read_tools(
             monitoring=MonitoringClient(run["project"], token=lambda: run["google"]),
             logs=LoggingClient(run["project"], token=lambda: run["google"]),
+            iam=IamClient(run["project"], token=lambda: run["google"]),
             osv=OSVClient(),
             repo_dir=repo,
             run_dir=out,
