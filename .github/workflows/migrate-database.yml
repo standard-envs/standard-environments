@@ -59,6 +59,8 @@ jobs:
               --jq '.[] | "\(.id):\(.sha)"'); do
             state="$(gh api "repos/${GITHUB_REPOSITORY}/deployments/${deployment%%:*}/statuses?per_page=1" \
               --jq '.[0].state // empty')"
+            # GitHub writes `inactive` only over a `success` that a later success retired (last-release.sh).
+            [ "$state" = inactive ] && state=success
             newest="${newest:-${state:-none}}"
             if [ "$state" = success ]; then
               applied="${deployment#*:}"

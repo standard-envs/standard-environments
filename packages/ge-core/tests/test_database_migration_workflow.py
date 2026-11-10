@@ -269,6 +269,17 @@ def test_a_failed_run_never_counts_as_applied(
 
 
 @pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
+def test_a_run_github_marked_inactive_still_counts_as_applied(
+    tmp_path: Path, main: Path, event: str
+) -> None:
+    """2026-11-10: GitHub writes `inactive` only over a `success`, when a later success
+    in the environment retires it, so a retired run is still the applied one."""
+    applied = [(_sha(main, "applied"), "inactive")]
+
+    assert _decide(tmp_path, main, event, "docs", applied) == "migrate=false"
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
 def test_a_failed_newest_run_migrates_even_with_nothing_pending(
     tmp_path: Path, main: Path, event: str
 ) -> None:

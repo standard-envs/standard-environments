@@ -382,6 +382,61 @@ def test_newest_state_is_the_latest_release_attempts_even_when_it_failed(
     assert done.stdout.strip() == "failure"
 
 
+# Statuses, newest first, of a release that a later success in the environment retired,
+# as production returned them for Deployment 7692273900 on 2026-11-10.
+RETIRED = [{"state": "inactive"}, {"state": "success"}, {"state": "in_progress"}]
+
+
+def _retire(tmp_path: Path, number: int) -> None:
+    """Give Deployment `number` the statuses GitHub leaves on a retired release."""
+    repo = "repos/davidbzyk/general-environments"
+    _api(tmp_path, f"{repo}/deployments/{number}/statuses", RETIRED)
+
+
+def test_a_release_github_marked_inactive_still_counts_as_released(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """2026-11-10: GitHub set every release to `inactive`, and scanning all 762
+    Deployments for a `success` timed out Deploy's 5-minute decide step."""
+    _retire(tmp_path, 2)
+
+    done = _last(github, "sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == NEW
+    calls = (tmp_path / "api" / "calls").read_text().splitlines()
+    statuses = [call for call in calls if "/statuses" in call]
+    assert [call.split("/deployments/")[1].split("/")[0] for call in statuses] == [
+        "3",
+        "2",
+    ]
+
+
+def test_a_retired_newest_release_reads_as_succeeded(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """An `inactive` newest attempt had succeeded, so it must not read as failed."""
+    _retire(tmp_path, 3)
+
+    done = _last(github, "newest-state")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "success"
+
+
+def test_a_retired_migration_run_still_names_the_database_head(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A migrate run's `inactive` also replaced a `success`, so it counts as applied."""
+    _migrations(tmp_path, [(21, "a" * 40, "success"), (20, "b" * 40, "success")])
+    _retire(tmp_path, 21)
+
+    done = _last(github, "schema-sha")
+
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "a" * 40
+
+
 def test_newest_sha_is_the_latest_release_attempts_even_when_it_failed(
     github: dict[str, str],
 ) -> None:
