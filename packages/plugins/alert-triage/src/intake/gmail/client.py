@@ -183,10 +183,12 @@ class GmailClient:
             raise GmailError(body.get("error", {}).get("message", response.text))
         return str(body["id"])
 
-    def label(self, message_id: str, label: str) -> None:
-        """Add the label called `label` to one message."""
-        added = {"addLabelIds": [self.ensure_label(label)]}
-        self._checked("POST", f"/messages/{message_id}/modify", json=added)
+    def label(self, message_id: str, label: str, *, remove: str | None = None) -> None:
+        """Add the label called `label` to one message, and take `remove` off it if given."""
+        change: dict[str, list[str]] = {"addLabelIds": [self.ensure_label(label)]}
+        if remove is not None and (removed := self.label_id(remove)) is not None:
+            change["removeLabelIds"] = [removed]
+        self._checked("POST", f"/messages/{message_id}/modify", json=change)
 
     def added_since(self, start_history_id: int, label_id: str) -> History:
         """Return messages added under one label since a cursor."""

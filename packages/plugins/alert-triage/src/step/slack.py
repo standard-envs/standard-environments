@@ -15,7 +15,7 @@ from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["DEFAULT_BASE_URL", "MESSAGE_FILE", "Slack", "announce", "conclude", "escape"]
+__all__ = ["DEFAULT_BASE_URL", "MESSAGE_FILE", "Slack", "announce", "buttons", "conclude", "escape"]
 
 #: In the step's shared work folder: the message `before` posted, for `after` to update.
 MESSAGE_FILE = "slack.json"
@@ -36,13 +36,30 @@ def announce(ctx: StepContext, settings: Settings, text: str) -> None:
         logger.warning("slack post failed: %s", redact(f"{type(error).__name__}: {error}"))
 
 
-def conclude(ctx: StepContext, settings: Settings, text: str) -> None:
-    """Update the opening message with how the run ended, or post it fresh if there is none."""
+def buttons(ctx: StepContext, text: str) -> list[dict[str, object]]:
+    """The text plus "Run again" and "Close as no action", naming this run for the API."""
+    value = json.dumps({"plugin": ctx.plugin, "analysis_id": str(ctx.analysis_id)})
+    pressed = [("run_again", "Run again", "primary"), ("close", "Close as no action", None)]
+    elements = [
+        {"type": "button", "action_id": action, "text": {"type": "plain_text", "text": label}, "value": value}
+        | ({"style": style} if style else {})
+        for action, label, style in pressed
+    ]
+    return [
+        {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+        {"type": "actions", "block_id": "needs-you", "elements": elements},
+    ]
+
+
+def conclude(ctx: StepContext, settings: Settings, text: str, *, ask: bool = False) -> None:
+    """Update the opening message with how the run ended, or post it fresh if there is none;
+    `ask` adds the two buttons a "Needs you" ending offers."""
+    blocks = buttons(ctx, text) if ask else None
     try:
         client = _slack(ctx, settings)
         kept = ctx.work / MESSAGE_FILE
-        if kept.exists() and client.update(json.loads(kept.read_text())["ts"], text):
+        if kept.exists() and client.update(json.loads(kept.read_text())["ts"], text, blocks):
             return
-        client.post(text)
+        client.post(text, blocks)
     except Exception as error:
         logger.warning("slack update failed: %s", redact(f"{type(error).__name__}: {error}"))

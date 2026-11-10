@@ -4,6 +4,7 @@ targets, skill folder, inputs and report; a second plugin is just a new folder."
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -12,7 +13,14 @@ from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from ge_core.bundle import skill_reference
 from ge_core.conversation_tools import OPERATIONS
@@ -262,6 +270,24 @@ class TriggerSpec(_Strict):
         return entry_parts(self.intake)[1]
 
 
+class SlackSpec(_Strict):
+    """Buttons on the plugin's Slack messages: who may press them, and the plugin's own
+    function that answers a press (`ge_core.plugin_trigger.SlackAction`)."""
+
+    #: Slack user ids, for example `U0123ABCD`; a press by anyone else does nothing.
+    allowed_users: tuple[str, ...] = Field(min_length=1)
+    action: str = Field(pattern=ENTRY_PATTERN)
+
+    @field_validator("allowed_users")
+    @classmethod
+    def _slack_ids(cls, users: tuple[str, ...]) -> tuple[str, ...]:
+        """Each entry is a Slack user id, never a name or an address."""
+        for user in users:
+            if not re.fullmatch(r"[UW][A-Z0-9]{4,20}", user):
+                raise ValueError(f"{user!r} is not a Slack user id")
+        return users
+
+
 class StepSpec(_Strict):
     """Trusted code the run calls in the job, outside the agents' sandbox: `before` runs
     ahead of the first role and `after` once the roles are done; each is optional."""
@@ -297,6 +323,7 @@ class PluginManifest(_Strict):
     #: declared is one implicit role (`DEFAULT_ROLE`).
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
+    slack: SlackSpec | None = None
     step: StepSpec | None = None
 
     @model_validator(mode="after")
@@ -361,6 +388,10 @@ class PluginManifest(_Strict):
             self.conversational or "event" not in self.targets
         ):
             raise ValueError("a trigger needs a one-shot plugin that reads events")
+        if self.slack is not None and self.trigger is None:
+            raise ValueError(
+                "Slack buttons act on a triggered run, so they need a trigger"
+            )
         return self
 
     @model_validator(mode="after")
@@ -507,6 +538,8 @@ def _load(folder: Path) -> Plugin:
             )
     if manifest.trigger is not None:
         entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
+        if manifest.slack is not None:
+            entries["slack action"] = manifest.slack.action
         for role, entry in entries.items():
             if entry is None:
                 continue

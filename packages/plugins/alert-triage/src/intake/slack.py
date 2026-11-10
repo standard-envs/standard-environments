@@ -34,7 +34,7 @@ class Slack:
             base_url=base_url, transport=transport, timeout=30.0, headers={"Authorization": f"Bearer {token}"}
         )
 
-    def _call(self, method: str, **fields: str) -> dict[str, object] | None:
+    def _call(self, method: str, **fields: object) -> dict[str, object] | None:
         """Call one method; its body when Slack says ok, else None."""
         response = self._http.post(f"/{method}", json={"channel": self._channel, **fields})
         body: dict[str, object] = response.json()
@@ -43,11 +43,11 @@ class Slack:
         logger.warning("slack %s refused: %s %s", method, response.status_code, body.get("error"))
         return None
 
-    def post(self, text: str) -> str | None:
+    def post(self, text: str, blocks: list[dict[str, object]] | None = None) -> str | None:
         """Post a message and return its timestamp, which names it; None when Slack refused."""
-        body = self._call("chat.postMessage", text=text)
+        body = self._call("chat.postMessage", text=text, **({"blocks": blocks} if blocks else {}))
         return str(body["ts"]) if body else None
 
-    def update(self, ts: str, text: str) -> bool:
-        """Replace the text of the message posted at `ts`."""
-        return self._call("chat.update", ts=ts, text=text) is not None
+    def update(self, ts: str, text: str, blocks: list[dict[str, object]] | None = None) -> bool:
+        """Replace the text of the message posted at `ts`, with `blocks` when given."""
+        return self._call("chat.update", ts=ts, text=text, **({"blocks": blocks} if blocks else {})) is not None

@@ -69,6 +69,7 @@ from ge_api.routers import (
     orgs,
     owned_run_deletion,
     people,
+    plugin_slack,
     prompt_workspaces,
     repo_sources,
     review,
@@ -735,6 +736,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
     app.include_router(workos_webhook.router)
+    app.include_router(plugin_slack.router)
     _publish_streamed_body_schemas(app)
     return app
 

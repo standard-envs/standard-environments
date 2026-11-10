@@ -53,7 +53,7 @@ def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
         done, crash = Published(NEEDS_YOU, f"the step failed: {type(error).__name__}"), error
     triage = outcome.roles.get(ROLE_TRIAGE)
     summary = section(read_text(triage, TRIAGE), "Summary").strip() if triage else ""
-    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary))
+    conclude(ctx, settings, closing_text(ctx, settings, done, alert, summary), ask=done.label == NEEDS_YOU)
     try:
         label_email(ctx, alert.message_id, done.label)
     except Exception as error:

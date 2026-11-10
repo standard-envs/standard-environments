@@ -77,6 +77,33 @@ class TriggerBatch:
 
 #: A plain function the worker runs in a thread: it may block on its source.
 Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
+@dataclass(frozen=True, slots=True)
+class SlackPress:
+    """One allowed press of a button on a run's Slack message: which button, who pressed
+    it, and the event row of the run it was on."""
+
+    action: str
+    user: str
+    analysis_id: str
+    event_key: str
+    verdict: Mapping[str, Any]
+    issue: str | None
+    outcome: Mapping[str, Any] | None
+
+
+@dataclass(frozen=True, slots=True)
+class SlackAnswer:
+    """What the plugin made of a press: the line that replaces the buttons, an event to
+    launch (a new run), and fields merged into the pressed run's stored outcome."""
+
+    reply: str
+    event: TriggerEvent | None = None
+    outcome: Mapping[str, Any] = field(default_factory=dict)
+
+
+#: A plain function the API runs in a thread for one press; it may call its source.
+SlackAction = Callable[[TriggerContext, SlackPress], SlackAnswer]
+
 #: A plain function the worker's daily sweep runs in a thread to keep its source's
 #: watch alive; it raises when the renewal failed.
 Renew = Callable[[TriggerContext], object]
@@ -130,6 +157,14 @@ def load_renew(found: Plugin) -> Renew | None:
     if spec is None or spec.renew is None:
         return None
     return cast(Renew, load_plugin_function(found, spec.renew))
+
+
+def load_slack_action(found: Plugin) -> SlackAction | None:
+    """The function *found*'s `[slack]` table names to answer a press, or None."""
+    spec = found.manifest.slack
+    if spec is None:
+        return None
+    return cast(SlackAction, load_plugin_function(found, spec.action))
 
 
 def google_token(credentials: Any) -> Callable[[], str]:

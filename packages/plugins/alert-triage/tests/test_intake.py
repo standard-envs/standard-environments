@@ -50,6 +50,7 @@ class Mailbox:
         self.requests: list[httpx.Request] = []
         self.secrets: Any = None
         self.modified: list[str] = []
+        self.extra_labels: list[dict[str, str]] = []
 
     def handle(self, request: httpx.Request) -> httpx.Response:
         """Answer one Gmail call the way the API did when it was recorded."""
@@ -60,7 +61,8 @@ class Mailbox:
         if path == "/labels":
             if request.method == "POST":
                 return httpx.Response(200, json={"id": "Label_created", **json.loads(request.content)})
-            return httpx.Response(200, json=_recorded("labels.json"))
+            recorded = _recorded("labels.json")
+            return httpx.Response(200, json={"labels": recorded["labels"] + self.extra_labels})
         if path == "/profile":
             return httpx.Response(200, json=_recorded("profile.json"))
         if path == "/history":
@@ -602,3 +604,63 @@ def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mail
     assert channel == "C0CFMNLB1PF"
     assert "could not be renewed" in text and "invalid_grant" in text
     assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/gmail/sign-in" in text
+
+
+@pytest.fixture
+def on_slack(tmp_path: Path, mailbox: Mailbox):  # noqa: ANN201
+    """The shipped press handler, imported through the plugin folder as the API imports
+    it, with Gmail answered by *mailbox* and the Secret Manager sign-in stubbed."""
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    function = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:on_slack")
+    client = function.__globals__["gmail_client"].__globals__["GmailClient"]
+    function.__globals__["gmail_client"] = lambda secrets: client(
+        token=lambda: "tok", base_url="https://gmail.test", transport=httpx.MockTransport(mailbox.handle)
+    )
+    function.__globals__["SecretStore"] = lambda project, token: _NoSecrets()
+    return function
+
+
+class _NoSecrets:
+    """A Secret Manager stand-in: the Gmail sign-in is stubbed, so nothing is read."""
+
+    def __enter__(self):  # noqa: ANN204
+        """Use as a context manager."""
+        return self
+
+    def __exit__(self, *exc) -> None:  # noqa: ANN002
+        """Nothing to release."""
+
+
+def _slack_press(action: str, outcome: dict | None = None):  # noqa: ANN202
+    """A press on the recorded Aikido alert's run, as the API builds it."""
+    from ge_core.plugin_trigger import SlackPress
+
+    verdict = {"gmail_message_id": "m-aikido", "source": "aikido", "history": "older"}
+    return SlackPress(action, "U0ADMIN01", "a-1", "m-aikido", verdict, "aikido:52083655", outcome)
+
+
+def test_close_labels_the_email_no_action_and_takes_needs_you_off(on_slack, mailbox) -> None:
+    """The mailbox then says how the alert ended, and the stored outcome agrees."""
+    mailbox.extra_labels = [{"id": "Label_needs_you", "name": "triage/needs-you"}]
+    answer = on_slack(_context(), _slack_press("close"))
+
+    [modify] = [r for r in mailbox.requests if r.url.path.endswith("/modify")]
+    change = json.loads(modify.content)
+    assert change["removeLabelIds"] == ["Label_needs_you"] and len(change["addLabelIds"]) == 1
+    assert answer.outcome["label"] == "triage/no-action" and answer.event is None
+    assert "<@U0ADMIN01>" in answer.reply
+
+
+def test_run_again_is_a_new_event_carrying_the_last_attempt(on_slack) -> None:
+    """Its key is new for each pressed run, and triage reads how the last attempt ended."""
+    last = {"label": "triage/needs-you", "why": "the push failed"}
+    answer = on_slack(_context(), _slack_press("run_again", last))
+
+    assert answer.event is not None
+    assert answer.event.key == "m-aikido~again~a-1"
+    assert answer.event.issue == "aikido:52083655"
+    assert "triage/needs-you: the push failed" in answer.event.verdict["history"]

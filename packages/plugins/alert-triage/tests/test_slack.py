@@ -77,6 +77,7 @@ class Wiring:
         """Start with nothing posted or updated, and keep the world's context."""
         self.posted: list[str] = []
         self.updated: list[tuple[str, str]] = []
+        self.blocks: list[object] = []
         self.ctx = ctx
 
 
@@ -91,14 +92,16 @@ def wired(tmp_path, monkeypatch):
     class Fake:
         """A Slack client that records posts and updates and always succeeds."""
 
-        def post(self, text):
+        def post(self, text, blocks=None):
             """Record the text and return the recorded message timestamp."""
             state.posted.append(text)
+            state.blocks.append(blocks)
             return POSTED["ts"]
 
-        def update(self, ts, text):
+        def update(self, ts, text, blocks=None):
             """Record the timestamp and text, and report success."""
             state.updated.append((ts, text))
+            state.blocks.append(blocks)
             return True
 
     monkeypatch.setattr(slack, "_slack", lambda ctx, settings: Fake())
@@ -134,3 +137,20 @@ def test_a_slack_failure_is_logged_masked_and_never_raised(wired, monkeypatch, c
     slack.conclude(wired.ctx, settings, "done")
     assert "slack post failed" in caplog.text and "slack update failed" in caplog.text
     assert "xoxb-1234567890" not in caplog.text
+
+
+def test_a_needs_you_ending_carries_the_two_buttons_naming_this_run(wired):
+    """The API reads the plugin and run from each button's value; other endings get none."""
+    settings = step_module("step.settings").load_settings()
+    slack.announce(wired.ctx, settings, "looking")
+    slack.conclude(wired.ctx, settings, "Needs you: the push failed", ask=True)
+    slack.conclude(wired.ctx, settings, "No change: nothing warranted")
+
+    asked, plain = wired.blocks[1], wired.blocks[2]
+    assert plain is None
+    section, actions = asked
+    assert section["text"]["text"] == "Needs you: the push failed"
+    assert [b["action_id"] for b in actions["elements"]] == ["run_again", "close"]
+    values = {json.loads(b["value"])["analysis_id"] for b in actions["elements"]}
+    assert values == {str(wired.ctx.analysis_id)}
+    assert json.loads(actions["elements"][0]["value"])["plugin"] == wired.ctx.plugin

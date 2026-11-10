@@ -25,6 +25,11 @@ intake = "src/intake:ingest"
 # Gmail's watch lasts 7 days; the worker's daily sweep renews it.
 renew = "src/intake:renew"
 
+# "Run again" and "Close as no action" on a Needs-you message; only these Slack users may press.
+[slack]
+allowed_users = ["U0CFBL2LMLP"]
+action = "src/intake:on_slack"
+
 # Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
 # `after` applies the patch, pushes with the write token and opens the pull request.
 [step]

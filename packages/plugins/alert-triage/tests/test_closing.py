@@ -36,6 +36,7 @@ class Seen:
         """Start with no labels, Slack texts or token permissions recorded, and a fresh host."""
         self.labels: list[tuple[str, str]] = []
         self.slack: list[str] = []
+        self.asked: list[bool] = []
         self.permissions: list[dict[str, str]] = []
         self.host = Host()
 
@@ -74,7 +75,9 @@ def seen(world: World, monkeypatch) -> Seen:
     monkeypatch.setattr(ending, "pull_requests", hosted)
     monkeypatch.setattr(closing, "load_target", lambda path: world.target)
     monkeypatch.setattr(closing, "label_email", lambda ctx, message_id, label: state.labels.append((message_id, label)))
-    monkeypatch.setattr(closing, "conclude", lambda ctx, settings, text: state.slack.append(text))
+    monkeypatch.setattr(
+        closing, "conclude", lambda ctx, settings, text, ask=False: (state.slack.append(text), state.asked.append(ask))
+    )
     return state
 
 
@@ -360,3 +363,14 @@ def test_a_crash_still_labels_the_email_and_then_fails_the_run(world, seen, monk
 def test_the_pull_request_names_the_alert_the_runs_email_carried():
     """The pull request names the alert the runs email carried."""
     assert ALERT["source_ref"] == "52083655"
+
+
+def test_only_a_needs_you_ending_asks_for_the_slack_buttons(world, seen):
+    """A broken run offers Run again and Close; an answered one has nothing to press."""
+    failed = world.report("triage", {}, error="boom")
+    broken = type(failed)("triage", ran=True, exit_code=1, error="boom", report=None)
+    run_after(world, type(world.outcome())({"triage": broken, "executor": world.outcome().roles["executor"]}, "boom"))
+    run_after(
+        world, world.outcome(triage=good_triage(world, verdict="already_fixed", level="L0", signals=["package absent"]))
+    )
+    assert seen.asked == [True, False]
