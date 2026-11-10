@@ -64,7 +64,6 @@ from ge_api.db.session import (
     session_scope,
 )
 from ge_api.db.tables import (
-    ApiKey,
     JobSubmission,
     Task,
     TaskTaxonomyAssignment,
@@ -73,6 +72,7 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
+from ge_api.db.tables.identity import ApiKey
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
 from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
