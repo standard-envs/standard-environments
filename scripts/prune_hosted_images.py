@@ -35,9 +35,6 @@ _MANIFEST_TYPES = (
     "application/vnd.docker.distribution.manifest.v2+json",
 )
 
-#: gcloud's last line when the version is deleted although the command exits non-zero.
-_DONE_ANYWAY = ("Permission denied on operation ", "Requested entity was not found")
-
 
 def builds(versions: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The versions a release build tagged, newest first."""
@@ -133,9 +130,7 @@ def delete(package: str, digest: str) -> str | None:
     )
     if done.returncode == 0:
         return None
-    line = (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
-    # Accepted but its operation unreadable by this login, or gone with its index.
-    return None if any(done_anyway in line for done_anyway in _DONE_ANYWAY) else line
+    return (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
 
 
 def prune(
@@ -146,15 +141,19 @@ def prune(
     versions = list_versions(package)
     gone = superseded(versions, index_children(package, token), keep, release)
     tagged = {v["version"] for v in versions if v.get("tags")}
-    failures: list[str | None] = []
+    said: dict[str, str | None] = {}
     with ThreadPoolExecutor(workers) as pool:
         # Every index first, then what they named: a child goes once no index holds it.
         for wave in (
             [d for d in gone if d in tagged],
             [d for d in gone if d not in tagged],
         ):
-            failures += pool.map(lambda digest: delete(package, digest), wave)
-    return len(gone), [f for f in failures if f]
+            results = pool.map(lambda d: delete(package, d), wave)
+            said.update(zip(wave, results, strict=True))
+    # The listing decides, not gcloud's exit: this login may start a delete it cannot
+    # read back, and a child often goes with its index (Deploy of 785d30723).
+    left = {v["version"] for v in list_versions(package)} if any(said.values()) else ()
+    return len(gone), [said[d] or "still listed" for d in gone if d in left]
 
 
 def main(argv: list[str] | None = None) -> int:
