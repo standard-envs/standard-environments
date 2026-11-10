@@ -223,7 +223,9 @@ async def add_proposal(
             sha for block in walk_blocks(body.blocks) if (sha := media_digest(block))
         }
         if images - await published_media_digests(session, images):
-            raise HTTPException(422, "public suggestions may use only published images")
+            raise HTTPException(
+                422, "public suggestions may use only published images and videos"
+            )
     row = DocProposal(
         **values,
         public=public,

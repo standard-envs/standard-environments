@@ -14,7 +14,7 @@ import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fet
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
-import { DocsBlocks, docsImageUrl } from "./docs-blocks";
+import { DocsBlocks, docsImageUrl, docsVideoUrl } from "./docs-blocks";
 import { docsDraft, docsLiveTargets, docsParentChoices, docsSections } from "./docs-editor-state";
 import { docsEditorSchema } from "./docs-editor-schema";
 import { forgetDocsRecovery, readDocsRecovery, readPendingDocsSave, rememberDocsRecovery, savedDocsRecovery, setDocsRecoveryIdentity, trackPendingDocsSave } from "./docs-editor-recovery";
@@ -183,7 +183,7 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
     uploadFile: uploadDocsMedia,
-    resolveFileUrl: /** Resolve authenticated image URLs for the editor. */ async (url) => docsImageUrl(url) ?? "",
+    resolveFileUrl: /** Resolve authenticated video and image URLs for the editor. */ async (url) => docsVideoUrl(url) ?? docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });
   useUnsavedDocs(dirty, leave);

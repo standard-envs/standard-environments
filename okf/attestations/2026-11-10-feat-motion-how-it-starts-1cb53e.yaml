@@ -33,3 +33,10 @@
   status: pass
   method: "Read the paragraph against api-transport.ts (UPLOAD_ROUTES, uploadBodyLimit, forwardIdentifiedRequest's maxBodyBytes default) and the proxy.ts matcher. The rest of the runbook was not re-read."
   details: "The bridge paragraph names POST /docs/videos among the upload routes and says it takes the default upload bound, 256 MiB plus 1 MiB, with no API limit."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:13:58Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against routers/docs.py upload_video and counted, api-transport.ts forwardIdentifiedRequest's forwarded headers, and test_docs_videos.py's bridge-shaped and size-mismatch tests. The rest of the note was not re-read."
+  details: "Review fixes: POST /docs/videos takes its size from a size query parameter, since the web bridge forwards no Content-Length; a longer or shorter body is refused with 422 and no row."

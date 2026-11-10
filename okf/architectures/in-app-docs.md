@@ -146,9 +146,11 @@ The API
 pins Pillow at the version already resolved in the shared lock for image validation.
 
 Video uploads use the same operator check and per-user upload slot as images. `POST
-/docs/videos` takes the raw MP4 or WebM body with its Content-Length. When the first 12 bytes are
-not an MP4 `ftyp` box or a WebM EBML header it answers 422 and stores nothing; otherwise it
-streams the body into the shared CAS without holding it whole. The API sets no size limit; the
+/docs/videos?size=<bytes>` takes the raw MP4 or WebM body; the size is in the query because the
+web bridge forwards the body chunked, with no Content-Length. When the first 12 bytes are not an
+MP4 `ftyp` box or a WebM EBML header it answers 422 and stores nothing; otherwise it streams the
+body into the shared CAS without holding it whole, and a body longer or shorter than `size` is
+refused with 422 and leaves no row. The API sets no size limit; the
 web bridge applies its default upload bound, the bundle limit of 256 MiB plus 1 MiB. A video is
 recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
 `image` block the image route; either naming the other's route is refused. `GET

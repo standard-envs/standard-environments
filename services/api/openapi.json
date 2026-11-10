@@ -44688,8 +44688,20 @@
     },
     "/docs/videos": {
       "post": {
-        "description": "Stream an MP4 or WebM body into the shared CAS without holding it whole.",
+        "description": "Stream an MP4 or WebM body of *size* bytes into the shared CAS without holding\nit whole; the web bridge forwards it chunked, so the query carries the size.",
         "operationId": "uploadVideo",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "size",
+            "required": true,
+            "schema": {
+              "exclusiveMinimum": 0,
+              "title": "Size",
+              "type": "integer"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "content": {
@@ -44702,6 +44714,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
           }
         },
         "summary": "Upload Video",

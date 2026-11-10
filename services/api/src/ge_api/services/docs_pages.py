@@ -236,7 +236,7 @@ async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -
             )
         )
         if digests - uploaded:
-            raise HTTPException(422, "image has not been uploaded")
+            raise HTTPException(422, "image or video has not been uploaded")
 
 
 async def published_media_digests(session: AsyncSession, digests: set[str]) -> set[str]:

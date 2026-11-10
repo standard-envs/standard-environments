@@ -133,9 +133,10 @@ export async function uploadDocsImage(file: File): Promise<string> {
   return `${API_BASE_URL}/docs/images/${image.sha256}`;
 }
 
-/** Stream a video's bytes as the request body and return its same-origin bridge URL. */
+/** Stream a video's bytes as the request body, its size in the query (the bridge forwards
+ *  no Content-Length), and return its same-origin bridge URL. */
 export async function uploadDocsVideo(file: File): Promise<string> {
-  const video = uploadedMediaSchema.parse(await docsRequest("/videos", { method: "POST", body: file, headers: { "Content-Type": file.type || "video/mp4" } }));
+  const video = uploadedMediaSchema.parse(await docsRequest(`/videos?size=${file.size}`, { method: "POST", body: file, headers: { "Content-Type": file.type || "video/mp4" } }));
   return `${API_BASE_URL}/docs/videos/${video.sha256}`;
 }
 

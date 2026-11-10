@@ -54,11 +54,19 @@ def paragraph():
     }
 
 
-async def upload(client, data=MP4, headers=ADMIN):
-    """Send a raw video body the way the editor's upload does."""
+async def upload(client, data=MP4, headers=ADMIN, size=None):
+    """Send a raw video body and its declared size the way the editor's upload does."""
     return await client.post(
-        "/docs/videos", headers={**headers, "content-type": "video/mp4"}, content=data
+        f"/docs/videos?size={len(data) if size is None else size}",
+        headers={**headers, "content-type": "video/mp4"},
+        content=data,
     )
+
+
+async def chunked(data, step=4096):
+    """The body in pieces with no Content-Length, as the web bridge forwards it."""
+    for start in range(0, len(data), step):
+        yield data[start : start + step]
 
 
 async def page_with(client, blocks, slug="campaign-video"):
@@ -133,6 +141,36 @@ async def test_range_past_the_end_is_416(client, users):
     assert response.headers["content-range"] == f"bytes */{len(MP4)}"
 
 
+async def test_bridge_shaped_upload_without_content_length_is_stored(client, users):
+    """The bridge streams the body chunked, so the size comes from the query."""
+    response = await client.post(
+        f"/docs/videos?size={len(MP4)}",
+        headers={**ADMIN, "content-type": "video/mp4"},
+        content=chunked(MP4),
+    )
+    assert response.status_code == 200, response.text
+    path = f"/docs/videos/{response.json()['sha256']}"
+    assert (await client.get(path, headers=ADMIN)).content == MP4
+
+
+@pytest.mark.parametrize(
+    ("size", "message"),
+    [
+        (len(MP4_HEAD) - 4, "longer"),
+        (len(MP4) - 1, "longer"),
+        (len(MP4) + 1, "shorter"),
+    ],
+)
+async def test_body_that_differs_from_its_declared_size_is_refused(
+    client, users, session, size, message
+):
+    """A body longer or shorter than its declared size is refused and leaves no row."""
+    response = await upload(client, size=size)
+    assert response.status_code == 422
+    assert message in response.json()["detail"]
+    assert await session.scalar(sa.select(sa.func.count()).select_from(DocImage)) == 0
+
+
 async def test_non_video_upload_is_refused_before_storage(
     client, users, session, api_app, monkeypatch
 ):
@@ -177,3 +215,27 @@ async def test_image_route_does_not_serve_a_video(client, users):
     uploaded = (await upload(client)).json()
     response = await client.get(f"/docs/images/{uploaded['sha256']}", headers=ADMIN)
     assert response.status_code == 404
+
+
+async def test_missing_or_private_videos_are_refused_in_words_that_name_videos(
+    client, users
+):
+    """An unknown video in a page, or a private one in a public idea, says video."""
+    missing = video_block(f"/api/ge/docs/videos/{'c' * 64}")
+    response = await client.post(
+        "/docs/pages",
+        headers=ADMIN,
+        json={"slug": "missing-video", "title": "Missing", "blocks": [missing]},
+    )
+    assert response.status_code == 422
+    assert "video" in response.json()["detail"]
+    private = (await upload(client)).json()["url"]
+    idea = {
+        "kind": "new_page",
+        "title": "Idea",
+        "slug": "video-idea",
+        "blocks": [video_block(private)],
+    }
+    denied = await client.post("/docs/proposals", headers=READER, json=idea)
+    assert denied.status_code == 422
+    assert "video" in denied.json()["detail"]

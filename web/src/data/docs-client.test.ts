@@ -75,7 +75,7 @@ it("streams a video as the raw body to the video route and keeps images on the i
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(/** Answer each upload with its stored digest. */ async () => new Response(JSON.stringify({ sha256: sha, url: "", content_type: "video/mp4", size_bytes: 5 })));
   const video = new File(["video"], "how-it-starts.mp4", { type: "video/mp4" });
   expect(await uploadDocsMedia(video)).toContain(`/docs/videos/${sha}`);
-  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/docs\/videos$/);
+  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/docs\/videos\?size=5$/);
   expect(fetcher.mock.calls[0][1]?.body).toBe(video);
   expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("content-type")).toBe("video/mp4");
   expect(await uploadDocsMedia(new File(["image"], "guide.png", { type: "image/png" }))).toContain(`/docs/images/${sha}`);

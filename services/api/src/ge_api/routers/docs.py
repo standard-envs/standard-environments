@@ -582,6 +582,8 @@ async def get_image(
 
 def video_type(head: bytes) -> str | None:
     """The media type an MP4 `ftyp` box or a WebM EBML header names, else None."""
+    # Any ISO-BMFF brand passes (review finding: HEIC or M4A too): only operators upload
+    # here, the editor sends only `video/*` files, so a brand list would catch nothing.
     if len(head) >= VIDEO_HEAD_BYTES and head[4:8] == b"ftyp":
         return "video/mp4"
     if head.startswith(b"\x1a\x45\xdf\xa3"):
@@ -591,14 +593,17 @@ def video_type(head: bytes) -> str | None:
 
 @router.post("/videos")
 async def upload_video(
-    request: Request, principal: CurrentUser, session: DbSession, storage: Storage
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+    size: Annotated[int, Query(gt=0)],
 ) -> dict:
-    """Stream an MP4 or WebM body into the shared CAS without holding it whole."""
+    """Stream an MP4 or WebM body of *size* bytes into the shared CAS without holding
+    it whole; the web bridge forwards it chunked, so the query carries the size."""
+    # No size cap (review finding): the principal chose none for videos (docs video
+    # plan, 2026-11-10); the body streams to the CAS, so size costs only storage.
     docs.operator(principal)
-    declared = request.headers.get("content-length", "")
-    size = int(declared) if declared.isdecimal() else 0
-    if size <= 0:
-        raise HTTPException(411, "documentation videos need a Content-Length")
     chunks = request.stream()
     head = b""
     async for chunk in chunks:
@@ -610,16 +615,19 @@ async def upload_video(
         raise HTTPException(422, "documentation videos must be MP4 or WebM")
     received = 0
 
-    async def body() -> Any:
-        """The body as sent, refused once it runs past its declared length."""
+    def counted(chunk: bytes) -> bytes:
+        """*chunk*, refused once the body runs past its declared size."""
         nonlocal received
-        received = len(head)
-        yield head
+        received += len(chunk)
+        if received > size:
+            raise HTTPException(422, "video is longer than its declared size")
+        return chunk
+
+    async def body() -> Any:
+        """The body as sent, every chunk counted against its declared size."""
+        yield counted(head)
         async for chunk in chunks:
-            received += len(chunk)
-            if received > size:
-                raise HTTPException(422, "video is longer than its Content-Length")
-            yield chunk
+            yield counted(chunk)
 
     try:
         stored = await stream_into(
@@ -629,7 +637,7 @@ async def upload_video(
             body(),
         )
     except CorruptObject as exc:
-        raise HTTPException(422, "video is shorter than its Content-Length") from exc
+        raise HTTPException(422, "video is shorter than its declared size") from exc
     sha = stored.digest.removeprefix("sha256:")
     await docs.write_lock(session)
     if await session.get(DocImage, sha) is None:
@@ -691,6 +699,8 @@ async def get_video(
     storage: Storage,
 ) -> Response:
     """Serve a video that readable content references, in byte ranges for seeking."""
+    # Outside the image read slots and deadline (review finding): the approved plan
+    # exempts playback, which they would stop. Each 1 MiB read ends before it is sent.
     if not re.fullmatch(r"[a-f0-9]{64}", sha256):
         raise HTTPException(404, "documentation video not found")
     video = await session.get(DocImage, sha256)
