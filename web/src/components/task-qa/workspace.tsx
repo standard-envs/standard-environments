@@ -384,45 +384,45 @@ export function TaskQaWorkspace({
             <div className={`${styles.terminal} ${styles.window} ${styles.startWindow}`}>
               <TerminalTitle title={title} />
               <div className="space-y-4 p-6">
-              <h2 className="font-semibold">
-                {plugin?.heading ?? "Understand a task. Test a better prompt."}
-              </h2>
-              {plugin ? <>
-                <p>{plugin.intro}</p>
-                <p>
-                  Admins set its harness, model and credential in{" "}
-                  <a className="underline" href="/settings?section=plugins">Settings → Plugins</a>.
-                </p>
-              </> : <>
-                <p>
-                  Select completed runs and reports, then ask about quality, cost,
-                  weak prompts or failure patterns. Answers link to the evidence
-                  they use.
-                </p>
-                <p>
-                  Prompt edits appear as proposals for your review. Configure Task
-                  QA’s Codex model and credential in Settings → Plugins.
-                </p>
-              </>}
-              {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
-              {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
-              {analyze.error ? <div role="alert" className="space-y-2">
-                <p>{analyze.error.message}</p>
-                <div className="flex flex-wrap gap-2">
-                  <button className="button-secondary" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</button>
-                  <button className="button-secondary" disabled={creating || tasksUnavailable || groupingPending} onClick={() => {
-                    if (benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
-                    void create({ withoutAnalyze: true });
-                  }}>Start without Analyze selection</button>
-                </div>
-              </div> : null}
-              <button
-                className="button-primary"
-                disabled={creating || analyzeUnavailable || tasksUnavailable || groupingPending}
-                onClick={() => void create()}
-              >
-                Start conversation
-              </button>
+                <h2 className="font-semibold">
+                  {plugin?.heading ?? "Understand a task. Test a better prompt."}
+                </h2>
+                {plugin ? <>
+                  <p>{plugin.intro}</p>
+                  <p>
+                    Admins set its harness, model and credential in{" "}
+                    <a className="underline" href="/settings?section=plugins">Settings → Plugins</a>.
+                  </p>
+                </> : <>
+                  <p>
+                    Select completed runs and reports, then ask about quality, cost,
+                    weak prompts or failure patterns. Answers link to the evidence
+                    they use.
+                  </p>
+                  <p>
+                    Prompt edits appear as proposals for your review. Configure Task
+                    QA’s Codex model and credential in Settings → Plugins.
+                  </p>
+                </>}
+                {analyze.data ? <AnalyzeSelection context={analyze.data} /> : null}
+                {analyze.selected && analyze.isPending ? <p role="status">Loading Analyze selection…</p> : null}
+                {analyze.error ? <div role="alert" className="space-y-2">
+                  <p>{analyze.error.message}</p>
+                  <div className="flex flex-wrap gap-2">
+                    <button className="button-secondary" disabled={creating} onClick={() => void analyze.refetch()}>Retry Analyze selection</button>
+                    <button className="button-secondary" disabled={creating || tasksUnavailable || groupingPending} onClick={() => {
+                      if (benchmarkId) forgetQaAnalyzeSelection(identity.userId, benchmarkId);
+                      void create({ withoutAnalyze: true });
+                    }}>Start without Analyze selection</button>
+                  </div>
+                </div> : null}
+                <button
+                  className="button-primary"
+                  disabled={creating || analyzeUnavailable || tasksUnavailable || groupingPending}
+                  onClick={() => void create()}
+                >
+                  Start conversation
+                </button>
               </div>
             </div>
           )}
