@@ -478,6 +478,7 @@ const SELF_HOSTED_JUDGE = {
   models: [{ slug: "sh-1a2b3c4d-gemma-4-2b", efforts: [] }],
   label: "self-hosted",
   credentialProvider: "self_hosted",
+  credentialKinds: [],
   credentialRequired: false,
   judgeRoutePrefix: "openai",
 };

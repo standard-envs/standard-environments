@@ -585,6 +585,7 @@ describe("shared run setup judge gating", () => {
         models: [{ slug: "judge/model", efforts: [] }],
         label: "Codex",
         credentialProvider: "openai",
+        credentialKinds: ["oauth_subscription", "api_key"],
         credentialRequired: true,
       },
     ]);
