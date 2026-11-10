@@ -40,11 +40,13 @@ def test_a_clone_is_whole_and_keeps_the_token_out_of_its_config(world):
 
 
 def _flaky_git(module, monkeypatch, failures: int, stderr: bytes = b"remote: Repository not found.\n"):
-    """Make the step's git fail `failures` times with `stderr` before it runs for real; the calls made."""
+    """Make the step's clone or push fail `failures` times with `stderr`; the GitHub calls made."""
     real, calls = module.subprocess.run, []
 
     def run(argv, **kwargs):
-        """Fail as GitHub does for a token it does not know yet, then run git."""
+        """Fail as GitHub does for a token it does not know yet; local git runs as is."""
+        if not {"clone", "push"} & set(argv):
+            return real(argv, **kwargs)
         calls.append(argv)
         if len(calls) <= failures:
             out = stderr.decode() if kwargs.get("text") else stderr

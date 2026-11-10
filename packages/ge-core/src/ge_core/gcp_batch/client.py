@@ -587,12 +587,16 @@ class GoogleSecretClient:
             )
             return str(version.name)
 
+        # Retried whole, not per call: create tolerates AlreadyExists, the policy is
+        # re-read so its etag is fresh, and an equal latest payload is reused, so a
+        # pass after a 503 that had written finds that version; a payload that
+        # differs conflicts with or without the retry.
         return await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def read_secret_version(self, name: str) -> bytes:
         """Read a conversion login version for trusted token reconciliation."""
         result = await asyncio.to_thread(
-            _SECRET_RETRY(self._client.access_secret_version), request={"name": name}
+            self._client.access_secret_version, request={"name": name}
         )
         return bytes(result.payload.data)
 

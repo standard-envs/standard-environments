@@ -18,6 +18,8 @@ NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 #: A clone half a second after its token was minted got "Repository not found" (2026-11-09,
 #: analysis 97dfaf36) while runs either side cloned; these seconds are waited before each retry.
 FRESH_TOKEN_WAITS = (2.0, 5.0)
+#: The words are GitHub's own `remote:` line, so the local locale does not change them. REST calls
+#: are not wrapped: 50 runs called `find_open` on a write token minted the same second, none got a 404.
 
 
 def _with_github(argv: list[str], env: dict[str, str], *, text: bool = False) -> subprocess.CompletedProcess:
@@ -70,13 +72,14 @@ def push(clone_dir: Path, head: str, branch: str, target: Target, token: str, sc
     ref = f"refs/heads/{branch}"
     with TemporaryDirectory(dir=scratch, prefix="push-") as fresh:
         clean = Path(fresh) / "push.git"
-        steps = (
-            (["git", "init", "-q", "--bare", "--template=", str(clean)], child_env()),
-            (["git", "-C", str(clean), "fetch", "-q", "--no-tags", str(clone_dir), f"{head}:{ref}"], child_env()),
-            (["git", "-C", str(clean), "push", "-q", target.remote, ref], child_env() | git_auth(target, token)),
+        local = (
+            ["git", "init", "-q", "--bare", "--template=", str(clean)],
+            ["git", "-C", str(clean), "fetch", "-q", "--no-tags", str(clone_dir), f"{head}:{ref}"],
         )
-        for argv, env in steps:
-            done = _with_github(argv, env, text=True)
+        for argv in local:
+            done = subprocess.run(argv, capture_output=True, env=child_env(), text=True)
             if done.returncode != 0:
                 return done.stderr.strip()
-    return None
+        argv = ["git", "-C", str(clean), "push", "-q", target.remote, ref]
+        done = _with_github(argv, child_env() | git_auth(target, token), text=True)
+    return done.stderr.strip() if done.returncode != 0 else None
