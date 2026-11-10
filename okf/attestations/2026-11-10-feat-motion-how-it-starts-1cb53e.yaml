@@ -40,3 +40,10 @@
   status: pass
   method: "Read the changed sentences against routers/docs.py upload_video and counted, api-transport.ts forwardIdentifiedRequest's forwarded headers, and test_docs_videos.py's bridge-shaped and size-mismatch tests. The rest of the note was not re-read."
   details: "Review fixes: POST /docs/videos takes its size from a size query parameter, since the web bridge forwards no Content-Length; a longer or shorter body is refused with 422 and no row."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:23:41Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence against NODE_PACKAGES and node_packages in scripts/run_touched_tests.py and the two motion tests in cli/tests/test_prepush_scope.py. The rest of the runbook was not re-read."
+  details: "Motion changes run make web/node_modules, motion's frozen lockfile install and its type check (NODE_PACKAGES row); a web change does not run them."
