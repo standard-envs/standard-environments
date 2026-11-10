@@ -95,10 +95,16 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     const url = new URL(window.location.href);
     // A docs write drops a legacy `#block` fragment, so moving one onto a URL that kept it drops it too.
     if (url.hash && !waiting.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
+    // Review note: landed `docs` copy the old URL's (drill-down, showInApp) or name the editor return's
+    // guide, and a waiting write exists only if the user followed, picked or closed meanwhile, so that
+    // latest action wins; keeping landed parameters instead would bring a closed dock back.
     for (const name of ["docs", "docsBlock"]) {
       const value = waiting.searchParams.get(name);
       if (value === null) url.searchParams.delete(name); else url.searchParams.set(name, value);
     }
+    // Review note: a pick made meanwhile lands in the navigation's own entry, not one of its own: Next's
+    // entry would then have no `docs`, and Back onto it reruns restore() before its popstate listener,
+    // which writes the pick back, so the first Back would appear to do nothing.
     if (url.href !== window.location.href) window.history.replaceState(null, "", url);
   }, []);
   const contextVersion = useRef(0);
