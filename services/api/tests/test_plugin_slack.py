@@ -201,6 +201,47 @@ async def test_run_again_launches_the_event_the_plugin_returned(
     assert answered[0][1]["replace_original"] is True
 
 
+async def test_run_again_on_a_run_still_being_filed_says_nothing_new_started(
+    api_app, client, session, users, plugin_root, answered
+) -> None:
+    """The buttons are posted before the run's result is filed; a queued run of the
+    issue would take the launch, so the presser hears that and keeps the buttons."""
+    run = await _event_run(api_app, client, session)
+
+    await _send(client, _press(run, "run_again"))
+
+    keys = set(await session.scalars(sa.select(AnalysisEvent.event_key)))
+    assert keys == {"m-1"}
+    [(_, body)] = answered
+    assert body["replace_original"] is False
+    assert "still running" in body["text"]
+    assert (await _event_row(session, run)).outcome is None
+
+
+async def test_a_press_locks_the_runs_event_row_while_it_is_answered(
+    api_app, client, session, users, plugin_root, answered
+) -> None:
+    """Two presses on one run answer one at a time, so no write undoes another."""
+    run = await _event_run(api_app, client, session)
+    statements: list[str] = []
+
+    def keep(conn, cursor, statement, *_args):  # noqa: ANN001, ANN202
+        """Keep each statement sent."""
+        statements.append(statement)
+
+    engine = session.bind.engine.sync_engine
+    sa.event.listen(engine, "before_cursor_execute", keep)
+    try:
+        await _send(client, _press(run, "close"))
+    finally:
+        sa.event.remove(engine, "before_cursor_execute", keep)
+
+    assert any(
+        "FROM analysis_events" in s and "FOR UPDATE OF analysis_events" in s
+        for s in statements
+    )
+
+
 async def test_a_press_by_someone_the_plugin_does_not_name_changes_nothing(
     api_app, client, session, users, plugin_root, answered
 ) -> None:

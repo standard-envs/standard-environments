@@ -193,3 +193,10 @@
   status: pass
   method: "Re-read the Slack buttons, sign-in and Infrastructure sections against plugin_slack.py (200 before the plugin acts, post_reply logs), plugin_sign_in.py (expired states deleted on start), SlackPress.ended_at and alert_triage.tf (roles/browser)."
   details: "Review fixes: Slack ack first, reply failures logged, Run again history date, expired sign-in states, reader role narrowed to roles/browser."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:04:38Z"
+  kind: reread
+  status: pass
+  method: "Re-read The Slack buttons section against plugin_slack.py (row lock, taken launch) and step/slack.py (section limit)."
+  details: "Review round 1: press lock, Run again on a queued run, Slack section limit."

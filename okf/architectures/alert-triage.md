@@ -99,6 +99,9 @@ A `triage/needs-you` ending carries two buttons, **Run again** and **Close as no
 - The API answers Slack's 200 before the plugin acts, since Slack shows the presser an error after 3 seconds; the plugin then runs on its own database session.
 - Every press is appended to the outcome's `slack_presses`, and the message is replaced through Slack's `response_url` with its text plus who did what. A reply Slack will not take is logged, not raised.
 - Run again carries when the pressed run ended (`SlackPress.ended_at`), so triage's history line names that date.
+- Presses on one run are answered one at a time (the event row is locked), so one press's write cannot undo another's. A repeat press is answered again: Run again's key is unique, so it returns the same run, and Close sets the same label.
+- Run again on a run still being filed starts nothing (a queued run of the issue takes the launch), so the presser hears that and keeps the buttons.
+- A needs-you section is cut to Slack's 3,000-character limit, so a long summary cannot lose the ending and its buttons.
 
 ## Gmail's watch
 

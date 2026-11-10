@@ -142,6 +142,8 @@ async def answer_press(
                 AnalysisEvent.analysis_id == press.analysis_id,
                 AnalysisEvent.plugin == found.name,
             )
+            # Presses on one run answer one at a time, so no write undoes another.
+            .with_for_update(of=AnalysisEvent)
         )
     ).first()
     if found_row is None:
@@ -164,12 +166,27 @@ async def answer_press(
         row.outcome,
         ended_at,
     )
+    # Review note: a repeat press is answered again, on purpose. Run again's key is
+    # unique, so a second press returns the same run; Close sets the same label; and
+    # a later deliberate press (Run again after a failed rerun) must not be refused.
     answer: SlackAnswer = await asyncio.to_thread(action, context, pressed)
     if answer.event is not None:
         try:
-            await launch(session, found.name, answer.event)
+            started = await launch(session, found.name, answer.event)
         except PluginRunRefused as refused:
             return Reply(f"No new run: {refused}", done=False)
+        kept_key = await session.scalar(
+            sa.select(AnalysisEvent.event_key).where(
+                AnalysisEvent.analysis_id == started.analysis_id
+            )
+        )
+        if kept_key != answer.event.key:
+            # A queued run of the issue (this one, still being filed) took the launch.
+            return Reply(
+                f"Nothing new started: run {started.analysis_id} of this issue is "
+                "still running. Press again once it ends.",
+                done=False,
+            )
     row.outcome = _kept(row.outcome, answer.outcome, press)
     await session.commit()
     return Reply(answer.reply, done=True)

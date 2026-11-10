@@ -100,6 +100,9 @@ async def sign_in_callback(
     assert sign is not None
     row = await session.get(PluginTriggerState, (name, STATE_KEY.format(state)))
     fresh = row is not None and datetime.now(UTC) - row.updated_at < STATE_LIFETIME
+    # Review note: a state is spent whoever presents it. It travels only in the starting
+    # admin's own redirect, so another admin holding it means the link leaked, and a
+    # spent link is the safe outcome; the owner opens the Slack link again.
     if row is not None:
         await session.delete(row)
         await session.commit()

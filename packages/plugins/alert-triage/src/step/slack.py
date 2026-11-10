@@ -37,6 +37,15 @@ def announce(ctx: StepContext, settings: Settings, text: str) -> None:
         logger.warning("slack post failed: %s", redact(f"{type(error).__name__}: {error}"))
 
 
+#: Slack refuses a section whose text is longer (Block Kit "Section block" reference).
+SECTION_LIMIT = 3000
+
+
+def _fits_section(text: str) -> str:
+    """The text, cut to Slack's section limit with an ellipsis when it is longer."""
+    return text if len(text) <= SECTION_LIMIT else text[: SECTION_LIMIT - 1] + "…"
+
+
 def buttons(ctx: StepContext, text: str) -> list[dict[str, object]]:
     """The text plus "Run again" and "Close as no action", naming this run for the API."""
     value = json.dumps({"plugin": ctx.plugin, "analysis_id": str(ctx.analysis_id)})
@@ -47,7 +56,7 @@ def buttons(ctx: StepContext, text: str) -> list[dict[str, object]]:
         for action, label, style in pressed
     ]
     return [
-        {"type": "section", "text": {"type": "mrkdwn", "text": text}},
+        {"type": "section", "text": {"type": "mrkdwn", "text": _fits_section(text)}},
         {"type": "actions", "block_id": "needs-you", "elements": elements},
     ]
 

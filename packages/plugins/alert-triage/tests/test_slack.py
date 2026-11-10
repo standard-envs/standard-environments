@@ -163,3 +163,14 @@ def test_a_needs_you_ending_carries_the_two_buttons_naming_this_run(wired):
     values = {json.loads(b["value"])["analysis_id"] for b in actions["elements"]}
     assert values == {str(wired.ctx.analysis_id)}
     assert json.loads(actions["elements"][0]["value"])["plugin"] == wired.ctx.plugin
+
+
+def test_a_needs_you_message_past_slacks_section_limit_still_carries_its_buttons():
+    """Slack refuses a section over 3,000 characters, which would lose the ending and the buttons."""
+    from types import SimpleNamespace
+
+    ctx = SimpleNamespace(plugin="alert-triage", analysis_id="a-1")
+    [section, actions] = slack.buttons(ctx, "x" * 5000)
+    assert len(section["text"]["text"]) <= 3000
+    assert section["text"]["text"].endswith("…")
+    assert actions["type"] == "actions"
