@@ -4,13 +4,21 @@ from collections.abc import MutableMapping
 
 from litellm.integrations.custom_logger import CustomLogger
 
-# The facade sends these to LiteLLM. Forwarding every x-* header would make
-# them new provider headers; neither was one before that flag.
-_NOT_FOR_PROVIDER = frozenset({"x-serverless-authorization", "x-request-id"})
+# The facade sends these to LiteLLM. Forwarding every x-* header would make them
+# new provider headers; none was one before that flag, and x-ge-* is for our hook.
+_NOT_FOR_PROVIDER = frozenset(
+    {
+        "x-serverless-authorization",
+        "x-request-id",
+        "x-ge-saved-key",
+        "x-ge-model",
+        "x-ge-reasoning",
+    }
+)
 
 
 def drop_headers_not_for_provider(headers: MutableMapping[str, str]) -> None:
-    """Remove the Cloud Run hop token and x-request-id from provider headers."""
+    """Remove the hop token, x-request-id and saved-key headers from provider ones."""
     for name in [name for name in headers if name.lower() in _NOT_FOR_PROVIDER]:
         del headers[name]
 

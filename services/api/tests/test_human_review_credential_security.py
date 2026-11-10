@@ -57,7 +57,7 @@ def _credential(reference, material, kind=CredentialKind.OAUTH_SUBSCRIPTION):
         user_id=cohorts.OWNER,
         provider=CredentialProvider.OPENAI,
         kind=kind,
-        label="synthetic regrade",
+        label="synthetic_regrade",
         secret_ref=reference,
         fingerprint=hashlib.sha256(material.encode()).hexdigest()[:32],
         hint="synthetic",
@@ -365,7 +365,7 @@ async def test_regrade_preparation_scrubs_original_agent_and_current_grader_mate
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "lineage judge",
+            "label": "lineage_judge",
             "secret": grader_secret,
         },
     )

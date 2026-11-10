@@ -542,8 +542,12 @@ async def test_proxy_error_retains_sanitized_http_status() -> None:
 def test_local_proxy_config_routes_openrouter_without_retaining_secrets() -> None:
     """OpenRouter routes stay in config, and session forwarding is explicit."""
     config = yaml.safe_load((ROOT / "infra/litellm/config.yaml").read_text())
+    # SE key catch-alls hold no key; test_ge_callbacks.py pins them to the registry.
+    platform = [
+        m for m in config["model_list"] if not m["model_name"].startswith("ge-sk-")
+    ]
 
-    assert config["model_list"] == [
+    assert platform == [
         {
             "model_name": "openrouter/anthropic/*",
             "litellm_params": {

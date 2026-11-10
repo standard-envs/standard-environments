@@ -7,10 +7,13 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from math import isfinite
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 from uuid import UUID
 
 from pydantic import SecretStr
+
+if TYPE_CHECKING:
+    from ge_core.models.saved_key_routes import SavedKeyRoute
 
 
 class GatewayProtocol(StrEnum):
@@ -316,6 +319,11 @@ class GatewayRouteLifecycle(Protocol):
     @property
     def gateway_id(self) -> str: ...
 
+    @property
+    def gateway_ids(self) -> frozenset[str]:
+        """Every gateway this deployment can still reach, retired ones included."""
+        ...
+
     def secret_ref(self, job_id: UUID) -> str: ...
 
     async def prepare(self, request: GatewayRouteRequest) -> GatewayRoute: ...
@@ -326,6 +334,27 @@ class GatewayRouteLifecycle(Protocol):
 
     async def forget_login_model(self, alias: str) -> None:
         """Remove one login's entry; a missing entry counts as removed."""
+        ...
+
+    async def hold_saved_key(
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr
+    ) -> None:
+        """Create or overwrite the credential *name* with this saved key."""
+        ...
+
+    async def retire_saved_key(self, name: str) -> None:
+        """Overwrite the credential *name* with a dead value; it is never deleted."""
+        ...
+
+    async def mint_se_key(
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
+    ) -> None:
+        """Mint the LiteLLM key an SE key calls with, under its prefix's alias."""
+        ...
+
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Revoke an SE key's LiteLLM key by alias where it was minted; a missing key
+        counts as revoked."""
         ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...

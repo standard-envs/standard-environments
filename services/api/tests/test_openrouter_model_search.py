@@ -41,7 +41,7 @@ async def _register_openrouter_credential(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "OpenRouter key",
+            "label": "openrouter_key",
             "secret": "sk-or-v1-production-shaped-A9x_Kd3Qw8Ex2m",
         },
         headers=headers,

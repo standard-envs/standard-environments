@@ -367,7 +367,7 @@ async def _versioned_codex_launch(
         json={
             "provider": "openai",
             "kind": "api_key",
-            "label": "harness versions",
+            "label": "harness_versions",
             "secret": "sk-proj-" + "H4rnV3r" * 7,
         },
         headers=as_user(USER),

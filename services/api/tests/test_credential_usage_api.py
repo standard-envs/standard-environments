@@ -293,7 +293,7 @@ async def test_a_due_refresh_commits_before_the_provider_read(
         json=_body(
             provider="openai",
             kind="oauth_subscription",
-            label="expired codex",
+            label="expired_codex",
             secret=json.dumps(
                 {
                     "tokens": {
@@ -349,7 +349,7 @@ async def test_a_fresh_sign_in_is_rechecked_when_the_click_reaches_it(
         json=_body(
             provider="openai",
             kind="oauth_subscription",
-            label="fresh codex",
+            label="fresh_codex",
             secret=OPENAI,
         ),
         headers=owner,
@@ -402,7 +402,7 @@ async def test_a_sign_in_is_rechecked_inside_its_read_slot(
         json=_body(
             provider="openai",
             kind="oauth_subscription",
-            label="codex one",
+            label="codex_one",
             secret=OPENAI,
         ),
         headers=owner,
@@ -412,7 +412,7 @@ async def test_a_sign_in_is_rechecked_inside_its_read_slot(
         json=_body(
             provider="xai",
             kind="oauth_subscription",
-            label="grok one",
+            label="grok_one",
             secret=GROK,
         ),
         headers=owner,
@@ -536,7 +536,7 @@ async def test_a_refresh_failure_leaves_the_other_row(
         json=_body(
             provider="openai",
             kind="oauth_subscription",
-            label="expired codex",
+            label="expired_codex",
             secret=json.dumps(
                 {
                     "tokens": {
@@ -614,7 +614,7 @@ async def test_a_refresh_someone_else_finished_reads_the_new_secret(
         json=_body(
             provider="openai",
             kind="oauth_subscription",
-            label="rotated codex",
+            label="rotated_codex",
             secret=json.dumps(
                 {
                     "tokens": {

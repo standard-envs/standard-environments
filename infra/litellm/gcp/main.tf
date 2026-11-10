@@ -5,7 +5,7 @@ locals {
   name          = "ge-litellm-${var.environment_name}"
   config        = file("${path.module}/../config.yaml")
   header_filter = file("${path.module}/../strip_provider_headers.py")
-  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks"]
+  secret_ids    = ["master-key", "database-url", "openrouter-api-key", "cheaperinference-api-key", "config", "callbacks", "gateway-hook-token"]
 }
 
 resource "google_project_service" "apis" {
@@ -31,6 +31,13 @@ resource "random_password" "db_password" {
   special = false
 }
 
+# The token LiteLLM's hook sends when it asks the API for a saved key on first use;
+# the API's env file holds the same value as GE_METER__GATEWAY_HOOK_TOKEN.
+resource "random_password" "gateway_hook_token" {
+  length  = 48
+  special = false
+}
+
 resource "google_secret_manager_secret" "gateway" {
   for_each  = toset(local.secret_ids)
   secret_id = "${local.name}-${each.value}"
@@ -49,6 +56,11 @@ resource "google_secret_manager_secret_version" "database_url" {
   secret = google_secret_manager_secret.gateway["database-url"].id
   # Prisma's Cloud SQL socket form; Cloud Run mounts the instance under /cloudsql.
   secret_data = "postgresql://litellm:${urlencode(random_password.db_password.result)}@localhost/litellm?host=/cloudsql/${google_sql_database_instance.litellm.connection_name}"
+}
+
+resource "google_secret_manager_secret_version" "gateway_hook_token" {
+  secret      = google_secret_manager_secret.gateway["gateway-hook-token"].id
+  secret_data = random_password.gateway_hook_token.result
 }
 
 resource "google_secret_manager_secret_version" "openrouter_api_key" {
@@ -256,6 +268,7 @@ resource "google_cloud_run_v2_service" "gateway" {
           DATABASE_URL         = "database-url"
           OPENROUTER_API_KEY   = "openrouter-api-key"
           CI_API_KEY           = "cheaperinference-api-key"
+          GE_GATEWAY_API_TOKEN = "gateway-hook-token"
         }
         content {
           name = env.key
@@ -274,6 +287,14 @@ resource "google_cloud_run_v2_service" "gateway" {
       env {
         name  = "PYTHONPATH"
         value = "/callbacks"
+      }
+      # Where the hook asks for a saved key on its first use; unset, such a call is 503.
+      dynamic "env" {
+        for_each = var.api_base_url == null ? [] : [var.api_base_url]
+        content {
+          name  = "GE_GATEWAY_API_URL"
+          value = env.value
+        }
       }
       startup_probe {
         initial_delay_seconds = 10
@@ -294,6 +315,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_version.callbacks,
+    google_secret_manager_secret_version.gateway_hook_token,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
     google_sql_user.litellm,

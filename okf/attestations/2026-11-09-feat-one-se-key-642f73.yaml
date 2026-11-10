@@ -1,0 +1,148 @@
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:06Z"
+  kind: reread
+  status: pass
+  method: "Wrote these sections while building the change, then read each against services/gateway-runtime/src/ge_gateway_runtime/main.py, packages/ge-core/src/ge_core/models/saved_key_routes.py, infra/litellm/callbacks/ge_callbacks.py, services/api/src/ge_api/services/se_key_access.py, the settings router and migration 20261109_one_se_key.py. The rest of each note was not re-read."
+  details: "One SE key reaches every saved API key: the front door's /k/<name> route, per-SE-key LiteLLM keys and entries, the filter for deleted entries, the sync and sweep, and the saved key naming rule."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:06Z"
+  kind: reread
+  status: pass
+  method: "Wrote these sections while building the change, then read each against services/gateway-runtime/src/ge_gateway_runtime/main.py, packages/ge-core/src/ge_core/models/saved_key_routes.py, infra/litellm/callbacks/ge_callbacks.py, services/api/src/ge_api/services/se_key_access.py, the settings router and migration 20261109_one_se_key.py. The rest of each note was not re-read."
+  details: "One SE key reaches every saved API key: the front door's /k/<name> route, per-SE-key LiteLLM keys and entries, the filter for deleted entries, the sync and sweep, and the saved key naming rule."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:06Z"
+  kind: reread
+  status: pass
+  method: "Wrote these sections while building the change, then read each against services/gateway-runtime/src/ge_gateway_runtime/main.py, packages/ge-core/src/ge_core/models/saved_key_routes.py, infra/litellm/callbacks/ge_callbacks.py, services/api/src/ge_api/services/se_key_access.py, the settings router and migration 20261109_one_se_key.py. The rest of each note was not re-read."
+  details: "One SE key reaches every saved API key: the front door's /k/<name> route, per-SE-key LiteLLM keys and entries, the filter for deleted entries, the sync and sweep, and the saved key naming rule."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:06Z"
+  kind: reread
+  status: pass
+  method: "Wrote these sections while building the change, then read each against services/gateway-runtime/src/ge_gateway_runtime/main.py, packages/ge-core/src/ge_core/models/saved_key_routes.py, infra/litellm/callbacks/ge_callbacks.py, services/api/src/ge_api/services/se_key_access.py, the settings router and migration 20261109_one_se_key.py. The rest of each note was not re-read."
+  details: "One SE key reaches every saved API key: the front door's /k/<name> route, per-SE-key LiteLLM keys and entries, the filter for deleted entries, the sync and sweep, and the saved key naming rule."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/one-se-key"
+  at: "2026-11-09T14:04:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only through shared files (openapi.json, the tables package, the test files that post saved keys, .env.local.example). Searched each for gateway_keys, GatewayKey, LITELLM_PUBLIC, credential label, display name of a credential, ApiKeyCreated and saved key name; the only hits describe a nullable credential label on a roster row and in retry records, which this change leaves as it was. These notes were not read in full."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-one-se-key"
+  at: "2026-11-10T20:40:59Z"
+  kind: reread
+  status: pass
+  method: "Read the rewritten 'One SE key reaches every saved API key' section against services/gateway-runtime main.py (_named_parts, _ROUTES_BY_LENGTH), infra/litellm/callbacks/ge_callbacks.py, infra/litellm/config.yaml, ge_api/services/se_key_access.py, ge_api/routers/internal_gateway.py, web/src/app/api/internal/gateway/saved-keys/route.ts and migration 20261109_one_se_key.py; the read p50 is the local probe in .notes/plans/probes/2026-11-10-call-time-key. The rest of the note was not re-read."
+  details: "SE key section rewritten: the front door passes the name, model and level as headers; the hook reads the named credential per call; a saved key is copied on first use through the API; edits and SE key stops ride gateway_sync_asks; the converge, lock, sweep and per-pair catch-alls are gone."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-one-se-key"
+  at: "2026-11-10T20:41:00Z"
+  kind: reread
+  status: pass
+  method: "Read the new gateway-sync paragraph against se_key_access.run_gateway_sync and drain_sync_asks, worker_wakes.subscription, and the wake trigger in 20261109_one_se_key.py; the rest of the note was not re-read."
+  details: "Adds the gateway-sync consumer on ge_worker_queues: trigger-appended asks, one settle per subject, failure-only backoff, no timer."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:27:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops paragraph against settle_saved_key, _settling_alone and _apply in services/api/src/ge_api/services/se_key_access.py; test_a_first_use_that_loses_its_reply_leaves_no_old_name_live fails on c8eee8300 and passes here. The rest of the note was not re-read."
+  details: "Saved-key settles (2026-11-10, PR 1724 review round 5): settles of one saved key, the first use's included, take turns under an advisory lock in a transaction of their own; the overtaken-settle clause and 'with no lock' are gone."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:38:00Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops paragraph against _apply and settle_saved_key in services/api/src/ge_api/services/se_key_access.py; test_a_first_use_that_loses_its_reply_leaves_no_old_name_live fails on 2b10a50b4's module and passes here; test_a_settle_overtaken_by_another_blanks_the_name_it_wrote is back and passes. The rest of the note was not re-read."
+  details: "Saved-key settles (2026-11-10, PR 1724 review round 6): the round-5 lock is gone (its waiters held pool connections the holder needed); settles run with no lock again, and a write that fails after another settle moved the name on blanks its own name."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:47:57Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops paragraph against _apply, settle_saved_key and grant_se_key in services/api/src/ge_api/services/se_key_access.py; the revoke case of test_a_first_use_that_loses_its_reply_leaves_no_stale_value_live, test_a_settle_that_runs_out_of_rounds_leaves_no_stale_name_live and test_a_key_deleted_during_the_mint_is_still_stopped fail on 2e86808af and pass here. The rest of the note was not re-read."
+  details: "Saved-key settles (2026-11-10, PR 1724 review round 7): a failed write and the last write of a settle that ran out of rounds are left blank; a key deleted during its mint gets a fresh stop ask from the grant's re-check."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:53:42Z"
+  kind: reread
+  status: pass
+  method: "Read the First use paragraph against _live_saved_key in se_key_access.py and _gateway_env in routers/settings.py; test_an_expired_saved_key_is_not_copied_and_lists_no_gateway_lines fails on da678f05e and passes here. The rest of the note was not re-read."
+  details: "First use (2026-11-10, PR 1724 review round 8): the first-use lookup and Settings' gateway lines both ask credential_health, so an expired saved key is refused and shows no lines."
