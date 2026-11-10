@@ -9,6 +9,7 @@ import { FourRowScroll, listedHeight, rowGapBefore } from "@/components/four-row
 import { useTargetPick } from "@/components/run-setup";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
+import { paletteForEntity } from "@/components/ui/entity-chip";
 import type { RunTargetSelection } from "@/contracts";
 import { launchOptionsKey } from "@/data/analyses-client";
 import type { CredentialModelListing } from "@/data/client";
@@ -66,14 +67,6 @@ const LAUNCH_LABEL: Record<PluginLaunch, string> = {
   off: "Off",
 };
 
-/** Badge colors a plugin's tile draws from, picked by its name so tiles differ. */
-const BADGE_TONES = [
-  "bg-accent-dim text-accent",
-  "bg-model-dim text-model",
-  "bg-cost-dim text-cost",
-  "bg-ok-dim text-ok",
-] as const;
-
 /** A run's status color in recent runs; a status not listed stays muted. */
 const RUN_STATUS_TONE: Readonly<Record<string, string>> = {
   ready: "text-ok",
@@ -91,6 +84,8 @@ export function Plugins() {
     queryKey: [...PLUGINS_KEY, identity.userId, capabilities.isAdmin],
     queryFn: ({ signal }) => (capabilities.isAdmin ? fetchPluginSettings(signal) : fetchOwnPluginPicks(signal)),
   });
+  // A name the viewer's list lacks, or one not loaded yet, shows the tiles by design
+  // ("shows the tiles when the URL names a plugin the viewer cannot see").
   const opened = plugins.data?.find((plugin) => plugin.plugin === params.get("plugin"));
   if (opened) {
     return (
@@ -151,17 +146,21 @@ export function Plugins() {
   );
 }
 
-/** A plugin's square badge: its title's first letter on a color picked by its name. */
+/** A plugin's square badge: its title's first letter in the app's entity color for its name. */
 function PluginBadge({ plugin, large = false }: { plugin: PluginSettings; large?: boolean }) {
-  const hash = [...plugin.plugin].reduce((sum, char) => sum + char.charCodeAt(0), 0);
+  const palette = paletteForEntity("plugin", plugin.plugin);
   return (
     <span
       aria-hidden
+      data-palette={palette}
       className={cn(
         "grid shrink-0 place-items-center rounded-md font-mono font-bold",
         large ? "h-10 w-10 text-[16px]" : "h-8 w-8 text-[13px]",
-        BADGE_TONES[hash % BADGE_TONES.length],
       )}
+      style={{
+        color: `var(--entity-${palette})`,
+        background: `color-mix(in oklab, var(--entity-${palette}) 16%, transparent)`,
+      }}
     >
       {plugin.title.charAt(0).toUpperCase()}
     </span>

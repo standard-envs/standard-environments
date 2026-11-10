@@ -9,6 +9,7 @@ import * as pluginsApi from "@/data/plugin-settings-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
+import { paletteForEntity } from "@/components/ui/entity-chip";
 
 /** The page's URL as Next's router would hold it: push changes it and re-renders readers. */
 const nav = vi.hoisted(() => {
@@ -565,6 +566,20 @@ it("shows each plugin as a tile that opens its own page", async () => {
   await user.click(screen.getByRole("button", { name: "← All plugins" }));
   expect(nav.search().get("plugin")).toBeNull();
   expect(await screen.findByRole("button", { name: /Run analysis/ })).toBeInTheDocument();
+});
+
+/** A plugin's badge takes the app's stable entity color for its name, as model chips do. */
+it("colors each plugin's badge by the shared entity palette", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Run analysis/ });
+  expect(tile.querySelector("[data-palette]")).toHaveAttribute("data-palette", paletteForEntity("plugin", "run-analysis"));
 });
 
 it("shows the tiles when the URL names a plugin the viewer cannot see", async () => {

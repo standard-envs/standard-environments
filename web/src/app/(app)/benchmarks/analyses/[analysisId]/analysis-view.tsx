@@ -36,6 +36,7 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
 
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  // Event and refinement analyses are plugin runs, stored as `name@version` (plugin_runs.py).
   if (detail.targetKind === "event") return {
     href: pluginSettingsHref(detail.producer.split("@")[0]), eyebrow: "plugins / event run", title: "Event run",
   };

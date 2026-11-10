@@ -748,6 +748,8 @@ function RevisionCard({
           {busy ? "Retrying…" : "Retry artifacts"}
         </button>
       ) : null}
+      {/* Only admins reach this card (Task QA is admin-only), and Roll back reads no source
+          evidence (test_legacy_archived_source_preserves_activation_recovery), so this holds. */}
       {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision.</p> : null}
       {revision.status === "prepared" && !revision.evidence_unavailable ? (
         <button

@@ -3,7 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
 import { cn } from "@/lib/utils";
 
-export type EntityKind = "agent" | "harness" | "model" | "provider";
+export type EntityKind = "agent" | "harness" | "model" | "plugin" | "provider";
 
 const PALETTE = ["aqua", "teal", "lime", "amber", "coral", "rose"] as const;
 export type EntityPalette = (typeof PALETTE)[number];
