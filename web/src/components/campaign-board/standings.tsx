@@ -1,13 +1,17 @@
 "use client";
 
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
+import { FourRowScroll } from "@/components/four-row-scroll";
 import type { CampaignComparisonRow } from "@/data/campaigns-client";
 import { campaignSetupLine } from "@/lib/campaign-copy";
 import type { CampaignStanding } from "@/lib/campaign-standing";
 import { cn } from "@/lib/utils";
 import { effortLabel } from "@/lib/effort-label";
+
+/** Rows a standings table shows before it scrolls inside its box. */
+const VISIBLE_ROWS = 5;
 
 /** *place* as a word people say: 1st, 2nd, 3rd, 11th. */
 export function placeLabel(place: number): string {
@@ -15,9 +19,14 @@ export function placeLabel(place: number): string {
   return `${place}${(!teens && ["th", "st", "nd", "rd"][place % 10]) || "th"}`;
 }
 
-/** A run group's setup as one line. */
-function runName(run: CampaignComparisonRow): string {
+/** A run group's whole setup as one line, shown on hover. */
+function runSetup(run: CampaignComparisonRow): string {
   return campaignSetupLine({ ...run, reasoningEffort: effortLabel(run), provider: run.modelProvider, model: run.modelName });
+}
+
+/** The model a run group ran, the one name its row shows. */
+function runModel(run: CampaignComparisonRow): string {
+  return `${run.modelProvider}/${run.modelName}`;
 }
 
 /** The team's move on the ladder since the last tile landed. */
@@ -33,15 +42,42 @@ function LadderMove({ change }: { change: number }) {
   );
 }
 
+/** One column of a standings table; a numeric one aligns right. */
+interface Column {
+  readonly label: string;
+  readonly numeric?: boolean;
+}
+
+/** A small table that scrolls inside its box after five rows, its header kept in view. */
+function StandingsTable({ label, columns, children }: { label: string; columns: readonly Column[]; children: ReactNode }) {
+  return (
+    <FourRowScroll label={label} rows={VISIBLE_ROWS}>
+      <table aria-label={label} className="w-full text-left font-mono text-[11px]">
+        <thead className="sticky top-0 z-10 bg-panel text-[10.5px] text-faint">
+          <tr>
+            {columns.map(({ label: column, numeric }) => (
+              <th key={column} className={cn("whitespace-nowrap py-1 pr-3 font-medium", numeric && "text-right")}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+    </FourRowScroll>
+  );
+}
+
 /** The team against the benchmark's other run groups; provisional until it completes. */
 export function CampaignStandings({
   standing,
   provisional,
   loading,
+  children,
 }: {
   standing: CampaignStanding<CampaignComparisonRow>;
   provisional: boolean;
   loading: boolean;
+  /** Notes about the comparison, shown under the tables. */
+  children?: ReactNode;
 }) {
   const [seen, setSeen] = useState({ position: standing.position, change: 0 });
   if (seen.position !== standing.position) {
@@ -52,53 +88,66 @@ export function CampaignStandings({
   }
   const { position, outOf, finished, ladder, short } = standing;
   return (
-    <section aria-label="Standings" className="rounded-lg border border-border-soft bg-panel p-4">
-      <h2 className="section-label mb-2">Standings{provisional ? " · provisional" : ""}</h2>
+    <section aria-label="Standings" className="flex flex-col gap-3 rounded-lg border border-border-soft bg-panel p-4">
+      <h2 className="section-label">Standings{provisional ? " · provisional" : ""}</h2>
       {finished === 0 ? (
         <p className="font-mono text-[11.5px] text-faint">The ladder starts with the first finished task.</p>
       ) : loading ? (
         <p className="font-mono text-[11.5px] text-faint">loading…</p>
-      ) : position === null ? (
-        <p className="font-mono text-[11.5px] text-muted">
-          No other run group covers these {finished} tasks yet.
-        </p>
       ) : (
-        <p className="font-mono text-[12px] text-text">
-          {placeLabel(position)} of {outOf} on these {finished} tasks
-          <LadderMove change={seen.change} />
-        </p>
+        <>
+          {position !== null ? (
+            <div className="flex flex-col gap-2">
+              <p className="font-mono text-[12px] text-text">
+                {placeLabel(position)} of {outOf} on these {finished} tasks
+                <LadderMove change={seen.change} />
+              </p>
+              <StandingsTable label="Ranked run groups" columns={[{ label: "#" }, { label: "Model" }, { label: "Mean", numeric: true }]}>
+                {ladder.map((rung) => (
+                  <tr
+                    key={rung.run?.configDigest ?? "team"}
+                    aria-current={rung.run === null ? "true" : undefined}
+                    className={cn(
+                      "border-t border-border-soft motion-safe:transition-colors",
+                      rung.run === null ? "bg-accent-dim text-text" : "text-muted",
+                    )}
+                  >
+                    <td className="py-1 pr-3 tabular-nums">{rung.position}</td>
+                    <td className="w-full max-w-0 truncate py-1 pr-3" title={rung.run ? runSetup(rung.run) : undefined}>
+                      {rung.run ? runModel(rung.run) : "This campaign"}
+                    </td>
+                    <td className="py-1 pr-3 text-right tabular-nums">{rung.score.toFixed(2)}</td>
+                  </tr>
+                ))}
+              </StandingsTable>
+            </div>
+          ) : short.length === 0 ? (
+            <p className="font-mono text-[11.5px] text-muted">
+              Not ranked yet: no other run group has finished all {finished} of these tasks.
+            </p>
+          ) : null}
+          {short.length > 0 ? (
+            <div className="flex flex-col gap-2">
+              <p className="font-mono text-[11px] text-muted">
+                Difference is this campaign&apos;s mean minus theirs on the tasks both finished. Above zero, this
+                campaign leads.
+              </p>
+              <StandingsTable label="Run groups on shared tasks" columns={[{ label: "Model" }, { label: "Difference", numeric: true }, { label: "Shared tasks", numeric: true }]}>
+                {short.map((row) => (
+                  <tr key={row.run.configDigest} className="border-t border-border-soft text-muted">
+                    <td className="w-full max-w-0 truncate py-1 pr-3" title={runSetup(row.run)}>{runModel(row.run)}</td>
+                    <td className="py-1 pr-3 text-right tabular-nums">
+                      {row.difference >= 0 ? "+" : ""}{row.difference.toFixed(2)}
+                    </td>
+                    <td className="whitespace-nowrap py-1 pr-3 text-right tabular-nums">{row.shared}</td>
+                  </tr>
+                ))}
+              </StandingsTable>
+            </div>
+          ) : null}
+        </>
       )}
-      {position !== null ? (
-        <ol className="mt-3 flex flex-col gap-1">
-          {ladder.map((rung) => (
-            <li
-              key={rung.run?.configDigest ?? "team"}
-              aria-current={rung.run === null ? "true" : undefined}
-              className={cn(
-                "flex items-baseline justify-between gap-3 rounded px-2 py-1 font-mono text-[11px] motion-safe:transition-colors",
-                rung.run === null ? "bg-accent-dim text-text" : "text-muted",
-              )}
-            >
-              <span className="min-w-0 truncate" title={rung.run ? runName(rung.run) : undefined}>
-                {rung.position}. {rung.run ? runName(rung.run) : "This campaign"}
-              </span>
-              <span className="shrink-0">{rung.score.toFixed(2)}</span>
-            </li>
-          ))}
-        </ol>
-      ) : null}
-      {short.length > 0 ? (
-        <ul className="mt-3 flex flex-col gap-1 border-t border-border-soft pt-2">
-          {short.map((row) => (
-            <li key={row.run.configDigest} className="flex items-baseline justify-between gap-3 font-mono text-[11px] text-faint">
-              <span className="min-w-0 truncate" title={runName(row.run)}>{runName(row.run)}</span>
-              <span className="shrink-0">
-                {row.difference >= 0 ? "+" : ""}{row.difference.toFixed(2)} on {row.shared} shared tasks
-              </span>
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      {children}
     </section>
   );
 }
