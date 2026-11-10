@@ -748,7 +748,8 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     expect(loadProgress).not.toHaveBeenCalled();
     const [subject] = streamSubjects();
     expect(subject).toMatch(/^endpoints:/);
-    // A change lands before the form's 2 s sample (#1600); its read and retries after 1, 2 and 4 s fail.
+    // A change lands before the form's 2 s sample (#1600), which skips while that read runs;
+    // the read and its retries after 1, 2 and 4 s fail, so a sample that stacked would add calls.
     await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
