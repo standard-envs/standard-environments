@@ -98,7 +98,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
       ) : record.error ? (
         <Centered title="Failed to load trajectory" detail={(record.error as Error).message} />
       ) : (
-        <div className="grid min-h-0 grid-cols-1 min-w-0 overflow-clip lg:grid-cols-[minmax(420px,1.15fr)_1px_minmax(400px,1fr)]">
+        <div className="grid min-h-0 grid-cols-1 min-w-0 overflow-x-auto lg:grid-cols-[minmax(420px,1.15fr)_1px_minmax(400px,1fr)]">
           <ModuleHost
             layout={diagnosticsLayout}
             slot="trajectory"

@@ -249,7 +249,7 @@ export function TrialReview({ trialId }: { trialId: string }) {
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 min-w-0 overflow-clip lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)]"
+        className="grid min-h-0 grid-cols-1 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1fr)]"
       >
         <OutputLinkBoundary
           className="min-h-0 overflow-auto"

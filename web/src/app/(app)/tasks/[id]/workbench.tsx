@@ -514,7 +514,7 @@ export function Workbench({
       <div
         ref={paneRow}
         style={panes.style}
-        className="grid min-h-0 grid-cols-1 min-w-0 overflow-clip lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
+        className="grid min-h-0 grid-cols-1 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),var(--pane-left,1fr))_1px_minmax(var(--pane-floor-right),1.1fr)]"
       >
         <section aria-label="Task definition" className="flex min-h-0 flex-col min-w-0 overflow-clip">
           <div className="workspace-header flex h-[40px] shrink-0 items-center gap-2 px-3">

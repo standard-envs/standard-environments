@@ -8,6 +8,8 @@ const SRC = "src";
 const FRAME_HEIGHTS = ["h-full", "h-screen", "h-dvh", "h-svh", "min-h-0"];
 const UNITS = /className=\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|className="[^"]*"|"[^"\n]*"|`[^`]*`/g;
 const CSS_RULES = /([^{}]+)\{([^{}]*)\}/g;
+// Floored columns can outgrow a narrow app pane (docs open at 1024 px), so the split row scrolls sideways.
+const FLOORED_COLUMNS = /grid-cols-\[minmax\((var\(--pane-floor|\d+px)/;
 
 /** List every non-test TSX and CSS module under web/src. */
 function modules(dir: string): string[] {
@@ -29,7 +31,10 @@ function tsxFrameFaults(source: string): number[] {
     const classes = new Set(match[0].split(/[\s"'`{}$,?()&|]+/));
     const hidden = classes.has("overflow-hidden") && FRAME_HEIGHTS.some(/** Spot a frame height token. */ (height) => classes.has(height));
     const unbounded = classes.has("overflow-clip") && !(classes.has("min-h-0") && classes.has("min-w-0"));
-    return hidden || unbounded ? [lineAt(source, match.index + match[0].search(/overflow-(hidden|clip)/))] : [];
+    const split = FLOORED_COLUMNS.test(match[0]);
+    const unreachable = split && !classes.has("overflow-x-auto");
+    if (!(hidden || unbounded || unreachable)) return [];
+    return [lineAt(source, match.index + Math.max(0, match[0].search(/overflow-|grid-cols-\[minmax/)))];
   });
 }
 
@@ -65,6 +70,11 @@ describe("layout frames", () => {
   it("requires a clipped frame to keep zero minimums, since clip does not zero a flex or grid item's", () => {
     expect(tsxFrameFaults('<section className="flex min-h-0 flex-col overflow-clip" />')).toEqual([1]);
     expect(tsxFrameFaults('<section className="flex min-h-0 min-w-0 flex-col overflow-clip" />')).toEqual([]);
+  });
+
+  it("requires a split row with pixel column floors to scroll sideways", () => {
+    expect(tsxFrameFaults('<div className="grid min-h-0 min-w-0 overflow-clip lg:grid-cols-[minmax(360px,1fr)_1px_minmax(380px,1fr)]" />')).toEqual([1]);
+    expect(tsxFrameFaults('<div className="grid min-h-0 min-w-0 overflow-x-auto lg:grid-cols-[minmax(var(--pane-floor-left),1fr)_1px_1fr]" />')).toEqual([]);
   });
 
   it("reads CSS module frames the same way", () => {
