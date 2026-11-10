@@ -64,6 +64,7 @@ from ge_api.db.session import (
     session_scope,
 )
 from ge_api.db.tables import (
+    ApiKey,
     JobSubmission,
     Task,
     TaskTaxonomyAssignment,

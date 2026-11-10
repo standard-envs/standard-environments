@@ -68,7 +68,7 @@ describe("ApiKeys", () => {
     expect(screen.getByText("never used")).toBeInTheDocument();
   });
 
-  it("shows the lines that call a saved key by name when the key reaches models", async () => {
+  it("says where each saved key's lines are when the key reaches models", async () => {
     const fetchMock = vi
       .fn()
       .mockResolvedValueOnce(response([]))
@@ -87,7 +87,7 @@ describe("ApiKeys", () => {
     await user.type(screen.getByPlaceholderText("laptop"), "laptop");
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
-    expect(await screen.findByText(/ANTHROPIC_BASE_URL=https:\/\/gateway\.example\/k\/<saved key name>/)).toBeInTheDocument();
+    expect(await screen.findByText(/calls models from any machine on every API key you saved/)).toBeInTheDocument();
     expect(screen.queryByText(/could not be set up/)).not.toBeInTheDocument();
   });
 
@@ -111,7 +111,7 @@ describe("ApiKeys", () => {
     await user.click(screen.getByRole("button", { name: "Create key" }));
 
     expect(await screen.findByText(/could not be set up to call models/)).toBeInTheDocument();
-    expect(screen.queryByText(/ANTHROPIC_BASE_URL/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/calls models from any machine/)).not.toBeInTheDocument();
   });
 
   it("keeps a new key on screen while the next name is typed, until dismissed", async () => {

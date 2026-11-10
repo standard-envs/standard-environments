@@ -173,6 +173,9 @@ export interface Credential {
   /** The launcher's pre-filled cap when this subscription is the judge (442);
    *  set only for `oauth_subscription`, from the same registry row as the roster. */
   readonly defaultMaxConcurrency?: number;
+  /** Variables that reach this saved key through the gateway with an SE key, the key
+   *  shown as a placeholder; absent when the gateway cannot serve this row. */
+  readonly gatewayEnv?: Readonly<Record<string, string>>;
   readonly createdAt: string;
   readonly lastUsedAt?: string;
   readonly expiresAt?: string;

@@ -3432,8 +3432,8 @@ class UserCredentialCreate(BaseModel):
     #: provider are otherwise indistinguishable in a list.
     #:
     #: Optional. A caller who declines to name one gets the provider's own
-    #: display name in this format (`register_credential`), not an empty string and not a
-    #: 422 -- and never whatever ad-hoc debug string a client happened to
+    #: display name in this format (`register_credential`), not an empty string
+    #: and not a 422 -- and never whatever ad-hoc debug string a client happened to
     #: send, which is how a production row ended up named after a test run.
     label: str | None = Field(
         default=None, min_length=1, max_length=120, pattern=SAVED_KEY_NAME_PATTERN
@@ -3511,6 +3511,9 @@ class UserCredentialRead(ORMModel):
     #: The launcher's pre-filled cap for a subscription judge (442), from the
     #: same (provider, kind) registry row as the roster's credential choices.
     default_max_concurrency: int | None = None
+    #: Variables that reach this saved key through the gateway with an SE key, the
+    #: key shown as a placeholder; None when the gateway cannot serve this row.
+    gateway_env: dict[str, str] | None = None
 
 
 class UsageWindowRead(BaseModel):

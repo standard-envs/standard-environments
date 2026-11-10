@@ -189,6 +189,65 @@ async def test_sign_ins_are_never_opened(client, users, gateway):
     assert [call[1] for call in gateway.named("open")] == [api_key]
 
 
+async def test_each_live_saved_api_key_lists_its_own_gateway_lines(
+    client, users, gateway
+):
+    """Each row shows its provider's lines; sign-ins and revoked rows show none."""
+    await _saved_id(client)
+    await _saved_id(
+        client,
+        label="oai_main",
+        provider="openai",
+        secret="sk-proj-" + "Q7rLm2Xv" * 6,
+    )
+    await _saved_id(
+        client,
+        label="claude_login",
+        secret="sk-ant-oat01-" + "a" * 40,
+        kind="oauth_subscription",
+    )
+    gone = await _saved_id(client, label="gone", secret=SECOND_KEY)
+    revoked = await client.delete(f"{SAVED}/{gone}", headers=as_user(OWNER))
+    assert revoked.status_code == 204, revoked.text
+
+    listed = await client.get(
+        SAVED, params={"include_revoked": True}, headers=as_user(OWNER)
+    )
+
+    assert listed.status_code == 200, listed.text
+    lines = {row["label"]: row["gateway_env"] for row in listed.json()}
+    assert lines == {
+        "anthro_4": {
+            "ANTHROPIC_API_KEY": "<your SE key>",
+            "ANTHROPIC_BASE_URL": f"{PUBLIC}/k/anthro_4",
+        },
+        "oai_main": {
+            "OPENAI_API_KEY": "<your SE key>",
+            "OPENAI_BASE_URL": f"{PUBLIC}/k/oai_main/v1",
+        },
+        "claude_login": None,
+        "gone": None,
+    }
+
+
+async def test_no_gateway_lines_while_own_key_routing_is_off(
+    client, api_app, users, gateway
+):
+    """With the switch off an SE key reaches no model, so no row offers lines."""
+    await _saved_id(client)
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+
+    listed = await client.get(SAVED, headers=as_user(OWNER))
+
+    assert [row["gateway_env"] for row in listed.json()] == [None]
+
+
 async def test_a_saved_key_added_later_needs_no_new_se_key(client, users, gateway):
     """The existing SE key gets entries for it; nothing is minted."""
     made = await _se_key(client)

@@ -372,6 +372,22 @@ describe("what the vault shows", () => {
     expect(screen.queryByRole("button", { name: "Make default" })).toBeNull();
   });
 
+  it("shows a saved key's own gateway lines, and none on a revoked row", async () => {
+    const gatewayEnv = {
+      OPENAI_API_KEY: "<your SE key>",
+      OPENAI_BASE_URL: "https://gateway.example/k/oai_main/v1",
+    };
+    renderVault([
+      credential({ label: "oai_main", gatewayEnv }),
+      credential({ id: "revoked", label: "old_key", gatewayEnv, revokedAt: "2026-11-09T00:00:00Z" }),
+    ]);
+
+    await userEvent.setup().click(screen.getByText("call models on this key with an SE key"));
+
+    expect(screen.getByText(/export OPENAI_BASE_URL=https:\/\/gateway\.example\/k\/oai_main\/v1/)).toBeInTheDocument();
+    expect(screen.getAllByText("call models on this key with an SE key")).toHaveLength(1);
+  });
+
   it("renders the hint and never anything that could be a secret", () => {
     renderVault();
 

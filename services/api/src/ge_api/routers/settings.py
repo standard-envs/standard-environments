@@ -150,6 +150,7 @@ from ge_core.models.model_providers import (
     DeliveryMode,
     gateway_only_credential_providers,
 )
+from ge_core.models.saved_key_routes import saved_key_route
 from ge_core.models.task_secrets import TASK_SECRET_DELIVERY, TASK_SECRETS
 from ge_core.pinned_clis import pinned_cli
 
@@ -379,7 +380,42 @@ def _usability(credential: UserCredential) -> tuple[CredentialHealth, str | None
     return health, unusable_reason(credential, health)
 
 
-def _read(credential: UserCredential) -> UserCredentialRead:
+#: Stands for the SE key in a saved key's lines; its text is never kept.
+SE_KEY_PLACEHOLDER = "<your SE key>"
+
+
+def _gateway_base_url(services: Services) -> str | None:
+    """The gateway address Settings shows, or None when SE keys reach no model."""
+    if (
+        services.gateway_route_lifecycle is None
+        or not services.settings.cheaperinference_byok_enabled
+    ):
+        return None
+    meter = services.settings.meter
+    return meter.litellm_public_base_url or meter.litellm_runtime_base_url
+
+
+def _gateway_env(
+    credential: UserCredential, base_url: str | None
+) -> dict[str, str] | None:
+    """This saved key's gateway variables, for a live API key the gateway can serve."""
+    if (
+        base_url is None
+        or credential.revoked_at is not None
+        or credential.kind is not CredentialKind.API_KEY
+    ):
+        return None
+    route = saved_key_route(credential.credential_id, credential.provider)
+    if route is None:
+        return None
+    return route.client_env(
+        base_url=base_url, name=credential.label, key=SE_KEY_PLACEHOLDER
+    )
+
+
+def _read(
+    credential: UserCredential, *, gateway_base_url: str | None = None
+) -> UserCredentialRead:
     health, reason = _usability(credential)
     return UserCredentialRead(
         credential_id=credential.credential_id,
@@ -402,6 +438,20 @@ def _read(credential: UserCredential) -> UserCredentialRead:
             if credential.kind is CredentialKind.OAUTH_SUBSCRIPTION
             else None
         ),
+        gateway_env=_gateway_env(credential, gateway_base_url),
+    )
+
+
+async def _sync_saved_keys(
+    session: AsyncSession, services: CoreServices, user_id: str
+) -> None:
+    """Send this user's committed saved-key or SE-key edit to the gateway now."""
+    await sync_saved_keys(
+        session,
+        services.gateway_route_lifecycle,
+        services.secrets,
+        user_id,
+        byok_enabled=services.settings.cheaperinference_byok_enabled,
     )
 
 
@@ -492,6 +542,7 @@ def _material_refusals() -> Iterator[None]:
 async def list_user_credentials(
     principal: CurrentUser,
     session: DbSession,
+    services: CoreServices,
     include_revoked: bool = Query(
         False,
         description=(
@@ -511,7 +562,8 @@ async def list_user_credentials(
     credentials = await list_credentials(
         session, user_id=principal.user_id, include_revoked=include_revoked
     )
-    return [_read(credential) for credential in credentials]
+    base_url = _gateway_base_url(services)
+    return [_read(credential, gateway_base_url=base_url) for credential in credentials]
 
 
 @router.post(
@@ -983,6 +1035,7 @@ async def create_api_key(
             user_id=principal.user_id,
             key=key,
             expires_in_days=body.expires_in_days,
+            byok_enabled=services.settings.cheaperinference_byok_enabled,
         ),
         gateway_base_url=meter.litellm_public_base_url
         or meter.litellm_runtime_base_url,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
@@ -220,3 +220,43 @@ async def test_minting_allows_only_this_keys_scope(
     assert body["metadata"] == {"ge_user_id": "user-a", "ge_se_key_scope": SCOPE}
     assert {k: body[k] for k in ("duration",) if k in body} == duration
     assert SE_KEY not in json.dumps(body)
+
+
+@pytest.mark.parametrize(
+    ("provider", "expected"),
+    [
+        (
+            CredentialProvider.ANTHROPIC,
+            {
+                "ANTHROPIC_API_KEY": "<SE key>",
+                "ANTHROPIC_BASE_URL": "https://gw.example/k/mine",
+            },
+        ),
+        *(
+            (
+                provider,
+                {
+                    "OPENAI_API_KEY": "<SE key>",
+                    "OPENAI_BASE_URL": "https://gw.example/k/mine/v1",
+                },
+            )
+            for provider in (
+                CredentialProvider.OPENAI,
+                CredentialProvider.OPENROUTER,
+                CredentialProvider.CHEAPERINFERENCE,
+                CredentialProvider.DEEPSEEK,
+            )
+        ),
+    ],
+)
+def test_a_saved_key_names_the_variables_its_providers_sdk_reads(
+    provider: CredentialProvider, expected: dict[str, str]
+) -> None:
+    """Anthropic's SDK takes the bare address; every other SDK here takes `/v1`."""
+    route = saved_key_route(uuid4(), provider)
+
+    assert route is not None
+    assert (
+        route.client_env(base_url="https://gw.example", name="mine", key="<SE key>")
+        == expected
+    )

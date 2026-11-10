@@ -13,6 +13,7 @@ from uuid import UUID
 
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import litellm_byok_provider
+from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 __all__ = [
     "REVOKED_CREDENTIAL_VALUE",
@@ -75,11 +76,20 @@ class SavedKeyRoute:
     api_base: str
     #: The prefix a caller may write (`anthropic/<model>`), served by its own entry.
     harbor_prefix: str
+    #: The protocol this provider's own SDK speaks, from its upstream row.
+    client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
 
     @property
     def credential_name(self) -> str:
         """LiteLLM's name for the row holding this saved key."""
         return f"ge-gw-cred-{self.credential_id.hex}"
+
+    def client_env(self, *, base_url: str, name: str, key: str) -> dict[str, str]:
+        """The variables a caller sets to reach this saved key, named *name*, at
+        *base_url*: its provider SDK's base URL and key variables."""
+        return gateway_protocol_definition(self.client_protocol).runtime_env(
+            key=key, base_url=f"{base_url}/k/{name}"
+        )
 
     def entries(self, scope: str, name: str) -> tuple[tuple[str, str], tuple[str, str]]:
         """Both catch-alls as (model_name, id): bare, and with the caller's prefix."""
@@ -108,6 +118,7 @@ def saved_key_route(
         litellm_provider=row.upstream.litellm_provider,
         api_base=row.upstream.api_base,
         harbor_prefix=row.harbor_model_prefix,
+        client_protocol=row.upstream.client_protocol,
     )
 
 

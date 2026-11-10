@@ -1227,7 +1227,10 @@ async def test_registration_has_no_per_user_limit(
     for index in range(25):
         response = await client.post(
             "/settings/credentials",
-            json=_body(secret=f"sk-ant-oat01-many-{index}-A9x_Kd3Qw8Ex2m"),
+            json=_body(
+                label=f"many_{index}",
+                secret=f"sk-ant-oat01-many-{index}-A9x_Kd3Qw8Ex2m",
+            ),
             headers=headers,
         )
         assert response.status_code == 201, response.text

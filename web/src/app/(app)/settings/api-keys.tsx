@@ -104,12 +104,10 @@ export function ApiKeys() {
             <p>Copy this key now. It is not shown again.</p>
             <code className="block break-all rounded bg-elev p-2 font-mono text-[11.5px]">{shownKey.key}</code>
             {shownKey.reachesModels && shownKey.gatewayBaseUrl ? (
-              <div className="space-y-1">
-                <p>To call models from any machine, put the saved key&apos;s name in the URL. Change the name to use another saved key.</p>
-                <pre className="overflow-x-auto rounded bg-elev p-2 font-mono text-[11.5px]">{
-                  `export ANTHROPIC_BASE_URL=${shownKey.gatewayBaseUrl}/k/<saved key name>\nexport ANTHROPIC_API_KEY=${shownKey.key}`
-                }</pre>
-              </div>
+              <p>
+                This key also calls models from any machine on every API key you saved. Each saved key under Credentials
+                shows the lines to set for its provider; put this key where they say <code className="font-mono">&lt;your SE key&gt;</code>.
+              </p>
             ) : shownKey.gatewayBaseUrl ? (
               <p className="text-err">This key works for the command line but could not be set up to call models. Revoke it and create another.</p>
             ) : null}

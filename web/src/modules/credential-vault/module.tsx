@@ -398,6 +398,18 @@ function CredentialRow({
             </p>
           ) : null}
           {usage ? <UsageLine usage={usage} /> : null}
+          {credential.gatewayEnv && !revoked ? (
+            <details className="mt-1">
+              <summary className="cursor-pointer font-mono text-[10.5px] text-faint">
+                call models on this key with an SE key
+              </summary>
+              <pre className="mt-1 overflow-x-auto rounded bg-elev p-2 font-mono text-[11px]">
+                {Object.entries(credential.gatewayEnv)
+                  .map(([name, value]) => `export ${name}=${value}`)
+                  .join("\n")}
+              </pre>
+            </details>
+          ) : null}
           {!usage && checking && !revoked ? (
             <p className="mt-1 font-mono text-[10.5px] text-faint">Checking…</p>
           ) : null}
