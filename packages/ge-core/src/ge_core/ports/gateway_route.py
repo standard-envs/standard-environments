@@ -336,28 +336,20 @@ class GatewayRouteLifecycle(Protocol):
         """Remove one login's entry; a missing entry counts as removed."""
         ...
 
-    async def hold_saved_key(self, route: SavedKeyRoute, api_key: SecretStr) -> None:
-        """Create or overwrite this saved key on the gateway."""
-        ...
-
-    async def open_saved_key(self, route: SavedKeyRoute, scope: str, name: str) -> None:
-        """Give one SE key this saved key under this name; safe to repeat."""
-        ...
-
-    async def close_saved_key(
-        self, route: SavedKeyRoute, scope: str, name: str
+    async def hold_saved_key(
+        self, name: str, route: SavedKeyRoute, api_key: SecretStr
     ) -> None:
-        """Remove one SE key's entries for this name; missing counts as removed."""
+        """Create or overwrite the credential *name* with this saved key."""
         ...
 
-    async def retire_saved_key(self, route: SavedKeyRoute) -> None:
-        """Overwrite the saved key with a dead value; its row is never deleted."""
+    async def retire_saved_key(self, name: str) -> None:
+        """Overwrite the credential *name* with a dead value; it is never deleted."""
         ...
 
     async def mint_se_key(
-        self, *, scope: str, bearer: str, user_id: str, days: int | None
+        self, *, prefix: str, bearer: str, user_id: str, days: int | None
     ) -> str:
-        """Allow this SE key every saved key under its scope; returns its token id."""
+        """Mint the LiteLLM key an SE key calls with; returns its token id."""
         ...
 
     async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:

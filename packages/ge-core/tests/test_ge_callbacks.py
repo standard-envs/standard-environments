@@ -13,11 +13,18 @@ from uuid import uuid4
 
 import litellm
 import pytest
-from litellm.exceptions import AuthenticationError, BadRequestError
+from fastapi import HTTPException
+from litellm.exceptions import AuthenticationError
+from litellm.proxy._types import UserAPIKeyAuth
 from litellm.types.utils import CredentialItem
 
 from ge_core.models.credential import CredentialProvider
-from ge_core.models.saved_key_routes import SE_KEY_NAMESPACE, saved_key_route
+from ge_core.models.saved_key_routes import (
+    REVOKED_CREDENTIAL_VALUE,
+    URL_REASONING_LEVELS,
+    saved_key_credential_name,
+    saved_key_route,
+)
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -247,106 +254,6 @@ async def test_guard_passes_a_named_credential_holding_a_key(monkeypatch) -> Non
     assert returned is kwargs
 
 
-def _saved_key_router() -> litellm.Router:
-    """A real router holding an old and a new saved key under one name, old deleted."""
-    router = litellm.Router(
-        model_list=[
-            {
-                "model_name": f"ge-se-scope/foo/{suffix}",
-                "litellm_params": {"model": f"{provider}/*", "api_key": "x"},
-                "model_info": {"id": entry_id},
-            }
-            for suffix, provider, entry_id in (
-                ("*", "anthropic", "ge-se-old-bare"),
-                ("*", "openai", "ge-se-new-bare"),
-            )
-        ]
-        + [
-            {
-                "model_name": "platform/*",
-                "litellm_params": {"model": "openrouter/*", "api_key": "x"},
-                "model_info": {"id": "platform-entry"},
-            }
-        ]
-    )
-    router.delete_deployment("ge-se-old-bare")
-    return router
-
-
-async def test_filter_drops_a_saved_key_entry_already_deleted(monkeypatch) -> None:
-    """LiteLLM keeps a deleted wildcard, so a reused name would split calls with it."""
-    router = _saved_key_router()
-    monkeypatch.setitem(
-        sys.modules,
-        "litellm.proxy.proxy_server",
-        types.SimpleNamespace(llm_router=router),
-    )
-    served = router.pattern_router.get_deployments_by_pattern("ge-se-scope/foo/m")
-    assert {row["model_info"]["id"] for row in served} == {
-        "ge-se-old-bare",
-        "ge-se-new-bare",
-    }
-
-    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
-        model="ge-se-scope/foo/m", healthy_deployments=served, messages=None
-    )
-
-    assert [row["model_info"]["id"] for row in kept] == ["ge-se-new-bare"]
-
-
-async def test_filter_refuses_a_name_with_no_entry_left(monkeypatch) -> None:
-    """All gone would be LiteLLM's retryable 429; a tool should stop, so it is a 400."""
-    router = _saved_key_router()
-    monkeypatch.setitem(
-        sys.modules,
-        "litellm.proxy.proxy_server",
-        types.SimpleNamespace(llm_router=router),
-    )
-    rows = [{"model_info": {"id": "ge-se-old-bare"}}]
-
-    with pytest.raises(BadRequestError) as refused:
-        await _callbacks().proxy_handler_instance.async_filter_deployments(
-            model="ge-se-scope/foo/m", healthy_deployments=rows, messages=None
-        )
-
-    assert refused.value.status_code == 400
-
-
-async def test_filter_leaves_every_other_entry_alone(monkeypatch) -> None:
-    """Only saved-key entries are filtered; a job or platform entry always passes."""
-    router = _saved_key_router()
-    monkeypatch.setitem(
-        sys.modules,
-        "litellm.proxy.proxy_server",
-        types.SimpleNamespace(llm_router=router),
-    )
-    rows = [{"model_info": {"id": "not-on-this-router"}}, {"model_info": {}}, {}]
-
-    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
-        model="platform/m", healthy_deployments=rows, messages=None
-    )
-
-    assert kept == rows
-
-
-async def test_filter_passes_everything_before_the_proxy_has_a_router(
-    monkeypatch,
-) -> None:
-    """With no router yet there is nothing to compare against, so nothing is dropped."""
-    monkeypatch.setitem(
-        sys.modules,
-        "litellm.proxy.proxy_server",
-        types.SimpleNamespace(llm_router=None),
-    )
-    rows = [{"model_info": {"id": "ge-se-any-bare"}}]
-
-    kept = await _callbacks().proxy_handler_instance.async_filter_deployments(
-        model="m", healthy_deployments=rows, messages=None
-    )
-
-    assert kept == rows
-
-
 async def test_guard_ignores_a_call_naming_no_credential(monkeypatch) -> None:
     """Job and platform entries carry their own key and are not this guard's concern."""
     monkeypatch.setattr(litellm, "credential_list", [])
@@ -370,11 +277,220 @@ async def test_a_caller_cannot_name_a_credential_in_its_request() -> None:
     assert returned == {"model": "ge-se-a/mine/x"}
 
 
-def test_the_filter_knows_the_entries_the_routes_write() -> None:
-    """The filter only sees ids under this prefix, so it must be the routes' own."""
-    prefix = _callbacks().SAVED_KEY_ENTRY_PREFIX
+OWNER = "user_01JSAVEDKEYOWNER"
+SE_KEY_AUTH = UserAPIKeyAuth(
+    metadata={"ge_user_id": OWNER, "ge_se_key": "ge-sk-0123456789ab"}
+)
+HELD = (
+    {"api_key": "sk-ant-saved-0001", "api_base": "https://api.anthropic.com"},
+    {"ge_entry": "ge-sk-anthropic"},
+)
+
+
+def _call(headers: dict[str, str], **body) -> dict:
+    """The request data LiteLLM's proxy hands the hook, headers as the facade sent."""
+    return {
+        "model": "claude-opus-5-5",
+        **body,
+        "proxy_server_request": {"headers": headers},
+    }
+
+
+class _Gateway:
+    """LiteLLM's credentials table and the API's first-use route, in memory."""
+
+    def __init__(self, rows: dict[str, tuple[dict, dict]], *, api: int = 204) -> None:
+        """Start with *rows*; the API answers *api* and holds HELD when it says 204."""
+        self.rows = dict(rows)
+        self.api = api
+        self.asked: list[tuple[str, str]] = []
+
+    async def read(self, name: str):
+        """One row by credential name, as the hook reads it on every call."""
+        return self.rows.get(name)
+
+    async def ask(self, user_id: str, name: str) -> int:
+        """The API copies the key from the vault into LiteLLM, as tasks do."""
+        self.asked.append((user_id, name))
+        if self.api == 204:
+            self.rows[saved_key_credential_name(user_id, name)] = HELD
+        return self.api
+
+
+def _resolver(monkeypatch, gateway: _Gateway):
+    """The callback with its database read and API call pointed at *gateway*."""
+    module = _callbacks()
+    monkeypatch.setattr(module, "read_saved_key", gateway.read)
+    monkeypatch.setattr(module, "ask_api_to_hold", gateway.ask)
+    return module.proxy_handler_instance
+
+
+async def _hook(monkeypatch, gateway: _Gateway, data: dict, auth=SE_KEY_AUTH) -> dict:
+    """Run the pre-call hook once."""
+    return await _resolver(monkeypatch, gateway).async_pre_call_hook(
+        auth, None, data, "acompletion"
+    )
+
+
+def test_the_hook_names_credentials_and_levels_as_ge_core_does() -> None:
+    """The hook has no ge-core, so its copies are pinned here."""
+    module = _callbacks()
+    assert module.saved_key_credential_name(OWNER, "anthro_4") == (
+        saved_key_credential_name(OWNER, "anthro_4")
+    )
+    assert module.REVOKED_CREDENTIAL_VALUE == REVOKED_CREDENTIAL_VALUE
+    assert frozenset(URL_REASONING_LEVELS) == module.URL_REASONING_LEVELS
+
+
+async def test_a_job_or_platform_call_is_left_alone(monkeypatch) -> None:
+    """Only a key minted for an SE key carries the mark; nothing is read for others."""
+    gateway = _Gateway({})
+    data = _call({"x-ge-saved-key": "anthro_4"})
+
+    returned = await _hook(
+        monkeypatch, gateway, dict(data), auth=UserAPIKeyAuth(metadata={"job_id": "j"})
+    )
+
+    assert returned["model"] == "claude-opus-5-5"
+    assert "api_key" not in returned
+    assert gateway.asked == []
+
+
+async def test_a_held_key_serves_the_call_on_its_providers_entry(monkeypatch) -> None:
+    """The body's own model rides the catch-all, with the saved key and its base URL."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    gateway = _Gateway({name: HELD})
+
+    data = await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert data["model"] == "ge-sk-anthropic/claude-opus-5-5"
+    assert data["api_key"] == "sk-ant-saved-0001"
+    assert data["api_base"] == "https://api.anthropic.com"
+    assert gateway.asked == []
+
+
+async def test_a_first_call_asks_the_api_once_then_uses_the_key(monkeypatch) -> None:
+    """Settings to vault to LiteLLM, as a task's key arrives, never ahead of use."""
+    gateway = _Gateway({})
+
+    data = await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert gateway.asked == [(OWNER, "anthro_4")]
+    assert data["api_key"] == "sk-ant-saved-0001"
+
+
+@pytest.mark.parametrize(
+    ("headers", "api", "status"),
+    [
+        ({}, 204, 403),
+        ({"x-ge-saved-key": "Bad-Name"}, 204, 403),
+        ({"x-ge-saved-key": "nobody_has_this"}, 404, 403),
+        ({"x-ge-saved-key": "anthro_4"}, 503, 503),
+        ({"x-ge-saved-key": "anthro_4"}, 500, 503),
+    ],
+)
+async def test_an_se_key_call_without_a_usable_saved_key_is_refused(
+    monkeypatch, headers: dict[str, str], api: int, status: int
+) -> None:
+    """Refused before LiteLLM picks a deployment, so no platform key is ever spent."""
+    with pytest.raises(HTTPException) as refused:
+        await _hook(monkeypatch, _Gateway({}, api=api), _call(headers))
+
+    assert refused.value.status_code == status
+
+
+async def test_a_name_only_reaches_its_owners_key(monkeypatch) -> None:
+    """Another person's key of the same name sits under another credential name."""
+    other = saved_key_credential_name("user_someone_else", "anthro_4")
+    gateway = _Gateway({other: HELD}, api=404)
+
+    with pytest.raises(HTTPException) as refused:
+        await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert refused.value.status_code == 403
+    assert gateway.asked == [(OWNER, "anthro_4")]
+
+
+async def test_a_revoked_key_asks_again_and_is_refused(monkeypatch) -> None:
+    """A blanked row may mean a key saved since under the name; the API decides."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    blank = ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})
+    gateway = _Gateway({name: blank}, api=404)
+
+    with pytest.raises(HTTPException) as refused:
+        await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert refused.value.status_code == 403
+    assert gateway.asked == [(OWNER, "anthro_4")]
+
+
+async def test_a_key_saved_again_under_a_revoked_name_is_served(monkeypatch) -> None:
+    """The API holds the new key over the blank row, and the call goes through."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    gateway = _Gateway({name: ({"api_key": REVOKED_CREDENTIAL_VALUE}, {})})
+
+    data = await _hook(monkeypatch, gateway, _call({"x-ge-saved-key": "anthro_4"}))
+
+    assert data["api_key"] == "sk-ant-saved-0001"
+
+
+async def test_the_address_model_and_level_replace_the_bodys(monkeypatch) -> None:
+    """Q6: one `reasoning_effort` field; the body's own thinking and effort give way."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call(
+        {
+            "x-ge-saved-key": "anthro_4",
+            "x-ge-model": "claude-sonnet-5-5",
+            "x-ge-reasoning": "xhigh",
+        },
+        thinking={"type": "enabled", "budget_tokens": 1024},
+        output_config={"effort": "low", "format": {"type": "json_schema"}},
+        reasoning={"effort": "low"},
+    )
+
+    served = await _hook(monkeypatch, _Gateway({name: HELD}), data)
+
+    assert served["model"] == "ge-sk-anthropic/claude-sonnet-5-5"
+    assert served["reasoning_effort"] == "xhigh"
+    assert "thinking" not in served and "reasoning" not in served
+    assert served["output_config"] == {"format": {"type": "json_schema"}}
+
+
+async def test_a_body_with_no_model_needs_one_in_the_address(monkeypatch) -> None:
+    """The catch-all serves `<entry>/<model>`, so a call with neither is refused."""
+    name = saved_key_credential_name(OWNER, "anthro_4")
+    data = _call({"x-ge-saved-key": "anthro_4"})
+    data.pop("model")
+
+    with pytest.raises(HTTPException) as refused:
+        await _hook(monkeypatch, _Gateway({name: HELD}), data)
+
+    assert refused.value.status_code == 400
+
+
+async def test_the_entry_comes_from_the_providers_row() -> None:
+    """What `hold_saved_key` writes is what the hook reads; config.yaml serves it."""
     route = saved_key_route(uuid4(), CredentialProvider.ANTHROPIC)
 
     assert route is not None
-    assert prefix == SE_KEY_NAMESPACE
-    assert all(entry_id.startswith(prefix) for _, entry_id in route.entries("a", "n"))
+    assert route.entry == HELD[1]["ge_entry"]
+
+
+def test_the_gateway_serves_one_keyless_catch_all_per_saved_key_provider() -> None:
+    """A provider added to the registry fails here until config.yaml serves its entry,
+    and no catch-all may carry a real key, the platform's included."""
+    import yaml
+
+    from ge_core.models.saved_key_routes import saved_key_providers
+
+    config = yaml.safe_load((ROOT / "infra" / "litellm" / "config.yaml").read_text())
+    catch_alls = {
+        item["model_name"]: item["litellm_params"]
+        for item in config["model_list"]
+        if item["model_name"].startswith("ge-sk-")
+    }
+    routes = [saved_key_route(uuid4(), p) for p in saved_key_providers()]
+    wanted = {f"{r.entry}/*": f"{r.litellm_provider}/*" for r in routes if r}
+
+    assert {name: params["model"] for name, params in catch_alls.items()} == wanted
+    assert {params["api_key"] for params in catch_alls.values()} == {"ge-no-key"}

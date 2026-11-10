@@ -18,18 +18,17 @@ from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import own_key_gateway_providers
 from ge_core.models.saved_key_routes import (
     REVOKED_CREDENTIAL_VALUE,
+    SAVED_KEY_CREDENTIAL_PREFIX,
     SAVED_KEY_NAME_PATTERN,
+    saved_key_credential_name,
     saved_key_name,
     saved_key_providers,
     saved_key_route,
-    se_key_allowlist,
     se_key_bearer,
-    se_key_scope,
 )
 
 CREDENTIAL = UUID("0123456789abcdef0123456789abcdef")
-CREDENTIAL_NAME = f"ge-gw-cred-{CREDENTIAL.hex}"
-SCOPE = "a" * 32
+CREDENTIAL_NAME = saved_key_credential_name("user-a", "anthro_4")
 SE_KEY = "ge-sk-0123456789ab.secret-part"
 
 
@@ -59,23 +58,23 @@ def _record(
     return call
 
 
-def test_the_values_from_one_key_are_unrelated() -> None:
-    """The stored scope cannot be turned into the key LiteLLM accepts."""
-    scope, bearer = se_key_scope(SE_KEY), se_key_bearer(SE_KEY)
-    assert len(scope) == 32
+def test_the_bearer_never_carries_the_key() -> None:
+    """LiteLLM holds a value derived from the SE key, never the key itself."""
+    bearer = se_key_bearer(SE_KEY)
     assert bearer.startswith("sk-ge-se-")
-    assert scope not in bearer
     assert SE_KEY not in bearer
+    assert bearer != se_key_bearer(f"{SE_KEY}x")
 
 
-def test_two_keys_never_share_a_scope() -> None:
-    """A scope is the boundary between one SE key's saved keys and another's."""
-    assert se_key_scope(SE_KEY) != se_key_scope(f"{SE_KEY}x")
-
-
-def test_the_allowlist_covers_only_this_keys_scope() -> None:
-    """One row reaches every saved key under the scope and nothing outside it."""
-    assert se_key_allowlist(SCOPE) == f"ge-se-{SCOPE}/*"
+def test_a_credential_name_belongs_to_one_owner_and_one_name() -> None:
+    """The hook derives it from the SE key's owner and the address; two people's keys
+    of one name, or one person's two names, never share a credential."""
+    name = saved_key_credential_name("user-a", "anthro_4")
+    assert name.startswith(SAVED_KEY_CREDENTIAL_PREFIX)
+    assert name == saved_key_credential_name("user-a", "anthro_4")
+    assert name != saved_key_credential_name("user-b", "anthro_4")
+    assert name != saved_key_credential_name("user-a", "anthro_5")
+    assert "user-a" not in name
 
 
 @pytest.mark.parametrize(
@@ -98,29 +97,29 @@ def test_every_own_key_provider_has_a_route_from_its_row() -> None:
     assert saved_key_providers() == own_key_gateway_providers()
 
 
-def test_entries_carry_the_scope_the_name_and_the_callers_prefix() -> None:
-    """Both catch-alls sit under this key's scope and name; ids differ per saved key."""
-    (bare, bare_id), (prefixed, prefixed_id) = _route().entries(SCOPE, "anthro_4")
-    assert bare == f"ge-se-{SCOPE}/anthro_4/*"
-    assert prefixed == f"ge-se-{SCOPE}/anthro_4/anthropic/*"
-    assert bare_id.startswith("ge-se-")
-    assert prefixed_id.startswith("ge-se-")
-    assert bare_id != prefixed_id
+@pytest.mark.parametrize(
+    ("provider", "entry"),
+    [
+        (CredentialProvider.ANTHROPIC, "ge-sk-anthropic"),
+        (CredentialProvider.OPENAI, "ge-sk-openai"),
+        (CredentialProvider.CHEAPERINFERENCE, "ge-sk-openai"),
+        (CredentialProvider.OPENROUTER, "ge-sk-openrouter"),
+        (CredentialProvider.DEEPSEEK, "ge-sk-deepseek"),
+    ],
+)
+def test_a_saved_key_is_served_by_its_providers_catch_all(
+    provider: CredentialProvider, entry: str
+) -> None:
+    """One catch-all per LiteLLM provider, from the provider's row, holds no key."""
+    route = saved_key_route(uuid4(), provider)
+    assert route is not None
+    assert route.entry == entry
 
 
-def test_a_new_saved_key_under_a_used_name_gets_new_entry_ids() -> None:
-    """Re-using ids would leave LiteLLM serving the old entry alongside the new one."""
-    other = saved_key_route(
-        UUID("fedcba9876543210fedcba9876543210"), CredentialProvider.ANTHROPIC
-    )
-    assert other is not None
-    assert {i for _, i in other.entries(SCOPE, "n")}.isdisjoint(
-        {i for _, i in _route().entries(SCOPE, "n")}
-    )
-
-
-async def test_holding_stores_the_value_on_the_named_credential(tmp_path: Path) -> None:
-    """The first write creates the row, and the value goes nowhere else."""
+async def test_holding_stores_the_key_base_and_entry_on_the_credential(
+    tmp_path: Path,
+) -> None:
+    """The first write creates the row; the hook reads all three on each call."""
     seen: list[tuple[str, str, dict]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -134,50 +133,50 @@ async def test_holding_stores_the_value_on_the_named_credential(tmp_path: Path) 
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         await _lifecycle(http, tmp_path).hold_saved_key(
-            _route(), SecretStr("sk-ant-saved-key-0001")
+            CREDENTIAL_NAME, _route(), SecretStr("sk-ant-saved-key-0001")
         )
 
     assert [(method, path) for method, path, _ in seen] == [
         ("PATCH", f"/credentials/{CREDENTIAL_NAME}"),
         ("POST", "/credentials"),
     ]
-    assert seen[1][2]["credential_values"] == {"api_key": "sk-ant-saved-key-0001"}
+    assert seen[1][2]["credential_values"] == {
+        "api_key": "sk-ant-saved-key-0001",
+        "api_base": "https://api.anthropic.com",
+    }
+    assert seen[1][2]["credential_info"] == {"ge_entry": "ge-sk-anthropic"}
 
 
-async def test_opening_points_both_entries_at_the_credential(tmp_path: Path) -> None:
-    """Neither entry carries the key, so one PATCH replaces it for both."""
+async def test_two_first_calls_at_once_both_end_with_the_key_held(
+    tmp_path: Path,
+) -> None:
+    """The second create of one name is a 500 on 1.100.4; it overwrites instead."""
     seen: list[tuple[str, str, dict]] = []
+    patches = 0
 
     def respond(request: httpx.Request) -> httpx.Response:
-        """Answer as LiteLLM 1.100.4 does before an entry exists."""
-        _, path, _ = _record(seen, request)
-        if path == "/model/update":
-            return httpx.Response(
-                400,
-                json={
-                    "error": {"message": "{'error': 'Model with id=x not found in db'}"}
-                },
-            )
+        """The other call created the row between this one's PATCH and POST."""
+        nonlocal patches
+        method, _, _ = _record(seen, request)
+        if method == "POST":
+            return httpx.Response(500, json={"error": {"message": "already exists"}})
+        patches += 1
+        if patches == 1:
+            return httpx.Response(404, json={"error": {"message": "not found"}})
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).open_saved_key(_route(), SCOPE, "anthro_4")
+        await _lifecycle(http, tmp_path).hold_saved_key(
+            CREDENTIAL_NAME, _route(), SecretStr("sk-ant-saved-key-0001")
+        )
 
-    created = [body for _, path, body in seen if path == "/model/new"]
-    assert [body["model_name"] for body in created] == [
-        f"ge-se-{SCOPE}/anthro_4/*",
-        f"ge-se-{SCOPE}/anthro_4/anthropic/*",
-    ]
-    for body in created:
-        assert body["litellm_params"]["litellm_credential_name"] == CREDENTIAL_NAME
-        assert body["litellm_params"]["model"] == "anthropic/*"
-        assert "api_key" not in body["litellm_params"]
+    assert [method for method, _, _ in seen] == ["PATCH", "POST", "PATCH"]
 
 
 async def test_retiring_blanks_the_credential_and_never_deletes_it(
     tmp_path: Path,
 ) -> None:
-    """A missing credential would fall back to the platform's own provider key."""
+    """A deleted credential would be fetched again on the next call."""
     seen: list[tuple[str, str, dict]] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -186,7 +185,7 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
         return httpx.Response(200, json={"success": True})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        await _lifecycle(http, tmp_path).retire_saved_key(_route())
+        await _lifecycle(http, tmp_path).retire_saved_key(CREDENTIAL_NAME)
 
     assert [(method, path) for method, path, _ in seen] == [
         ("PATCH", f"/credentials/{CREDENTIAL_NAME}")
@@ -195,10 +194,10 @@ async def test_retiring_blanks_the_credential_and_never_deletes_it(
 
 
 @pytest.mark.parametrize(("days", "duration"), [(90, {"duration": "90d"}), (None, {})])
-async def test_minting_allows_only_this_keys_scope(
+async def test_minting_names_the_owner_and_never_sends_the_key(
     tmp_path: Path, days: int | None, duration: dict
 ) -> None:
-    """The allowlist is the boundary, and the SE key's own text is never sent."""
+    """LiteLLM's hook is the boundary and reads the owner from the key's metadata."""
     seen: list[tuple[str, str, dict]] = []
     bearer = se_key_bearer(SE_KEY)
 
@@ -209,15 +208,19 @@ async def test_minting_allows_only_this_keys_scope(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         token_id = await _lifecycle(http, tmp_path).mint_se_key(
-            scope=SCOPE, bearer=bearer, user_id="user-a", days=days
+            prefix="ge-sk-0123456789ab", bearer=bearer, user_id="user-a", days=days
         )
 
     assert token_id == "hashed-token"
     body = seen[0][2]
     assert (seen[0][0], seen[0][1]) == ("POST", "/key/generate")
     assert body["key"] == bearer
-    assert body["models"] == [f"ge-se-{SCOPE}/*"]
-    assert body["metadata"] == {"ge_user_id": "user-a", "ge_se_key_scope": SCOPE}
+    assert body["models"] == []
+    assert body["key_alias"] == "ge-se-ge-sk-0123456789ab"
+    assert body["metadata"] == {
+        "ge_user_id": "user-a",
+        "ge_se_key": "ge-sk-0123456789ab",
+    }
     assert {k: body[k] for k in ("duration",) if k in body} == duration
     assert SE_KEY not in json.dumps(body)
 

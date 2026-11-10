@@ -1,7 +1,7 @@
 """How one SE key reaches every saved API key through the gateway.
 
-The front door derives both values below from the key it is shown, so it needs no
-database or secrets; LiteLLM's allowlist on the derived key is the actual boundary.
+The front door derives the bearer from the key it is shown and LiteLLM's hook derives
+the credential name from the key's owner and the address, so neither needs a lookup.
 """
 
 from __future__ import annotations
@@ -17,17 +17,19 @@ from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_defini
 
 __all__ = [
     "REVOKED_CREDENTIAL_VALUE",
+    "SAVED_KEY_CREDENTIAL_PREFIX",
+    "SAVED_KEY_ENTRY_PREFIX",
     "SAVED_KEY_NAME_PATTERN",
     "SE_KEY_NAMESPACE",
     "SE_KEY_PREFIX",
     "URL_REASONING_LEVELS",
     "SavedKeyRoute",
+    "saved_key_credential_name",
     "saved_key_name",
     "saved_key_providers",
     "saved_key_route",
-    "se_key_allowlist",
+    "se_key_alias",
     "se_key_bearer",
-    "se_key_scope",
 ]
 
 #: What a retired credential holds. Never deleted: a missing credential makes LiteLLM
@@ -36,8 +38,12 @@ REVOKED_CREDENTIAL_VALUE = "ge-revoked"
 
 #: How an SE key starts; the front door keeps its own copy, pinned by a test.
 SE_KEY_PREFIX = "ge-sk-"
-#: Starts every LiteLLM entry, entry id and key alias an SE key owns.
+#: Starts the alias of every LiteLLM key an SE key owns.
 SE_KEY_NAMESPACE = "ge-se-"
+#: Starts every credential holding a saved key; LiteLLM's hook keeps a pinned copy.
+SAVED_KEY_CREDENTIAL_PREFIX = "ge-sk-cred-"
+#: Starts the one catch-all entry per provider an SE key call is served by.
+SAVED_KEY_ENTRY_PREFIX = "ge-sk-"
 
 #: What a saved key's name may hold, because the name is the `/k/<name>` URL part.
 SAVED_KEY_NAME_PATTERN = r"^[a-z0-9_]+$"
@@ -57,19 +63,20 @@ def _digest(purpose: str, key: str) -> str:
     return hashlib.sha256(f"{purpose}:{key}".encode()).hexdigest()
 
 
-def se_key_scope(key: str) -> str:
-    """The name space of this SE key's entries; stored, so never the bearer."""
-    return _digest("scope", key)[:32]
-
-
 def se_key_bearer(key: str) -> str:
     """The key LiteLLM holds for this SE key, which it never sees itself."""
     return f"sk-ge-se-{_digest('bearer', key)}"
 
 
-def se_key_allowlist(scope: str) -> str:
-    """The one allowlist row that covers every saved key under this SE key."""
-    return f"{SE_KEY_NAMESPACE}{scope}/*"
+def se_key_alias(prefix: str) -> str:
+    """The LiteLLM key alias of the SE key with this public prefix."""
+    return f"{SE_KEY_NAMESPACE}{prefix}"
+
+
+def saved_key_credential_name(user_id: str, name: str) -> str:
+    """LiteLLM's name for the credential holding *user_id*'s saved key *name*."""
+    digest = hashlib.sha256(f"{user_id}/{name}".encode()).hexdigest()[:32]
+    return f"{SAVED_KEY_CREDENTIAL_PREFIX}{digest}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,35 +86,19 @@ class SavedKeyRoute:
     credential_id: UUID
     litellm_provider: str
     api_base: str
-    #: The prefix a caller may write (`anthropic/<model>`), served by its own entry.
-    harbor_prefix: str
     #: The protocol this provider's own SDK speaks, from its upstream row.
     client_protocol: GatewayProtocol = GatewayProtocol.OPENAI_COMPATIBLE
 
     @property
-    def credential_name(self) -> str:
-        """LiteLLM's name for the row holding this saved key."""
-        return f"ge-gw-cred-{self.credential_id.hex}"
+    def entry(self) -> str:
+        """The catch-all a call on this saved key is served by, before its model."""
+        return f"{SAVED_KEY_ENTRY_PREFIX}{self.litellm_provider}"
 
     def client_env(self, *, base_url: str, name: str, key: str) -> dict[str, str]:
         """The variables a caller sets to reach this saved key, named *name*, at
         *base_url*: its provider SDK's base URL and key variables."""
         return gateway_protocol_definition(self.client_protocol).runtime_env(
             key=key, base_url=f"{base_url}/k/{name}"
-        )
-
-    def entries(self, scope: str, name: str) -> tuple[tuple[str, str], tuple[str, str]]:
-        """Both catch-alls as (model_name, id): bare, and with the caller's prefix."""
-        base = f"{SE_KEY_NAMESPACE}{scope}/{name}"
-        marker = hashlib.sha256(f"{base}/{self.credential_id}".encode()).hexdigest()[
-            :32
-        ]
-        return (
-            (f"{base}/*", f"{SE_KEY_NAMESPACE}{marker}-bare"),
-            (
-                f"{base}/{self.harbor_prefix}/*",
-                f"{SE_KEY_NAMESPACE}{marker}-{self.harbor_prefix}",
-            ),
         )
 
 
@@ -122,7 +113,6 @@ def saved_key_route(
         credential_id=credential_id,
         litellm_provider=row.upstream.litellm_provider,
         api_base=row.upstream.api_base,
-        harbor_prefix=row.harbor_model_prefix,
         client_protocol=row.upstream.client_protocol,
     )
 

@@ -21,6 +21,28 @@ model_list:
       api_key: os.environ/OPENROUTER_API_KEY
       # Admission uses OpenRouter capabilities, including models newer than LiteLLM.
       allowed_openai_params: [reasoning_effort]
+  # One catch-all per saved-key provider for SE key calls. None holds a key: the hook
+  # sets the caller's saved key and base URL on every call or refuses it
+  # (callbacks/ge_callbacks.py), and `ge-no-key` keeps any env key from standing in.
+  - model_name: ge-sk-anthropic/*
+    litellm_params:
+      model: anthropic/*
+      api_key: ge-no-key
+  - model_name: ge-sk-openai/*
+    litellm_params:
+      model: openai/*
+      api_key: ge-no-key
+      allowed_openai_params: [reasoning_effort]
+  - model_name: ge-sk-openrouter/*
+    litellm_params:
+      model: openrouter/*
+      api_key: ge-no-key
+      allowed_openai_params: [reasoning_effort]
+  - model_name: ge-sk-deepseek/*
+    litellm_params:
+      model: deepseek/*
+      api_key: ge-no-key
+      allowed_openai_params: [reasoning_effort]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

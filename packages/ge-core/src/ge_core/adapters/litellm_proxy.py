@@ -213,30 +213,6 @@ class ByokModelRegistration(BaseModel):
         }
 
 
-class GatewayCatchAllRegistration(BaseModel):
-    """One catch-all entry of a saved key; the key itself stays in a named credential,
-    because LiteLLM cannot update or delete a catch-all in memory (proof 2026-11-08)."""
-
-    entry_id: str = Field(min_length=1, max_length=120)
-    model_name: str = Field(min_length=1, max_length=500)
-    upstream_model: str = Field(min_length=1, max_length=500)
-    api_base: str = Field(min_length=1, max_length=2048)
-    credential_name: str = Field(min_length=1, max_length=120)
-
-    def payload(self) -> dict[str, Any]:
-        """The LiteLLM body naming the credential instead of carrying a key."""
-        return {
-            "model_name": self.model_name,
-            "litellm_params": {
-                "model": self.upstream_model,
-                "api_base": self.api_base,
-                "litellm_credential_name": self.credential_name,
-                "drop_params": True,
-            },
-            "model_info": {"id": self.entry_id, "ge_provenance": "byo_api_key"},
-        }
-
-
 class VirtualKeyGrant(BaseModel):
     secret: SecretStr
     token_id: str = Field(min_length=1)
@@ -450,24 +426,29 @@ class LiteLlmProxyClient:
             max_budget_usd=max_budget_usd,
         )
 
-    async def set_named_credential(self, name: str, api_key: SecretStr) -> None:
-        """Create or overwrite one named credential: a repeated create is a 500."""
+    async def set_named_credential(
+        self, name: str, values: Mapping[str, str], *, info: Mapping[str, str]
+    ) -> None:
+        """Create or overwrite one named credential; a create that loses a race to
+        another create is a 500 here, so it is overwritten instead."""
         body = {
             "credential_name": name,
-            "credential_info": {},
-            "credential_values": {"api_key": api_key.get_secret_value()},
+            "credential_info": dict(info),
+            "credential_values": dict(values),
         }
         response = await self._request(
             "PATCH", f"/credentials/{name}", json=body, accept_missing_credential=True
         )
-        if response.status_code == httpx.codes.NOT_FOUND:
+        if response.status_code != httpx.codes.NOT_FOUND:
+            return
+        try:
             await self._request("POST", "/credentials", json=body)
+        except LiteLlmProxyError:
+            await self._request("PATCH", f"/credentials/{name}", json=body)
 
     async def add_model(
         self,
-        registration: ModelRegistration
-        | ByokModelRegistration
-        | GatewayCatchAllRegistration,
+        registration: ModelRegistration | ByokModelRegistration,
     ) -> None:
         """Upsert one deployment without a delete window (live 1.97.0: a second
         /model/new on one id is a 500; /model/update on a missing id says so)."""
