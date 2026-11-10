@@ -552,6 +552,7 @@ describe("Codex judge effort", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -964,6 +965,7 @@ describe("harness routing", () => {
           models: [],
           label: "codex — Codex CLI",
           credentialProvider: "openai",
+          credentialKinds: ["oauth_subscription", "api_key"],
           credentialRequired: true,
         },
       ],
@@ -1116,6 +1118,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1163,6 +1166,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1206,6 +1210,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}

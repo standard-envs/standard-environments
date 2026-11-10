@@ -20,6 +20,7 @@ const agy: JudgeSourceCatalog = {
   models: [{ slug: "gemini-3.8-flash", efforts: ["high", "medium", "low"] }],
   label: "agy",
   credentialProvider: "antigravity",
+  credentialKinds: ["oauth_subscription"],
   credentialRequired: true,
 };
 
