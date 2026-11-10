@@ -298,6 +298,41 @@ class SignInSpec(_Strict):
     finish: str = Field(pattern=ENTRY_PATTERN)
 
 
+class SourceField(_Strict):
+    """One field of a source as the Settings form shows it: text, a list of texts, or
+    a yes/no flag."""
+
+    name: str = Field(pattern=r"^[a-z][a-z0-9_]{0,40}$")
+    label: str = Field(min_length=1)
+    kind: Literal["text", "list", "flag"] = "text"
+    required: bool = False
+    help: str = ""
+
+
+class SourcesSpec(_Strict):
+    """Where a triggered plugin's runs come from, edited by an admin in Settings: the
+    fields of one source, which field names it, and the plugin's functions that read,
+    suggest and save the list (`ge_core.plugin_trigger`)."""
+
+    title: str = Field(min_length=1)
+    key: str
+    fields: tuple[SourceField, ...] = Field(min_length=1)
+    read: str = Field(pattern=ENTRY_PATTERN)
+    save: str = Field(pattern=ENTRY_PATTERN)
+    suggest: str | None = Field(default=None, pattern=ENTRY_PATTERN)
+
+    @model_validator(mode="after")
+    def keyed_by_a_required_field(self) -> SourcesSpec:
+        """Field names are unique, and the key is one of them and always filled."""
+        names = [item.name for item in self.fields]
+        if len(set(names)) != len(names):
+            raise ValueError("source field names repeat")
+        key = next((item for item in self.fields if item.name == self.key), None)
+        if key is None or not key.required or key.kind != "text":
+            raise ValueError("a source's key is one of its required text fields")
+        return self
+
+
 class StepSpec(_Strict):
     """Trusted code the run calls in the job, outside the agents' sandbox: `before` runs
     ahead of the first role and `after` once the roles are done; each is optional."""
@@ -335,6 +370,7 @@ class PluginManifest(_Strict):
     trigger: TriggerSpec | None = None
     slack: SlackSpec | None = None
     sign_in: SignInSpec | None = None
+    sources: SourcesSpec | None = None
     step: StepSpec | None = None
 
     @model_validator(mode="after")
@@ -407,6 +443,8 @@ class PluginManifest(_Strict):
             raise ValueError(
                 "a sign-in serves a trigger's source, so it needs a trigger"
             )
+        if self.sources is not None and self.trigger is None:
+            raise ValueError("sources feed a trigger, so they need a trigger")
         return self
 
     @model_validator(mode="after")
@@ -558,6 +596,10 @@ def _load(folder: Path) -> Plugin:
         if manifest.sign_in is not None:
             entries["sign-in start"] = manifest.sign_in.start
             entries["sign-in finish"] = manifest.sign_in.finish
+        if manifest.sources is not None:
+            entries["sources read"] = manifest.sources.read
+            entries["sources save"] = manifest.sources.save
+            entries["sources suggest"] = manifest.sources.suggest
         for role, function_entry in entries.items():
             if function_entry is None:
                 continue

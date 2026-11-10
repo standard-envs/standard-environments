@@ -57,6 +57,7 @@ def test_the_agent_gets_read_tools_only():
         "locked_copies",
         "git_history",
         "iam_policy",
+        "url_status",
     }
 
 

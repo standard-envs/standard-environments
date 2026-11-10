@@ -46,10 +46,10 @@ def _found(name: str) -> Plugin:
     return found
 
 
-async def _context(
+async def plugin_context(
     session: DbSession, services: CoreServices, name: str
 ) -> TriggerContext:
-    """What the plugin's sign-in functions get: its state, project, a worker token."""
+    """What a plugin's API-run functions get: its state, project, a worker token."""
     batch = services.settings.gcpbatch
     return TriggerContext(
         name,
@@ -79,7 +79,7 @@ async def sign_in(
     await store_trigger_state(session, name, {STATE_KEY.format(state): admin.user_id})
     await session.commit()
     url = await asyncio.to_thread(
-        sign[0], await _context(session, services, name), state
+        sign[0], await plugin_context(session, services, name), state
     )
     return RedirectResponse(url, status_code=status.HTTP_303_SEE_OTHER)
 
@@ -108,7 +108,7 @@ async def sign_in_callback(
         await session.commit()
     if not code or not fresh or row is None or row.value != admin.user_id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "this sign-in link expired")
-    context = await _context(session, services, name)
+    context = await plugin_context(session, services, name)
     try:
         await asyncio.to_thread(sign[1], context, code)
         renew = load_renew(found)

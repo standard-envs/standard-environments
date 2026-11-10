@@ -12,3 +12,5 @@ run_url = "https://dev.standardenvs.com/benchmarks/analyses/{analysis_id}"
 [gmail]
 # Where the Slack message about a lapsed Gmail sign-in sends an admin to sign in again.
 sign_in_url = "https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in"
+# Settings › Plugins offers each DMARC-passing sender this search finds as a new source.
+suggest_query = "in:inbox newer_than:30d category:updates"

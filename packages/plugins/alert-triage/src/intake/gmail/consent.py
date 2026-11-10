@@ -12,8 +12,13 @@ import httpx
 
 TOKEN_URI = "https://oauth2.googleapis.com/token"
 AUTH_URI = "https://accounts.google.com/o/oauth2/v2/auth"
-#: Read, label and watch the mailbox; the scope the first sign-in granted.
-GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+#: Read, label and watch the mailbox (`modify`), make the sources' labels and filters
+#: (`settings.basic`), and `settings.sharing`, which the principal asked for too.
+#: The scope that lets the plugin make a source's Gmail filter.
+FILTER_SCOPE = "https://www.googleapis.com/auth/gmail.settings.basic"
+GMAIL_SCOPE = " ".join(
+    f"https://www.googleapis.com/auth/gmail.{name}" for name in ("modify", "settings.basic", "settings.sharing")
+)
 
 
 class ConsentError(RuntimeError):
@@ -39,8 +44,8 @@ class OAuthClient:
         return cls.from_config(json.loads(text))
 
 
-def access_token(http: httpx.Client, client: OAuthClient, refresh_token: str) -> str:
-    """Trade the stored refresh token for a short-lived access token."""
+def _refreshed(http: httpx.Client, client: OAuthClient, refresh_token: str) -> dict[str, Any]:
+    """Google's answer to one refresh: the access token and the scopes it carries."""
     response = http.post(
         TOKEN_URI,
         data={
@@ -53,7 +58,17 @@ def access_token(http: httpx.Client, client: OAuthClient, refresh_token: str) ->
     body = response.json()
     if response.status_code != 200:
         raise ConsentError(f"token refresh refused: {body.get('error')}")
-    return str(body["access_token"])
+    return dict(body)
+
+
+def access_token(http: httpx.Client, client: OAuthClient, refresh_token: str) -> str:
+    """Trade the stored refresh token for a short-lived access token."""
+    return str(_refreshed(http, client, refresh_token)["access_token"])
+
+
+def granted_scopes(http: httpx.Client, client: OAuthClient, refresh_token: str) -> set[str]:
+    """The scopes the stored sign-in grants, as Google reports them on a refresh."""
+    return set(str(_refreshed(http, client, refresh_token).get("scope", "")).split())
 
 
 def consent_url(client: OAuthClient, redirect_uri: str, state: str) -> str:

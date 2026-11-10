@@ -35,6 +35,8 @@ import { displayModelName } from "@/lib/self-hosted";
 import { useIdentity } from "@/lib/identity";
 import { formatViewerDate } from "@/lib/utils";
 
+import { PluginSourcesSection } from "./plugin-sources";
+
 const PLUGINS_KEY = ["settings", "plugins"] as const;
 
 /** Measure a run's wrapped summary while leaving its expanded files below the cap. */
@@ -277,6 +279,7 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
       </form>
       {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
       </div>
+      {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}
     </section>
   );
 }

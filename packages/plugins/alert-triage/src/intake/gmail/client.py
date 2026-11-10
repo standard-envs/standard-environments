@@ -19,6 +19,20 @@ _HIDDEN_TAGS = {"head", "script", "style"}
 class GmailError(RuntimeError):
     """The Gmail API refused a request; the message is the API's own."""
 
+    def __init__(self, message: str, status: int = 0) -> None:
+        """Keep the HTTP status, so a missing permission (403) can be told apart."""
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class Filter:
+    """One Gmail filter as far as the sources read it: whom it matches, what it labels."""
+
+    id: str
+    sender: str
+    add_label_ids: tuple[str, ...]
+
 
 class HistoryExpired(GmailError):
     """The stored cursor is older than Gmail keeps history (a 404 on history.list)."""
@@ -156,7 +170,7 @@ class GmailClient:
         response = self._call(method, path, **kwargs)
         body: dict[str, Any] = response.json()
         if response.is_error:
-            raise GmailError(body.get("error", {}).get("message", response.text))
+            raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
         return body
 
     def labels(self) -> list[Label]:
@@ -180,7 +194,7 @@ class GmailClient:
                 return created
         body: dict[str, Any] = response.json()
         if response.is_error:
-            raise GmailError(body.get("error", {}).get("message", response.text))
+            raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
         return str(body["id"])
 
     def label(self, message_id: str, label: str, *, remove: Sequence[str] = ()) -> None:
@@ -205,7 +219,7 @@ class GmailClient:
             if response.status_code == 404:
                 raise HistoryExpired(body.get("error", {}).get("message", response.text))
             if response.is_error:
-                raise GmailError(body.get("error", {}).get("message", response.text))
+                raise GmailError(body.get("error", {}).get("message", response.text), response.status_code)
             for record in body.get("history", []):
                 for added in record.get("messagesAdded", []):
                     message_ids[added["message"]["id"]] = None
@@ -246,7 +260,7 @@ class GmailClient:
         if response.status_code == 404:
             raise MessageGone(raw.get("error", {}).get("message", response.text))
         if response.is_error:
-            raise GmailError(raw.get("error", {}).get("message", response.text))
+            raise GmailError(raw.get("error", {}).get("message", response.text), response.status_code)
         text, links = _text_and_links(raw["payload"])
         return Message(
             id=raw["id"],
@@ -258,6 +272,43 @@ class GmailClient:
             text=text,
             links=links,
         )
+
+    def filters(self) -> list[Filter]:
+        """Return the mailbox's filters that match on a sender address."""
+        body = self._checked("GET", "/settings/filters")
+        return [
+            Filter(raw["id"], raw["criteria"]["from"].lower(), tuple(raw.get("action", {}).get("addLabelIds", ())))
+            for raw in body.get("filter", [])
+            if raw.get("criteria", {}).get("from")
+        ]
+
+    def create_filter(self, sender: str, label_id: str) -> str:
+        """Label every new email from `sender`; return the filter's id."""
+        body = {"criteria": {"from": sender}, "action": {"addLabelIds": [label_id]}}
+        return str(self._checked("POST", "/settings/filters", json=body)["id"])
+
+    def delete_filter(self, filter_id: str) -> None:
+        """Remove one filter; the labels it set stay on the mail."""
+        response = self._call("DELETE", f"/settings/filters/{filter_id}")
+        if response.is_error and response.status_code != 404:
+            raise GmailError(response.text, response.status_code)
+
+    def search_first(self, query: str) -> str | None:
+        """Return the id of the newest email a Gmail search finds, if any."""
+        body = self._checked("GET", "/messages", params={"q": query, "maxResults": 1})
+        found = body.get("messages", [])
+        return str(found[0]["id"]) if found else None
+
+    def latest_from(self, sender: str) -> str | None:
+        """Return the id of the newest email from `sender`, if there is one."""
+        return self.search_first(f"from:{sender}")
+
+    def metadata(self, message_id: str) -> tuple[dict[str, str], datetime]:
+        """Return one message's From, Subject and Authentication-Results, and when it came."""
+        names = ["From", "Subject", "Authentication-Results"]
+        raw = self._checked("GET", f"/messages/{message_id}", params={"format": "metadata", "metadataHeaders": names})
+        headers = {item["name"].lower(): item["value"] for item in raw["payload"].get("headers", [])}
+        return headers, datetime.fromtimestamp(int(raw["internalDate"]) / 1000, UTC)
 
     def raw_message(self, message_id: str) -> bytes:
         """Return one message's original RFC 822 bytes."""

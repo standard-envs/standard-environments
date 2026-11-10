@@ -16,10 +16,11 @@ from ..advisories import OSVClient, OSVError, lowest_clear_version
 from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
+from ..web import WebClient, WebError
 from .gate import LOCKED_COPIES_FILE
 from .locked import locked_copies as find_locked_copies
 
-_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError)
+_REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
 
 
 def _reported(body: Callable[..., str]) -> Callable[..., str]:
@@ -68,8 +69,10 @@ def read_tools(
     repo_dir: Path,
     run_dir: Path,
     record_start: re.Pattern[str],
+    web: WebClient | None = None,
 ) -> list[BaseTool]:
     """Build the agent's tools; none can write outside the run's own evidence."""
+    site = web or WebClient()
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
 
@@ -153,6 +156,13 @@ def read_tools(
 
     @tool
     @_reported
+    def url_status(url: str) -> str:
+        """Read one public http(s) URL without following redirects: its status, the redirect target, and for a
+        page its canonical link and robots rules. For an alert about a site (Search Console): one call per URL."""
+        return json.dumps(site.status(url))
+
+    @tool
+    @_reported
     def git_history(text: str) -> str:
         """Search the repository's commit messages for text, newest first: each match's short hash, date and subject.
         Use a package, policy or issue ID."""
@@ -173,6 +183,7 @@ def read_tools(
         iam_policy,
         locked_copies,
         git_history,
+        url_status,
     ]
     for each in tools:
         each.handle_tool_error = True

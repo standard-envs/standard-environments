@@ -5,5 +5,15 @@ from .ingest import ingest
 from .renewal import renew
 from .sign_in import finish_sign_in, sign_in_url
 from .slack_actions import on_slack
+from .sources import read_sources, save_sources, suggest_sources
 
-__all__ = ["finish_sign_in", "ingest", "on_slack", "renew", "sign_in_url"]
+__all__ = [
+    "finish_sign_in",
+    "ingest",
+    "on_slack",
+    "read_sources",
+    "renew",
+    "save_sources",
+    "sign_in_url",
+    "suggest_sources",
+]

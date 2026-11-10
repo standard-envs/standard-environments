@@ -44,7 +44,7 @@ The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.exc
 
 ## The parts
 
-- **Intake** (`src/intake/`): Gmail notice to verified `event.json`, at most one run per issue ("One issue, one run" below; `run-analysis-plugin.md`, "Runs a trigger starts").
+- **Intake** (`src/intake/`): Gmail notice from a listed source ("Mail sources" below) to verified `event.json`, at most one run per issue ("One issue, one run" below; `run-analysis-plugin.md`, "Runs a trigger starts").
 - **`before`** (trusted, in the job, outside every sandbox): reads the GitHub App key from Secret Manager, clones the target read-only into the step's work folder, posts the opening Slack message, and returns files per role.
 - **`triage`** (role, LangGraph, no write token): a deep agent reads the alert, the clone and, with short-lived read tokens, GitHub, Cloud Monitoring and Cloud Logging. It writes `SUMMARY.md` and `decision.json`. For a level the policy gives to the fixer it also edits its clone and writes `patch.diff` and `outcome.json`; for a level the policy gives to the executor it writes `executor-prompt.md`.
 - **`executor`** (role, Claude Code, no tokens): runs only if triage wrote `executor-prompt.md` (the `prompt_file` rule in `run-analysis-plugin.md`, "Roles"). It carries out the plan in its own copy of the clone and writes `validation.json`, `outcome.json` and `patch.diff`.
@@ -108,13 +108,24 @@ A `triage/needs-you` ending carries two buttons, **Run again** and **Close as no
 
 ## Gmail's watch
 
-Gmail's push watch on the two sender labels lasts 7 days. Nothing renewed it in the app until 2026-11-10; the standalone bot's daily Cloud Scheduler push to its listener's `/reconcile` did. The manifest's `[trigger] renew` names `src/intake:renew`, and the worker's `plugin-trigger-renew` housekeeping row calls it once a day. It watches `projects/<project>/topics/alert-triage-gmail`. When renewal fails, it posts the reason to the channel, and if Google refused the stored token it adds a **Sign in again** link (`[gmail] sign_in_url` in the settings).
+Gmail's push watch on the sources' labels lasts 7 days. Nothing renewed it in the app until 2026-11-10; the standalone bot's daily Cloud Scheduler push to its listener's `/reconcile` did. The manifest's `[trigger] renew` names `src/intake:renew`, and the worker's `plugin-trigger-renew` housekeeping row calls it once a day. It watches `projects/<project>/topics/alert-triage-gmail`. When renewal fails, it posts the reason to the channel, and if Google refused the stored token it adds a **Sign in again** link (`[gmail] sign_in_url` in the settings).
 
 The link goes to `GET /api/ge/plugin-events/alert-triage/sign-in` (admins only). The API keeps a one-time state row for that admin (`sign-in-state:<state>`, ten minutes; each new start deletes expired ones), and the web proxy passes its 303 to Google's consent page. Google calls back to `.../sign-in/callback` on the Web OAuth client `alert-triage web sign-in` (secret `alert-triage-gmail-web-client`). A Desktop client takes only loopback redirects. The plugin's `finish_sign_in` stores the new refresh token, then the Web client JSON as the new `alert-triage-gmail-oauth-client`, because a refresh token works only with the client that issued it. The API then calls `renew` at once.
+
+## Mail sources
+
+The senders whose mail starts runs are a list an admin edits in Settings › Plugins (the `[sources]` table, `src/intake/sources.py`). It is stored as JSON under the plugin state key `mail-sources`, in the toml row shape (`address`, `label`, `source`, optional `issue_pattern`, `ref_pattern`, `ignored_subjects`, `merged_is_handled`). Until an admin first saves it, `senders.toml` is the list, so a fresh deployment behaves as before. The intake and the renewal both read it through `stored_senders(context.state)`, so a saved row is live on the next email.
+
+- **Save** checks every row first (one email address, a name like `search-console`, a label, patterns that compile and have one group, and an issue pattern or a link pattern so repeats share one run; no address or name twice). Nothing reaches Gmail until all pass. It then creates each label, adds a `from:<address>` filter that adds the label (and leaves the mail in the inbox) unless a filter already labels that sender, deletes the filters of removed sources (labels and mail stay), and renews the watch over every source's label.
+- **Read** shows each source with three checks: the label exists, a filter labels the sender, and the newest email from it, shown by subject. Reading filters works with `gmail.modify`; creating one needs `gmail.settings.basic`. The section asks to sign in again when the stored sign-in's granted scopes, read from a token refresh, lack `gmail.settings.basic`; a save that Gmail refuses with 403 asks the same.
+- **Find senders** suggests senders of `in:inbox newer_than:30d category:updates` mail (`[gmail] suggest_query`) that pass DMARC and are not sources yet. It asks Gmail for the newest message whose sender is not yet seen, reads only that message's headers, and repeats with the sender excluded, so the reads grow with the number of senders, not emails. On 2026-11-10 that mailbox held 1,101 inbox messages in 30 days (614 in Updates). Reading every header there hit Gmail's per-user query-cost quota, which the intake shares; the sender walk made 219 calls for 109 senders in 49 seconds and found Search Console. So it runs on a button press, not when the page opens.
+
+The consent link asks for `gmail.modify`, `gmail.settings.basic` and `gmail.settings.sharing` (the last at the principal's request; filters need only `.basic`).
 
 ## What triage reads
 
 - A `job failed` log line ends with `error="..."`, the attempt's stored failure message (`last_error`, already one line of at most 500 characters), scrubbed and quoted after the metric's ` kind=` and ` reason=` labels. Before this, triage could not tell a 429 quota from a timeout and stopped on "this copy cannot read the database" (run `f6edcee4`, 2026-11-09).
+- `url_status(url)` reads one public http(s) page without following redirects: its status, the redirect target, and for a page its canonical link and robots rules (never the body). A host that resolves to a private, loopback or link-local address, the metadata server among them, is refused, since the URL comes from email text (`src/graph/alert_triage/web`). The `search-console` skill checks every URL a Search Console notice names with it.
 - `iam_policy(member)` reads the project's live IAM bindings (policy version 3, conditions included) with the reader account's token, so a plan about grants compares what is live with what `/repo/infra/` declares (run `bd45efcb` stopped without it).
 
 ## One issue, one run

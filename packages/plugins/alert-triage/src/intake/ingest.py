@@ -5,7 +5,6 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from ge_core.plugin_trigger import TriggerBatch, TriggerContext, TriggerEvent, TriggerMessage
 
@@ -14,27 +13,14 @@ from .gmail.mailbox import gmail_client
 from .labels import NO_ACTION
 from .record import PullStates, no_run_reason, past_attempts
 from .secret_store import SecretStore
-from .senders import Sender, alert_ref, check, issue_of, load_senders
+from .senders import alert_ref, check, issue_of
+from .sources import label_ids, stored_senders
 
 logger = logging.getLogger(__name__)
-
-#: The alert senders: an exact address, proven by Gmail's own DMARC result.
-SENDERS = Path(__file__).with_name("senders.toml")
 
 # The cursor's time is stamped after its read, so a re-list reaches back past that gap;
 # anything it finds twice is dropped by the stored message id.
 _RELIST_MARGIN = timedelta(hours=1)
-
-
-def label_ids(gmail: GmailClient, senders: dict[str, Sender]) -> list[str]:
-    """Resolve each sender's Gmail label, failing by name when one is missing."""
-    ids = []
-    for sender in senders.values():
-        label_id = gmail.label_id(sender.label)
-        if label_id is None:
-            raise LookupError(f"Gmail has no label named {sender.label}")
-        ids.append(label_id)
-    return ids
 
 
 def _added(gmail: GmailClient, cursor: int, read_at: datetime, label_ids: Sequence[str]) -> tuple[list[str], int]:
@@ -64,7 +50,7 @@ def _label(gmail: GmailClient, message_id: str) -> None:
 def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> TriggerBatch:
     """Handle one batch of notices (pointers, so their bodies are ignored); any failure leaves the stored
     cursor alone, so Pub/Sub's redelivery retries it."""
-    senders = load_senders(SENDERS)
+    senders = stored_senders(context.state)
     with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
         mailbox = gmail.address()
         watched = label_ids(gmail, senders)
