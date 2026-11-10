@@ -29,7 +29,9 @@ SYSBOX_URL = (
 )
 
 # Installs before any pull: the package restarts dockerd. The checks fail the bake
-# (no "ok" status) unless both Sysbox services run and dockerd lists the runtime.
+# (no "ok" status) unless both Sysbox services run and dockerd lists the runtime;
+# `systemctl start` returns once a unit is up, so the check never races its start,
+# and grep reads to the end so pipefail cannot see a SIGPIPE from docker.
 SYSBOX_INSTALL = f"""export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq fuse3
@@ -39,8 +41,9 @@ echo "{SYSBOX_DEB_SHA256}  $DEB" | sha256sum -c -
 apt-get install -y -qq "$DEB"
 rm -f "$DEB"
 command -v fusermount3
+systemctl start sysbox-mgr sysbox-fs
 systemctl is-active sysbox-mgr sysbox-fs
-docker info --format '{{{{json .Runtimes}}}}' | grep -q '"sysbox-runc"'
+docker info --format '{{{{json .Runtimes}}}}' | grep '"sysbox-runc"' >/dev/null
 """
 
 STARTUP = """#!/bin/bash

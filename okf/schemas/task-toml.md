@@ -175,7 +175,7 @@ services:
       DOCKER_TLS_CERTDIR: ""
 ```
 
-The Docker-in-Docker service may set `runtime: sysbox-runc` instead of `privileged: true`
+Any service of the opted-in environment, typically the Docker-in-Docker one, may set `runtime: sysbox-runc` instead of `privileged: true`
 (the opt-in and the public network are still required). Sysbox maps the container's root to
 an unprivileged host user and exposes no host devices, so it is the safer form and the
 preferred one. Only the exact, case-sensitive string `sysbox-runc` opens: any other runtime,

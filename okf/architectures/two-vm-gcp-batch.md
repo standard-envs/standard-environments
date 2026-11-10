@@ -435,7 +435,7 @@ input remains accepted during rollout. Skill2Env generation uses the same reader
    stay refused unless a task sets `[metadata.ge] privileged_environment = true` (2026-11-09):
    that opens boolean `privileged` or `runtime: sysbox-runc` in its own `environment/` on a
    wholly public network only; a privileged container controls this VM and its grader
-   (TM-27), a Sysbox one does not, and needs a boot image baked with `--sysbox`. `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
+   (TM-27); a Sysbox one maps container root to an unprivileged host user and sees no host devices (measured once on the Batch image, not a proof of isolation), and needs a boot image baked with `--sysbox`. `pid: host`, devices, other added capabilities, non-narrowing `security_opt`, and host paths
    outside the task directory (the Docker socket included) remain refused; the platform's
    log and artifact folders remain allowed (`compose_networks.py`). Task networking stays on bridges the
    rule filters: named networks setting only `internal`, `driver: bridge`, `attachable` or

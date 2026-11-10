@@ -1931,7 +1931,7 @@ non-boolean `privileged`, or any `runtime` but the exact string `sysbox-runc`, i
 whenever the agent environment has an allowlist or no-network baseline or phase, by the
 task's declared policy even where the host gives Harbor no egress firewall. A privileged
 service controls its VM, the grader on it included, so its results are only as trustworthy
-as its agent; a Sysbox service does not, but needs a Sysbox host (on the GCP Batch lane a
+as its agent; a Sysbox service maps container root to an unprivileged host user and sees no host devices (measured once on the Batch image, not a proof of isolation), and needs a Sysbox host (on the GCP Batch lane a
 boot image baked with `scripts/bake_batch_boot_image.py --sysbox`, mapped to the dataset's
 org), and fails to start without one.
 

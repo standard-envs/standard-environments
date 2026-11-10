@@ -8,7 +8,8 @@ datasets = {
   apex-agents = { boot_image_family = "ge-batch-apex-agents" }
   agencybench = { boot_image_family = "ge-batch-agencybench" }
   ace-food    = { boot_image_family = "ge-batch-ace-food" }
-  # Sysbox runtime (runtime: sysbox-runc); baked with scripts/bake_batch_boot_image.py --sysbox
+  # Sysbox runtime (runtime: sysbox-runc); baked with scripts/bake_batch_boot_image.py --sysbox.
+  # Terraform resolves each family, so the family must hold an image before an apply.
   benchmark-conversion = { boot_image_family = "ge-batch-benchmark-conversion" }
 }
 
