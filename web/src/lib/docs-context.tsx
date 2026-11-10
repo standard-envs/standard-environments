@@ -219,6 +219,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     // useUrlView's router.replace after replaceUrl is one: its view and URL are already in place, so a
     // docs write that discards it loses only an identical render.
     if (appLocation(new URL(href, here)) === appLocation(here)) endHold(true);
+    // Review note: a landing moves the location, a later start or Back replaces or drops the hold, and a
+    // navigation Next cannot finish becomes a full page load (completeHardNavigation), so only a server
+    // redirect back to this location keeps the hold, until the next navigation.
     else navigatingFrom.current = appLocation(here);
   }), [endHold]);
   useEffect(/** Remember the last focused contextual control. */ () => {
