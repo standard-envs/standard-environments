@@ -108,7 +108,8 @@ def test_triage_gets_the_clone_and_its_read_tokens(world, seen):
     assert set(files) == {"triage", "executor"}
     triage = homes(world, files)["triage"]
     run = json.loads((triage / ".alert-triage/run.json").read_text())
-    assert run == {"target": "ge-smoke-target", "project": "proj", "github": READ_TOKEN, "google": GOOGLE_TOKEN}
+    target = step_module("step.settings").load_settings().target
+    assert run == {"target": target, "project": "proj", "github": READ_TOKEN, "google": GOOGLE_TOKEN}
     assert (triage / "repo/a.txt").read_text() == "one\n"
 
 
@@ -126,7 +127,9 @@ def test_only_a_read_token_is_ever_minted_and_the_reader_is_a_service_account_of
     """Only a read token is ever minted and the reader is a service account of its own."""
     step_module("step.opening").before(world.ctx)
     assert seen.permissions == [{"contents": "read", "pull_requests": "read"}]
-    assert seen.cloned == [("davidbzyk/ge-smoke-target", READ_TOKEN)]
+    opening = step_module("step.opening")
+    row = opening.GRAPH / "targets" / f"{opening.load_settings().target}.toml"
+    assert seen.cloned == [(opening.load_target(row).repo, READ_TOKEN)]
     assert seen.reader == [("proj", "alert-triage-reader")]
 
 
