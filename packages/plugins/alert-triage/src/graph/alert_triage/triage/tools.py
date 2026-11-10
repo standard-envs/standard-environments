@@ -17,7 +17,7 @@ from ..monitoring import MonitoringClient, MonitoringError, Series
 from ..monitoring.iam import IamClient, IamError
 from ..monitoring.logs import LoggingClient, LoggingError, merge_continuations
 from ..web import WebClient, WebError
-from .gate import LOCKED_COPIES_FILE
+from .gate import LOCKED_COPIES_FILE, URL_CHECKS_FILE
 from .locked import locked_copies as find_locked_copies
 
 _REPORTED = (ValueError, MonitoringError, LoggingError, IamError, OSVError, WebError)
@@ -157,9 +157,16 @@ def read_tools(
     @tool
     @_reported
     def url_status(url: str) -> str:
-        """Read one public http(s) URL without following redirects: its status, the redirect target, and for a
-        page its canonical link and robots rules. For an alert about a site (Search Console): one call per URL."""
-        return json.dumps(site.status(url))
+        """Read one public http(s) URL without following redirects: status, redirect target, whether robots.txt
+        lets Googlebot in, and a page's canonical and robots tag. For a site alert: one call per URL."""
+        found = site.status(url)
+        with evidence_lock:
+            evidence = run_dir / URL_CHECKS_FILE
+            kept = json.loads(evidence.read_text()) if evidence.exists() else {}
+            kept[url] = found
+            evidence.parent.mkdir(parents=True, exist_ok=True)
+            evidence.write_text(json.dumps(kept, indent=1))
+        return json.dumps(found)
 
     @tool
     @_reported

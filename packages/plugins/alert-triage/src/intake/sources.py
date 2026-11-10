@@ -20,7 +20,7 @@ from ge_core.plugin_trigger import (
     TriggerContext,
 )
 
-from .gmail import GmailClient, GmailError
+from .gmail import Filter, GmailClient, GmailError
 from .gmail.consent import FILTER_SCOPE, ConsentError
 from .gmail.mailbox import gmail_client, stored_scopes
 from .secret_store import SecretStore
@@ -99,7 +99,7 @@ def _view(gmail: GmailClient, rows: Sequence[Mapping[str, Any]], *, needs_sign_i
     for row in rows:
         label_id = labels.get(row["label"])
         checks = [SourceCheck("label", label_id is not None, "" if label_id else "missing in Gmail")]
-        labelled = any(f.sender == row["address"] and label_id in f.add_label_ids for f in filters)
+        labelled = any(_covers(f, row["address"], label_id) for f in filters)
         checks.append(SourceCheck("filter", labelled, "" if labelled else "no filter labels this sender"))
         latest = gmail.latest_from(row["address"])
         subject = gmail.metadata(latest)[0].get("subject", "") if latest else ""
@@ -138,12 +138,17 @@ def read_sources(context: TriggerContext) -> SourcesView:
             return SourcesView(shown, needs_sign_in=True)
 
 
+def _covers(found: Filter, address: str, label_id: str | None) -> bool:
+    """Whether a filter labels all of the sender's mail, not only some subjects."""
+    return found.only_from and found.sender == address and label_id in found.add_label_ids
+
+
 def _apply_filters(gmail: GmailClient, before: Sequence[Mapping[str, Any]], after: Sequence[Mapping[str, Any]]) -> None:
     """Make each source's label and filter, and delete the filters of removed or relabelled sources."""
     filters = gmail.filters()
     for row in after:
         label_id = gmail.ensure_label(row["label"])
-        if not any(f.sender == row["address"] and label_id in f.add_label_ids for f in filters):
+        if not any(_covers(f, row["address"], label_id) for f in filters):
             gmail.create_filter(row["address"], label_id)
     kept = {(row["address"], row["label"]) for row in after}
     labels = {label.name: label.id for label in gmail.labels()}
@@ -151,8 +156,8 @@ def _apply_filters(gmail: GmailClient, before: Sequence[Mapping[str, Any]], afte
         if (row["address"], row["label"]) in kept:
             continue
         removed_label = labels.get(row["label"])
-        for found in filters:
-            if found.sender == row["address"] and removed_label in found.add_label_ids:
+        for found in filters:  # only a filter shaped like the ones saving makes; a hand-made one does more
+            if _covers(found, row["address"], removed_label) and found.only_labels and len(found.add_label_ids) == 1:
                 gmail.delete_filter(found.id)
 
 
@@ -209,5 +214,7 @@ def _suggestions(gmail: GmailClient, query: str, known: set[str]) -> list[Source
             continue
         label = name.strip() or domain
         source = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "source"
+        # The whole subject is only the form's starting value: the admin edits it before saving, and
+        # a Search Console subject names the reason and the site, which is the issue it repeats.
         values = {"address": address, "label": label, "source": source, "issue_pattern": "^(.+)$"}
         found.append(SourceSuggestion(values, f"{received_at:%Y-%m-%d} · {headers.get('subject', '')}"))

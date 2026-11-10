@@ -9,6 +9,7 @@ import socket
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import urljoin, urlsplit
+from urllib.robotparser import RobotFileParser
 
 import httpx
 
@@ -58,6 +59,22 @@ class WebClient:
         if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
             raise WebError(f"{parts.hostname} is not a public host")
 
+    def _googlebot_allowed(self, url: str) -> bool | None:
+        """What the host's live robots.txt says for Googlebot: no file (4xx) allows all, and
+        any other answer that is not a 200 is unknown."""
+        parts = urlsplit(url)
+        try:
+            answer = self._http.get(f"{parts.scheme}://{parts.netloc}/robots.txt")
+        except httpx.HTTPError:
+            return None
+        if 400 <= answer.status_code < 500:
+            return True
+        if answer.status_code != 200:
+            return None
+        rules = RobotFileParser()
+        rules.parse(answer.text.splitlines())
+        return rules.can_fetch("Googlebot", url)
+
     def status(self, url: str) -> dict[str, Any]:
         """The page's status and, without following it, where a redirect points; for HTML,
         the canonical link and robots rules from the page and its headers."""
@@ -72,6 +89,7 @@ class WebClient:
             "status": response.status_code,
             "location": urljoin(url, location) if location else None,
             "x_robots_tag": response.headers.get("x-robots-tag"),
+            "googlebot_allowed": self._googlebot_allowed(url),
         }
         if "html" in response.headers.get("content-type", "") and response.status_code == 200:
             # No size cap: no page this reads has measured too large, and caps need a measured

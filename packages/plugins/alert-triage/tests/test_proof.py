@@ -163,3 +163,53 @@ def test_a_clean_scan_does_not_keep_a_pull_request_that_proved_nothing(tmp_path)
     settled = decide(tmp_path, body, verdict="already_fixed", packages=["undici"], covered_by=7)
     assert (settled.verdict, settled.covered_by) == ("already_fixed", None)
     assert json.loads((tmp_path / "decision.json").read_text())["covered_by"] is None
+
+
+SITE_ALERT = "New reasons prevent pages from being indexed on site standardenvs.com: Page with redirect."
+
+
+def checked(tmp_path, *answers: dict) -> None:
+    """Record `url_status` answers as the tool writes them: each URL to its answer."""
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    (tmp_path / "evidence" / "url-checks.json").write_text(json.dumps({a["url"]: a for a in answers}))
+
+
+def answer(url: str, status: int, location: str | None = None, canonical: str | None = None, robots=None) -> dict:
+    """One `WebClient.status` answer, with the keys it returns for an HTML page."""
+    found = {"url": url, "status": status, "location": location, "x_robots_tag": None}
+    return {**found, "canonical": canonical, "robots": robots} if status == 200 else found
+
+
+HOME = "https://standardenvs.com/"
+REDIRECTS = [answer("http://standardenvs.com/", 301, HOME), answer("https://www.standardenvs.com/", 301, HOME)]
+
+
+def test_already_fixed_stands_when_every_checked_url_lands_on_an_indexable_page(tmp_path) -> None:
+    """The redirects Search Console reports end at the https home page, which is indexable and its own canonical."""
+    checked(tmp_path, *REDIRECTS, answer(HOME, 200, canonical=HOME))
+    urls = [a["url"] for a in REDIRECTS] + [HOME]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "already_fixed"
+
+
+@pytest.mark.parametrize(
+    "home",
+    [
+        answer(HOME, 404),
+        answer(HOME, 200, canonical=HOME, robots="noindex"),
+        {**answer(HOME, 200, canonical=HOME), "googlebot_allowed": False},
+        answer(HOME, 301, "https://x.test/"),
+    ],
+)
+def test_a_redirect_to_a_page_that_cannot_be_indexed_is_real(tmp_path, home) -> None:
+    """A landing page that is missing, noindex, or itself redirects unchecked is a problem to fix."""
+    checked(tmp_path, *REDIRECTS, home)
+    urls = [a["url"] for a in REDIRECTS] + [HOME]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "real"
+
+
+def test_a_url_not_checked_or_on_a_host_the_alert_does_not_name_proves_nothing(tmp_path) -> None:
+    """Only live answers about the alert's own site count."""
+    checked(tmp_path, answer("https://other.test/", 200, canonical="https://other.test/"))
+    other = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=["https://other.test/"])
+    unchecked = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME])
+    assert (other.verdict, unchecked.verdict) == ("real", "real")

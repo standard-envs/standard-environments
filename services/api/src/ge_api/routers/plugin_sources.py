@@ -137,6 +137,9 @@ async def save_sources(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             {"field": error.field, "message": str(error)},
         ) from error
+    # Not serialized with renewal or intake: one admin edits this list, and a save
+    # racing the daily renewal or a new sender's first mail within these seconds heals
+    # on the next save or renewal; that window is not worth a lock across Gmail calls.
     await store_trigger_state(session, name, saved.state)
     await session.commit()
     return _read(found, saved.view)

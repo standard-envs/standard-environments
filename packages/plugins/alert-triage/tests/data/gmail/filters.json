@@ -29,6 +29,18 @@
       }
     },
     {
+      "id": "ANe1Bm-sc-subject-filter",
+      "criteria": {
+        "from": "sc-noreply@google.com",
+        "subject": "indexing"
+      },
+      "action": {
+        "addLabelIds": [
+          "Label_sc"
+        ]
+      }
+    },
+    {
       "id": "ANe1Bm-subject-filter",
       "criteria": {
         "subject": "invoice"

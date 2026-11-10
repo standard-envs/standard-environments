@@ -41,9 +41,10 @@ def test_filters_reads_each_sender_filter_and_what_it_labels(intake: Any) -> Non
     recorded = json.loads((DATA / "filters.json").read_text())
     gmail = _client(intake, lambda request: httpx.Response(200, json=recorded))
     found = gmail.filters()
-    assert [(f.sender, f.add_label_ids) for f in found] == [
-        ("alerting-noreply@google.com", (GCP_LABEL,)),
-        ("news@example.com", ("Label_news",)),
+    assert [(f.sender, f.add_label_ids, f.only_from, f.only_labels) for f in found] == [
+        ("alerting-noreply@google.com", (GCP_LABEL,), True, False),
+        ("news@example.com", ("Label_news",), True, False),
+        ("sc-noreply@google.com", ("Label_sc",), False, True),
     ]
 
 
@@ -372,3 +373,52 @@ def test_suggestions_offer_unknown_senders_that_pass_dmarc(intake: Any, monkeypa
         }
     ]
     assert found[0].detail.endswith("New reasons prevent pages from being indexed on site standardenvs.com")
+
+
+def test_an_optional_group_that_matched_nothing_gives_no_key(intake: Any) -> None:
+    """`(INCIDENT-)?` matches every subject with the group unset; that is no issue key, not a crash."""
+    from intake.gmail import Message
+    from intake.senders import Sender, alert_ref, issue_of
+
+    sender = Sender("a@example.com", "a", r"(x/\d+)?", "A", issue_pattern=r"(INCIDENT-\d+)?")
+    message = Message(
+        "m", "t", 1, datetime(2026, 11, 10, tzinfo=UTC), [], {"subject": "Disk is full"}, "", ["https://e.test"]
+    )
+    assert issue_of(message, sender, None) is None
+    assert alert_ref(message, sender) is None
+
+
+def test_a_filter_with_another_condition_does_not_cover_the_sender(
+    intake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hand-made filter for one subject labels only some of the sender's mail, so a sender-wide one is added."""
+    mailbox = FakeMailbox(intake)
+    mailbox.labels_by_name["Search Console"] = "Label_sc"
+    mailbox.sender_filters.append(mailbox._filter("f-sc", "sc-noreply@google.com", ("Label_sc",), only_from=False))
+    sources = _wired(intake, monkeypatch, mailbox, set())
+    view = sources.save_sources(_context(), [*sources.stored_rows({}), SEARCH_CONSOLE]).view
+    sc = [f.id for f in mailbox.sender_filters if f.sender == "sc-noreply@google.com"]
+    assert sc == ["f-sc", "f-sc-noreply@google.com"]
+    row = next(row for row in view.rows if row.values["address"] == "sc-noreply@google.com")
+    assert {check.name: check.ok for check in row.checks}["filter"] is True
+
+
+def test_removing_a_source_keeps_a_hand_made_filter_that_does_more(
+    intake: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Google Cloud's own filter also skips the inbox; deleting it would undo that, so it stays."""
+    mailbox = FakeMailbox(intake)
+    mailbox.sender_filters = [mailbox._filter("f-gcp", "alerting-noreply@google.com", (GCP_LABEL,), only_labels=False)]
+    sources = _wired(intake, monkeypatch, mailbox, set())
+    aikido = [row for row in sources.stored_rows({}) if row["source"] == "aikido"]
+    sources.save_sources(_context(), aikido)
+    assert mailbox.deleted == []
+
+
+def test_metadata_keeps_gmails_own_authentication_result(intake: Any) -> None:
+    """Gmail adds its verdict on top; a lower copy the sender wrote must not be the one read."""
+    recorded = json.loads((DATA / "message-metadata-search-console.json").read_text())
+    forged = {"name": "Authentication-Results", "value": "mx.google.com; dmarc=pass header.from=forged.test"}
+    recorded["payload"]["headers"].append(forged)
+    headers, _ = _client(intake, lambda request: httpx.Response(200, json=recorded)).metadata("1a1bf7e7a9bbe500")
+    assert "header.from=google.com" in headers["authentication-results"]

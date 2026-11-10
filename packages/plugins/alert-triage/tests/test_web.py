@@ -32,6 +32,7 @@ def test_a_redirect_is_reported_with_where_it_points():
         "status": 301,
         "location": "https://standardenvs.com/",
         "x_robots_tag": None,
+        "googlebot_allowed": None,  # its robots.txt redirects too, and redirects are never followed
     }
 
 
@@ -55,3 +56,17 @@ def test_a_url_that_is_not_a_public_web_page_is_refused(url: str, addresses: lis
     """Email text names the URL, so a private, loopback or link-local host is never read."""
     with pytest.raises(WebError):
         _client(addresses).status(url)
+
+
+def test_a_robots_txt_rule_that_blocks_googlebot_is_reported():
+    """Search Console's "Blocked by robots.txt" comes from the live file, which a meta tag does not show."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """robots.txt keeps Googlebot out of /private/; every page answers 200."""
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
+
+    client = WebClient(transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"])
+    assert client.status("https://standardenvs.com/private/a")["googlebot_allowed"] is False
+    assert client.status("https://standardenvs.com/")["googlebot_allowed"] is True

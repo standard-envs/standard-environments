@@ -90,7 +90,7 @@ def alert_ref(message: Message, sender: Sender) -> str | None:
         return None
     pattern = sender.ref_pattern
     found = (re.search(pattern, link) for link in message.links)
-    return next((match.group(1) for match in found if match), None)
+    return next((match.group(1) for match in found if match and match.group(1)), None)
 
 
 def issue_of(message: Message, sender: Sender, ref: str | None) -> str | None:
@@ -100,7 +100,7 @@ def issue_of(message: Message, sender: Sender, ref: str | None) -> str | None:
     value = ref
     if sender.issue_pattern:
         found = re.search(sender.issue_pattern, message.headers.get("subject", ""))
-        value = found.group(1).strip() if found else None
+        value = (found.group(1) or "").strip() if found else None  # an optional group may match nothing
     return f"{sender.source}:{value}" if value else None
 
 

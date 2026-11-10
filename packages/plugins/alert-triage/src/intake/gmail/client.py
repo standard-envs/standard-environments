@@ -32,6 +32,10 @@ class Filter:
     id: str
     sender: str
     add_label_ids: tuple[str, ...]
+    #: Whether `from` is its only condition, so it matches all of the sender's mail.
+    only_from: bool = True
+    #: Whether adding labels is all it does (no archiving, forwarding or removing labels).
+    only_labels: bool = True
 
 
 class HistoryExpired(GmailError):
@@ -277,7 +281,13 @@ class GmailClient:
         """Return the mailbox's filters that match on a sender address."""
         body = self._checked("GET", "/settings/filters")
         return [
-            Filter(raw["id"], raw["criteria"]["from"].lower(), tuple(raw.get("action", {}).get("addLabelIds", ())))
+            Filter(
+                raw["id"],
+                raw["criteria"]["from"].lower(),
+                tuple(raw.get("action", {}).get("addLabelIds", ())),
+                only_from=set(raw["criteria"]) == {"from"},
+                only_labels=set(raw.get("action", {})) <= {"addLabelIds"},
+            )
             for raw in body.get("filter", [])
             if raw.get("criteria", {}).get("from")
         ]
@@ -307,8 +317,7 @@ class GmailClient:
         """Return one message's From, Subject and Authentication-Results, and when it came."""
         names = ["From", "Subject", "Authentication-Results"]
         raw = self._checked("GET", f"/messages/{message_id}", params={"format": "metadata", "metadataHeaders": names})
-        headers = {item["name"].lower(): item["value"] for item in raw["payload"].get("headers", [])}
-        return headers, datetime.fromtimestamp(int(raw["internalDate"]) / 1000, UTC)
+        return _headers(raw["payload"]), datetime.fromtimestamp(int(raw["internalDate"]) / 1000, UTC)
 
     def raw_message(self, message_id: str) -> bytes:
         """Return one message's original RFC 822 bytes."""

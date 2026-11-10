@@ -7,12 +7,13 @@ import re
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from langchain_core.tools import BaseTool
 
 from ..layout import TRIAGE
 from .decision import TriageDecision
-from .gate import DECISION_FILE, LOCKED_COPIES_FILE
+from .gate import DECISION_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 
 PULL_TOOL = "pull_request_read"
 #: Goes at the top of the plan, which was written to justify changing nothing.
@@ -74,13 +75,42 @@ async def _pull_proves(decision: TriageDecision, tools: Sequence[BaseTool], repo
     return body.get("state") == "open" if decision.verdict == "duplicate" else bool(body.get("merged"))
 
 
+def _indexable(row: dict[str, Any]) -> bool:
+    """A 200 page whose canonical is itself (or unset) and that no robots rule keeps out of the index."""
+    rules = f"{row.get('robots') or ''} {row.get('x_robots_tag') or ''}".lower()
+    crawlable = row.get("googlebot_allowed") is not False
+    return row["status"] == 200 and row.get("canonical") in (None, row["url"]) and "noindex" not in rules and crawlable
+
+
+def _site_is_as_intended(out: Path, urls: Sequence[str], alert_text: str) -> bool:
+    """Whether every URL, on a host the alert names, was checked live and is indexable or redirects or
+    points its canonical to a checked URL that is, so the notice describes the site as designed."""
+    path = out / URL_CHECKS_FILE
+    text = alert_text.lower()
+    hosts = [(urlsplit(url).hostname or "").removeprefix("www.") for url in urls]
+    if not urls or not path.exists() or not all(host and _stands_alone(host, text, r"\w-") for host in hosts):
+        return False
+    checks = json.loads(path.read_text())
+    rows = [checks.get(url) for url in urls]
+    if any(row is None for row in rows):
+        return False
+    landing = {row["url"] for row in rows if row and _indexable(row)}
+    return bool(landing) and all(row["url"] in landing or _points_to(row) in landing for row in rows if row)
+
+
+def _points_to(row: dict[str, Any]) -> str | None:
+    """Where a checked URL sends a crawler: its redirect target, else its canonical link."""
+    return row.get("location") if row["status"] in (301, 302, 307, 308) else row.get("canonical")
+
+
 async def settle(
     decision: TriageDecision | None, out: Path, tools: Sequence[BaseTool], repo: str, ref: str, alert_text: str
 ) -> TriageDecision | None:
     """Return the decision to act on; an "already handled" verdict without proof becomes `real`."""
     if decision is None or decision.verdict == "real" or await _pull_proves(decision, tools, repo, ref):
         return decision
-    if decision.verdict == "already_fixed" and _scan_is_clean(out, decision.packages, alert_text):
+    proved = _scan_is_clean(out, decision.packages, alert_text) or _site_is_as_intended(out, decision.urls, alert_text)
+    if decision.verdict == "already_fixed" and proved:
         kept = decision.model_copy(update={"covered_by": None})
         (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))
         return kept
