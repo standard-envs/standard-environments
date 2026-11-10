@@ -39,6 +39,9 @@ RENAMES = (
 )
 
 
+# No IF EXISTS guard: 20261107 gives every database these exact names (the hash comes
+# from the name), and production held all six on 2026-11-10; a database without them
+# was edited by hand, and failing loudly there is right.
 def upgrade() -> None:
     """Rename each check; only the catalog changes, no row is read."""
     for old, new in RENAMES:
