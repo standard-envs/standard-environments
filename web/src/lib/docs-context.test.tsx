@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { createRef } from "react";
+import { createRef, type ReactNode } from "react";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { DocsProvider, useDocs } from "./docs-context";
@@ -511,6 +511,48 @@ it("pushes the target href when revealing a section on the same pathname with a 
   window.history.replaceState(null, "", "/settings?section=credentials");
   view.rerender(<DocsProvider><SectionSwitchWorkspace section="credentials" /></DocsProvider>);
   await waitFor(/** Wait for the revealed SettingsSurface credentials pane to receive focus. */ () => expect(document.querySelector('[data-docs-target="settings-credentials"]')).toHaveFocus());
+});
+
+/** A control that follows a guide on focus, the way the reader follows a focused target. */
+function FocusFollow({ slug, blockId, label }: { slug: string; blockId?: string; label: string }) {
+  const docs = useDocs();
+  return <button onFocus={/** Follow this guide in place of the reader. */ () => docs.select(slug, blockId, "replace")}>{label}</button>;
+}
+
+/** Show the selected guide beside app content in the workspace. */
+function FollowWorkspace({ children }: { children: ReactNode }) {
+  const docs = useDocs();
+  return <div data-docs-workspace><output>{docs.open ? docs.slug : "closed"}</output>{children}</div>;
+}
+
+it("writes no history while a Settings tab's navigation is pending and records the followed guide once it lands", /** Next discards a pending navigation when history is replaced. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
+  const view = render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  const replaceState = vi.spyOn(window.history, "replaceState");
+  try {
+    fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+    fireEvent.focusIn(screen.getByText("Follow credentials"));
+    expect(replaceState).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
+    window.history.pushState(null, "", "/settings");
+    view.rerender(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="credentials" /></FollowWorkspace></DocsProvider>);
+    expect(window.location.pathname + window.location.search).toBe("/settings?docs=settings-credentials&docsBlock=");
+    expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
+  } finally { replaceState.mockRestore(); }
+});
+
+it("ends the history hold when an intercepted link only jumps to a hash, writing the followed guide", /** A link that never navigates must not hold docs writes. */ async () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=guide&docsBlock=");
+  const rows = [{ name: "answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 10, modifiedAt: "2026-11-06T00:00:00Z", truncated: false }] as const;
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="results" blockId="score" label="Follow score" /><FocusFollow slug="results" blockId="other" label="Follow other" /><OutputLinkBoundary rows={rows}><a href="answer.md">Open output</a></OutputLinkBoundary></FollowWorkspace></DocsProvider>);
+  fireEvent.click(screen.getByText("Open output"));
+  fireEvent.focusIn(screen.getByText("Follow score"));
+  await waitFor(/** Wait for the hash jump to end the hold. */ () => expect(new URL(window.location.href).searchParams.get("docs")).toBe("results"));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("score");
+  expect(window.location.hash).toBe("#output-direct-answer-md");
+  fireEvent.focusIn(screen.getByText("Follow other"));
+  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("other");
 });
 
 it("resolves a visible section target with hostPaths as opening context when Docs opens", /** Open Docs at the active section binding even when the target has no contextNotice. */ () => {

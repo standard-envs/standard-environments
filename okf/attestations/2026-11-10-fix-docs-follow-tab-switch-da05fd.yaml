@@ -1,0 +1,13 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:04:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context section (Scroll to selection, opening context, reveal and follow rules) against select, restore(), followTarget and showInApp in web/src/lib/docs-context.tsx and the follow effect in web/src/components/docs/docs-reader.tsx; the rest of the note was not re-read."
+  details: "Following app context: while an in-app link click is still navigating, the provider writes no history and does not reread the guide from the old URL, then writes the selected guide once the app moves, because Next 16 discards a pending navigation when history is replaced."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:04:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs-rendering.md changed; the change holds the docs provider's history writes in web/src/lib/docs-context.tsx while an in-app link navigation is pending. Searched docs-authoring.md for follow, Scroll to selection, replaceState and docs-context: no matches. The rest of the note was not read."

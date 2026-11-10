@@ -118,6 +118,10 @@ With Follow enabled, reopening after focusing a different contextual control sel
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
 and manual selections take precedence over captured context. Programmatic reveal
 focus does not count as a new user context when the dock is reopened.
+While a click on an in-app link, such as a Settings tab, is still navigating, the provider
+writes no history and does not reread the guide from the old URL; once the app moves, it
+writes the selected guide into the new URL. Next discards a pending navigation when history
+is replaced, which is what kept Settings on its old tab when Follow was on.
 Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
 its target after the page loads, and Task QA reveals are offered only to admins.

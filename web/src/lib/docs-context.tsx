@@ -21,6 +21,23 @@ function preference(key: string): boolean {
   try { return localStorage.getItem(key) === "true"; } catch { return false; }
 }
 
+/** The app's own location: its path and query without the reader's `docs` and `docsBlock`. */
+function appLocation(url: URL): string {
+  const params = new URLSearchParams(url.search);
+  params.delete("docs"); params.delete("docsBlock");
+  const search = params.toString();
+  return search ? `${url.pathname}?${search}` : url.pathname;
+}
+
+/** Whether an ordinary click on an app link starts a navigation away from the current location. */
+function startsAppNavigation(event: MouseEvent): boolean {
+  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("[data-docs-workspace] a[href]") : null;
+  if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return false;
+  const url = new URL(link.href, window.location.href);
+  return url.origin === window.location.origin && appLocation(url) !== appLocation(new URL(window.location.href));
+}
+
 /** Keep a reveal on its initial route until it reaches the destination family. */
 function pendingPathAllowed(pathname: string, pending: { key: string; source: string; arrived: boolean }): boolean {
   return docsTargetHostsPath(pending.key, pathname) || (!pending.arrived && pathname === pending.source);
@@ -70,6 +87,17 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const initialized = useRef(false);
   const revealingFocus = useRef(false);
   const lastContext = useRef<DocsTargetKey | undefined>(undefined);
+  // Next discards a pending navigation when history is replaced, so no docs write runs until the app moves.
+  const navigatingFrom = useRef<string | undefined>(undefined);
+  const heldWrite = useRef<URL | undefined>(undefined);
+  const releaseHold = useCallback(/** End a navigation hold, writing its held guide when the click only jumped within the page. */ (replay: boolean) => {
+    const held = heldWrite.current;
+    navigatingFrom.current = undefined; heldWrite.current = undefined;
+    if (!held || !replay) return;
+    const url = new URL(window.location.href);
+    for (const name of ["docs", "docsBlock"]) url.searchParams.set(name, held.searchParams.get(name) ?? "");
+    window.history.replaceState(null, "", url);
+  }, []);
   const contextVersion = useRef(0);
   const closedContextVersion = useRef(0);
   const searchParams = useSearchParams();
@@ -117,12 +145,19 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
     url.searchParams.set("docsBlock", blockId ?? "");
+    if (historyMode === "replace" && navigatingFrom.current === appLocation(url)) { heldWrite.current = url; return; }
     if (historyMode === "replace") window.history.replaceState(null, "", url);
     else window.history.pushState(null, "", url);
   }, [setOpen]);
   useEffect(/** Restore the selected passage on navigation. */ () => {
     /** Restore a direct passage link or the user's previous layout. */
     function restore(event?: PopStateEvent) {
+      if (navigatingFrom.current !== undefined) {
+        // A popstate that keeps the app location is the click's own hash jump, so its held guide is written.
+        const stayed = navigatingFrom.current === appLocation(new URL(window.location.href));
+        if (stayed && event?.type !== "popstate") return;
+        releaseHold(stayed);
+      }
       const url = new URL(window.location.href);
       setOpeningTarget(/** Discard context captured on a different route. */ (previous) => previous && previous.pathname !== url.pathname ? undefined : previous);
       setFollowedTarget(/** Keep a followed target only while navigation reaches its host. */ (pending) => {
@@ -164,7 +199,20 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname]);
+  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, releaseHold]);
+  useEffect(/** Hold docs history writes while an app link's navigation is pending. */ () => {
+    /** Write the held guide after a hash-only jump, which starts no navigation. */
+    function hashJump() { releaseHold(true); }
+    /** Record the location an app link click is leaving, or end a hold on any other click. */
+    function noteNavigation(event: MouseEvent) {
+      if (startsAppNavigation(event)) navigatingFrom.current = appLocation(new URL(window.location.href));
+      else if (navigatingFrom.current !== undefined) releaseHold(false);
+    }
+    // Capture, so the hold exists before a page handler can jump to a hash in the same click.
+    document.addEventListener("click", noteNavigation, true);
+    window.addEventListener("hashchange", hashJump);
+    return /** Remove the registered event listeners. */ () => { document.removeEventListener("click", noteNavigation, true); window.removeEventListener("hashchange", hashJump); };
+  }, [releaseHold]);
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {
