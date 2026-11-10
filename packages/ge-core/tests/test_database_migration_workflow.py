@@ -1,12 +1,13 @@
 import json
 import os
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 import yaml
-from test_release_helpers_script import FAKE_GH
+from test_release_helpers_script import FAKE_GH, LAST_RELEASE
 
 ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"
@@ -217,6 +218,9 @@ def _decide(
     bin_dir.mkdir(exist_ok=True)
     (bin_dir / "gh").write_text(FAKE_GH)
     (bin_dir / "gh").chmod(0o755)
+    script = repo / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(LAST_RELEASE, script)
     listed = [{"id": len(runs) - i, "sha": sha} for i, (sha, _) in enumerate(runs)]
     (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
     for deployment, (_, state) in zip(listed, runs, strict=True):
@@ -266,6 +270,27 @@ def test_a_failed_run_never_counts_as_applied(
     runs = [(_sha(main, "migration"), "failure"), (_sha(main, "applied"), "success")]
 
     assert _decide(tmp_path, main, event, "migration", runs) == "migrate=true"
+
+
+def test_pending_reads_each_status_through_last_release() -> None:
+    """Pre-push review: which statuses count as applied is stated once, in
+    last-release.sh's `state_of`, so the scan cannot drift from Deploy's reading."""
+    text = WORKFLOW.read_text()
+    assert "infra/main-vm/last-release.sh state " in text
+    assert "/statuses" not in text
+
+
+@pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
+def test_a_run_github_marked_inactive_still_counts_as_applied(
+    tmp_path: Path, main: Path, event: str
+) -> None:
+    """2026-11-10: GitHub writes `inactive` only over a `success`, when a later success
+    in the environment retires it, so a retired run is still the applied one."""
+    # Review (pre-push), shown not a defect: the scan asks for `statuses?per_page=1`,
+    # which production answers with the newest status alone, as this fixture writes.
+    applied = [(_sha(main, "applied"), "inactive")]
+
+    assert _decide(tmp_path, main, event, "docs", applied) == "migrate=false"
 
 
 @pytest.mark.parametrize("event", ["workflow_dispatch", "workflow_run"])
