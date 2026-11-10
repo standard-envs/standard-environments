@@ -47,9 +47,13 @@ async def post_reply(
         async with httpx.AsyncClient(timeout=10.0, transport=transport) as http:
             (await http.post(url, json=body)).raise_for_status()
     except httpx.HTTPError as error:
-        logger.warning(
-            "slack reply failed: %s", scrub(f"{type(error).__name__}: {error}")
+        # The error's text carries the URL, which is the right to answer the press.
+        status_code = (
+            error.response.status_code
+            if isinstance(error, httpx.HTTPStatusError)
+            else None
         )
+        logger.warning("slack reply failed: %s %s", type(error).__name__, status_code)
         return False
     return True
 
@@ -118,5 +122,8 @@ async def slack_press(
             autoflush=SESSION_AUTOFLUSH,
             join_transaction_mode="create_savepoint",
         )
+        # Review note: a press lost to an API restart leaves the buttons in place and no
+        # reply, so the presser sees nothing happened and presses again; a durable queue
+        # for a one-admin button is not worth a new component.
         background.add_task(_answer, sessions, services, api, catalogs, root, press)
     return Response(status_code=status.HTTP_200_OK)

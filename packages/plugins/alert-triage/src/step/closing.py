@@ -60,4 +60,10 @@ def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | None]:
         logger.warning("gmail label failed: %s", redact(f"{type(error).__name__}: {error}"))
     if crash is not None:
         raise crash
-    return {"label": done.label, "pr_url": done.pr_url, "why": redact(done.why), "verdict": done.verdict}
+    return {
+        "label": done.label,
+        "pr_url": done.pr_url,
+        "why": redact(done.why),
+        "verdict": done.verdict,
+        "handled": done.handled,
+    }

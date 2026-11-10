@@ -95,9 +95,9 @@ def actor_files(world: World, patch: bytes | None = None, **outcome: Any) -> dic
     return files
 
 
-def run_after(world: World, outcome) -> None:
-    """Run the closing step's `after` on `outcome` in the world's context."""
-    step_module("step.closing").after(world.ctx, outcome)
+def run_after(world: World, outcome):  # noqa: ANN201
+    """Run the closing step's `after` on `outcome` in the world's context; its stored outcome."""
+    return step_module("step.closing").after(world.ctx, outcome)
 
 
 def test_a_fixers_patch_is_pushed_and_opened_as_a_ready_pull_request(world, seen):
@@ -151,9 +151,11 @@ def test_the_executor_rejecting_the_plan_ends_as_no_change_with_its_reasons(worl
     executor = world.report(
         "executor", {**actor_files(world), "validation.json": json.dumps({"verdict": "reject", "reasons": "unsafe"})}
     )
-    run_after(world, world.outcome(triage=triage, executor=executor))
+    stored = run_after(world, world.outcome(triage=triage, executor=executor))
     assert seen.labels == [("m-1", "triage/no-action")]
     assert seen.host.opened == [] and "No change: the executor rejected the plan: unsafe" in seen.slack[0]
+    # The model's own answer, so a later alert on the issue is not suppressed as handled.
+    assert stored["handled"] is False
 
 
 @pytest.mark.parametrize("actor", ["triage", "executor"])
@@ -168,9 +170,10 @@ def test_an_actor_that_changed_nothing_ends_as_no_change_with_its_note(world, se
     else:
         report = {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **files}
         roles = {"triage": world.report("triage", report)}
-    run_after(world, world.outcome(**roles))
+    stored = run_after(world, world.outcome(**roles))
     assert seen.labels == [("m-1", "triage/no-action")] and seen.host.opened == []
     assert "No change: the" in seen.slack[0] and "the grants already match the repository" in seen.slack[0]
+    assert stored["handled"] is False
 
 
 def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen):

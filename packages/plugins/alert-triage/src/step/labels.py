@@ -16,3 +16,5 @@ class Published:
     pr_url: str | None = None
     verdict: str | None = None
     level: str | None = None
+    #: False when the label rests on the model's own answer, so it never stops a later run.
+    handled: bool = True

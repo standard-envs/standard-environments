@@ -170,6 +170,8 @@ async def test_close_records_the_plugins_outcome_and_replaces_the_buttons(
 ) -> None:
     """The plugin's fields are merged into the stored outcome, with who pressed."""
     run = await _event_run(api_app, client, session)
+    run.status, run.ended_at = AnalysisStatus.FAILED, datetime.now(UTC)
+    await session.commit()
 
     response = await _send(client, _press(run, "close"))
 
@@ -206,6 +208,32 @@ async def test_run_again_launches_the_event_the_plugin_returned(
     assert answered[0][1]["replace_original"] is True
 
 
+async def test_a_close_on_a_run_still_being_filed_waits_for_its_result(
+    api_app, client, session, users, plugin_root, answered
+) -> None:
+    """Filing the result would overwrite a close made before it, so the press waits."""
+    run = await _event_run(api_app, client, session)
+
+    await _send(client, _press(run, "close"))
+
+    assert (await _event_row(session, run)).outcome is None
+    [(_, body)] = answered
+    assert body["replace_original"] is False and "still being filed" in body["text"]
+
+
+async def test_a_reply_slack_refuses_is_logged_without_its_url(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A press's `response_url` is the right to answer it, so it is never logged."""
+    url = "https://hooks.slack.com/actions/T0TEAM/1/secret-part"
+    refused = httpx.MockTransport(
+        lambda request: httpx.Response(404, text="expired_url")
+    )
+
+    assert await route.post_reply(url, {"text": "x"}, transport=refused) is False
+    assert "slack reply failed" in caplog.text and "secret-part" not in caplog.text
+
+
 async def test_run_again_on_a_run_still_being_filed_says_nothing_new_started(
     api_app, client, session, users, plugin_root, answered
 ) -> None:
@@ -219,7 +247,7 @@ async def test_run_again_on_a_run_still_being_filed_says_nothing_new_started(
     assert keys == {"m-1"}
     [(_, body)] = answered
     assert body["replace_original"] is False
-    assert "still running" in body["text"]
+    assert "still being filed" in body["text"]
     assert (await _event_row(session, run)).outcome is None
 
 

@@ -200,3 +200,10 @@
   status: pass
   method: "Re-read The Slack buttons section against plugin_slack.py (row lock, taken launch) and step/slack.py (section limit)."
   details: "Review round 1: press lock, Run again on a queued run, Slack section limit."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:32:30Z"
+  kind: reread
+  status: pass
+  method: "Re-read the endings, One issue one run table and Slack buttons sections against ending.py (handled=False on reject and no change), record.no_run_reason, slack_actions.on_slack and plugin_slack (presses wait for ended_at; reply logs omit the URL)."
+  details: "Review round 3: model-chosen no-change is not handled; presses wait for the run to end; response_url kept out of logs."

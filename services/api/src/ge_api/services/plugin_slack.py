@@ -150,6 +150,12 @@ async def answer_press(
     if found_row is None:
         return Reply("That run is gone.", done=False)
     row, ended_at = found_row
+    if ended_at is None:
+        # The buttons are posted before the result is filed, and filing would overwrite
+        # whatever a press records, so a press waits until the run has ended.
+        return Reply(
+            "This run is still being filed. Press again in a moment.", done=False
+        )
     context = TriggerContext(
         found.name,
         project,
@@ -185,7 +191,7 @@ async def answer_press(
             # A queued run of the issue (this one, still being filed) took the launch.
             return Reply(
                 f"Nothing new started: run {started.analysis_id} of this issue is "
-                "still running. Press again once it ends.",
+                "still being filed. Press again once it ends.",
                 done=False,
             )
     row.outcome = _kept(row.outcome, answer.outcome, press)

@@ -407,6 +407,18 @@ def test_an_issue_already_handled_starts_no_run(ingest, mailbox) -> None:
 
 
 @pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
+def test_a_no_change_the_model_chose_is_not_handled_and_retries_after_a_day(ingest, mailbox, ago, runs) -> None:
+    """Handled is decided by code: a run whose actor changed nothing or rejected the plan
+    is not proof, so the issue runs again after the retry window, not never."""
+    outcome = {"label": "triage/no-action", "pr_url": None, "why": "the triage changed nothing", "handled": False}
+    record = IssueRecord(False, datetime.now(UTC) - ago, outcome)
+
+    batch = ingest(_context(issues={AIKIDO_ISSUE: record}), [NOTICE])
+
+    assert bool(batch.events) is runs
+
+
+@pytest.mark.parametrize(("ago", "runs"), [(timedelta(hours=3), False), (timedelta(hours=25), True)])
 def test_a_failed_issue_tries_again_after_a_day(ingest, mailbox, ago, runs) -> None:
     """Every firing is not a new paid run; the next day's firing is."""
     record = IssueRecord(False, datetime.now(UTC) - ago, None)
@@ -672,6 +684,8 @@ def test_close_labels_the_email_no_action_and_takes_needs_you_off(on_slack, mail
     change = json.loads(modify.content)
     assert change["removeLabelIds"] == ["Label_needs_you"] and len(change["addLabelIds"]) == 1
     assert answer.outcome["label"] == "triage/no-action" and answer.event is None
+    # A person closed it, so it counts as handled for later alerts.
+    assert answer.outcome["handled"] is True
     assert "<@U0ADMIN01>" in answer.reply
 
 

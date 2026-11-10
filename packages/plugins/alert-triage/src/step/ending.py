@@ -82,9 +82,9 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
         return Published(NEEDS_YOU, "the run recorded no decision")
     chosen = route(decision, load_policy(GRAPH / "policy" / "complexity.toml"))
 
-    def done(label: str, why: str, url: str | None = None) -> Published:
+    def done(label: str, why: str, url: str | None = None, *, handled: bool = True) -> Published:
         """A Published that carries the verdict and the level code settled on."""
-        return Published(label, why, url, decision.verdict, chosen.level)
+        return Published(label, why, url, decision.verdict, chosen.level, handled)
 
     if chosen.needs_you:
         return done(NEEDS_YOU, chosen.why)
@@ -100,13 +100,15 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
         return done(NEEDS_YOU, "the executor recorded no verdict on the plan")
     # A rejected plan or an empty change is the actor's answer that nothing is warranted, not a breakage.
     if validation is not None and validation.verdict == "reject":
-        return done(NO_ACTION, f"the executor rejected the plan: {redact(validation.reasons)}")
+        return done(NO_ACTION, f"the executor rejected the plan: {redact(validation.reasons)}", handled=False)
     result = read_model(role, OUTCOME, Outcome)
     if result is None:
         return done(NEEDS_YOU, f"the {chosen.actor} wrote no outcome")
     if not result.changed:
         return done(
-            NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {redact(result.note)}" if result.note else "")
+            NO_ACTION,
+            f"the {chosen.actor} changed nothing" + (f": {redact(result.note)}" if result.note else ""),
+            handled=False,
         )
     if result.gate_ran and not result.gate_passed:
         return done(NEEDS_YOU, "the pre-push gate failed")

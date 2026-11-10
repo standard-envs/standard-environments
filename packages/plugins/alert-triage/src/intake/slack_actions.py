@@ -21,7 +21,9 @@ def on_slack(context: TriggerContext, press: SlackPress) -> SlackAnswer:
         with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
             gmail.label(message_id, NO_ACTION, remove=NEEDS_YOU)
         why = f"closed as no action from Slack by {press.user}"
-        return SlackAnswer(f"Closed as no action by <@{press.user}>.", outcome={"label": NO_ACTION, "why": why})
+        return SlackAnswer(
+            f"Closed as no action by <@{press.user}>.", outcome={"label": NO_ACTION, "why": why, "handled": True}
+        )
     if press.action == RUN_AGAIN:
         last = IssueRecord(False, press.ended_at, press.outcome, press.event_key)
         verdict = {**press.verdict, "history": past_attempts(last)}

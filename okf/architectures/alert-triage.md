@@ -94,13 +94,14 @@ A crash in `after` still labels the email and updates Slack, then fails the run.
 A `triage/needs-you` ending carries two buttons, **Run again** and **Close as no action**, each valued `{"plugin", "analysis_id"}`. Slack posts a press to `https://dev.standardenvs.com/api/slack/interactions`, which the web app relays unsigned-in (`web/src/proxy.ts` exempts that one path) to `POST /plugin-events/slack`. The API checks Slack's `v0` signature against `GE_API_SLACK_SIGNING_SECRET` (unset: 404) within a five-minute window, then hands the press to the function the manifest's `[slack] action` names (`src/intake:on_slack`), run in a thread as the Batch worker account:
 
 - Only the Slack user ids in `[slack] allowed_users` may press; anyone else gets a reply only they see, and the buttons stay.
-- **Close as no action** labels the email `triage/no-action`, takes `triage/needs-you` off it, and merges `{"label": "triage/no-action", "why": ...}` into the run's stored outcome, so "One issue, one run" treats the issue as handled.
+- **Close as no action** labels the email `triage/no-action`, takes `triage/needs-you` off it, and merges `{"label": "triage/no-action", "why": ..., "handled": true}` into the run's stored outcome (a person decided), so "One issue, one run" treats the issue as handled.
 - **Run again** returns a new event keyed `<message id>~again~<analysis id>` whose `history` says how the pressed run ended; the API launches it like a trigger's.
 - The API answers Slack's 200 before the plugin acts, since Slack shows the presser an error after 3 seconds; the plugin then runs on its own database session.
 - Every press is appended to the outcome's `slack_presses`, and the message is replaced through Slack's `response_url` with its text plus who did what. A reply Slack will not take is logged, not raised.
 - Run again carries when the pressed run ended (`SlackPress.ended_at`), so triage's history line names that date.
 - Presses on one run are answered one at a time (the event row is locked), so one press's write cannot undo another's. A repeat press is answered again: Run again's key is unique, so it returns the same run, and Close sets the same label.
-- Run again on a run still being filed starts nothing (a queued run of the issue takes the launch), so the presser hears that and keeps the buttons.
+- A press on a run that has not ended yet waits: the buttons are posted before the run's result is filed, and filing would overwrite what the press recorded, so the presser is told to press again in a moment and keeps the buttons. Run again whose launch goes to another queued run of the issue says so the same way.
+- A reply Slack refuses is logged by error type and status only, never with the `response_url`, which is itself the right to answer the press.
 - A needs-you section is cut to Slack's 3,000-character limit, so a long summary cannot lose the ending and its buttons.
 
 ## Gmail's watch
@@ -123,6 +124,7 @@ Alerts repeat: Google gives each firing a new incident id, and Aikido sends an o
 | nothing yet | starts a run |
 | a run is in progress, or another email in this batch names the issue | is labeled `triage/no-action` |
 | the last run ended `triage/no-action` with no pull request (a clean scan) | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run once a day, since a policy can fire again |
+| the last run ended `triage/no-action` because its actor changed nothing or rejected the plan (`handled: false` in the outcome: the model's own answer, not proof) | starts a run once a day, for every sender, so a prompt-injected "no change" cannot silence the issue |
 | its pull request, opened or found as covering the alert, is open | is labeled `triage/no-action` |
 | its pull request merged | Aikido: is labeled `triage/no-action`. Google Cloud: starts a run, since a policy firing after its fix merged is a new problem (`merged_is_handled`) |
 | its pull request closed unmerged | starts a run |
