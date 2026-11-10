@@ -7900,7 +7900,7 @@ async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
         json={
             "provider": "openrouter",
             "kind": "api_key",
-            "label": "route key",
+            "label": "route_key",
             "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
         },
         headers=as_user("dev-contributor"),
