@@ -14,6 +14,7 @@ from ge_core.models.model_providers import (
     MODEL_PROVIDERS,
     CatalogSource,
     JudgeSelector,
+    ModelProvider,
     ModelSurface,
 )
 from ge_core.models.model_shapes import (
@@ -117,23 +118,25 @@ def _pairing_branches() -> str:
     return "\n                OR ".join(branches)
 
 
-def _paired_effort_judges() -> list:
+def _paired_effort_judges() -> list[ModelProvider]:
     """CLI judges whose level selector needs only its own judge and a model."""
     return [p for p in _cli_judges() if p.effort_env and not p.effort_required]
 
 
-def _effort_variable(provider) -> str:
+def _effort_variable(provider: ModelProvider) -> str:
     """The plpgsql variable holding *provider*'s level selector."""
     return f"{provider.id.replace('-', '_')}_effort_value"
 
 
 def _effort_declarations() -> str:
+    """The trigger's `DECLARE` lines: one variable per judge level selector."""
     return "".join(
         f"    {_effort_variable(p)} text;\n" for p in _paired_effort_judges()
     ) + ("    model_judge_effort_value text;\n" if _routed_effort() else "")
 
 
 def _effort_selects() -> str:
+    """The trigger's reads of each judge level selector for the candidate job."""
     selects = [
         f"        SELECT value INTO {_effort_variable(p)} FROM job_env\n"
         f"            WHERE job_id = candidate_job_id AND name = '{p.effort_env}';\n"

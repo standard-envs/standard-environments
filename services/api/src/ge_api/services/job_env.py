@@ -33,6 +33,7 @@ from collections.abc import Mapping
 from ge_api.db.tables import JobEnv
 from ge_core.models.job_env import (
     JOB_ENV_SELECTOR_NAMES,
+    JOB_ENV_SELECTOR_RULES,
     JOB_ENV_SELECTOR_VALUES,
     is_approved_job_env_selector,
     refused_job_env_selector_names,
@@ -70,11 +71,7 @@ def build_job_env(env: Mapping[str, str] | None) -> list[JobEnv]:
         names = ", ".join(sorted(refused))
         raise JobEnvRefused(
             "job environment contains an unsupported selector combination: "
-            f"{names}; REWARDKIT_MODEL must be a value reviewed for the named "
-            "REWARDKIT_JUDGE backend; CODEX_MODEL_EFFORT requires a selected "
-            "Codex model, and AGY_MODEL_EFFORT pairs only with "
-            "REWARDKIT_JUDGE=agy and that slug's measured effort (required "
-            "for effort-tiered agy slugs)"
+            f"{names}; approved values: {JOB_ENV_SELECTOR_RULES}"
         )
 
     rows: list[JobEnv] = []

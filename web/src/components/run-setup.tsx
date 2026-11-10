@@ -33,6 +33,7 @@ import {
   judgeConfigurationRefusal,
   judgeRouteRefusal,
   defaultJudgeLevel,
+  judgeLevel,
   judgeLevels,
   selectPreferredCredential,
   startConfiguredRun,
@@ -774,7 +775,7 @@ export function useJudgeSetup(devUserId: string) {
   const queryClient = useQueryClient();
   const [judgeBackend, setJudgeBackend] = useState("");
   const [judgeModel, setJudgeModel] = useState("");
-  const [judgeEffort, setJudgeEffort] = useState("");
+  const [judgeEffortChoice, setJudgeEffort] = useState("");
   const [judgeCredentialChoice, setJudgeCredentialChoice] = useState<
     string | null
   >(null);
@@ -811,6 +812,12 @@ export function useJudgeSetup(devUserId: string) {
   // The picked credential's own listing, so a refused sibling key cannot hide it.
   const selectedCatalog = useJudgeCatalog(devUserId, judgeCredentialId);
   const judgeSources = selectedCatalog.data ?? catalogSources;
+  // Every reader (the control, a summary, the request) sees the level the judge runs at.
+  const judgeEffort = judgeLevel(
+    judgeSources.find((source) => source.id === judgeBackend),
+    judgeModel,
+    judgeEffortChoice,
+  );
   const setJudgeCredentialId = useCallback((credentialId: string) => {
     setJudgeCredentialChoice(credentialId);
   }, []);

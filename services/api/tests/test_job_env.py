@@ -39,6 +39,22 @@ def test_cheaperinference_judge_route_never_pairs_with_rewardkit_model() -> None
         )
 
 
+def test_a_refused_judge_level_names_every_level_selector_rule() -> None:
+    """A routed level beside a CLI judge is refused with the rules for each selector."""
+    with pytest.raises(JobEnvRefused) as refused:
+        build_job_env(
+            {
+                "REWARDKIT_JUDGE": "claude-code",
+                "REWARDKIT_MODEL": "claude-haiku-5-5",
+                "REWARDKIT_JUDGE_EFFORT": "medium",
+            }
+        )
+    message = str(refused.value)
+    assert "unsupported selector combination: REWARDKIT_JUDGE_EFFORT;" in message
+    assert "CLAUDE_CODE_MODEL_EFFORT=" in message
+    assert "REWARDKIT_JUDGE_EFFORT sets a provider LLM judge's level" in message
+
+
 _AGY_CASES = [
     ("gemini-3.8-flash", "high", True),
     ("gemini-3.8-flash", None, False),

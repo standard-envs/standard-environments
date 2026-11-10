@@ -15835,6 +15835,17 @@
             "title": "Credential Required",
             "type": "boolean"
           },
+          "default_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Effort"
+          },
           "disabled_reason": {
             "anyOf": [
               {
@@ -17817,7 +17828,7 @@
       },
       "OpenRouterJudgeJobEnvSelectors": {
         "additionalProperties": false,
-        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT sets its level.",
+        "description": "A provider LLM judge: `openrouter/<vendor>/<model>` goes to rewardkit's\nLLMJudge (litellm routing -- the same consumer as its shipped default).\nTakes no REWARDKIT_MODEL, the route IS the model pick; REWARDKIT_JUDGE_EFFORT\nsets its level.",
         "properties": {
           "REWARDKIT_JUDGE": {
             "title": "Rewardkit Judge",

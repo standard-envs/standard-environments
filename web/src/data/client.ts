@@ -930,6 +930,7 @@ const judgeSourceWireSchema = z.object({
   disabled_reason: z.string().nullable().optional(),
   effort_selector: z.string().min(1).nullable().optional(),
   effort_values: z.array(z.string()).default([]),
+  default_effort: z.string().min(1).nullable().optional(),
 });
 
 const judgeCatalogWireSchema = z.object({
@@ -961,8 +962,11 @@ export interface JudgeSourceCatalog {
   readonly disabledReason?: string;
   /** The env selector carrying this judge's level; absent when it takes none. */
   readonly effortSelector?: string;
-  /** Every level that selector may carry; a model listing its own narrows them. */
+  /** The levels a model listing none of its own runs at; empty for agy, whose slugs
+   *  carry theirs. */
   readonly effortValues?: readonly string[];
+  /** The level a launch naming none gives this judge, where its model takes it. */
+  readonly defaultEffort?: string;
 }
 
 /** Every judge source with its models and metadata, from the provider table
@@ -1005,6 +1009,7 @@ export async function fetchJudgeCatalog(
       : {}),
     ...(source.effort_selector ? { effortSelector: source.effort_selector } : {}),
     effortValues: source.effort_values,
+    ...(source.default_effort ? { defaultEffort: source.default_effort } : {}),
   }));
 }
 

@@ -377,6 +377,12 @@ class ModelProvider:
         return self.effort_values if self.judge_effort_env else frozenset()
 
     @property
+    def judge_unlisted_levels(self) -> frozenset[str]:
+        """The levels a judge model whose catalog lists none of its own runs at:
+        the row's whole set, or none on a CLI whose slugs carry their own tier."""
+        return frozenset() if self.effort_required else self.judge_effort_values
+
+    @property
     def own_key_judge_prefix(self) -> str | None:
         """The ``<prefix>`` of a judge on the caller's own API key; ``None`` when the
         gateway cannot call this row's provider with one."""

@@ -60,7 +60,13 @@ async def test_judges_endpoint_serves_every_judge_row_with_metadata(
         # Every judge but a self-hosted endpoint names the selector carrying its level.
         assert (provider.judge_effort_env is None) is (provider.id == "self-hosted")
         assert row["effort_selector"] == provider.judge_effort_env
-        assert row["effort_values"] == sorted(provider.judge_effort_values)
+        # agy's slugs carry their own tier, so a slug listing none takes no level.
+        assert row["effort_values"] == (
+            [] if provider.id == "agy" else sorted(provider.judge_effort_values)
+        )
+        assert row["default_effort"] == (
+            "medium" if provider.judge_effort_env else None
+        )
         if provider.catalog_source is CatalogSource.FROZEN_PROBED:
             assert {model["slug"] for model in row["models"]} == provider.model_values
             assert row["state"] == "static"

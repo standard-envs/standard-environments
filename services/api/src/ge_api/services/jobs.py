@@ -3677,6 +3677,10 @@ async def submit_task_job(
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
         normalized_targets = selection.targets
+    # Review 2026-11-10: defaulting before the own-key rewrite is safe; every rewrite
+    # keeps its row and level selector, and the stored row is checked after it. Regrades
+    # and added judges get the default in `regrade_env`, and a run group's env snapshot
+    # is read from these child jobs.
     env = _judge_key_through_gateway(
         with_default_judge_effort(env),
         judge_credential_id=judge_credential_id,

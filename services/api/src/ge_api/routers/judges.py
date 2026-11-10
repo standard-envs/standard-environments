@@ -36,7 +36,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
     judge_billed_by_platform_gateway,
 )
-from ge_core.models.model_shapes import OWN_KEY_JUDGE_WRAPPER
+from ge_core.models.model_shapes import DEFAULT_JUDGE_EFFORT, OWN_KEY_JUDGE_WRAPPER
 from ge_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -74,10 +74,12 @@ class JudgeSourceRead(BaseModel):
     #: The stored kinds this row can run on, so an API-key row lists API keys only.
     credential_kinds: list[CredentialKind] = []
     disabled_reason: str | None = None
-    #: The env selector carrying this judge's level, and every level it may carry;
-    #: a model that lists its own levels narrows them (`JudgeModelRead.efforts`).
+    #: The env selector carrying this judge's level, and the levels a model whose own
+    #: `JudgeModelRead.efforts` is empty runs at (none on agy: its slugs carry theirs).
     effort_selector: str | None = None
     effort_values: list[str] = []
+    #: The level a launch that names none gives this judge, where its model takes it.
+    default_effort: str | None = None
 
 
 class JudgeCatalogRead(BaseModel):
@@ -289,7 +291,10 @@ async def judge_model_catalogs(
                 ),
                 credential_kinds=list(provider.credential_kinds),
                 effort_selector=provider.judge_effort_env,
-                effort_values=sorted(provider.judge_effort_values),
+                effort_values=sorted(provider.judge_unlisted_levels),
+                default_effort=(
+                    DEFAULT_JUDGE_EFFORT if provider.judge_effort_env else None
+                ),
                 disabled_reason=_disabled_reason(
                     provider,
                     owners_only=provider.id in owners_judges

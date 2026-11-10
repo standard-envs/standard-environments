@@ -44,6 +44,7 @@ __all__ = [
     "CODEX_JUDGE_MODEL_PATTERN",
     "JOB_ENV_SELECTOR_HELP",
     "JOB_ENV_SELECTOR_NAMES",
+    "JOB_ENV_SELECTOR_RULES",
     "JOB_ENV_SELECTOR_VALUES",
     "JUDGE_MODEL_VALUES",
     "OPENROUTER_JUDGE_ROUTE_PATTERN",
@@ -195,6 +196,9 @@ def with_default_judge_effort(env: Mapping[str, str] | None) -> dict[str, str] |
     (principal, 2026-11-10); otherwise *env* is returned unchanged."""
     if env is None:
         return None
+    # Review 2026-11-10: `medium` is no new level. The pinned Reward Kit already sent
+    # its rubric default `medium` to routed judges, and every production codex catalog
+    # model lists `medium`; a judge whose levels lack it is left unchanged.
     selector = effort_selector(env.get("REWARDKIT_JUDGE"))
     if (
         selector is None
@@ -205,8 +209,9 @@ def with_default_judge_effort(env: Mapping[str, str] | None) -> dict[str, str] |
     return {**env, selector: DEFAULT_JUDGE_EFFORT}
 
 
-JOB_ENV_SELECTOR_HELP = (
-    "Per-job selector, repeatable. Approved values: REWARDKIT_JUDGE="
+#: What each selector admits, for the CLI's help and the API's refusal alike.
+JOB_ENV_SELECTOR_RULES = (
+    "REWARDKIT_JUDGE="
     "codex|claude-code|agy for a CLI judge, or openrouter/<vendor>/<model> "
     "for a provider LLM judge, or openai/byok/<provider>/<model> for a judge on "
     "a saved API key; REWARDKIT_MODEL must name a value reviewed for "
@@ -218,9 +223,12 @@ JOB_ENV_SELECTOR_HELP = (
     "claude-code one; AGY_MODEL_EFFORT=low|medium|high pairs only with "
     "REWARDKIT_JUDGE=agy "
     "and the slug's measured effort, and is required for effort-tiered agy "
-    "slugs; REWARDKIT_JUDGE_EFFORT=none|minimal|low|medium|high|xhigh sets a "
-    "provider LLM judge's level. A judge that takes a level and names none runs "
-    "at medium."
+    "slugs; REWARDKIT_JUDGE_EFFORT sets a provider LLM judge's level "
+    "(none|minimal|low|medium|high|xhigh). A judge that takes a level and names "
+    f"none runs at {DEFAULT_JUDGE_EFFORT}."
+)
+JOB_ENV_SELECTOR_HELP = (
+    f"Per-job selector, repeatable. Approved values: {JOB_ENV_SELECTOR_RULES}"
 )
 
 

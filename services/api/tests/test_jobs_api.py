@@ -5125,9 +5125,11 @@ async def test_grading_retry_applies_requested_judge_selectors(
     assert response.status_code == 202, response.text
     replacement = await session.get(JobSubmission, response.json()["job_id"])
     assert replacement is not None
+    # A regrade that picks a judge naming no level runs it at medium (2026-11-10).
     assert {row.name: row.value for row in replacement.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.4",
+        "CODEX_MODEL_EFFORT": "medium",
     }
     assert {row.name: row.value for row in source.env} == {"REWARDKIT_JUDGE": "codex"}
     assert replacement.credential_for(CredentialRole.JUDGE) == UUID(credential)
@@ -6596,9 +6598,11 @@ async def test_regrading_a_replacement_keeps_its_own_judge(
     again = await session.get(JobSubmission, second.json()["job_id"])
     assert again is not None
     assert again.retry_of_trial_id == trial.trial_id
+    # The inherited judge keeps the level the replacement stored with it.
     assert {row.name: row.value for row in again.env} == {
         "REWARDKIT_JUDGE": "codex",
         "REWARDKIT_MODEL": "gpt-5.4",
+        "CODEX_MODEL_EFFORT": "medium",
     }
     assert again.credential_for(CredentialRole.JUDGE) == UUID(credential)
     assert again.source_evidence_digest == replacement.source_evidence_digest

@@ -811,8 +811,11 @@ its judge keeps the rows it stored, and a judge whose levels lack `medium` (an a
 names its own tier) is left as it was. A judge's levels are its model's own where the catalog
 lists them, else its row's (`judge_effort_values`). LiteLLM's `max` is never offered, since the
 pinned LiteLLM runs it as `xhigh`. The launcher shows a judge effort on every judge that takes
-a level, from the `effort_selector` and `effort_values` that `/judges/models` serves; it starts
-at `medium`, else the model's default, and has no unset choice. A run records its judge's level
+a level, from what `/judges/models` serves: `effort_selector`, `effort_values` for a model that
+lists no levels of its own (`judge_unlisted_levels`, empty on agy, whose slugs carry their tier)
+and `default_effort`. It starts at `default_effort` (`medium`), else the model's default, and has
+no unset choice. `useJudgeSetup` returns the level the control shows, and a picked level that a
+catalog refresh removes still refuses the launch. A run records its judge's level
 as `judge.effort` in its evaluation config. Runs from before this keep `provider_default`:
 nothing was backfilled, and the round digest leaves the judge out, so no configuration splits.
 A launch that names no judge level is never refused for it. A launch naming a level its judge

@@ -34,6 +34,14 @@ def test_every_judge_row_names_the_selector_carrying_its_level() -> None:
     assert all(p.judge_effort_values for p in judges if p.judge_effort_env)
 
 
+def test_a_slug_tiered_judge_offers_no_levels_to_a_model_listing_none() -> None:
+    """agy's slugs carry their tier, so one with none (a Claude slug) takes no level."""
+    agy, codex = MODEL_PROVIDERS["agy"], MODEL_PROVIDERS["codex"]
+    assert agy.efforts_for_slug("claude-sonnet-4-6") == frozenset()
+    assert agy.judge_unlisted_levels == frozenset()
+    assert codex.judge_unlisted_levels == codex.judge_effort_values
+
+
 @pytest.mark.parametrize(
     ("env", "selector"),
     [

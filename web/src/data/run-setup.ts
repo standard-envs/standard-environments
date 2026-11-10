@@ -38,8 +38,8 @@ export function judgeLevels(
   return listed.length ? listed : (source.effortValues ?? []);
 }
 
-/** The level a judge starts at: medium (2026-11-10), else the model's default,
- *  else the model's first level. */
+/** The level a judge starts at: the catalog's default (medium, 2026-11-10), else the
+ *  model's default, else the model's first level. */
 export function defaultJudgeLevel(
   source: JudgeSourceCatalog | undefined,
   model: string,
@@ -47,8 +47,20 @@ export function defaultJudgeLevel(
   const levels = judgeLevels(source, model);
   const modelDefault = source?.models.find((candidate) => candidate.slug === model)
     ?.defaultEffort;
-  if (levels.includes("medium")) return "medium";
-  return modelDefault && levels.includes(modelDefault) ? modelDefault : (levels[0] ?? "");
+  for (const level of [source?.defaultEffort, modelDefault]) {
+    if (level && levels.includes(level)) return level;
+  }
+  return levels[0] ?? "";
+}
+
+/** The level a judge runs at: the one picked, kept even when a refresh removes it so
+ *  launch refuses it, else the judge's starting level. */
+export function judgeLevel(
+  source: JudgeSourceCatalog | undefined,
+  model: string,
+  picked: string,
+): string {
+  return picked || defaultJudgeLevel(source, model);
 }
 
 export function judgeEnvironment(
@@ -153,7 +165,7 @@ export function judgeConfigurationRefusal(
   if (!model) return "Choose a judge model.";
   const selectedModel = source.models.find((candidate) => candidate.slug === model);
   if (!selectedModel) return "The selected judge model is no longer available.";
-  if (effort && !selectedModel.efforts.includes(effort)) {
+  if (effort && !judgeLevels(source, model).includes(effort)) {
     return "The selected judge effort is no longer available.";
   }
   if (credentialId || !source.credentialRequired) return null;
