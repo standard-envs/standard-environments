@@ -180,11 +180,11 @@ async def test_idempotent_append_and_real_private_save_complete_without_deadlock
     ready, proceed = asyncio.Event(), asyncio.Event()
     real_repoint = private_versions.repoint_members
 
-    async def gated_repoint(session, owner_id, old, new):
+    async def gated_repoint(session, owner_id, old, new, *, keep=()):
         """Pause after minting under the task lock, before taking benchmark locks."""
         ready.set()
         await proceed.wait()
-        await real_repoint(session, owner_id, old, new)
+        await real_repoint(session, owner_id, old, new, keep=keep)
 
     monkeypatch.setattr(private_versions, "repoint_members", gated_repoint)
     async with factory() as saving, factory() as appending, factory() as observer:
