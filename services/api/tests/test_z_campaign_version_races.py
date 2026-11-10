@@ -24,6 +24,7 @@ from ge_api.db.tables import (
 )
 from ge_api.schemas import RunGroupLaunchRequest
 from ge_api.services.bundles import ingest_bundle
+from ge_api.services.campaign_cells import follow_new_versions, open_cell
 from ge_api.services.campaigns import CampaignSource, _hold_open, _Join, _pinned
 from ge_api.services.private_versions import follow_pushed_version
 from ge_api.testing import API_ROOT, write_bundle
@@ -40,7 +41,7 @@ async def race_sessions(database_url: str) -> AsyncIterator[async_sessionmaker]:
     from alembic import command
     from alembic.config import Config
 
-    name = f"ge_campaign_race_{uuid4().hex}"
+    name = f"ge_test_campaign_race_{uuid4().hex}"
     source = sa.engine.make_url(database_url)
     admin = create_async_engine(
         source.set(database="postgres"),
@@ -160,16 +161,18 @@ def _join(campaign_id: UUID, benchmark_id: UUID) -> _Join:
     )
 
 
-async def _waits_on_a_lock(observer: AsyncSession, pid: int) -> bool:
-    """Whether backend *pid* is waiting on a lock, within about a second."""
-    for _ in range(100):
-        wait = await observer.scalar(
-            sa.text("SELECT wait_event_type FROM pg_stat_activity WHERE pid = :pid"),
-            {"pid": pid},
-        )
-        if wait == "Lock":
-            return True
-        await asyncio.sleep(0.01)
+async def _fails_on_a_held_lock(session: AsyncSession, step) -> bool:
+    """Whether *step* on *session* hits a lock another connection holds, waiting at
+    most a third of a second for it; the session is rolled back either way."""
+    await session.execute(sa.text("SET LOCAL lock_timeout = '300ms'"))
+    try:
+        await step()
+    except sa.exc.DBAPIError as exc:
+        if "lock timeout" not in str(exc):
+            raise
+        return True
+    finally:
+        await session.rollback()
     return False
 
 
@@ -199,23 +202,16 @@ async def test_a_push_waits_for_a_join_holding_the_campaign(
     campaign_id, benchmark_id, tasks = await _community(
         race_sessions, bundle_storage, tmp_path, "open", pinned=True
     )
-    async with (
-        race_sessions() as join,
-        race_sessions() as push,
-        race_sessions() as seen,
-    ):
+    async with race_sessions() as join, race_sessions() as push:
         await _hold_open(join, _join(campaign_id, benchmark_id))
-        pid = await push.scalar(sa.text("SELECT pg_backend_pid()"))
-        pushing = asyncio.create_task(_push(push, bundle_storage, tmp_path))
-        try:
-            assert await _waits_on_a_lock(seen, pid), (
-                "the push never waited for the join"
-            )
-        finally:
-            await join.commit()
-        fixed = await pushing
+        blocked = await _fails_on_a_held_lock(
+            push, lambda: _push(push, bundle_storage, tmp_path)
+        )
+        await join.commit()
+        assert blocked, "the push never waited for the join"
+        fixed = await _push(push, bundle_storage, tmp_path)
         await push.commit()
-        assert await _tiles(seen, campaign_id) == [
+        assert await _tiles(push, campaign_id) == [
             (fixed.task_id, "open"),
             (tasks[1].task_id, "open"),
         ]
@@ -229,25 +225,57 @@ async def test_a_start_pins_after_a_push_moving_its_members(
     campaign_id, benchmark_id, tasks = await _community(
         race_sessions, bundle_storage, tmp_path, "starting", pinned=False
     )
-    async with (
-        race_sessions() as push,
-        race_sessions() as start,
-        race_sessions() as seen,
-    ):
+    join = _join(campaign_id, benchmark_id)
+    async with race_sessions() as push, race_sessions() as start:
         fixed = await _push(push, bundle_storage, tmp_path)
-        pid = await start.scalar(sa.text("SELECT pg_backend_pid()"))
-        pinning = asyncio.create_task(
-            _pinned(start, _join(campaign_id, benchmark_id), benchmark_id)
+        blocked = await _fails_on_a_held_lock(
+            start, lambda: _pinned(start, join, benchmark_id)
         )
-        try:
-            assert await _waits_on_a_lock(seen, pid), (
-                "the pin never waited for the push"
-            )
-        finally:
-            await push.commit()
-        await pinning
+        await push.commit()
+        assert blocked, "the pin never waited for the push"
+        await _pinned(start, join, benchmark_id)
         await start.commit()
-        assert await _tiles(seen, campaign_id) == [
+        assert await _tiles(start, campaign_id) == [
             (fixed.task_id, "open"),
             (tasks[1].task_id, "open"),
         ]
+
+
+async def test_a_reopened_tile_takes_no_lock_a_push_holds(
+    race_sessions, bundle_storage, tmp_path
+) -> None:
+    """A task given back while a push holds its campaign is reopened without waiting:
+    a reopen locks its tile before any campaign lock, the reverse of a push's order."""
+    campaign_id, benchmark_id, tasks = await _community(
+        race_sessions, bundle_storage, tmp_path, "open", pinned=True
+    )
+    async with race_sessions() as setup:
+        await setup.execute(
+            sa.update(CampaignTask)
+            .where(CampaignTask.task_id == tasks[1].task_id)
+            .values(
+                state="claimed",
+                contributor_user_id=ADMIN.user_id,
+                claimed_at=datetime.now(UTC),
+            )
+        )
+        await setup.commit()
+    tile = (campaign_id, tasks[1].task_id)
+
+    async def reopen() -> None:
+        """Give the claimed task back as the reconcile frees an abandoned claim."""
+        await reopening.execute(
+            sa.update(CampaignTask)
+            .where(
+                CampaignTask.campaign_id == campaign_id,
+                CampaignTask.task_id == tasks[1].task_id,
+            )
+            .values(**open_cell(datetime.now(UTC)))
+        )
+        await follow_new_versions(reopening, [tile])
+
+    async with race_sessions() as push, race_sessions() as reopening:
+        await _push(push, bundle_storage, tmp_path)
+        blocked = await _fails_on_a_held_lock(reopening, reopen)
+        await push.rollback()
+        assert not blocked, "the reopen waited on the push's campaign lock"

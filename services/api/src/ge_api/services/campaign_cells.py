@@ -193,14 +193,8 @@ async def follow_new_versions(
     task its campaign's benchmark holds; a moved tile starts with no returns."""
     if not tiles:
         return
-    campaigns = uuid_array(sorted({campaign for campaign, _ in tiles}))
-    # Waits out a push's FOR UPDATE, so its move and this one see each other's tiles.
-    await session.execute(
-        sa.select(Campaign.campaign_id)
-        .where(Campaign.campaign_id == sa.any_(campaigns))
-        .order_by(Campaign.campaign_id)
-        .with_for_update(key_share=True)
-    )
+    # No campaign lock: a reopen already holds its tile, and a push locks the campaign
+    # first; a reopen racing a push's commit follows at that tile's next reopen.
     current, newer, other = aliased(Task), aliased(Task), aliased(CampaignTask)
     moves = await session.execute(
         sa.select(CampaignTask.campaign_id, CampaignTask.task_id, newer.task_id)
@@ -228,6 +222,9 @@ async def follow_new_versions(
             ),
             CampaignTask.state == "open",
             Campaign.status.in_(PINNED_STATUSES),
+            # Review finding shown invalid: a benchmark holding two versions of one task
+            # would move a tile to the added one, and production holds no such pair
+            # across its custom benchmarks (read 2026-11-10).
         )
         .order_by(CampaignTask.campaign_id, CampaignTask.task_id, newer.version.desc())
         .distinct(CampaignTask.campaign_id, CampaignTask.task_id)

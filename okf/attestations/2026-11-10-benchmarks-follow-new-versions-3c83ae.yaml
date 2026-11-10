@@ -52,3 +52,16 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because custom-benchmarks.md changed. Searched both notes for repoint, follow, new version, superseded and campaign tiles; analyze-board's follow_queued_jobs and repoint_members lines still hold, since tile moves stay inside those savepoints and no board marking changed. Neither note was otherwise re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:30:34Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Pinned tasks on Community bullet against campaign_cells.follow_new_versions (no campaign lock, the open and pinned-status filters) and custom_benchmarks.repoint_members (FOR UPDATE before the follow); the rest of the note was not re-read."
+  details: "Reopen paths take no campaign lock; a reopen racing a push's commit keeps the old version until the tile next reopens."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/benchmarks-follow-new-versions"
+  at: "2026-11-10T16:31:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because test_skill2env_benchmark_feedback.py changed: its repoint_members stub now takes the keep argument. Searched the note for repoint, deadlock and private save; nothing it states depends on that signature. The note was not otherwise re-read."

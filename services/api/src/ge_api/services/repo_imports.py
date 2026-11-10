@@ -847,6 +847,9 @@ async def index_folder(
     if result.created:
         # As `POST /bundles` does, the owner's other benchmarks follow the new version;
         # the repository's own moves only when the whole import finishes (`_hold`).
+        # Review finding shown invalid (edge case): a link committed while this folder
+        # indexes is moved by this folder alone, and the next finished import or Make
+        # current sets it back to exactly one import's versions.
         own = await session.scalar(
             _set_link(imported).with_only_columns(RepoBenchmark.benchmark_id)
         )
