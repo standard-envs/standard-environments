@@ -8,7 +8,7 @@ import test from 'node:test';
 import {LogContext} from '@rocicorp/logger';
 import postgres from 'postgres';
 import {pgClient} from '../node_modules/@rocicorp/zero/out/zero-cache/src/types/pg.js';
-import {cloudSqlEnvironment} from '../src/config.ts';
+import {cloudSqlEnvironment, cloudSqlIpType} from '../src/config.ts';
 
 test('the pinned driver selects the connector Unix socket for every Zero database', async t => {
   const environment = cloudSqlEnvironment('/run/ge-zero', 'zero@example.iam', 'ge');
@@ -62,4 +62,11 @@ test('the actual Zero socket factory reaches the private connector socket', asyn
   } finally {
     await sql.end();
   }
+});
+
+test('the connector dials the private address only when the environment says so', () => {
+  assert.equal(cloudSqlIpType({}), 'PUBLIC');
+  assert.equal(cloudSqlIpType({GE_API_CLOUD_SQL_IP_TYPE: 'public'}), 'PUBLIC');
+  assert.equal(cloudSqlIpType({GE_API_CLOUD_SQL_IP_TYPE: 'private'}), 'PRIVATE');
+  assert.throws(() => cloudSqlIpType({GE_API_CLOUD_SQL_IP_TYPE: 'psc'}), /public or private/);
 });

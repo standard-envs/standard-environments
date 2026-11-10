@@ -273,7 +273,12 @@ refuses gcpbatch gateway runs at submit and at claim, naming this env key.
 
 ## 5. Size and cost
 
-Idle: one warm instance with CPU billed only while serving, plus `db-f1-micro`,
+The runtime proxy scales to zero (`runtime_min_instances`, 2026-11-10): the worker sends it
+one `/healthz` request when it launches a gateway job (`wake_gateway_at_launch`), minutes
+before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
+start and the worker's control calls allow 10 s.
+
+Idle: LiteLLM's one warm instance, billed at Cloud Run's idle rate between requests (the proxy at zero), plus `db-f1-micro`,
 about $15 a month. Raise `max_instances` for large benchmarks; the database is
 the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
 instance takes roughly 25 connections per LiteLLM instance; watch

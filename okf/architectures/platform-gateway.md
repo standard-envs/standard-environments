@@ -246,6 +246,12 @@ and gateway route without passing through submit.
 Agent and judge processes call only the public runtime facade; the API and worker
 call the IAM-only management service.
 
+The runtime facade scales to zero when idle (`runtime_min_instances`, 2026-11-10). When the
+worker resolves a job's lane address (`_runtime_on_lane`) it starts one `/healthz` request to
+the facade (`wake_gateway_at_launch`), so the facade is up while the VM boots; a wake-up that
+fails is logged and never fails the launch. The management service keeps one instance:
+LiteLLM takes about 60 s to start and the worker's control calls allow 10 s.
+
 ## Provider registry and database catalog
 
 `platform_gateway_providers.py` owns the provider namespace, upstream OpenAI-

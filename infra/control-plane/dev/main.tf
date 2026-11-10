@@ -11,6 +11,7 @@ locals {
     "pubsub.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    "servicenetworking.googleapis.com",
     "sqladmin.googleapis.com",
     "storage.googleapis.com",
     "sts.googleapis.com",
@@ -58,8 +59,9 @@ module "ge_database" {
   backup_start_time            = var.backup_start_time
   operator_impersonator_member = var.operator_impersonator_member
   logical_decoding_enabled     = var.zero_enabled
+  private_network              = google_compute_network.app.id
 
-  depends_on = [google_project_service.required]
+  depends_on = [google_project_service.required, google_service_networking_connection.app]
 }
 
 # Where every alert in this root emails; the address is in dev.auto.tfvars.

@@ -91,9 +91,18 @@ variable "cheaperinference_api_key" {
   sensitive = true
 }
 
+# One: LiteLLM takes about 60 s to start (measured 2026-11-10) and the worker's control
+# calls allow 10 s, so the gateway stays warm.
 variable "min_instances" {
   type    = number
   default = 1
+}
+
+# Zero: the runtime proxy stops when idle (principal, 2026-11-10); the worker wakes it
+# when it launches a gateway job, minutes before the agent's first call.
+variable "runtime_min_instances" {
+  type    = number
+  default = 0
 }
 
 variable "max_instances" {

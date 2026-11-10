@@ -36,6 +36,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from harbor_fixtures import job_result, rung_trial, trial_result
@@ -5959,6 +5960,73 @@ async def test_gcpbatch_gateway_job_dials_the_lane_address(
     assert runtime is not None
     assert runtime.base_url == "https://gateway.example.com"
     assert len(lifecycle.prepared) == 1
+
+
+async def test_a_gateway_launch_wakes_the_lane_gateway_once(
+    session, users, ingested_task, bundle_storage, tmp_path, gateway_wakes
+) -> None:
+    """The gateway scales to zero, so the launch starts it while the VM boots."""
+    lifecycle = RecordingGatewayRoutes()
+    service = _with_meter(
+        make_service(
+            session,
+            FakeRunner(),
+            data_dir=tmp_path / "gateway-wake",
+            storage=bundle_storage,
+            gateway_route_lifecycle=lifecycle,
+        ),
+        litellm_runtime_base_urls={"gcpbatch": "https://gateway.example.com"},
+    )
+    job = await _claimed_gateway_job(
+        session, ingested_task, service, lifecycle, "gcpbatch"
+    )
+
+    await service._gateway_runtime(session, job)
+
+    assert gateway_wakes == ["https://gateway.example.com"]
+
+
+async def test_the_wake_up_is_one_health_request_and_never_fails_a_launch() -> None:
+    """A cold or absent gateway is logged; the launch that asked goes on."""
+    from ge_worker.service import _wake_gateway
+
+    seen: list[str] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record the request, then fail the way a cold or absent gateway would."""
+        seen.append(str(request.url))
+        raise httpx.ConnectError("no route", request=request)
+
+    await _wake_gateway("https://gateway.example.com/", httpx.MockTransport(answer))
+
+    assert seen == ["https://gateway.example.com/healthz"]
+
+
+async def test_a_second_wake_while_one_is_in_flight_sends_nothing(
+    monkeypatch: pytest.MonkeyPatch, gateway_wakes
+) -> None:
+    """Review (PR for GCP cost): a job's agent and judge routes resolve the same
+    address, so the launch sent two requests."""
+    import asyncio
+
+    from ge_worker import service as worker_service
+
+    sent: list[str] = []
+    release = asyncio.Event()
+
+    async def held(base_url: str, transport: object = None) -> None:
+        """Record the request and stay in flight until the test lets go."""
+        sent.append(base_url)
+        await release.wait()
+
+    monkeypatch.setattr(worker_service, "_wake_gateway", held)
+    gateway_wakes.real("https://gateway.example.com")
+    gateway_wakes.real("https://gateway.example.com")
+    await asyncio.sleep(0)
+    release.set()
+    await asyncio.gather(*worker_service._GATEWAY_WAKES.values())
+
+    assert sent == ["https://gateway.example.com"]
 
 
 async def test_retired_gateway_job_keeps_its_retired_runtime_address(

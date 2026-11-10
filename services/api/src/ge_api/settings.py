@@ -84,6 +84,9 @@ class ApiSettings(BaseSettings):
     cloud_sql_instance: str = ""
     #: Service account the gcloud login acts as there; empty uses the login itself.
     cloud_sql_impersonate: str = ""
+    #: Which address of that instance to dial: `public`, or `private` from a machine on
+    #: the network the instance is attached to, where traffic inside the region is free.
+    cloud_sql_ip_type: Literal["public", "private"] = "public"
     #: Emitted SQL, for debugging a query nobody can explain.
     database_echo: bool = False
     #: Optional internal Zero pilot; tokens are scoped to read authorization only.

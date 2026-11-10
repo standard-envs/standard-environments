@@ -32,6 +32,16 @@ run "dev_database_contract" {
   }
 
   assert {
+    condition     = one(google_service_networking_connection.app.reserved_peering_ranges) == "ge-dev-app-sql"
+    error_message = "The database's private range must be reserved on the app network."
+  }
+
+  assert {
+    condition     = google_compute_global_address.sql_private_range.address == "10.124.0.0" && google_compute_global_address.sql_private_range.prefix_length == 20
+    error_message = "The database's private range must stay clear of the app, Temporal and batch ranges."
+  }
+
+  assert {
     condition     = module.ge_database.instance_name == "ge-dev-pg"
     error_message = "GE must use its own instance, never the LiteLLM instance."
   }
