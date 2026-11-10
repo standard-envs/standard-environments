@@ -542,6 +542,28 @@ it("writes no history while a Settings tab's navigation is pending and records t
   } finally { replaceState.mockRestore(); }
 });
 
+it("closes the dock without writing history while a Settings tab's navigation is pending", /** Closing must not discard the tab navigation either. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
+  /** Offer the dock's close action beside the real Settings surface. */
+  function CloseWorkspace({ section }: { section: "profile" | "credentials" }) {
+    const docs = useDocs();
+    return <FollowWorkspace><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button><SettingsSurface section={section} /></FollowWorkspace>;
+  }
+  const view = render(<DocsProvider><CloseWorkspace section="profile" /></DocsProvider>);
+  const replaceState = vi.spyOn(window.history, "replaceState");
+  try {
+    fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+    fireEvent.click(screen.getByText("Close docs"));
+    expect(replaceState).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent("closed");
+    window.history.pushState(null, "", "/settings");
+    view.rerender(<DocsProvider><CloseWorkspace section="credentials" /></DocsProvider>);
+    expect(window.location.pathname + window.location.search).toBe("/settings");
+    expect(screen.getByRole("status")).toHaveTextContent("closed");
+  } finally { replaceState.mockRestore(); }
+});
+
 it("ends the history hold when an intercepted link only jumps to a hash, writing the followed guide", /** A link that never navigates must not hold docs writes. */ async () => {
   window.history.replaceState(null, "", "/benchmarks?docs=guide&docsBlock=");
   const rows = [{ name: "answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 10, modifiedAt: "2026-11-06T00:00:00Z", truncated: false }] as const;

@@ -32,6 +32,8 @@ function appLocation(url: URL): string {
 /** Whether an ordinary click on an app link starts a navigation away from the current location. */
 function startsAppNavigation(event: MouseEvent): boolean {
   if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+  // Review note: only workspace links count. A follow fires only from controls inside docs targets,
+  // which all sit in the workspace, and the reader's own links pick a guide without navigating the app.
   const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("[data-docs-workspace] a[href]") : null;
   if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return false;
   const url = new URL(link.href, window.location.href);
@@ -90,12 +92,19 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   // Next discards a pending navigation when history is replaced, so no docs write runs until the app moves.
   const navigatingFrom = useRef<string | undefined>(undefined);
   const heldWrite = useRef<URL | undefined>(undefined);
-  const releaseHold = useCallback(/** End a navigation hold, writing its held guide when the click only jumped within the page. */ (replay: boolean) => {
+  const replaceDocsUrl = useCallback(/** Replace history with a docs URL, or hold it while an app link's navigation is pending. */ (url: URL) => {
+    if (navigatingFrom.current === appLocation(url)) heldWrite.current = url;
+    else window.history.replaceState(null, "", url);
+  }, []);
+  const releaseHold = useCallback(/** End a navigation hold, writing its held docs parameters when the click only jumped within the page. */ (replay: boolean) => {
     const held = heldWrite.current;
     navigatingFrom.current = undefined; heldWrite.current = undefined;
     if (!held || !replay) return;
     const url = new URL(window.location.href);
-    for (const name of ["docs", "docsBlock"]) url.searchParams.set(name, held.searchParams.get(name) ?? "");
+    for (const name of ["docs", "docsBlock"]) {
+      const value = held.searchParams.get(name);
+      if (value === null) url.searchParams.delete(name); else url.searchParams.set(name, value);
+    }
     window.history.replaceState(null, "", url);
   }, []);
   const contextVersion = useRef(0);
@@ -125,10 +134,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
       url.searchParams.delete("docs");
       url.searchParams.delete("docsBlock");
-      window.history.replaceState(null, "", url);
+      replaceDocsUrl(url);
     }
     try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Layout still works without storage. */ }
-  }, [open, follow]);
+  }, [open, follow, replaceDocsUrl]);
   const setFollow = useCallback(/** Update the follow preference. */ (value: boolean) => {
     updateFollow(value);
     if (!value) {
@@ -145,15 +154,15 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
     url.searchParams.set("docsBlock", blockId ?? "");
-    if (historyMode === "replace" && navigatingFrom.current === appLocation(url)) { heldWrite.current = url; return; }
-    if (historyMode === "replace") window.history.replaceState(null, "", url);
+    if (historyMode === "replace") replaceDocsUrl(url);
     else window.history.pushState(null, "", url);
-  }, [setOpen]);
+  }, [setOpen, replaceDocsUrl]);
   useEffect(/** Restore the selected passage on navigation. */ () => {
     /** Restore a direct passage link or the user's previous layout. */
     function restore(event?: PopStateEvent) {
       if (navigatingFrom.current !== undefined) {
-        // A popstate that keeps the app location is the click's own hash jump, so its held guide is written.
+        // Review note: while held the URL is unchanged, so the skipped resync and pruning would change
+        // nothing. A popstate that keeps the app location is the click's own hash jump, so its write lands.
         const stayed = navigatingFrom.current === appLocation(new URL(window.location.href));
         if (stayed && event?.type !== "popstate") return;
         releaseHold(stayed);
@@ -176,7 +185,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (url.searchParams.has("docs")) {
         if (!url.hash && !url.searchParams.has("docsBlock")) {
           url.searchParams.set("docsBlock", "");
-          window.history.replaceState(null, "", url);
+          replaceDocsUrl(url);
         }
         setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
         if (!selected) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
@@ -191,7 +200,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       } else if (open && selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
         url.searchParams.set("docs", selection.slug);
         url.searchParams.set("docsBlock", selection.blockId ?? "");
-        window.history.replaceState(null, "", url);
+        replaceDocsUrl(url);
       }
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));
       initialized.current = true;
@@ -199,15 +208,18 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, releaseHold]);
+  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, replaceDocsUrl, releaseHold]);
   useEffect(/** Hold docs history writes while an app link's navigation is pending. */ () => {
     /** Write the held guide after a hash-only jump, which starts no navigation. */
     function hashJump() { releaseHold(true); }
-    /** Record the location an app link click is leaving, or end a hold on any other click. */
+    /** Record the location an app link click is leaving. */
     function noteNavigation(event: MouseEvent) {
       if (startsAppNavigation(event)) navigatingFrom.current = appLocation(new URL(window.location.href));
-      else if (navigatingFrom.current !== undefined) releaseHold(false);
     }
+    // Review note: a later plain click does not end the hold, since its own write (closing the dock)
+    // would then discard a tab still loading. The one in-workspace link that never navigates and never
+    // jumps to a hash is the campaign grid's drag guard, which sits under no docs target, so no follow
+    // write waits on it; its hold ends at the next location change.
     // Capture, so the hold exists before a page handler can jump to a hash in the same click.
     document.addEventListener("click", noteNavigation, true);
     window.addEventListener("hashchange", hashJump);
