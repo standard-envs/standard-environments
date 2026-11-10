@@ -10,6 +10,7 @@ import httpx
 DEFAULT_BASE_URL = "https://secretmanager.googleapis.com"
 GMAIL_CLIENT_SECRET = "alert-triage-gmail-oauth-client"
 GMAIL_TOKEN_SECRET = "alert-triage-gmail-refresh-token"
+SLACK_TOKEN_SECRET = "alert-triage-slack-bot-token"
 
 
 class SecretError(RuntimeError):

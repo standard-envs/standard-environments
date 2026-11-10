@@ -511,3 +511,94 @@ def test_a_pull_request_is_asked_about_on_the_repository_its_url_names(ingest, m
     assert lookup("https://github.com/davidbzyk/general-environments/pull/7") == "merged"
     assert asked == ["/repos/davidbzyk/ge-smoke-target/pulls/20", "/repos/davidbzyk/general-environments/pulls/7"]
     assert minted == ["davidbzyk/ge-smoke-target", "davidbzyk/general-environments"]
+
+
+@pytest.fixture
+def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  # noqa: ANN201
+    """The shipped renew, loaded through the plugin folder as the worker's sweep loads it,
+    with Gmail answered by *mailbox* and Slack's posts recorded on it."""
+    from ge_core.plugin_trigger import load_renew
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    manifest = folder / "plugin.toml"
+    manifest.write_text(manifest.read_text().replace('ingest"\n', 'ingest"\nrenew = "intake:renew"\n'))
+    function = load_renew(plugin("alert-triage", tmp_path / "plugins"))
+    assert function is not None
+    from_package = function.__globals__
+    client = from_package["gmail_client"].__globals__["GmailClient"]
+    mailbox.posted: list[tuple[str, str]] = []
+
+    def gmail_client(secrets):  # noqa: ANN001, ANN202
+        """A client on the recorded mailbox, in place of the Secret Manager sign-in."""
+        if mailbox.down:
+            raise from_package["ConsentError"]("token refresh refused: invalid_grant")
+        return client(token=lambda: "tok", base_url="https://gmail.test", transport=httpx.MockTransport(mailbox.handle))
+
+    class Slack:
+        """Records what would be posted, in place of the Web API."""
+
+        def __init__(self, token: str, channel: str) -> None:
+            """Remember the channel."""
+            self.channel = channel
+
+        def post(self, text: str) -> str:
+            """Record the post."""
+            mailbox.posted.append((self.channel, text))
+            return "1.0"
+
+    class Secrets:
+        """A Secret Manager stand-in holding the bot token."""
+
+        def __init__(self, project: str, *, token) -> None:  # noqa: ANN001
+            """Accept the project and token."""
+
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Nothing to release."""
+
+        def read(self, name: str) -> str:
+            """Every secret reads as a fixed value."""
+            return f"value-of-{name}"
+
+    monkeypatch.setitem(from_package, "gmail_client", gmail_client)
+    monkeypatch.setitem(from_package, "Slack", Slack)
+    monkeypatch.setitem(from_package, "SecretStore", Secrets)
+    return function
+
+
+def test_renew_watches_every_senders_label_on_the_plugins_topic(renew, mailbox) -> None:
+    """The watch covers both pinned senders' labels and answers with Gmail's history id."""
+    original = mailbox.handle
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Answer `/watch` as Gmail did on 2026-11-10; everything else as recorded."""
+        if request.url.path.endswith("/watch"):
+            mailbox.requests.append(request)
+            return httpx.Response(200, json=_recorded("watch.json"))
+        return original(request)
+
+    mailbox.handle = handle  # type: ignore[method-assign]
+    assert renew(_context()) == 3902719
+    [watch] = [r for r in mailbox.requests if r.url.path.endswith("/watch")]
+    body = json.loads(watch.content)
+    assert body["topicName"] == "projects/proj/topics/alert-triage-gmail"
+    assert sorted(body["labelIds"]) == sorted([AIKIDO_LABEL, GCP_LABEL])
+    assert mailbox.posted == []
+
+
+def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mailbox) -> None:
+    """Google refusing the stored token is the one failure only a sign-in fixes, so the
+    message carries the link; the sweep still fails so the run shows it."""
+    mailbox.down = True
+    with pytest.raises(Exception, match="invalid_grant"):
+        renew(_context())
+    [(channel, text)] = mailbox.posted
+    assert channel == "C0CFMNLB1PF"
+    assert "could not be renewed" in text and "invalid_grant" in text
+    assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/gmail/sign-in" in text

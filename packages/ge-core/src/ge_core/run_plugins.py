@@ -247,6 +247,9 @@ class TriggerSpec(_Strict):
     subscription: str = Field(pattern=r"^[a-z][a-z0-9-]{2,200}$")
     #: `<package folder in the plugin>:<function>`, for example `src/intake:ingest`.
     intake: str = Field(pattern=ENTRY_PATTERN)
+    #: A source whose watch expires (Gmail's lasts 7 days) names the keepalive the
+    #: worker's daily sweep calls; a push source that never expires names none.
+    renew: str | None = Field(default=None, pattern=ENTRY_PATTERN)
 
     @property
     def package(self) -> str:
@@ -503,11 +506,15 @@ def _load(folder: Path) -> Plugin:
                 f"{name}: editable file {relative!r} is not shipped"
             )
     if manifest.trigger is not None:
-        package = _inside(folder, manifest.trigger.package, name)
-        if not (package / "__init__.py").is_file():
-            raise PluginManifestError(
-                f"{name}: trigger intake {manifest.trigger.package} is not a package"
-            )
+        entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
+        for role, entry in entries.items():
+            if entry is None:
+                continue
+            where = entry_parts(entry)[0]
+            if not (_inside(folder, where, name) / "__init__.py").is_file():
+                raise PluginManifestError(
+                    f"{name}: trigger {role} {where} is not a package"
+                )
     for which, declared in (
         ("before", manifest.step.before if manifest.step else None),
         ("after", manifest.step.after if manifest.step else None),

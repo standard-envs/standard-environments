@@ -393,3 +393,46 @@ async def test_an_event_run_stages_its_verdict_and_names_the_analysis_to_the_job
     assert skill.startswith("cas:")
     assert await services.storage.get_bytes(digest) == body
     assert _target_ids(run, []) == (str(run.analysis_id),)
+
+
+async def test_the_daily_renewal_calls_each_plugins_renew_on_its_stored_state(
+    session, tmp_path, monkeypatch
+) -> None:
+    """Every plugin that names a renew is tried; one failing still lets the next renew,
+    and the failure then fails the pass so the run shows it."""
+    from ge_api.services.plugin_events import store_trigger_state
+
+    first = write_triggered_plugin(tmp_path / "renewing", "first-demo")
+    second = write_triggered_plugin(tmp_path / "renewing", "second-demo")
+    for folder, body in (
+        (first, "raise RuntimeError('invalid_grant')"),
+        (second, "SEEN.append(context)"),
+    ):
+        manifest = folder / "plugin.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                'intake = "intake:ingest"\n',
+                'intake = "intake:ingest"\nrenew = "intake:renew"\n',
+            )
+        )
+        intake = folder / "intake" / "__init__.py"
+        intake.write_text(
+            intake.read_text()
+            + "\n\nSEEN = []\n\n\ndef renew(context):\n"
+            + f'    """A stub renew."""\n    {body}\n'
+        )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path / "renewing"))
+    await store_trigger_state(session, "second-demo", {"history_id": "41"})
+    await session.commit()
+    found = plugin_triggers.triggered_plugins()
+
+    with pytest.raises(RuntimeError, match="invalid_grant"):
+        await plugin_triggers.renew_triggers(
+            worker_sessions(session), "proj-1", lambda: "token", found
+        )
+
+    loaded = next(item for item in found if item.name == "second-demo")
+    seen = plugin_triggers.load_renew(loaded).__globals__["SEEN"]
+    assert [(c.plugin, c.project, c.state["history_id"].value) for c in seen] == [
+        ("second-demo", "proj-1", "41")
+    ]

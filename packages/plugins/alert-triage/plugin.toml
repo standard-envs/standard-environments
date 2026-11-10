@@ -1,7 +1,7 @@
 # An in-app plugin: the app reads this file (ge_core.run_plugins) and ships `src/graph`.
 name = "alert-triage"
 title = "Alert triage"
-version = "0.1.3"
+version = "0.1.4"
 description = "Triage an Aikido or Google Cloud alert email: decide whether it is real, fix it, and open a ready pull request to approve."
 # Started by an email (the [trigger] below), never by a click.
 targets = ["event"]
@@ -22,6 +22,8 @@ prompt_file = "executor-prompt.md"
 [trigger]
 subscription = "alert-triage-gmail"
 intake = "src/intake:ingest"
+# Gmail's watch lasts 7 days; the worker's daily sweep renews it.
+renew = "src/intake:renew"
 
 # Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
 # `after` applies the patch, pushes with the write token and opens the pull request.

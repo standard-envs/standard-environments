@@ -752,3 +752,18 @@ def test_the_worker_closes_attempts_and_never_runs_the_billing_passes() -> None:
     assert not on.keys() & {"billing-sync", "usage-allocate"}
     off = {row.schedule_id for row in housekeeping(WorkerSettings())}
     assert "usage-close" not in off
+
+
+def test_a_trigger_project_schedules_the_daily_trigger_renewal() -> None:
+    """Nothing called Gmail's watch, so it lapsed after 7 days and intake went quiet;
+    a deployment pulling triggers renews them daily, and one pulling none skips it."""
+    rows = {
+        row.schedule_id: row
+        for row in housekeeping(WorkerSettings(plugin_trigger_project="proj-1"))
+    }
+
+    assert rows["plugin-trigger-renew"].every == timedelta(days=1)
+    assert rows["plugin-trigger-renew"].method == "renew_plugin_triggers"
+    assert "plugin-trigger-renew" not in {
+        row.schedule_id for row in housekeeping(WorkerSettings())
+    }

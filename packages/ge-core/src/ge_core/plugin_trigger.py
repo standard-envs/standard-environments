@@ -77,6 +77,9 @@ class TriggerBatch:
 
 #: A plain function the worker runs in a thread: it may block on its source.
 Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
+#: A plain function the worker's daily sweep runs in a thread to keep its source's
+#: watch alive; it raises when the renewal failed.
+Renew = Callable[[TriggerContext], object]
 
 
 def subscription_path(project: str, base: str, deployment: str) -> str:
@@ -119,6 +122,14 @@ def load_intake(found: Plugin) -> Intake:
     if spec is None:
         raise PluginManifestError(f"{found.name}: the plugin has no trigger")
     return cast(Intake, load_plugin_function(found, spec.intake))
+
+
+def load_renew(found: Plugin) -> Renew | None:
+    """The renew function *found*'s trigger names, or None when it names none."""
+    spec = found.manifest.trigger
+    if spec is None or spec.renew is None:
+        return None
+    return cast(Renew, load_plugin_function(found, spec.renew))
 
 
 def google_token(credentials: Any) -> Callable[[], str]:

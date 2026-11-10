@@ -6,60 +6,19 @@ from __future__ import annotations
 import json
 import logging
 
-import httpx
-
 from ge_core.plugin_step import StepContext
 
 from ..graph.alert_triage.redact import redact
+from ..intake.slack import DEFAULT_BASE_URL, Slack, escape
 from .credentials import SLACK_TOKEN_SECRET, read_secret
 from .settings import Settings
 
 logger = logging.getLogger(__name__)
 
-DEFAULT_BASE_URL = "https://slack.com/api"
+__all__ = ["DEFAULT_BASE_URL", "MESSAGE_FILE", "Slack", "announce", "conclude", "escape"]
+
 #: In the step's shared work folder: the message `before` posted, for `after` to update.
 MESSAGE_FILE = "slack.json"
-
-
-def escape(text: str) -> str:
-    """Escape the three characters Slack reads as markup, so alert text cannot mention or link."""
-    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-
-
-class Slack:
-    """The two Web API calls a run needs, over one bot token."""
-
-    def __init__(
-        self,
-        token: str,
-        channel: str,
-        *,
-        base_url: str = DEFAULT_BASE_URL,
-        transport: httpx.BaseTransport | None = None,
-    ) -> None:
-        """Bind the bot token and the channel; `transport` stands in for the network in tests."""
-        self._channel = channel
-        self._http = httpx.Client(
-            base_url=base_url, transport=transport, timeout=30.0, headers={"Authorization": f"Bearer {token}"}
-        )
-
-    def _call(self, method: str, **fields: str) -> dict[str, object] | None:
-        """Call one method; its body when Slack says ok, else None."""
-        response = self._http.post(f"/{method}", json={"channel": self._channel, **fields})
-        body: dict[str, object] = response.json()
-        if response.is_success and body.get("ok") is True:
-            return body
-        logger.warning("slack %s refused: %s %s", method, response.status_code, redact(str(body.get("error"))))
-        return None
-
-    def post(self, text: str) -> str | None:
-        """Post a message and return its timestamp, which names it; None when Slack refused."""
-        body = self._call("chat.postMessage", text=text)
-        return str(body["ts"]) if body else None
-
-    def update(self, ts: str, text: str) -> bool:
-        """Replace the text of the message posted at `ts`."""
-        return self._call("chat.update", ts=ts, text=text) is not None
 
 
 def _slack(ctx: StepContext, settings: Settings) -> Slack:

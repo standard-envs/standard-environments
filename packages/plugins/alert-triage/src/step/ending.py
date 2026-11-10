@@ -105,7 +105,9 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     if result is None:
         return done(NEEDS_YOU, f"the {chosen.actor} wrote no outcome")
     if not result.changed:
-        return done(NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {redact(result.note)}" if result.note else ""))
+        return done(
+            NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {redact(result.note)}" if result.note else "")
+        )
     if result.gate_ran and not result.gate_passed:
         return done(NEEDS_YOU, "the pre-push gate failed")
     patch_file = role.report_file(PATCH)
