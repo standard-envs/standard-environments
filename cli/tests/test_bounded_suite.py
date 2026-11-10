@@ -723,6 +723,59 @@ def test_a_child_process_counts_against_its_lanes_share(
     assert _run(tmp_path, {"test_a.py": child}) == bounded_suite.OVER_BUDGET
 
 
+# A launcher that has peaked at 300 MB before it starts a lane, as the gate's own pytest
+# process has after its first files.
+PEAKED_LAUNCHER = """\
+import sys
+from pathlib import Path
+
+from scripts.lanes import bounded_suite
+
+held = bytearray(300 * 1024 * 1024)
+held[::4096] = b"x" * len(held[::4096])
+del held
+root = Path(sys.argv[1])
+budget = bounded_suite.Budget("t", 1, 512, 1)
+sys.exit(bounded_suite.run([[str(root / "test_a.py")]], budget, [], cwd=root))
+"""
+
+
+def test_a_lane_does_not_inherit_the_peak_of_the_process_that_launched_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lane's peak is its own, however much memory its launcher once used."""
+    monkeypatch.setenv(bounded_suite.SHARE, "200")
+    _write(tmp_path, {"pyproject.toml": "[tool.pytest.ini_options]\n"})
+    _write(tmp_path, {"test_a.py": "def test_a():\n    pass\n"})
+    done = subprocess.run(
+        [sys.executable, "-c", PEAKED_LAUNCHER, str(tmp_path)],
+        cwd=REPO,
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_finished_child_does_not_count_its_lanes_peak_a_second_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child starts with its launcher's peak, so the lane's peak is the larger of
+    the two, not their sum."""
+    monkeypatch.setenv(bounded_suite.SHARE, "250")
+    lane = """\
+import subprocess
+import sys
+
+HELD = b"x" * (100 * 1024 * 1024)
+
+
+def test_lane():
+    subprocess.run([sys.executable, "-c", "pass"], check=True)
+    assert HELD
+"""
+    assert _run(tmp_path, {"test_a.py": lane}) == 0
+
+
 def test_a_caller_s_environment_is_the_whole_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

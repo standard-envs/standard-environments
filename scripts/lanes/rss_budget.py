@@ -7,18 +7,28 @@ import os
 import resource
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import pytest
 from bounded_suite import OVER_BUDGET, SHARE
 
 
+def own_peak() -> int:
+    """This process's own peak resident memory in `ru_maxrss`'s unit, read as `VmHWM`
+    where `/proc` has it: `ru_maxrss` starts at the peak of whatever launched it."""
+    try:
+        for line in Path("/proc/self/status").read_text().splitlines():
+            if line.startswith("VmHWM:"):
+                return int(line.split()[1])
+    except OSError:
+        pass
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+
+
 def peak_mb() -> float:
-    """This process's peak resident memory plus its largest finished child's, as
-    `ru_maxrss` reports them: kilobytes on Linux, bytes on macOS."""
-    peak = sum(
-        resource.getrusage(who).ru_maxrss
-        for who in (resource.RUSAGE_SELF, resource.RUSAGE_CHILDREN)
-    )
+    """This process's peak resident memory or its largest finished child's, whichever
+    is larger: a child starts at its launcher's peak, so adding them counts it twice."""
+    peak = max(own_peak(), resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
 
