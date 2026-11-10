@@ -180,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
                 package, token, args.keep, args.workers, args.release
             )
         except (OSError, subprocess.CalledProcessError) as exc:
-            # An image whose listing or index cannot be read loses nothing; the rest go on.
+            # An unreadable listing or index deletes nothing here; the rest go on.
             print(f"{name}: not pruned: {type(exc).__name__}: {exc}", file=sys.stderr)
             refused += 1
             continue

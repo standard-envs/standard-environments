@@ -5,6 +5,8 @@ fixtures. A second, subtly different setup here would prove nothing about the
 rows the worker actually produces.
 """
 
+from collections.abc import Callable
+
 import pytest
 
 from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
@@ -26,9 +28,9 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 
 
 class _Wakes(list[str]):
-    """The addresses a test's launches asked to wake, with the real starter beside them."""
+    """The addresses a test's launches asked to wake, beside the real starter."""
 
-    real: object
+    real: Callable[[str], None]
 
 
 @pytest.fixture(autouse=True)
