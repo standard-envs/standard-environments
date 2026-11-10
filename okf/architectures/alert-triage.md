@@ -36,7 +36,7 @@ covers:
 
 # The alert-triage plugin
 
-Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up.
+Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up. The repository it works on is the `target` in `src/config/settings.toml`, a row under `src/graph/targets/`: `general-environments` since 2026-11-10, after the first runs went to the `ge-smoke-target` copy.
 
 ![One alert from email to pull request, across the trust boundary](../diagrams/alert-triage.png)
 
@@ -49,6 +49,8 @@ The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.exc
 - **`triage`** (role, LangGraph, no write token): a deep agent reads the alert, the clone and, with short-lived read tokens, GitHub, Cloud Monitoring and Cloud Logging. It writes `SUMMARY.md` and `decision.json`. For a level the policy gives to the fixer it also edits its clone and writes `patch.diff` and `outcome.json`; for a level the policy gives to the executor it writes `executor-prompt.md`.
 - **`executor`** (role, Claude Code, no tokens): runs only if triage wrote `executor-prompt.md` (the `prompt_file` rule in `run-analysis-plugin.md`, "Roles"). It carries out the plan in its own copy of the clone and writes `validation.json`, `outcome.json` and `patch.diff`.
 - **`after`** (trusted): re-derives the route from `decision.json`, applies the patch to its own clone, pushes it, opens the pull request, labels the email and updates Slack.
+
+A clone in `before` and the push in `after` each use a token minted moments earlier, and GitHub once answered such a clone "Repository not found" while runs either side cloned (2026-11-09). So `step/git.py` tries a command that gets that answer again after 2 and then 5 seconds; any other git error, or a third not-found, fails the step as before.
 
 The graph is the `src/graph` include folder (`langgraph.json` names `make_graph`), so the `langgraph` harness is offered for `triage` only. `executor` allows `claude-code` only. The library under `src/graph/alert_triage/` uses relative imports so the same files load in the sandbox and, through `ge_core.plugin_trigger.load_plugin_function`, in the job.
 
@@ -99,7 +101,7 @@ Alerts repeat: Google gives each firing a new incident id, and Aikido sends an o
 | its pull request closed unmerged | starts a run |
 | the last run failed or recorded no outcome, or GitHub cannot say what its pull request is | starts a run once a day (`RETRY_AFTER`, chosen 2026-11-09 after two policies started 62 failing runs), and is labeled until then |
 
-An email that started the issue's latest run is skipped and not labeled when it is read again. A refused launch can leave the cursor behind it, and launching it would only return its old run, so a fresh email about the issue starts the retry instead.
+A recorded pull request is looked up on the repository its URL names, so records kept from an earlier target are still read correctly after `target` changes. An email that started the issue's latest run is skipped and not labeled when it is read again. A refused launch can leave the cursor behind it, and launching it would only return its old run, so a fresh email about the issue starts the retry instead.
 
 A retry's `event.json` carries `history`, how the last attempt ended, and the agent reads it as part of the alert. `after` returns the label, pull request, reason and verdict, stored as `analysis_events.outcome`. Runs from before the log have an issue (the migration fills it) and no outcome, so they count as failed.
 

@@ -1262,7 +1262,7 @@ def test_a_role_with_unknown_usage_makes_the_total_unknown() -> None:
 
 
 async def test_what_the_after_step_returns_is_the_runs_outcome(tmp_path: Path) -> None:
-    """A step's return value travels in the result for the platform to keep with the run."""
+    """A step's return value travels in the result for the platform to keep."""
     ran = await _run(
         tmp_path,
         step='[step]\nafter = "steps:after"\n',

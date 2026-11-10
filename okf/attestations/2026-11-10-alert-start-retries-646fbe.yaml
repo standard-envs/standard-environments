@@ -1,0 +1,12 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/alert-start-retries"
+  at: "2026-11-10T13:40:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp_batch/client.py gains a retry on transient Secret Manager errors in GoogleSecretClient, which changes no access or secret content. Searched both notes for ensure_secret and GoogleSecretClient: no matches. The rest of each note was not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/alert-start-retries"
+  at: "2026-11-10T13:40:38Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: gcp_batch/client.py gains a retry on transient Secret Manager errors in GoogleSecretClient, which changes no access or secret content. Searched both notes for ensure_secret and GoogleSecretClient: no matches. The rest of each note was not read."

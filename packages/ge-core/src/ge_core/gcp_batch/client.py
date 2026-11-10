@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from functools import partial
 from typing import Any, Protocol, runtime_checkable
 
+from google.api_core import retry as api_retry
 from google.api_core.exceptions import AlreadyExists, NotFound
 from google.cloud import batch_v1, secretmanager
 
@@ -500,6 +501,13 @@ def read_secret_version(version: str) -> str:
         client.transport.close()
 
 
+#: Secret Manager answered 503 once while a run's secret was written (2026-11-09,
+#: analysis 9ae5fcd9), failing a launch that had not started; each call is repeatable.
+_SECRET_RETRY = api_retry.Retry(
+    predicate=api_retry.if_transient_error, initial=1.0, maximum=8.0, timeout=60.0
+)
+
+
 class GoogleSecretClient:
     def __init__(self, *, project: str, credentials: Any, worker_email: str) -> None:
         """Per-job secrets in `project`, owned by the worker account `worker_email`."""
@@ -579,7 +587,11 @@ class GoogleSecretClient:
             )
             return str(version.name)
 
-        return await asyncio.to_thread(_run)
+        # Retried whole, not per call: create tolerates AlreadyExists, the policy is
+        # re-read so its etag is fresh, and an equal latest payload is reused, so a
+        # pass after a 503 that had written finds that version; a payload that
+        # differs conflicts with or without the retry.
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def read_secret_version(self, name: str) -> bytes:
         """Read a conversion login version for trusted token reconciliation."""
@@ -597,7 +609,7 @@ class GoogleSecretClient:
             except NotFound:
                 return
 
-        await asyncio.to_thread(_run)
+        await asyncio.to_thread(_SECRET_RETRY(_run))
 
     async def list_secret_ids(self, prefix: str) -> list[str]:
         def _run() -> list[str]:
@@ -608,7 +620,7 @@ class GoogleSecretClient:
                     ids.append(secret_id)
             return ids
 
-        return await asyncio.to_thread(_run)
+        return await asyncio.to_thread(_SECRET_RETRY(_run))
 
 
 def _held_shape(properties: Any) -> str:
