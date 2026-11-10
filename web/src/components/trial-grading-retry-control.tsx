@@ -315,7 +315,7 @@ export function JudgePicker({
       )
     : undefined;
   // Anchored below the header row: the trial header is a fixed 45px strip
-  // inside an overflow-hidden grid, so an inline picker would be clipped.
+  // inside an overflow-clip grid, so an inline picker would be clipped.
   return (
     <div
       className={cn("grid gap-2 rounded-[var(--radius)] border border-border bg-panel p-3", className)}
