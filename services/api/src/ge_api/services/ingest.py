@@ -144,6 +144,7 @@ let a task in that state reach a listing or a free sample. See
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
 import shutil
@@ -762,7 +763,7 @@ async def _ingest_one_task(
             return outcome
 
         if dry_run:
-            _record_declared_images(task_dir, outcome)
+            await asyncio.to_thread(_record_declared_images, task_dir, outcome)
             outcome.status = "verified"
             return outcome
 
@@ -1220,7 +1221,7 @@ async def _link_images(
     The link is what turns "what does this package require" into a query rather
     than an inspection, which is the point of recording images at all.
     """
-    declared = _declared_images(task_dir)
+    declared = await asyncio.to_thread(_declared_images, task_dir)
     outcome.images = [reference for reference, _ in declared]
     if images is None or not images.enabled:
         return

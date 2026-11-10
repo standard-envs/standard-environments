@@ -54643,7 +54643,7 @@
     },
     "/task-qa/runtime/{session_id}/{generation}/tools": {
       "post": {
-        "description": "A container capability grants only this active turn's registered tool set.",
+        "description": "One tool call for as long as the broker that sent it is listening.",
         "operationId": "runtimeTool",
         "parameters": [
           {

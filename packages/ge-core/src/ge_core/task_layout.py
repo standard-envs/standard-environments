@@ -22,7 +22,6 @@ STEP_COMPOSE_FILES: tuple[str, ...] = tuple(
     f"steps/*/tests/{name}" for name in COMPOSE_FILENAMES
 )
 STEP_BUILD_FILES: tuple[str, ...] = ("steps/*/tests/Dockerfile",)
-MAX_STEP_COMPOSE_STEPS = 32
 MAX_STEP_COMPOSE_BYTES = 64 * 1024
 
 
@@ -65,16 +64,20 @@ def step_verifier_separate(
 
 
 def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | None:
-    """Expand patterns for declared steps within the existing size limits."""
+    """Each declared step's paths: None for a malformed list, () for unreadable TOML."""
     try:
         names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
-    if len(names) > MAX_STEP_COMPOSE_STEPS or not all(map(is_step_name, names)):
+    # Findings shown invalid (PR 1700): no step cap here; files keep their 64 KiB cap
+    # and MAX_DECLARED_STEPS bounds the list. A view passes 1,024 files only if ~250
+    # steps each ship both Compose names or their own recipe; no stored task has step
+    # Compose (refused past 32 steps until PR 1700); the 177-step OCR task reads 182.
+    if not all(map(is_step_name, names)):
         return None
     return tuple(pattern.replace("*", name) for name in names for pattern in patterns)
 
 
 def step_compose_files(task_toml: bytes) -> tuple[str, ...] | None:
-    """Return Compose paths for declared steps under the existing step cap."""
+    """Return Compose paths for every declared step; None for a malformed step list."""
     return step_files(task_toml, STEP_COMPOSE_FILES)

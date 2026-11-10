@@ -1573,8 +1573,8 @@ path now reads a task's small files through its layer manifest instead
 (`ge_core.bundle.admission_view`): the rows of `ADMISSION_FILES` (`task.toml`,
 the role Dockerfiles and Compose files) plus the Dockerfiles its executed Compose
 build services name (`declared_build_files`, matched by exact path), and
-each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`),
-held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
+each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`, for
+every step `declared_step_names` accepts, up to 256), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
 task reads its main recipe even when it names the image to build. Default role

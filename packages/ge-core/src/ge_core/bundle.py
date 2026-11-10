@@ -43,7 +43,6 @@ from ge_core.storage_stream import CorruptObject
 from ge_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
 from ge_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
 from ge_core.task_layout import MAX_STEP_COMPOSE_BYTES as MAX_STEP_COMPOSE_BYTES
-from ge_core.task_layout import MAX_STEP_COMPOSE_STEPS as MAX_STEP_COMPOSE_STEPS
 from ge_core.task_layout import STEP_BUILD_FILES as STEP_BUILD_FILES
 from ge_core.task_layout import STEP_COMPOSE_FILES as STEP_COMPOSE_FILES
 from ge_core.task_layout import step_compose_files as step_compose_files

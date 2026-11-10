@@ -58,6 +58,7 @@ has not run.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -640,12 +641,12 @@ async def prepare_gate_run(
         # control plane checks identity from the manifest and writes nothing.
         try:
             async with parse_view(storage, storage_digest) as opened:
-                _check_draft_identity(opened.root, run, draft)
+                await asyncio.to_thread(_check_draft_identity, opened.root, run, draft)
         except (CorruptBundleObject, LegacyTarballBundle) as exc:
             raise GateRunRefused(str(exc)) from exc
         return target
     materialised = await materialise_bundle(storage, storage_digest, target.parent)
-    _check_draft_identity(materialised, run, draft)
+    await asyncio.to_thread(_check_draft_identity, materialised, run, draft)
     return materialised
 
 
