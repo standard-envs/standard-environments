@@ -1,0 +1,42 @@
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:41Z"
+  kind: reread
+  status: pass
+  method: "Read the new 2026-11-10 section against harbor-patches 3e692109 (rewardkit judges.py _mapped_model_info, _validate_media_support and _arun_llm_call, and test_arun_llm_sends_image_to_model_litellm_does_not_map), and Changing the pin against this diff: the two ge-core pin lines, the one ge-criteria line and five uv.lock lines, with uv lock --check passing. git diff 36ead1fd 3e692109 touches only judges.py and its test, so no sidecar context file moved and step 3 needs no COPY. The two new tests fail on the 36ead1fd install and pass on 3e692109. The rest of the note was not re-read."
+  details: "Pin moved from 36ead1fd to 3e692109 (harbor-patches PR 83): a judge model LiteLLM does not map, such as an openai/byok gateway alias, decides its own image support and gets the no-limit trajectory budget."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:42Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge, gateway and both pin shas; no line names any. The note was not otherwise read."
+  details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:43Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge and both pin shas; the two Harbor hits say a lock with private Harbor Git revisions is consumed without resolving, and name no revision. The rest was not read."
+  details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:44Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge and both pin shas. This is a dated record of that day's findings and names no pin revision; the pin move changes only Reward Kit judges.py, and no lock line outside harbor-patches moved. The rest was not read."
+  details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:45Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge and both pin shas. This is a dated record of that day's findings and names no pin revision; the pin move changes only Reward Kit judges.py, and no lock line outside harbor-patches moved. The rest was not read."
+  details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:30:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge and both pin shas. This is a dated record of that day's findings and names no pin revision; the pin move changes only Reward Kit judges.py, and no lock line outside harbor-patches moved. The rest was not read."
+  details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."

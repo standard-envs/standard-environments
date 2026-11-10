@@ -261,6 +261,22 @@ also carries `tool-error-extra` and `artifact-symlinks`, which merged to the for
 `test_the_pin_lets_a_run_add_a_host_to_a_verifier_allowlist` in
 `packages/ge-core/tests/test_harbor_pin.py` fails if a later replay loses the field.
 
+## 2026-11-10 pin move for gateway judges on image rubrics
+
+The pin moved from `36ead1fd` to `3e692109`, the head of `patched/v0.24.0` after harbor-patches PR
+83 merged and the only commit between the two. Reward Kit's `_mapped_model_info` returns LiteLLM's
+map entry for a judge model, or `None` when LiteLLM does not map it, and a gateway alias such as
+the own-key `openai/byok/<provider>/<model>` judges is never mapped. `_validate_media_support`
+now refuses image or audio input only for a mapped model that lacks it, so an unmapped model
+decides for itself and an endpoint that cannot read images fails the call. Reward Kit 0.2.1 had
+refused every image-bearing call to such a model, and the grade failed with exit 2. The
+trajectory budget of an unmapped model is now that of a mapped model that declares no limit,
+200,000 tokens less the 32,000 reserve, where it used to raise.
+`test_the_pinned_rewardkit_sends_an_image_to_a_gateway_judge` and
+`test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge` in
+`packages/ge-core/tests/test_harbor_pin.py` run the installed Reward Kit, and both fail at
+`36ead1fd`.
+
 ## 2026-11-09 pin move for offline verifiers
 
 The pin moved from `60847aaa` to `a60b4927`, the head of `patched/v0.24.0` after harbor-patches PR
