@@ -8,15 +8,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import suppress
 from datetime import UTC, datetime
 from uuid import UUID
 
 import sqlalchemy as sa
 from pydantic import SecretStr
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import (
     GatewayKeyCredential,
@@ -177,13 +176,16 @@ async def _apply(
     store: SecretStore,
     credential: UserCredential,
     held: GatewayKeyCredential,
+    wrote: str | None,
 ) -> None:
     """Write this saved key's current state to LiteLLM and record it on *held*; a
     name is recorded before a key lands under it, so a later settle can blank it."""
     name, fingerprint, revoked = _saved_key_state(credential)
     owner = credential.user_id
     old = held.synced_name
-    stale = {old} if old is not None and old != name else set()
+    # Another settle may record a newer name before this one's last write lands, so
+    # this settle blanks the name it wrote last round unless that is still the name.
+    stale = {each for each in (old, wrote) if each is not None and each != name}
     registered_at = held.registered_at
     now = datetime.now(UTC)
     route = saved_key_route(credential.credential_id, credential.provider)
@@ -203,9 +205,23 @@ async def _apply(
         held.synced_name = name
         await session.commit()
     secret = await store.get(secret_ref)
-    await lifecycle.hold_saved_key(
-        saved_key_credential_name(owner, name), route, SecretStr(secret)
-    )
+    credential_name = saved_key_credential_name(owner, name)
+    try:
+        await lifecycle.hold_saved_key(credential_name, route, SecretStr(secret))
+    except Exception:
+        # A write whose reply was lost may land after another settle moved the name on
+        # and blanked it, so this settle blanks the name itself (review 2026-11-10); a
+        # lock would hold pool connections on the first-use path and still not order a
+        # write LiteLLM applies after a timeout.
+        recorded = await session.scalar(
+            sa.select(GatewayKeyCredential.synced_name).where(
+                GatewayKeyCredential.credential_id == credential.credential_id
+            )
+        )
+        if recorded != name:
+            with suppress(Exception):
+                await lifecycle.retire_saved_key(credential_name)
+        raise
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
     held.registered_at = registered_at or now
@@ -220,50 +236,34 @@ async def settle_saved_key(
     *,
     byok_enabled: bool,
 ) -> bool:
-    """Bring LiteLLM to this saved key's state, one settle at a time: write it,
-    re-read, and write again while it moved; False when it kept moving."""
-    async with _settling_alone(session, credential_id):
-        applied: tuple[str, str, bool] | None = None
-        for _ in range(SETTLE_ROUNDS):
-            credential = await session.get(
-                UserCredential, credential_id, populate_existing=True
-            )
-            held = await session.get(
-                GatewayKeyCredential, credential_id, populate_existing=True
-            )
-            # Never used on this gateway: it never left the vault, and a first use reads
-            # it. Production lists no retired gateway (review 2026-11-10), so a held row
-            # is on this one; a gateway move must first blank its rows on the old gateway.
-            if (
-                credential is None
-                or held is None
-                or held.gateway_id != lifecycle.gateway_id
-            ):
-                return True
-            state = _saved_key_state(credential)
-            # With own-key routing off only a revoke reaches the gateway.
-            if state == applied or (not byok_enabled and not state[2]):
-                return True
-            await _apply(session, lifecycle, store, credential, held)
-            await session.commit()
-            applied = state
-        return False
-
-
-@asynccontextmanager
-async def _settling_alone(
-    session: AsyncSession, credential_id: UUID
-) -> AsyncIterator[None]:
-    """Hold this saved key's settle lock in a transaction of its own, so the next
-    settle starts only once every write of the last one has landed or failed."""
-    bind = session.bind
-    engine = bind if isinstance(bind, AsyncEngine) else bind.engine
-    async with engine.begin() as lock:
-        await lock.execute(
-            sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
-            {"scope": f"gateway-saved-key-settle:{credential_id}"},
+    """Bring LiteLLM to this saved key's state with no lock: write it, re-read, and
+    write again while it moved; False when it kept moving, left to its newer asks."""
+    applied: tuple[str, str, bool] | None = None
+    for _ in range(SETTLE_ROUNDS):
+        credential = await session.get(
+            UserCredential, credential_id, populate_existing=True
         )
-        yield
+        held = await session.get(
+            GatewayKeyCredential, credential_id, populate_existing=True
+        )
+        # Never used on this gateway: it never left the vault, and a first use reads it.
+        # Production lists no retired gateway (review 2026-11-10), so a held row is on
+        # this one; a gateway move must first blank its rows on the gateway it leaves.
+        if (
+            credential is None
+            or held is None
+            or held.gateway_id != lifecycle.gateway_id
+        ):
+            return True
+        state = _saved_key_state(credential)
+        # With own-key routing off only a revoke reaches the gateway.
+        if state == applied or (not byok_enabled and not state[2]):
+            return True
+        wrote = applied[0] if applied is not None else None
+        await _apply(session, lifecycle, store, credential, held, wrote)
+        await session.commit()
+        applied = state
+    return False
 
 
 async def _live_saved_key(

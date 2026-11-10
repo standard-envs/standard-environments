@@ -956,10 +956,11 @@ worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject 
 asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key with no
 `gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
 state (a rename blanks the old name and commits the new one before the value lands under it, so a
-rename that fails halfway is finished by the next; a revoke blanks it), then reads it again and
-writes again while it moved, up to three times; a later edit has its own ask. One saved key's
-settles, the first use's included, take turns under an advisory lock held in a transaction of their
-own, so a write that lands after losing its reply is still blanked by the next settle.
+rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
+it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
+times, with no lock: a later edit has its own ask. A write that fails after another settle moved the
+name on blanks its own name, since no later settle knows it; a lock was tried and dropped, as its
+waiters held pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
 key exists, so the grant's own re-check reopens the row and writes the ask.
