@@ -745,11 +745,12 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+    // Without a change, nothing reads before the form's first 2 s sample (#1600).
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_999); });
     expect(loadProgress).not.toHaveBeenCalled();
     const [subject] = streamSubjects();
     expect(subject).toMatch(/^endpoints:/);
-    // A change lands before the form's 2 s sample (#1600), which skips while that read runs;
-    // the read and its retries after 1, 2 and 4 s fail, so a sample that stacked would add calls.
+    // One change's read fails, and its retries after 1, 2 and 4 s fail too.
     await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
