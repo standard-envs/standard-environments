@@ -19,5 +19,5 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 export const config = {
   // api/workos/webhook and api/slack/interactions are WorkOS and Slack calling with a
   // signature and no session; the API checks each signature.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/ge/(?:harnesses/versions|bundles|docs/images|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/zero/authorize$|api/blog/|api/workos/webhook$|api/slack/interactions$|api/ge/(?:harnesses/versions|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|skill2env/sources/upload|uploads/[^/]+/files/\\d+)$).*)"],
 };

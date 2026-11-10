@@ -19,6 +19,20 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(new URL(screen.getByAltText("Example").getAttribute("src")!, window.location.href).href).toBe(new URL(`/api/ge/docs/images/${"a".repeat(64)}`, window.location.href).href);
     expect(container.querySelectorAll("img")).toHaveLength(1);
   });
+  it("plays videos only from the authenticated video route", /** Check the video block's source and caption. */ () => {
+    const sha = "e".repeat(64);
+    const { container } = render(<DocsBlocks blocks={[
+      { id: "clip", type: "video", props: { url: `/api/ge/docs/videos/${sha}`, caption: "How a campaign starts" }, children: [] },
+      { id: "foreign", type: "video", props: { url: `/api/ge/docs/images/${sha}` }, children: [] },
+    ]} />);
+    const video = container.querySelector("#clip video");
+    expect(video).toHaveAttribute("src", `/api/ge/docs/videos/${sha}`);
+    expect(video).toHaveAttribute("controls");
+    expect(container.querySelector("#clip figcaption")).toHaveTextContent("How a campaign starts");
+    expect(container.querySelector("#foreign video")).toBeNull();
+    expect(container.querySelector("#foreign")).toHaveTextContent("Video unavailable");
+  });
+
   it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "diagram", type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text: "flowchart LR\nA[Choose task] --> B[Run agent]" }] }]} />);
     expect(screen.getByRole("figure", { name: "Rendered diagram" })).toHaveTextContent("Choose task");

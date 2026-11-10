@@ -18,7 +18,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.routing import APIRoute
 from PIL import Image, ImageSequence, UnidentifiedImageError
 from starlette.types import Receive, Scope, Send
@@ -30,16 +30,22 @@ from ge_api.services import docs_content as content
 from ge_api.services import docs_pages as docs
 from ge_api.services import docs_proposals as proposals
 from ge_api.services import docs_seed
+from ge_api.services.bundle_stream import stream_into
 from ge_api.services.docs_responses import (
     HistoryCollection,
     PageCollection,
     PageSnapshot,
 )
 from ge_core.ports.storage import ObjectStorage
+from ge_core.storage_stream import CorruptObject
 
 MAX_IMAGE_BYTES = 8 * 1024 * 1024
 MAX_IMAGE_REQUEST_BYTES = MAX_IMAGE_BYTES + 64 * 1024
 MAX_JSON_REQUEST_BYTES = 2 * 1024 * 1024
+VIDEO_CHUNK_BYTES = 1024 * 1024
+#: Header bytes that name each accepted video container.
+VIDEO_HEAD_BYTES = 12
+VIDEO_TYPES = ("video/mp4", "video/webm")
 
 
 class DocsRoute(APIRoute):
@@ -49,6 +55,7 @@ class DocsRoute(APIRoute):
         """Count writes and admit image uploads before body parsing."""
         handler = super().get_route_handler()
         image_upload = self.path == "/docs/images" and "POST" in (self.methods or set())
+        video_upload = self.path == "/docs/videos" and "POST" in (self.methods or set())
 
         async def bounded(request: Request) -> Response:
             """Count actual streamed bytes even without a truthful length header."""
@@ -76,6 +83,11 @@ class DocsRoute(APIRoute):
                 return await handler(request)
 
             try:
+                if video_upload:
+                    principal = await get_current_user(request)
+                    docs.operator(principal)
+                    async with asynccontextmanager(upload_slot)(principal):
+                        return await handler(request)
                 if not image_upload:
                     return await consume()
                 principal = await get_current_user(request)
@@ -543,7 +555,9 @@ async def get_image(
     image = await session.get(DocImage, sha256)
     if image is None:
         raise HTTPException(404, "documentation image not found")
-    if not principal.is_admin and sha256 not in await docs.published_image_digests(
+    if image.content_type not in IMAGE_TYPES.values():
+        raise HTTPException(404, "documentation image not found")
+    if not principal.is_admin and sha256 not in await docs.published_media_digests(
         session, {sha256}
     ):
         raise HTTPException(404, "documentation image not found")
@@ -566,15 +580,171 @@ async def get_image(
     )
 
 
+def video_type(head: bytes) -> str | None:
+    """The media type an MP4 `ftyp` box or a WebM EBML header names, else None."""
+    if len(head) >= VIDEO_HEAD_BYTES and head[4:8] == b"ftyp":
+        return "video/mp4"
+    if head.startswith(b"\x1a\x45\xdf\xa3"):
+        return "video/webm"
+    return None
+
+
+@router.post("/videos")
+async def upload_video(
+    request: Request, principal: CurrentUser, session: DbSession, storage: Storage
+) -> dict:
+    """Stream an MP4 or WebM body into the shared CAS without holding it whole."""
+    docs.operator(principal)
+    declared = request.headers.get("content-length", "")
+    size = int(declared) if declared.isdecimal() else 0
+    if size <= 0:
+        raise HTTPException(411, "documentation videos need a Content-Length")
+    chunks = request.stream()
+    head = b""
+    async for chunk in chunks:
+        head += chunk
+        if len(head) >= VIDEO_HEAD_BYTES:
+            break
+    content_type = video_type(head)
+    if content_type is None:
+        raise HTTPException(422, "documentation videos must be MP4 or WebM")
+    received = 0
+
+    async def body() -> Any:
+        """The body as sent, refused once it runs past its declared length."""
+        nonlocal received
+        received = len(head)
+        yield head
+        async for chunk in chunks:
+            received += len(chunk)
+            if received > size:
+                raise HTTPException(422, "video is longer than its Content-Length")
+            yield chunk
+
+    try:
+        stored = await stream_into(
+            lambda reader: storage.put_stream(
+                reader, size=size, content_type=content_type
+            ),
+            body(),
+        )
+    except CorruptObject as exc:
+        raise HTTPException(422, "video is shorter than its Content-Length") from exc
+    sha = stored.digest.removeprefix("sha256:")
+    await docs.write_lock(session)
+    if await session.get(DocImage, sha) is None:
+        session.add(
+            DocImage(
+                sha256=sha,
+                content_type=content_type,
+                size_bytes=size,
+                created_by=principal.user_id,
+            )
+        )
+    await session.commit()
+    return {
+        "sha256": sha,
+        "url": f"/api/ge/docs/videos/{sha}",
+        "content_type": content_type,
+        "size_bytes": size,
+    }
+
+
+def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
+    """The inclusive byte span a single `bytes=` Range header asks for, or None
+    without one; raises 416 when that span lies outside the video."""
+    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    if match is None or match.group(1) == match.group(2) == "":
+        return None
+    first, last = match.groups()
+    if first == "":
+        start, end = max(size - int(last), 0), size - 1
+    else:
+        start, end = int(first), min(int(last), size - 1) if last else size - 1
+    if start > end or start >= size:
+        raise HTTPException(
+            416, "range not satisfiable", headers={"Content-Range": f"bytes */{size}"}
+        )
+    return start, end
+
+
+@router.get(
+    "/videos/{sha256}",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "The requested video bytes",
+            "content": {
+                mime: {"schema": {"type": "string", "format": "binary"}}
+                for mime in VIDEO_TYPES
+            },
+        },
+        206: {"description": "The requested byte range of the video"},
+        416: {"description": "The requested range lies outside the video"},
+    },
+)
+async def get_video(
+    sha256: str,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
+) -> Response:
+    """Serve a video that readable content references, in byte ranges for seeking."""
+    if not re.fullmatch(r"[a-f0-9]{64}", sha256):
+        raise HTTPException(404, "documentation video not found")
+    video = await session.get(DocImage, sha256)
+    if video is None or video.content_type not in VIDEO_TYPES:
+        raise HTTPException(404, "documentation video not found")
+    if not principal.is_admin and sha256 not in await docs.published_media_digests(
+        session, {sha256}
+    ):
+        raise HTTPException(404, "documentation video not found")
+    size, media_type = video.size_bytes, video.content_type
+    await session.close()
+    span = byte_range(request.headers.get("range"), size)
+    start, end = span or (0, size - 1)
+    digest = f"sha256:{sha256}"
+
+    async def chunks() -> Any:
+        """The span's bytes, read from storage `VIDEO_CHUNK_BYTES` at a time."""
+        offset = start
+        while offset <= end:
+            stop = min(end, offset + VIDEO_CHUNK_BYTES - 1)
+            yield await asyncio.to_thread(storage.read_range, digest, offset, stop)
+            offset = stop + 1
+
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Length": str(end - start + 1),
+        "X-Content-Type-Options": "nosniff",
+    }
+    if span is not None:
+        headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+    return StreamingResponse(
+        chunks(),
+        status_code=206 if span else 200,
+        media_type=media_type,
+        headers=headers,
+    )
+
+
 @router.post("/seed")
-async def seed_pages(principal: CurrentUser, session: DbSession) -> dict:
+async def seed_pages(
+    principal: CurrentUser, session: DbSession, storage: Storage
+) -> dict:
     """Import checked-in guides as private drafts without replacing existing pages."""
-    return await docs_seed.import_guides(session, principal)
+    return await docs_seed.import_guides(session, principal, storage)
 
 
 @router.post("/seed/update")
 async def update_seed_pages(
-    body: content.SeedUpdate, principal: CurrentUser, session: DbSession
+    body: content.SeedUpdate,
+    principal: CurrentUser,
+    session: DbSession,
+    storage: Storage,
 ) -> dict:
     """Bring every checked-in guide's draft to its file, publishing on request."""
-    return await docs_seed.update_guides(session, principal, publish=body.publish)
+    return await docs_seed.update_guides(
+        session, principal, storage, publish=body.publish
+    )

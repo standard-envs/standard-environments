@@ -21,6 +21,7 @@ from ge_api.services.docs_content import (
     RestoreIn,
     View,
     block_map,
+    media_digest,
     walk_blocks,
 )
 from ge_core.ports.identity import Principal
@@ -226,12 +227,8 @@ async def validate_snapshot(
 
 
 async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -> None:
-    """Require uploaded metadata for every validated document image reference."""
-    digests = {
-        block["props"]["url"].rsplit("/", 1)[-1]
-        for block in walk_blocks(blocks)
-        if block["type"] == "image"
-    }
+    """Require uploaded metadata for every validated image or video reference."""
+    digests = {sha for block in walk_blocks(blocks) if (sha := media_digest(block))}
     if digests:
         uploaded = set(
             await session.scalars(
@@ -242,8 +239,9 @@ async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -
             raise HTTPException(422, "image has not been uploaded")
 
 
-async def published_image_digests(session: AsyncSession, digests: set[str]) -> set[str]:
-    """Find image digests referenced by published blocks without buffering all pages."""
+async def published_media_digests(session: AsyncSession, digests: set[str]) -> set[str]:
+    """Find image or video digests that published blocks reference, without buffering
+    all pages."""
     if not digests:
         return set()
     query = (
@@ -266,15 +264,11 @@ async def published_image_digests(session: AsyncSession, digests: set[str]) -> s
                 break
             for blocks in rows:
                 for block in walk_blocks(json.loads(blocks)):
-                    if block["type"] == "image":
-                        url = block.get("props", {}).get("url", "")
-                        if not isinstance(url, str):
-                            continue
-                        sha = url.rsplit("/", 1)[-1]
-                        if sha in digests and url == f"/api/ge/docs/images/{sha}":
-                            found.add(sha)
-                            if found == digests:
-                                return found
+                    sha = media_digest(block)
+                    if sha in digests:
+                        found.add(sha)
+                        if found == digests:
+                            return found
                 await asyncio.sleep(0)
             del rows, blocks
     except BaseException:

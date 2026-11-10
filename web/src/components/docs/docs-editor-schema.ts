@@ -12,6 +12,7 @@ export const docsEditorSchema = BlockNoteSchema.create({ blockSpecs: {
   quote: defaultBlockSpecs.quote,
   codeBlock: createCodeBlockSpec({ supportedLanguages: EDITOR_CODE_LANGUAGES }),
   image: docsEditorImageSpec,
+  video: defaultBlockSpecs.video,
   table: defaultBlockSpecs.table,
   divider: defaultBlockSpecs.divider,
 } });

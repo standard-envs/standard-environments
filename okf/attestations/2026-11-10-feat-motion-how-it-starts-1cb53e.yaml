@@ -1,0 +1,35 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:05:14Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the two-line diff; searched the note for campaignTaskWireSchema, taskFromWire and wire with no hits. The rest of the note was not re-read."
+  details: "campaigns-client.ts now exports campaignTaskWireSchema and taskFromWire, unchanged, so motion/src/fixture.ts parses recorded campaign tasks the app's way."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:05:15Z"
+  kind: reread
+  status: pass
+  method: "Read the new paragraph against routers/docs.py (upload_video, video_type, byte_range, get_video, get_image), docs_content.media_digest and MEDIA_PATH, main.py's /docs cache header and test_docs_videos.py. The rest of the note was not re-read."
+  details: "Video paragraph: POST /docs/videos (header check, streamed CAS write, no API size limit), video rows in the image table, block route matching, GET /docs/videos ranges and 416, outside the image read slots; the image route 404s a video row."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:05:16Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences against docs-blocks.tsx (docsMediaUrl, docsVideoUrl, the video branch) and docs-blocks.test.tsx. The rest of the note was not re-read."
+  details: "Video URLs must name the video route; a video block renders the browser player with controls, inline playback and metadata preload, or Video unavailable."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:05:17Z"
+  kind: reread
+  status: pass
+  method: "Read the sentences against docs-editor-visual.tsx (uploadFile), docs-client.ts uploadDocsMedia, docs_seed.store_seed_media, benchmarks.json and test_docs_seed.py. The rest of the note was not re-read."
+  details: "The editor uploads videos too, routed by file kind; guides may name media checked in under docs_seed/media, stored by import and update; the Benchmarks guide's Start a campaign section carries the How It Starts video."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:05:18Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph against api-transport.ts (UPLOAD_ROUTES, uploadBodyLimit, forwardIdentifiedRequest's maxBodyBytes default) and the proxy.ts matcher. The rest of the runbook was not re-read."
+  details: "The bridge paragraph names POST /docs/videos among the upload routes and says it takes the default upload bound, 256 MiB plus 1 MiB, with no API limit."

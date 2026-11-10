@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from test_docs_pages import ADMIN, READER, block, create, edit, publish
 
-from ge_api.services.docs_seed import load_seed_guides
+from ge_api.services.docs_seed import SEED_MEDIA, load_seed_guides
 
 GUIDES = len(load_seed_guides())
 
@@ -24,6 +24,18 @@ def authenticated_requests_only(api_app, monkeypatch):
         return await original(headers)
 
     monkeypatch.setattr(identity, "authenticate", explicit)
+
+
+async def test_published_guides_play_their_checked_in_video(client, users):
+    """A guide's video block plays for readers from the file under docs_seed/media."""
+    media = next((SEED_MEDIA).glob("*.mp4"))
+    url = f"/docs/videos/{media.stem}"
+    assert (await client.get(url, headers=READER)).status_code == 404
+    assert (await _update(client, publish=True)).status_code == 200
+    played = await client.get(url, headers=READER)
+    assert played.status_code == 200
+    assert played.headers["content-type"] == "video/mp4"
+    assert played.content == media.read_bytes()
 
 
 async def test_import_is_idempotent_and_private(client, users):
@@ -72,7 +84,7 @@ async def test_import_context_targets_point_to_their_named_sections(client, user
 
 
 async def test_concurrent_first_imports_create_each_guide_once(
-    isolated_engine, monkeypatch
+    isolated_engine, monkeypatch, bundle_storage
 ):
     """Separate imports serialize their read-and-create work under the write lock."""
     import asyncio
@@ -119,7 +131,7 @@ async def test_concurrent_first_imports_create_each_guide_once(
     async def run_import():
         """Run the real importer with a separate database session."""
         async with factory() as session:
-            return await docs_seed.import_guides(session, principal)
+            return await docs_seed.import_guides(session, principal, bundle_storage)
 
     first = asyncio.create_task(run_import())
     second = None
@@ -792,7 +804,7 @@ async def test_update_publishes_a_child_guide_with_its_parent(
 
 
 async def test_update_changes_nothing_when_any_guide_fails(
-    isolated_engine, monkeypatch
+    isolated_engine, monkeypatch, bundle_storage
 ):
     """One invalid guide leaves every committed draft and publication as it was."""
     import sqlalchemy as sa
@@ -812,11 +824,13 @@ async def test_update_changes_nothing_when_any_guide_fails(
     principal = Principal(user_id="seed-operator", role=Role.ADMIN)
     _seed(monkeypatch, _guide("alpha", text="First"))
     async with factory() as session:
-        await docs_seed.update_guides(session, principal, publish=True)
+        await docs_seed.update_guides(session, principal, bundle_storage, publish=True)
     _seed(monkeypatch, _guide("alpha", "runs", text="Second"), _guide("beta", "runs"))
     async with factory() as session:
         with pytest.raises(HTTPException) as failure:
-            await docs_seed.update_guides(session, principal, publish=True)
+            await docs_seed.update_guides(
+                session, principal, bundle_storage, publish=True
+            )
     assert failure.value.status_code == 409
     async with factory() as session:
         pages = list(await session.scalars(sa.select(DocPage)))

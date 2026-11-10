@@ -5,7 +5,7 @@ import type { DocsPage } from "@/data/docs-client";
 import { DocsEditorVisual } from "./docs-editor-visual";
 import { clearDocsRecovery, readDocsRecovery } from "./docs-editor-recovery";
 
-const api = vi.hoisted(/** Create the fetch docs page test state. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn() }));
+const api = vi.hoisted(/** Create the fetch docs page test state. */ () => ({ fetchDocsPage: vi.fn(), fetchDocsPageById: vi.fn(), fetchDocsPages: vi.fn(), saveDocsPage: vi.fn(), publishDocsPage: vi.fn(), fetchDocsHistory: vi.fn(), restoreDocsRevision: vi.fn(), createDocsPage: vi.fn(), seedDocsPages: vi.fn(), uploadDocsImage: vi.fn(), uploadDocsMedia: vi.fn() }));
 const editor = vi.hoisted(/** Create the replace blocks test state. */ () => ({ document: [] as unknown[], replaceBlocks: vi.fn(), insertBlocks: vi.fn(), getTextCursorPosition: /** Return the selected block in the editor fixture. */ () => ({ block: { id: "intro" } }) }));
 const auth = vi.hoisted(/** Hold the current operator identity. */ () => ({ userId: "operator-a" }));
 const router = vi.hoisted(/** Create the replace test state. */ () => ({ replace: vi.fn(), push: vi.fn() }));

@@ -10,7 +10,7 @@ import "@blocknote/ariakit/style.css";
 import "./docs-editor.css";
 
 import { ApiRequestError } from "@/data/client";
-import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
+import { createDocsPage, fetchDocsHistory, fetchDocsPage, fetchDocsPageById, fetchDocsPages, publishDocsPage, restoreDocsRevision, saveDocsPage, seedDocsPages, uploadDocsImage, uploadDocsMedia, type DocsBlock, type DocsDraft, type DocsPage, type DocsPageSummary, type DocsRevision } from "@/data/docs-client";
 import { DOCS_TARGETS } from "@/lib/docs-targets";
 import { docsEditorHref, safeDocsEditorReturn } from "@/lib/docs-editor-return";
 import { useIdentity } from "@/lib/identity";
@@ -182,7 +182,7 @@ function EditorDocument({ initial, pages, userId, returnTo }: { initial: DocsPag
   const editor = useCreateBlockNote({
     schema: docsEditorSchema,
     initialContent: draft.blocks.length ? draft.blocks as EditorBlock[] : undefined,
-    uploadFile: uploadDocsImage,
+    uploadFile: uploadDocsMedia,
     resolveFileUrl: /** Resolve authenticated image URLs for the editor. */ async (url) => docsImageUrl(url) ?? "",
     domAttributes: { editor: { "aria-label": "Documentation content" } },
   });

@@ -49,11 +49,21 @@ export function docsInlineText(items: DocsInline[]): string {
   return items.map(/** Collect text from this inline span. */ (item) => item.text ?? docsInlineText(item.content ?? [])).join("");
 }
 
+/** Accept a documentation asset only from its own authenticated upload route. */
+function docsMediaUrl(route: "images" | "videos", value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const match = new RegExp(`^(?:/api/ge)?/docs/${route}/([a-f0-9]{64})$`).exec(value);
+  return match ? `${API_BASE_URL}/docs/${route}/${match[1]}` : undefined;
+}
+
 /** Accept documentation images only from the authenticated image route. */
 export function docsImageUrl(value: unknown): string | undefined {
-  if (typeof value !== "string") return undefined;
-  const match = /^(?:\/api\/ge)?\/docs\/images\/([a-f0-9]{64})$/.exec(value);
-  return match ? `${API_BASE_URL}/docs/images/${match[1]}` : undefined;
+  return docsMediaUrl("images", value);
+}
+
+/** Accept documentation videos only from the authenticated video route. */
+export function docsVideoUrl(value: unknown): string | undefined {
+  return docsMediaUrl("videos", value);
 }
 
 type ImageWaiter = { start: () => void; active: boolean; released: boolean };
@@ -185,6 +195,10 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
     const imageAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation image";
     body = <figure>{src ? block.props?.showPreview === false ? <DocsImageLink key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <DocsImage key={src} src={src} width={width > 0 && width <= 4096 ? width : 1200} name={name} alignment={imageAlignment} /> : <p>Image unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+  } else if (block.type === "video") {
+    const src = docsVideoUrl(block.props?.url);
+    const name = String(block.props?.name ?? "") || "Documentation video";
+    body = <figure>{src ? <video src={src} controls playsInline preload="metadata" aria-label={name} className="w-full rounded-md border border-border" /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
   } else if (callout) {
@@ -208,7 +222,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
   const backgroundColor = callout ? undefined : colors[String(block.props?.backgroundColor)];
   const blockStyle = { textAlign: alignment === "center" || alignment === "right" || alignment === "justify" ? alignment : undefined, color: colors[String(block.props?.textColor)], backgroundColor: backgroundColor ? `${backgroundColor}24` : undefined } as const;
   const childContext = <DocsBlocks blocks={block.children ?? []} onBlockClick={onBlockClick} selectedBlockId={selectedBlockId} idPrefix={idPrefix} revealBlockId={revealBlockId} />;
-  const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "table", "codeBlock"].includes(block.type) || Boolean(callout);
+  const contentOnInner = ["bulletListItem", "numberedListItem", "checkListItem", "image", "video", "table", "codeBlock"].includes(block.type) || Boolean(callout);
   return <div id={`${idPrefix}${block.id}`} data-doc-block-id={block.id} data-docs-block-id={block.id} data-block-type={block.type} className={`group/doc-block relative scroll-mt-20 rounded pr-7 ${selectedBlockId === block.id ? styles.selected : ""}`}>
     {onBlockClick && <button type="button" className="absolute right-0 top-1 rounded p-1.5 text-muted opacity-0 transition-opacity hover:bg-elev hover:text-accent focus:opacity-100 group-hover/doc-block:opacity-100 group-focus-within/doc-block:opacity-100" aria-label={`Discuss this ${block.type} block`} title="Comment on this section" onClick={/** Open discussion for this block. */ () => onBlockClick(block.id)}><MessageSquare aria-hidden="true" size={14} /></button>}
     {block.type === "heading" && block.props?.isToggleable === true && block.children?.length ? <details open>
