@@ -773,6 +773,9 @@ async def repoint_members(
     )
     # FOR UPDATE waits out a join's key share, so no claim reads a tile this moves; a
     # claimed, running or finished tile keeps the version its run was launched on.
+    # Review finding shown invalid: no cycle with a job's tile-then-recount order. This
+    # updates only tiles committed open, and job and reconcile paths lock only tiles
+    # with a group or carried trial, never open ones, so it never waits on their tiles.
     campaigns = await session.scalars(
         sa.select(Campaign.campaign_id)
         .where(

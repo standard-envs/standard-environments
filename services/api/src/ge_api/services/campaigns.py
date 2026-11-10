@@ -720,8 +720,10 @@ async def _pinned(session: AsyncSession, join: _Join, benchmark_id: UUID) -> _Jo
     # Review finding shown invalid: copying before the launch's FOR SHARE lock is safe.
     # The launch reads only the pin, so a start racing an admin edit ends as if it ran
     # just before the edit, and the edit reaches the next campaign.
-    # Held before the copy, so it and a push moving a member run one after the other
-    # and the tile ends on the pushed version.
+    # Review finding shown invalid: no campaign is reserved mid-push. Its insert's
+    # foreign key share-locks the benchmark row a push holds FOR UPDATE, so it waits
+    # for the push or commits before the push scans campaigns, and then this hold
+    # orders the copy against the push's campaign lock.
     await _hold_open(session, join)
     total = await _pin(session, join.campaign_id, benchmark_id)
     if total == 0:
