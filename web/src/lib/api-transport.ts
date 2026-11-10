@@ -211,7 +211,7 @@ export function presentedApiKey(request: Request): string | null {
 }
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, Skill2Env
- *  sources, harness archives and documentation images. */
+ *  sources, harness archives, and documentation images and videos. */
 const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^skill2env\/sources\/upload$/];
 
 /** Uploads (see `isUpload`) one identity may have in flight here; more get a 429 to retry. */

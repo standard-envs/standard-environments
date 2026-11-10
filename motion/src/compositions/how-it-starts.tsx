@@ -63,7 +63,7 @@ function Statement({ eyebrow, line, sub }: { eyebrow: string; line: string; sub?
 
 /** Thirty seconds on RandomBench: why open, starting one, any setup, running as a team, the results. */
 export function HowItStarts() {
-  const span = (beat: readonly [number, number]) => ({ from: beat[0], durationInFrames: beat[1] - beat[0] });
+  const span = /** A beat's [start, end) frames as a Sequence's timing. */ (beat: readonly [number, number]) => ({ from: beat[0], durationInFrames: beat[1] - beat[0] });
   return (
     <AbsoluteFill className="bg-bg text-text">
       <Sequence {...span(BEAT.open)}><Statement eyebrow="Benchmarks" line="Most benchmark scores are a number you can't look inside." /></Sequence>
