@@ -69,9 +69,10 @@ def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | N
         names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
-    # Finding shown invalid (review, PR for this fix): no step-count cap is needed here.
-    # Each file keeps its 64 KiB cap (the 77 s parse was 2 MiB files), every expanded
-    # view keeps MAX_EXPANDED_VIEW_FILES/BYTES, and MAX_DECLARED_STEPS bounds the list.
+    # Findings shown invalid (PR 1700): no step cap here; files keep their 64 KiB cap
+    # and MAX_DECLARED_STEPS bounds the list. A view nears its 1,024 files only if ~250
+    # steps each ship a Compose naming its own recipe: none does (main refused step
+    # Compose past 32 steps; the 177-step OCR task reads 182 files).
     if not all(map(is_step_name, names)):
         return None
     return tuple(pattern.replace("*", name) for name in names for pattern in patterns)
