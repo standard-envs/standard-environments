@@ -112,6 +112,67 @@ SignInStart = Callable[[TriggerContext, str], str]
 #: `finish(context, code)`: store what the provider returned for the code.
 SignInFinish = Callable[[TriggerContext, str], object]
 
+
+@dataclass(frozen=True, slots=True)
+class SourceCheck:
+    """One thing a saved source needs in its provider (a label, a filter, a watch) and
+    whether it is in place, with the reason when it is not."""
+
+    name: str
+    ok: bool
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SourceRow:
+    """One source: its field values, and its checks as the provider reports them."""
+
+    values: Mapping[str, Any]
+    checks: tuple[SourceCheck, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class SourcesView:
+    """The plugin's sources as Settings shows them; `needs_sign_in` when the stored
+    sign-in lacks a permission saving them needs."""
+
+    rows: tuple[SourceRow, ...]
+    needs_sign_in: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class SourceSuggestion:
+    """A source the plugin found that is not saved yet: the values it would fill in,
+    and a line saying where it was seen."""
+
+    values: Mapping[str, Any]
+    detail: str = ""
+
+
+@dataclass(frozen=True, slots=True)
+class SourcesSaved:
+    """What saving returned: the state to store (the list itself) and the new view."""
+
+    state: Mapping[str, str]
+    view: SourcesView
+
+
+class SourceError(ValueError):
+    """A source an admin entered cannot be saved; `field` names the input at fault."""
+
+    def __init__(self, field: str, message: str) -> None:
+        """Keep the field beside the message so the form can point at it."""
+        super().__init__(message)
+        self.field = field
+
+
+#: `read(context)`: the saved sources with their checks.
+SourcesRead = Callable[[TriggerContext], SourcesView]
+#: `save(context, rows)`: check and apply the whole list, raising `SourceError`.
+SourcesSave = Callable[[TriggerContext, Sequence[Mapping[str, Any]]], SourcesSaved]
+#: `suggest(context)`: sources seen in the provider and not saved yet.
+SourcesSuggest = Callable[[TriggerContext], Sequence[SourceSuggestion]]
+
 #: A plain function the worker's daily sweep runs in a thread to keep its source's
 #: watch alive; it raises when the renewal failed.
 Renew = Callable[[TriggerContext], object]
@@ -213,3 +274,26 @@ def lazy_worker_token(account: str) -> Callable[[], str]:
         return supplier()
 
     return token
+
+
+@dataclass(frozen=True, slots=True)
+class SourcesFunctions:
+    """The functions *found*'s `[sources]` table names; `suggest` is optional."""
+
+    read: SourcesRead
+    save: SourcesSave
+    suggest: SourcesSuggest | None
+
+
+def load_sources(found: Plugin) -> SourcesFunctions | None:
+    """The functions *found*'s `[sources]` table names, or None when it has none."""
+    spec = found.manifest.sources
+    if spec is None:
+        return None
+    return SourcesFunctions(
+        cast(SourcesRead, load_plugin_function(found, spec.read)),
+        cast(SourcesSave, load_plugin_function(found, spec.save)),
+        cast(SourcesSuggest, load_plugin_function(found, spec.suggest))
+        if spec.suggest
+        else None,
+    )

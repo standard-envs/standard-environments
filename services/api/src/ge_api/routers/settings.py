@@ -78,6 +78,7 @@ from ge_api.schemas import (
     PluginRunRead,
     PluginSettingsRead,
     PluginSettingsWrite,
+    PluginSourcesRead,
     UsageBalanceRead,
     UsageWindowRead,
     UserCredentialCreate,
@@ -1063,8 +1064,14 @@ def _plugin_read(
 ) -> PluginSettingsRead:
     """One shipped plugin's card: *row* holds its switch and *picked* its pick; an
     unsaved plugin shows the defaults."""
+    sources = found.manifest.sources
     return PluginSettingsRead(
         roles=roles or [],
+        sources=PluginSourcesRead.model_validate(
+            sources.model_dump(include={"title", "key", "fields"})
+        )
+        if sources is not None
+        else None,
         plugin=found.name,
         conversational=found.manifest.conversational,
         title=found.manifest.title,

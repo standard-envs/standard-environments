@@ -17,6 +17,7 @@ from ge_core.plugin_trigger import (
     load_intake,
     load_renew,
     load_slack_action,
+    load_sources,
     subscription_path,
 )
 from ge_core.run_plugins import PluginManifestError, load_plugins, plugin
@@ -243,6 +244,67 @@ def test_a_slack_table_the_api_cannot_use_is_refused(
     tmp_path: Path, table: str, why: str
 ) -> None:
     """A name or address is not an id Slack sends; a button acts on a triggered run."""
+    _triggered(tmp_path, trigger=table)
+
+    with pytest.raises(PluginManifestError, match=why):
+        plugin("alerts", tmp_path)
+
+
+SOURCES = (
+    '\n[sources]\ntitle = "Mail sources"\nkey = "address"\n'
+    'read = "src/intake:read_sources"\nsave = "src/intake:save_sources"\n'
+    '\n[[sources.fields]]\nname = "address"\nlabel = "Sender address"\n'
+    "required = true\n"
+    '\n[[sources.fields]]\nname = "ignored"\nlabel = "Ignore"\nkind = "list"\n'
+)
+
+
+def test_a_sources_table_names_its_fields_and_the_functions_that_read_and_save(
+    tmp_path: Path,
+) -> None:
+    """The API loads both functions; a plugin naming no `suggest` gets None for it."""
+    folder = _triggered(tmp_path, trigger=TRIGGER + SOURCES)
+    intake = folder / "src" / "intake" / "__init__.py"
+    intake.write_text(
+        intake.read_text()
+        + "\n\ndef read_sources(context):\n"
+        + '    """No sources."""\n'
+        + "    from ge_core.plugin_trigger import SourcesView\n\n"
+        + "    return SourcesView(())\n"
+        + "\n\ndef save_sources(context, rows):\n"
+        + '    """Store nothing."""\n'
+        + "    from ge_core.plugin_trigger import SourcesSaved, SourcesView\n\n"
+        + "    return SourcesSaved({}, SourcesView(()))\n"
+    )
+    found = plugin("alerts", tmp_path)
+    functions = load_sources(found)
+
+    assert found.manifest.sources is not None
+    assert [f.kind for f in found.manifest.sources.fields] == ["text", "list"]
+    assert functions is not None and functions.suggest is None
+    context = TriggerContext("alerts", "p", {}, lambda: "t")
+    assert functions.read(context).rows == ()
+
+
+@pytest.mark.parametrize(
+    ("table", "why"),
+    [
+        (SOURCES, "need a trigger"),
+        (
+            TRIGGER + SOURCES.replace('key = "address"', 'key = "ignored"'),
+            "required text fields",
+        ),
+        (TRIGGER + SOURCES.replace("required = true\n", ""), "required text fields"),
+        (
+            TRIGGER + SOURCES.replace('name = "ignored"', 'name = "address"'),
+            "names repeat",
+        ),
+    ],
+)
+def test_a_sources_table_the_settings_form_cannot_use_is_refused(
+    tmp_path: Path, table: str, why: str
+) -> None:
+    """Sources feed a trigger, and a row is named by a field the form always fills."""
     _triggered(tmp_path, trigger=table)
 
     with pytest.raises(PluginManifestError, match=why):

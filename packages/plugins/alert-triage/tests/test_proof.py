@@ -163,3 +163,105 @@ def test_a_clean_scan_does_not_keep_a_pull_request_that_proved_nothing(tmp_path)
     settled = decide(tmp_path, body, verdict="already_fixed", packages=["undici"], covered_by=7)
     assert (settled.verdict, settled.covered_by) == ("already_fixed", None)
     assert json.loads((tmp_path / "decision.json").read_text())["covered_by"] is None
+
+
+SITE_ALERT = "New reasons prevent pages from being indexed on site standardenvs.com: Page with redirect."
+
+
+def checked(tmp_path, *answers: dict) -> None:
+    """Record `url_status` answers as the tool writes them: each URL to its answer."""
+    (tmp_path / "evidence").mkdir(exist_ok=True)
+    (tmp_path / "evidence" / "url-checks.json").write_text(json.dumps({a["url"]: a for a in answers}))
+
+
+def answer(url: str, status: int, location: str | None = None, canonical: str | None = None, robots=None) -> dict:
+    """One `WebClient.status` answer, with the keys it returns for an HTML page."""
+    found = {"url": url, "status": status, "location": location, "x_robots_tag": None, "googlebot_allowed": True}
+    return {**found, "canonical": canonical, "robots": robots} if status == 200 else found
+
+
+HOME = "https://standardenvs.com/"
+REDIRECTS = [answer("http://standardenvs.com/", 301, HOME), answer("https://www.standardenvs.com/", 301, HOME)]
+
+
+def test_already_fixed_stands_when_every_checked_url_lands_on_an_indexable_page(tmp_path) -> None:
+    """The redirects Search Console reports end at the https home page, which is indexable and its own canonical."""
+    checked(tmp_path, *REDIRECTS, answer(HOME, 200, canonical=HOME))
+    urls = [a["url"] for a in REDIRECTS] + [HOME]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "already_fixed"
+
+
+@pytest.mark.parametrize(
+    "home",
+    [
+        answer(HOME, 404),
+        answer(HOME, 200, canonical=HOME, robots="noindex"),
+        {**answer(HOME, 200, canonical=HOME), "googlebot_allowed": False},
+        answer(HOME, 301, "https://x.test/"),
+    ],
+)
+def test_a_redirect_to_a_page_that_cannot_be_indexed_is_real(tmp_path, home) -> None:
+    """A landing page that is missing, noindex, or itself redirects unchecked is a problem to fix."""
+    checked(tmp_path, *REDIRECTS, home)
+    urls = [a["url"] for a in REDIRECTS] + [HOME]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "real"
+
+
+def test_a_url_not_checked_or_on_a_host_the_alert_does_not_name_proves_nothing(tmp_path) -> None:
+    """Only live answers about the alert's own site count."""
+    checked(tmp_path, answer("https://other.test/", 200, canonical="https://other.test/"))
+    other = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=["https://other.test/"])
+    unchecked = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME])
+    assert (other.verdict, unchecked.verdict) == ("real", "real")
+
+
+def test_a_landing_page_whose_robots_txt_did_not_answer_proves_nothing(tmp_path) -> None:
+    """An unknown robots.txt result (a timeout or a 503) is not a page Googlebot was shown to read."""
+    checked(tmp_path, {**answer(HOME, 200, canonical=HOME), "googlebot_allowed": None})
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+def test_a_blocked_page_with_a_good_canonical_proves_nothing(tmp_path) -> None:
+    """Googlebot cannot read a blocked page's canonical tag, so pointing elsewhere does not excuse it."""
+    blocked = {**answer("https://standardenvs.com/b", 200, canonical=HOME), "googlebot_allowed": False}
+    checked(tmp_path, answer(HOME, 200, canonical=HOME), blocked)
+    urls = [HOME, blocked["url"]]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "real"
+
+
+def test_checked_pages_never_close_a_package_alert(tmp_path) -> None:
+    """A dependency alert is proved by its scan alone; a vulnerable copy stays a real alert whatever pages say."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": True}]})
+    alert = f"{ALERT_TEXT} See standardenvs.com."
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    settled = decide(tmp_path, None, alert, verdict="already_fixed", packages=["undici"], urls=[HOME])
+    assert settled.verdict == "real"
+
+
+def test_the_senders_own_domain_is_not_the_site(tmp_path) -> None:
+    """The From line names google.com; a healthy google.com page says nothing about the site the notice is about."""
+    google = "https://google.com/"
+    checked(tmp_path, answer(google, 200, canonical=google))
+    alert = "From: sc-noreply@google.com\nSubject: New reasons on site standardenvs.com\n\nPage with redirect."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[google]).verdict == "real"
+
+
+def test_a_robots_none_directive_is_noindex(tmp_path) -> None:
+    """Google reads `none` as `noindex, nofollow`."""
+    checked(tmp_path, answer(HOME, 200, canonical=HOME, robots="none"))
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+@pytest.mark.parametrize("other", ["https://standardenvs.com.evil/x", "https://docs.standardenvs.com/old"])
+def test_a_url_on_a_host_holding_the_site_name_must_be_checked_too(tmp_path, other: str) -> None:
+    """A lookalike or a subdomain the notice names is not proved by the checked home page."""
+    alert = f"{SITE_ALERT} Example: {other}"
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+def test_every_site_url_the_alert_names_must_be_checked(tmp_path) -> None:
+    """A healthy home page says nothing about the broken example page the notice names."""
+    alert = f"{SITE_ALERT} Example: https://standardenvs.com/docs/old"
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[HOME]).verdict == "real"
