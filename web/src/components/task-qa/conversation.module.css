@@ -15,7 +15,7 @@
 .window { border: 1px solid var(--border); border-radius: 12px; }
 
 /* The start view is the same window before a conversation exists. */
-.startWindow { width: calc(100% - 24px); max-width: 48rem; margin: 12px auto; overflow: hidden; }
+.startWindow { width: calc(100% - 24px); max-width: 48rem; margin: 12px auto; overflow-x: hidden; overflow-y: auto; }
 
 /* Review (pre-push), shown live: on a pane shorter than the bar and composer the window
    itself scrolls (the short-pane fallback), and sticky keeps the bar at its top. */
