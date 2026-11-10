@@ -546,8 +546,18 @@ def renew(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mailbox: Mailbox):  #
             """Remember the channel."""
             self.channel = channel
 
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager, as the renewal does."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Record that the client was closed."""
+            mailbox.closed = True
+
         def post(self, text: str) -> str:
-            """Record the post."""
+            """Record the post, or fail as an unreachable Slack does."""
+            if getattr(mailbox, "slack_down", False):
+                raise httpx.ConnectError("slack.com is unreachable")
             mailbox.posted.append((self.channel, text))
             return "1.0"
 
@@ -604,6 +614,15 @@ def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mail
     assert channel == "C0CFMNLB1PF"
     assert "could not be renewed" in text and "invalid_grant" in text
     assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
+    assert mailbox.closed is True
+
+
+def test_a_notice_slack_cannot_take_leaves_gmails_refusal_as_the_error(renew, mailbox, caplog) -> None:
+    """The sweep's run names why the watch lapsed, not why the notice about it was lost."""
+    mailbox.down, mailbox.slack_down = True, True
+    with pytest.raises(Exception, match="invalid_grant"):
+        renew(_context())
+    assert "renewal notice to slack failed" in caplog.text
 
 
 @pytest.fixture
@@ -640,7 +659,8 @@ def _slack_press(action: str, outcome: dict | None = None):  # noqa: ANN202
     from ge_core.plugin_trigger import SlackPress
 
     verdict = {"gmail_message_id": "m-aikido", "source": "aikido", "history": "older"}
-    return SlackPress(action, "U0ADMIN01", "a-1", "m-aikido", verdict, "aikido:52083655", outcome)
+    ended = datetime(2026, 11, 3, 14, 5, tzinfo=UTC)
+    return SlackPress(action, "U0ADMIN01", "a-1", "m-aikido", verdict, "aikido:52083655", outcome, ended)
 
 
 def test_close_labels_the_email_no_action_and_takes_needs_you_off(on_slack, mailbox) -> None:
@@ -663,7 +683,9 @@ def test_run_again_is_a_new_event_carrying_the_last_attempt(on_slack) -> None:
     assert answer.event is not None
     assert answer.event.key == "m-aikido~again~a-1"
     assert answer.event.issue == "aikido:52083655"
-    assert "triage/needs-you: the push failed" in answer.event.verdict["history"]
+    assert answer.event.verdict["history"] == (
+        "An earlier run on this issue ended 2026-11-03 with triage/needs-you: the push failed"
+    )
 
 
 def test_the_sign_in_link_asks_for_the_mailbox_scope_and_a_refresh_token(tmp_path: Path) -> None:

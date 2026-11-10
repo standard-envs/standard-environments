@@ -343,8 +343,8 @@ class AnalysisEvent(Base):
 
 
 class PluginTriggerState(Base):
-    """A value a triggered plugin's intake keeps between notices, such as a mailbox's
-    history cursor; the worker writes it only after the batch's events are launched."""
+    """A value a triggered plugin keeps between calls: the worker's intake cursor,
+    written after a batch's events launch, or the API's one-time sign-in states."""
 
     __tablename__ = "plugin_trigger_state"
 

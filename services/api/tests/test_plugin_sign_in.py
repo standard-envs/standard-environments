@@ -107,6 +107,29 @@ async def test_a_state_this_admin_did_not_start_or_that_expired_is_refused(
     assert state
 
 
+async def test_a_new_sign_in_clears_states_left_by_abandoned_ones(
+    client, session, users, calls
+) -> None:
+    """A consent page closed without returning leaves its state; the next start drops
+    the expired ones, so the intake's state does not fill with them."""
+    abandoned = await _start(client)
+    row = await session.get(
+        PluginTriggerState, (PLUGIN, route.STATE_KEY.format(abandoned))
+    )
+    assert row is not None
+    row.updated_at = datetime.now(UTC) - route.STATE_LIFETIME - timedelta(seconds=1)
+    await session.commit()
+
+    current = await _start(client)
+
+    keys = set(
+        await session.scalars(
+            sa.select(PluginTriggerState.key).execution_options(populate_existing=True)
+        )
+    )
+    assert keys == {route.STATE_KEY.format(current)}
+
+
 async def test_only_an_admin_may_open_the_sign_in_link(client, users, calls) -> None:
     """The link stores a credential, so a member is refused before any state is kept."""
     response = await client.get(

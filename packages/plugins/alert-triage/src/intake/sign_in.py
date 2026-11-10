@@ -31,5 +31,8 @@ def finish_sign_in(context: TriggerContext, code: str) -> None:
         config = secrets.read(GMAIL_WEB_CLIENT_SECRET)
         with httpx.Client(timeout=30.0) as http:
             refresh = exchange_code(http, OAuthClient.from_json(config), code, callback_url())
+        # Review note: Secret Manager cannot write two secrets as one, and either order leaves a
+        # mismatched pair if the second write fails. The callback then shows a 502, and opening
+        # the link again (Slack carries it on every failed renewal) writes both; no laptop needed.
         secrets.add_version(GMAIL_TOKEN_SECRET, refresh)
         secrets.add_version(GMAIL_CLIENT_SECRET, config)

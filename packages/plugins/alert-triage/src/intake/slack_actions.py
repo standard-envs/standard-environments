@@ -3,8 +3,6 @@ run it again with the last attempt as history. The API hands each allowed press 
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
-
 from ge_core.plugin_trigger import IssueRecord, SlackAnswer, SlackPress, TriggerContext, TriggerEvent
 
 from .gmail.mailbox import gmail_client
@@ -25,7 +23,7 @@ def on_slack(context: TriggerContext, press: SlackPress) -> SlackAnswer:
         why = f"closed as no action from Slack by {press.user}"
         return SlackAnswer(f"Closed as no action by <@{press.user}>.", outcome={"label": NO_ACTION, "why": why})
     if press.action == RUN_AGAIN:
-        last = IssueRecord(False, datetime.now(UTC), press.outcome, press.event_key)
+        last = IssueRecord(False, press.ended_at, press.outcome, press.event_key)
         verdict = {**press.verdict, "history": past_attempts(last)}
         again = TriggerEvent(f"{message_id}~again~{press.analysis_id}", verdict, press.issue)
         return SlackAnswer(f"Running again, started by <@{press.user}>.", event=again)

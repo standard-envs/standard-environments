@@ -8,6 +8,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from html import escape
 
+import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
@@ -67,6 +68,14 @@ async def sign_in(
     sign = load_sign_in(found)
     assert sign is not None
     state = secrets.token_urlsafe(24)
+    # A consent page closed without returning leaves its state; drop the expired ones.
+    await session.execute(
+        sa.delete(PluginTriggerState).where(
+            PluginTriggerState.plugin == name,
+            PluginTriggerState.key.startswith(STATE_KEY.format("")),
+            PluginTriggerState.updated_at < datetime.now(UTC) - STATE_LIFETIME,
+        )
+    )
     await store_trigger_state(session, name, {STATE_KEY.format(state): admin.user_id})
     await session.commit()
     url = await asyncio.to_thread(

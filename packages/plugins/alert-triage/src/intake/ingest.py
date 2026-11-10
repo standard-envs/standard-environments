@@ -98,6 +98,9 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
             record = context.issues.get(issue) if issue else None
             if record is not None and record.event_key == message_id:
                 # A refused launch leaves the cursor behind; launching this again only returns its old run.
+                # Review note: after a Slack "Run again" the latest key is `<id>~again~<run>`, so this
+                # misses, but `(plugin, event_key)` is unique and launch_event returns the existing run
+                # for a key it has seen, so the original message cannot start a second run.
                 logger.info("alert mail %s already started its run", message_id)
                 continue
             why = "another email in this batch names it" if issue in started else None

@@ -9,6 +9,7 @@ from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
+import httpx
 import pytest
 import sqlalchemy as sa
 from pydantic import SecretStr
@@ -18,7 +19,7 @@ from ge_api.db.tables import Analysis, AnalysisEvent
 from ge_api.routers import plugin_slack as route
 from ge_api.services import plugin_runs
 from ge_api.services.plugin_events import launch_event
-from ge_api.services.plugin_slack import sign_for_tests, signature_matches
+from ge_api.services.plugin_slack import signature_matches, slack_signature
 from ge_api.settings import get_api_settings
 from ge_api.testing import save_triggered_plugin_settings, write_triggered_plugin
 from ge_core.plugin_trigger import TriggerEvent
@@ -41,7 +42,9 @@ def on_slack(context, press):
     if press.action == "close":
         closed = {"label": "triage/no-action"}
         return SlackAnswer("Closed as no action.", outcome=closed)
-    again = TriggerEvent(f"{press.event_key}~again", dict(press.verdict), press.issue)
+    ended = press.ended_at.isoformat() if press.ended_at else None
+    verdict = {**press.verdict, "ended": ended}
+    again = TriggerEvent(f"{press.event_key}~again", verdict, press.issue)
     return SlackAnswer("Running again.", event=again)
 '''
 
@@ -90,9 +93,10 @@ def answered(api_app, monkeypatch) -> list[tuple[str, dict[str, Any]]]:  # noqa:
     )
     posted: list[tuple[str, dict[str, Any]]] = []
 
-    async def post_reply(url: str, body: dict[str, Any]) -> None:
+    async def post_reply(url: str, body: dict[str, Any]) -> bool:
         """Keep the answer instead of calling Slack."""
         posted.append((url, body))
+        return True
 
     monkeypatch.setattr(route, "post_reply", post_reply)
     monkeypatch.setattr(
@@ -142,7 +146,7 @@ async def _send(client, body: bytes, secret: str = SECRET):  # noqa: ANN001, ANN
     headers = {
         "Content-Type": "application/x-www-form-urlencoded",
         "X-Slack-Request-Timestamp": stamp,
-        "X-Slack-Signature": sign_for_tests(secret, stamp, body),
+        "X-Slack-Signature": slack_signature(secret, stamp, body),
     }
     return await client.post("/plugin-events/slack", content=body, headers=headers)
 
@@ -189,6 +193,11 @@ async def test_run_again_launches_the_event_the_plugin_returned(
 
     keys = set(await session.scalars(sa.select(AnalysisEvent.event_key)))
     assert keys == {"m-1", "m-1~again"}
+    again = await session.scalar(
+        sa.select(AnalysisEvent).where(AnalysisEvent.event_key == "m-1~again")
+    )
+    # The pressed run's own end, so the next triage reads when that attempt finished.
+    assert again.verdict["ended"] == run.ended_at.isoformat()
     assert answered[0][1]["replace_original"] is True
 
 
@@ -203,6 +212,89 @@ async def test_a_press_by_someone_the_plugin_does_not_name_changes_nothing(
     assert (await _event_row(session, run)).outcome is None
     [(_, body)] = answered
     assert body["replace_original"] is False and body["response_type"] == "ephemeral"
+
+
+async def test_slack_gets_its_200_before_the_plugin_answers_the_press(
+    api_app, client, session, users, plugin_root, answered, monkeypatch
+) -> None:
+    """Slack shows the presser an error past 3 seconds, so work waits for the 200."""
+    run = await _event_run(api_app, client, session)
+    order: list[str] = []
+
+    async def answer(*_args: Any, **_kwargs: Any) -> route.Reply:
+        """Note when the plugin's work starts."""
+        order.append("answered")
+        return route.Reply("Closed.", done=True)
+
+    monkeypatch.setattr(route, "answer_press", answer)
+    body = _press(run, "close")
+    stamp = str(int(time.time()))
+    headers = [
+        (b"content-type", b"application/x-www-form-urlencoded"),
+        (b"x-slack-request-timestamp", stamp.encode()),
+        (b"x-slack-signature", slack_signature(SECRET, stamp, body).encode()),
+    ]
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": "/plugin-events/slack",
+        "raw_path": b"/plugin-events/slack",
+        "query_string": b"",
+        "headers": headers,
+        "client": ("127.0.0.1", 1),
+        "server": ("test", 80),
+    }
+    sent = False
+
+    async def receive() -> dict[str, Any]:
+        """The body once, then nothing more."""
+        nonlocal sent
+        if sent:
+            return {"type": "http.disconnect"}
+        sent = True
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    async def send(message: dict[str, Any]) -> None:
+        """Note when the status line goes out."""
+        if message["type"] == "http.response.start":
+            order.append(f"responded {message['status']}")
+
+    await api_app(scope, receive, send)
+
+    assert order == ["responded 200", "answered"]
+    assert [body for _, body in answered] == [
+        {"replace_original": True, "text": f"{TEXT}\nClosed."}
+    ]
+
+
+def _unreachable(request: httpx.Request) -> httpx.Response:
+    """Slack's hooks host does not answer."""
+    raise httpx.ConnectError("down", request=request)
+
+
+@pytest.mark.parametrize(
+    "transport",
+    [
+        httpx.MockTransport(lambda request: httpx.Response(404, text="no_service")),
+        httpx.MockTransport(_unreachable),
+    ],
+    ids=["refused", "unreachable"],
+)
+async def test_a_reply_slack_will_not_take_is_logged_not_raised(
+    transport: httpx.MockTransport, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The press already changed state, so a lost reply is a warning, never a 500."""
+    delivered = await route.post_reply(
+        "https://hooks.slack.com/actions/T0TEAM/1/abc",
+        {"text": "x"},
+        transport=transport,
+    )
+
+    assert delivered is False
+    assert "slack reply failed" in caplog.text
 
 
 async def test_a_wrong_signature_is_refused_and_an_unset_secret_hides_the_route(

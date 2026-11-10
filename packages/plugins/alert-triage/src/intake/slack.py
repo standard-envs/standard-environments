@@ -1,11 +1,13 @@
 """The Slack Web API client the step and the intake share: one bot token, one channel.
-The intake runs in the worker, so this module needs nothing but httpx."""
+The intake runs in the worker, so this module needs only httpx and ge_core's scrubber."""
 
 from __future__ import annotations
 
 import logging
 
 import httpx
+
+from ge_core.scrubber import scrub
 
 logger = logging.getLogger(__name__)
 
@@ -34,13 +36,21 @@ class Slack:
             base_url=base_url, transport=transport, timeout=30.0, headers={"Authorization": f"Bearer {token}"}
         )
 
+    def __enter__(self) -> Slack:
+        """Use as a context manager, so the HTTP client is closed."""
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        """Close the HTTP client."""
+        self._http.close()
+
     def _call(self, method: str, **fields: object) -> dict[str, object] | None:
         """Call one method; its body when Slack says ok, else None."""
         response = self._http.post(f"/{method}", json={"channel": self._channel, **fields})
         body: dict[str, object] = response.json()
         if response.is_success and body.get("ok") is True:
             return body
-        logger.warning("slack %s refused: %s %s", method, response.status_code, body.get("error"))
+        logger.warning("slack %s refused: %s %s", method, response.status_code, scrub(str(body.get("error"))))
         return None
 
     def post(self, text: str, blocks: list[dict[str, object]] | None = None) -> str | None:

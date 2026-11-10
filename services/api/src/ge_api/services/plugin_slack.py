@@ -17,7 +17,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import AnalysisEvent
+from ge_api.db.tables import Analysis, AnalysisEvent
 from ge_api.services.plugin_events import load_issue_records, load_trigger_state
 from ge_api.services.plugin_runs import PluginRunRefused
 from ge_core.plugin_trigger import (
@@ -45,9 +45,14 @@ def signature_matches(
         or abs(now - int(stamp)) > REPLAY_SECONDS
     ):
         return False
+    return hmac.compare_digest(slack_signature(secret, stamp, body), claimed)
+
+
+def slack_signature(secret: str, stamp: str, body: bytes) -> str:
+    """Slack's `v0=` signature over *body* at *stamp*: what the check expects, and what
+    tests sign with."""
     signed = f"v0:{stamp}:".encode() + body
-    expected = "v0=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, claimed)
+    return "v0=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()
 
 
 @dataclass(frozen=True)
@@ -129,14 +134,19 @@ async def answer_press(
         return Reply(
             "Only the admins this plugin names may use these buttons.", done=False
         )
-    row = await session.scalar(
-        sa.select(AnalysisEvent).where(
-            AnalysisEvent.analysis_id == press.analysis_id,
-            AnalysisEvent.plugin == found.name,
+    found_row = (
+        await session.execute(
+            sa.select(AnalysisEvent, Analysis.ended_at)
+            .join(Analysis, Analysis.analysis_id == AnalysisEvent.analysis_id)
+            .where(
+                AnalysisEvent.analysis_id == press.analysis_id,
+                AnalysisEvent.plugin == found.name,
+            )
         )
-    )
-    if row is None:
+    ).first()
+    if found_row is None:
         return Reply("That run is gone.", done=False)
+    row, ended_at = found_row
     context = TriggerContext(
         found.name,
         project,
@@ -152,6 +162,7 @@ async def answer_press(
         row.verdict,
         row.issue,
         row.outcome,
+        ended_at,
     )
     answer: SlackAnswer = await asyncio.to_thread(action, context, pressed)
     if answer.event is not None:
@@ -174,9 +185,3 @@ def _kept(
     presses.append({"action": press.action, "user": press.user, "at": at})
     kept["slack_presses"] = presses
     return kept
-
-
-def sign_for_tests(secret: str, stamp: str, body: bytes) -> str:
-    """Slack's `v0=` signature over *body* at *stamp*, shared by the check and tests."""
-    signed = f"v0:{stamp}:".encode() + body
-    return "v0=" + hmac.new(secret.encode(), signed, hashlib.sha256).hexdigest()

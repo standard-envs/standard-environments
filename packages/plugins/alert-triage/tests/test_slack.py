@@ -60,6 +60,15 @@ def test_a_refusal_is_logged_with_slacks_reason(caplog):
     assert "not_in_channel" in caplog.text
 
 
+def test_a_refusal_that_echoes_a_token_is_logged_masked(caplog):
+    """Slack's error text goes through the plugin's scrubber before it is logged."""
+    echoed = "invalid_auth for xoxb-" + "1234567890abcdef" * 2
+    refused = {"ok": False, "error": echoed}
+    assert client(lambda request: httpx.Response(200, json=refused)).post("x") is None
+    assert "invalid_auth" in caplog.text
+    assert "xoxb-1234567890" not in caplog.text
+
+
 def test_an_http_error_is_no_message():
     """An http error is no message."""
     assert client(lambda request: httpx.Response(500, json={})).post("x") is None

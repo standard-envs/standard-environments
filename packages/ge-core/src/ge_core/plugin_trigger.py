@@ -82,7 +82,7 @@ Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
 @dataclass(frozen=True, slots=True)
 class SlackPress:
     """One allowed press of a button on a run's Slack message: which button, who pressed
-    it, and the event row of the run it was on."""
+    it, the event row of the run it was on, and when that run ended."""
 
     action: str
     user: str
@@ -91,6 +91,7 @@ class SlackPress:
     verdict: Mapping[str, Any]
     issue: str | None
     outcome: Mapping[str, Any] | None
+    ended_at: datetime | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -198,8 +199,8 @@ def google_token(credentials: Any) -> Callable[[], str]:
 
 
 def lazy_worker_token(account: str) -> Callable[[], str]:
-    """A token supplier for the Batch worker *account*, impersonated on its first call, so
-    a caller that never asks mints nothing; it blocks, so call it in a thread."""
+    """A token supplier for the Batch worker *account*, impersonated on its first
+    call, so a caller that never asks mints nothing; it blocks, so use a thread."""
     supplier: Callable[[], str] | None = None
 
     def token() -> str:
