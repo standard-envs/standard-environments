@@ -10,6 +10,7 @@ from ge_core.plugin_step import StepContext
 
 from ..graph.alert_triage.redact import redact
 from ..intake.slack import DEFAULT_BASE_URL, Slack, escape
+from ..intake.slack_actions import CLOSE, RUN_AGAIN
 from .credentials import SLACK_TOKEN_SECRET, read_secret
 from .settings import Settings
 
@@ -39,7 +40,7 @@ def announce(ctx: StepContext, settings: Settings, text: str) -> None:
 def buttons(ctx: StepContext, text: str) -> list[dict[str, object]]:
     """The text plus "Run again" and "Close as no action", naming this run for the API."""
     value = json.dumps({"plugin": ctx.plugin, "analysis_id": str(ctx.analysis_id)})
-    pressed = [("run_again", "Run again", "primary"), ("close", "Close as no action", None)]
+    pressed = [(RUN_AGAIN, "Run again", "primary"), (CLOSE, "Close as no action", None)]
     elements = [
         {"type": "button", "action_id": action, "text": {"type": "plain_text", "text": label}, "value": value}
         | ({"style": style} if style else {})
