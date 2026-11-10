@@ -287,7 +287,9 @@ async def judge_model_catalogs(
                 disabled_reason=_disabled_reason(
                     provider,
                     owners_only=provider.id in owners_judges
-                    and not _holds_runnable_key(provider, credentials),
+                    and not (
+                        own_key_routing and _holds_runnable_key(provider, credentials)
+                    ),
                     own_key_routing=own_key_routing,
                 ),
             )

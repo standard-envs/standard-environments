@@ -191,8 +191,6 @@ from ge_core.models.model_providers import (
     own_key_model,
 )
 from ge_core.models.model_shapes import (
-    OWN_KEY_JUDGE_WRAPPER,
-    is_openrouter_judge_route,
     is_self_hosted_alias,
     login_deployment_alias,
     self_hosted_canonical_model,
@@ -576,15 +574,20 @@ def _judge_key_through_gateway(
     judge_credential_id: UUID | None,
     gateway_on: bool,
 ) -> dict[str, str] | None:
-    """A typed `openrouter/...` judge named with a key takes the own-key route, so every
-    new judge on a saved key goes through the gateway when this deployment runs one."""
+    """A judge on its provider's own route with a key takes that row's own-key route,
+    so every judge on a saved key goes through the gateway this deployment runs."""
     judge = (env or {}).get("REWARDKIT_JUDGE", "")
     if not gateway_on or judge_credential_id is None:
         return env
-    if not is_openrouter_judge_route(judge):
+    row = judge_provider_for_selector(judge)
+    own_key = row.own_key_judge_prefix if row is not None else None
+    if row is None or own_key is None or judge.startswith(f"{own_key}/"):
+        return env
+    if not judge.startswith(f"{row.judge_route_prefix}/"):
         return env
     assert env is not None
-    return {**env, "REWARDKIT_JUDGE": f"{OWN_KEY_JUDGE_WRAPPER}/{judge}"}
+    model = judge.removeprefix(f"{row.judge_route_prefix}/")
+    return {**env, "REWARDKIT_JUDGE": f"{own_key}/{model}"}
 
 
 def _judge_rides_platform_gateway(selector: str | None) -> ModelProvider | None:
@@ -1916,12 +1919,24 @@ async def retry_grading_job(
     inherits = grading.submitted_by == submitted_by
     if not inherits and "REWARDKIT_JUDGE" not in (env or {}):
         raise JobSubmissionRefused(JUDGE_REQUIRED)
-    env = _judge_key_through_gateway(
-        dict(env) if env is not None else None,
-        judge_credential_id=judge_credential_id,
-        gateway_on=_own_key_routing(gateway_route_lifecycle),
-    )
     env_rows = regrade_env(grading.env if inherits else [], env)
+    # The judge and key that will grade, inherited or named, take the own-key route,
+    # so regrading an older run never hands its grader the saved key.
+    effective = {row.name: row.value for row in env_rows}
+    inherited_key = grading.credential_for(CredentialRole.JUDGE) if inherits else None
+    grading_key = judge_credential_id or (
+        None
+        if _judge_rides_platform_gateway(effective.get("REWARDKIT_JUDGE"))
+        else inherited_key
+    )
+    env_rows = _copy_env(
+        _judge_key_through_gateway(
+            effective,
+            judge_credential_id=grading_key,
+            gateway_on=_own_key_routing(gateway_route_lifecycle),
+        )
+        or {}
+    )
     if purpose == ADDITIONAL_GRADING:
         # Any judge, the launch one too, may grade a run again (principal, 2026-10-23).
         if not await run_scored(session, trial):

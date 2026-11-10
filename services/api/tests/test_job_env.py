@@ -155,6 +155,33 @@ def test_a_typed_openrouter_judge_with_a_key_takes_the_gateway_when_it_is_on() -
     ) == {"REWARDKIT_JUDGE": "openai/byok/openrouter/anthropic/claude-opus-4.7"}
 
 
+def test_a_platform_cheaperinference_judge_with_a_key_takes_the_own_key_route() -> None:
+    """Codex on PR 1703: a key named beside the platform route is the caller's key."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    assert _judge_key_through_gateway(
+        {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        judge_credential_id=uuid4(),
+        gateway_on=True,
+    ) == {"REWARDKIT_JUDGE": "openai/byok/cheaperinference/glm-5.3-flash"}
+
+
+def test_an_own_key_judge_route_is_left_as_it_is() -> None:
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    for judge in (
+        "openai/byok/openrouter/anthropic/claude-opus-4.7",
+        "openai/byok/anthropic/claude-haiku-5-5",
+    ):
+        assert _judge_key_through_gateway(
+            {"REWARDKIT_JUDGE": judge}, judge_credential_id=uuid4(), gateway_on=True
+        ) == {"REWARDKIT_JUDGE": judge}
+
+
 @pytest.mark.parametrize(
     ("has_key", "gateway_on"), [(True, False), (False, True), (False, False)]
 )

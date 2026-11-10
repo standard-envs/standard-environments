@@ -726,12 +726,17 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   keys revokes this one. Because the launch does this, fresh runs, retries, regrades, rounds
   and added judges share one path. A new provider becomes a judge with an upstream row alone,
   and needs no new selector, SQL shape or migration. Google has no upstream row, so it stays
-  run-only. `openrouter/<vendor>/<model>` with a key takes the
-  namespace at submit when own-key routing is on; a job already stored with the old selector
-  keeps its direct key on a retry. Submit refuses a saved-key judge with no key, with another
+  run-only. While own-key routing is on, a judge named on its provider's own route with a key
+  (`openrouter/<vendor>/<model>`, `openai/cheaperinference/<model>`) is moved to that row's
+  `own_key_judge_prefix`. This happens at submit, and on a regrade for the judge and key it
+  inherits (`_judge_key_through_gateway`). Only an agent retry of a job stored with the old
+  selector keeps its direct key. Submit refuses a saved-key judge with no key, with another
   provider's key, or when `GE_CHEAPERINFERENCE_BYOK_ENABLED` is off; a regrade refuses one
   when no gateway is configured. `/judges/models` disables the
   rows that have only this route while it is off, and a row lists only the kinds it takes.
+  CheaperInference's platform-billed row opens to a non-owner who holds a key of their own only
+  while own-key routing is on. With routing off, that key has no route to grade on, so the row
+  keeps the owner-only reason.
 - **Fields a provider refuses (2026-11-09).** `ProviderUpstream.gateway_drop_params` names
   request fields the gateway removes from every call on that provider's entries, sent as the
   entry's `additional_drop_params` and recorded on `gateway_login_models.drop_params`, so an

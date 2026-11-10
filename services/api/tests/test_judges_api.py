@@ -435,12 +435,9 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
         client, users, monkeypatch, api_app, user_key="dev"
     )
     api_app.state.services = dataclasses.replace(
-        api_app.state.services,
-        litellm_proxy=_PlatformCatalog(),
-        settings=api_app.state.services.settings.model_copy(
-            update={"environment_name": "dev-hosted"}
-        ),
+        api_app.state.services, litellm_proxy=_PlatformCatalog()
     )
+    _with_gateway(api_app, on=True, environment_name="dev-hosted")
 
     response = await client.get("/judges/models", headers=as_user(users["dev"]))
 
@@ -449,6 +446,30 @@ async def test_a_non_owner_with_their_own_key_can_pick_the_platform_billed_row(
         row for row in response.json()["sources"] if row["id"] == "cheaperinference"
     )
     assert source["disabled_reason"] is None
+
+
+async def test_a_non_owner_key_keeps_the_platform_row_locked_without_own_key_routing(
+    client: httpx.AsyncClient,
+    api_app,
+    users: dict[str, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """With no own-key route their key cannot grade, so the owner-only lock stays."""
+    from ge_api.routers.judges import OWNERS_JUDGE_REASON
+
+    await _register_cheaperinference_credential(
+        client, users, monkeypatch, api_app, user_key="dev"
+    )
+    _with_gateway(api_app, on=False, environment_name="dev-hosted")
+
+    response = await client.get("/judges/models", headers=as_user(users["dev"]))
+
+    assert response.status_code == 200, response.text
+    source = next(
+        row for row in response.json()["sources"] if row["id"] == "cheaperinference"
+    )
+    assert source["own_key_route_prefix"] is None
+    assert source["disabled_reason"] == OWNERS_JUDGE_REASON
 
 
 def test_cheaperinference_judge_route_is_an_approved_selector_shape() -> None:

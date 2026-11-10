@@ -5448,6 +5448,64 @@ async def test_a_regrade_switches_to_a_cheaperinference_judge_on_its_own_route(
     assert replacement.credentials == []  # a gateway judge carries no credential
 
 
+async def test_regrading_an_openrouter_key_run_moves_its_judge_to_the_gateway(
+    client, api_app, session, users, task, tmp_path, monkeypatch
+) -> None:
+    """Codex on PR 1703: a regrade inheriting an `openrouter/...` judge and its key
+    grades on the own-key route, so the grader is never handed the key."""
+    from ge_api.db.tables import JobEnv
+    from ge_core.config import get_settings
+
+    source, trial, _ = await _failed_grading_source(
+        client, api_app, session, task, tmp_path, suffix="legacy-router-judge"
+    )
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "router judge",
+            "secret": "sk-or-v1-router-shaped-A9x_Kd3Qw8Ex2mQw8Ex2mQw8Ex2m",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    router = UUID(created.json()["credential_id"])
+    await session.refresh(source, ["credentials", "env"])
+    source.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="openrouter/anthropic/claude-opus-4.7")
+    ]
+    source.credentials[:] = [
+        JobCredential(role=CredentialRole.JUDGE, credential_id=router)
+    ]
+    await session.flush()
+    routing_on = get_settings().model_copy(
+        update={"cheaperinference_byok_enabled": True}
+    )
+    monkeypatch.setattr("ge_api.services.jobs.get_settings", lambda: routing_on)
+    api_app.state.services = replace(
+        api_app.state.services,
+        gateway_route_lifecycle=_RecordingGatewayRouteLifecycle(),
+    )
+
+    response = await client.post(
+        f"/trials/{trial.trial_id}/retry-grading",
+        json={},
+        headers=as_user("dev-contributor"),
+    )
+
+    assert response.status_code == 202, response.text
+    replacement = await session.get(JobSubmission, UUID(response.json()["job_id"]))
+    assert replacement is not None
+    await session.refresh(replacement, ["env", "credentials"])
+    assert {row.name: row.value for row in replacement.env}["REWARDKIT_JUDGE"] == (
+        "openai/byok/openrouter/anthropic/claude-opus-4.7"
+    )
+    assert [(row.role, row.credential_id) for row in replacement.credentials] == [
+        (CredentialRole.JUDGE, router)
+    ]
+
+
 async def test_a_regrade_to_a_gateway_judge_is_refused_without_a_gateway(
     client, api_app, session, users, task, tmp_path
 ) -> None:
