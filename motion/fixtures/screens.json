@@ -1,0 +1,66 @@
+{
+ "library": {
+  "file": "screens/library.png",
+  "w": 1280,
+  "h": 720,
+  "targets": [
+   {
+    "x": 142.5,
+    "y": 374,
+    "width": 982,
+    "height": 33
+   }
+  ]
+ },
+ "community": {
+  "file": "screens/community.png",
+  "w": 1280,
+  "h": 720,
+  "targets": [
+   {
+    "x": 148,
+    "y": 432,
+    "width": 132.796875,
+    "height": 16
+   }
+  ]
+ },
+ "round": {
+  "file": "screens/round.png",
+  "w": 957,
+  "h": 735,
+  "targets": [
+   {
+    "x": 245,
+    "y": 589,
+    "width": 140,
+    "height": 30
+   },
+   {
+    "x": 25,
+    "y": 589,
+    "width": 212,
+    "height": 30
+   }
+  ]
+ },
+ "results": {
+  "file": "screens/results.png",
+  "w": 1280,
+  "h": 720,
+  "targets": [
+   {
+    "x": 94.5,
+    "y": 667,
+    "width": 74.8125,
+    "height": 16
+   },
+   {
+    "x": 185.3125,
+    "y": 667,
+    "width": 47.609375,
+    "height": 16
+   }
+  ]
+ }
+}
