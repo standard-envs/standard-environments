@@ -90,15 +90,15 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const revealingFocus = useRef(false);
   const lastContext = useRef<DocsTargetKey | undefined>(undefined);
   // Next discards a pending navigation when history is replaced, so no docs write runs until the app moves.
-  const navigatingFrom = useRef<string | undefined>(undefined);
+  const hold = useRef<{ from: string; href: string } | undefined>(undefined);
   const heldWrite = useRef<URL | undefined>(undefined);
   const replaceDocsUrl = useCallback(/** Replace history with a docs URL, or hold it while an app link's navigation is pending. */ (url: URL) => {
-    if (navigatingFrom.current === appLocation(url)) heldWrite.current = url;
+    if (hold.current?.from === appLocation(url)) heldWrite.current = url;
     else window.history.replaceState(null, "", url);
   }, []);
   const releaseHold = useCallback(/** End a navigation hold, writing its held docs parameters when the click only jumped within the page. */ (replay: boolean) => {
     const held = heldWrite.current;
-    navigatingFrom.current = undefined; heldWrite.current = undefined;
+    hold.current = undefined; heldWrite.current = undefined;
     if (!held || !replay) return;
     const url = new URL(window.location.href);
     for (const name of ["docs", "docsBlock"]) {
@@ -160,12 +160,13 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   useEffect(/** Restore the selected passage on navigation. */ () => {
     /** Restore a direct passage link or the user's previous layout. */
     function restore(event?: PopStateEvent) {
-      if (navigatingFrom.current !== undefined) {
-        // Review note: while held the URL is unchanged, so the skipped resync and pruning would change
-        // nothing. A popstate that keeps the app location is the click's own hash jump, so its write lands.
-        const stayed = navigatingFrom.current === appLocation(new URL(window.location.href));
+      if (hold.current) {
+        // Review note: while held the URL is unchanged, so the skipped resync and pruning would change nothing.
+        const here = new URL(window.location.href);
+        const stayed = hold.current.from === appLocation(here);
         if (stayed && event?.type !== "popstate") return;
-        releaseHold(stayed);
+        // Only the click's own hash jump keeps the exact path and query; Back to another entry drops the write.
+        releaseHold(stayed && hold.current.href === `${here.pathname}${here.search}`);
       }
       const url = new URL(window.location.href);
       setOpeningTarget(/** Discard context captured on a different route. */ (previous) => previous && previous.pathname !== url.pathname ? undefined : previous);
@@ -214,7 +215,9 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     function hashJump() { releaseHold(true); }
     /** Record the location an app link click is leaving. */
     function noteNavigation(event: MouseEvent) {
-      if (startsAppNavigation(event)) navigatingFrom.current = appLocation(new URL(window.location.href));
+      if (!startsAppNavigation(event)) return;
+      const here = new URL(window.location.href);
+      hold.current = { from: appLocation(here), href: `${here.pathname}${here.search}` };
     }
     // Review note: a later plain click does not end the hold, since its own write (closing the dock)
     // would then discard a tab still loading. The one in-workspace link that never navigates and never

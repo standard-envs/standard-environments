@@ -564,6 +564,22 @@ it("closes the dock without writing history while a Settings tab's navigation is
   } finally { replaceState.mockRestore(); }
 });
 
+it("drops the held guide when Back leaves for another entry while a tab is loading", /** A history traversal keeps the entry's own guide. */ async () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=guide-a&docsBlock=");
+  window.history.pushState(null, "", "/settings?section=profile&docs=guide-b&docsBlock=");
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+  fireEvent.focusIn(screen.getByText("Follow credentials"));
+  await act(/** Go back to the first guide's entry while the tab is still loading. */ async () => {
+    const back = new Promise(/** Resolve once the browser reports the traversal. */ (resolve) => window.addEventListener("popstate", resolve, { once: true }));
+    window.history.back();
+    await back;
+  });
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("guide-a");
+  expect(screen.getByRole("status")).toHaveTextContent("guide-a");
+});
+
 it("ends the history hold when an intercepted link only jumps to a hash, writing the followed guide", /** A link that never navigates must not hold docs writes. */ async () => {
   window.history.replaceState(null, "", "/benchmarks?docs=guide&docsBlock=");
   const rows = [{ name: "answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 10, modifiedAt: "2026-11-06T00:00:00Z", truncated: false }] as const;
