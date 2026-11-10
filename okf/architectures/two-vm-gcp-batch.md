@@ -275,7 +275,8 @@ stored bundles before image mapping or publication, preserving role-specific
 egress and dedicated-verifier permissions. Named-recipe discovery uses the same
 bounded YAML parser before traversing service build options.
 Compose validation runs in a worker thread, drained before its view closes on
-cancellation. A selected build dependency requiring an unresolved Compose argument
+cancellation. Source approval and the runtime backfill's task.toml reads run in worker
+threads too, since both grow with the step count. A selected build dependency requiring an unresolved Compose argument
 is refused before image mapping or publication; inventory does not consult the
 controller environment for authored argument values.
 This includes key-only arguments without usable Dockerfile defaults; earlier ARG

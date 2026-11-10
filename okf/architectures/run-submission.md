@@ -1896,7 +1896,9 @@ with compatibility exports from the existing bundle and instruction modules.
 Docker groups close each view after retaining compact image facts and check the
 whole group's candidate budget before mapping any images.
 Compose validation runs in a worker thread; cancellation drains that worker before
-the admission view closes. A selected build dependency that needs an unresolved
+the admission view closes. Source approval, which parses every step recipe's Dockerfile,
+and the per-step task.toml checks also run in worker threads; the admission view is an
+in-memory tree, so a thread a cancelled admission leaves running reads nothing its exit removes. A selected build dependency that needs an unresolved
 Compose build argument is refused before image mapping or publication on both
 lanes, rather than dropping its base from inventory. Inventory never reads the
 controller's environment to resolve authored arguments; known Harbor context paths

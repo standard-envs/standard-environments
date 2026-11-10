@@ -369,11 +369,9 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 # Validation follows inventory.path; its generated task name
                 # does not choose the retained revalidation directory.
                 shutil.copytree(task, candidate_root / "task")
-                from harbor.models.task.config import TaskConfig
+                from ge_core.plugins.skill2env.project import read_task_config
 
-                config = await asyncio.to_thread(
-                    TaskConfig.model_validate_toml, (task / "task.toml").read_text()
-                )
+                config = await asyncio.to_thread(read_task_config, task)
                 task_name = str(config.task.name)
                 inventory = {
                     "job_id": str(job_id),
