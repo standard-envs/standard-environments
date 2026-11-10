@@ -18,6 +18,7 @@ NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
 #: A clone half a second after its token was minted got "Repository not found" (2026-11-09,
 #: analysis 97dfaf36) while runs either side cloned; these seconds are waited before each retry.
 FRESH_TOKEN_WAITS = (2.0, 5.0)
+# polling-allowed: retry _with_github failure-only backoff, two waits after GitHub's not-found answer
 #: The words are GitHub's own `remote:` line, so the local locale does not change them. REST calls
 #: are not wrapped: 50 runs called `find_open` on a write token minted the same second, none got a 404.
 
