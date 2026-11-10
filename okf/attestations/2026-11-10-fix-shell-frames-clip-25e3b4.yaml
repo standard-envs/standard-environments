@@ -54,3 +54,24 @@
   status: unknown
   method: "Dependency-only: Named because a covered page changed one frame class from overflow-hidden to overflow-clip. Searched each note for overflow, scrollIntoView, app header and layout frame: only task-qa.md matched, on its short-pane QA check, which this change does not touch. The notes were not otherwise re-read."
   details: "Layout frames clip (2026-11-10): a CSS class swap on page frames; nothing these notes describe changed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:32:46Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trial-grading-retry-control.tsx changed one comment word (overflow-hidden to overflow-clip) for the trial-review frame it describes. Searched the note for overflow, header strip and picker: the matches are the judge and model pickers, numeric overflow in cost totals, and EmptyRun's scroll container inside the workbench's clipped run column (still accurate under overflow-clip); none describes the regrade control's header anchoring. The note was not otherwise re-read."
+  details: "Layout frames clip (2026-11-10): a comment-only change in the regrade control; nothing this note describes changed."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:32:47Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-10): read the moved Frontend Overview paragraph against the frames in app-shell.tsx, docs-dock.tsx, the page frames and task-qa/conversation.module.css (.workspace now overflow: clip with min-width and min-height 0); for task-qa.md read its layout passages, which name the drawer and short-pane checks but no overflow rule. Chrome headless measured a 1fr grid item at 300 px with hidden and 1200 px with clip and no min-width. The rest of both notes was not re-read."
+  details: "Review round (2026-11-10): the paragraph now follows the overview intro, names the Task QA workspace, and states that a clipped frame keeps min-w-0 and min-h-0 because clip does not zero a flex or grid item's automatic minimum size."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/shell-frames-clip"
+  at: "2026-11-10T19:32:47Z"
+  kind: reread
+  status: pass
+  method: "Review round (2026-11-10): read the moved Frontend Overview paragraph against the frames in app-shell.tsx, docs-dock.tsx, the page frames and task-qa/conversation.module.css (.workspace now overflow: clip with min-width and min-height 0); for task-qa.md read its layout passages, which name the drawer and short-pane checks but no overflow rule. Chrome headless measured a 1fr grid item at 300 px with hidden and 1200 px with clip and no min-width. The rest of both notes was not re-read."
+  details: "Review round (2026-11-10): the paragraph now follows the overview intro, names the Task QA workspace, and states that a clipped frame keeps min-w-0 and min-h-0 because clip does not zero a flex or grid item's automatic minimum size."

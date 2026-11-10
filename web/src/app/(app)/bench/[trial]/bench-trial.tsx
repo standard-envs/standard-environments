@@ -70,7 +70,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
   }
 
   return (
-    <div className="grid h-full grid-rows-[auto_1fr] overflow-clip">
+    <div className="grid h-full grid-rows-[auto_1fr] min-h-0 min-w-0 overflow-clip">
       <header className="workspace-header flex h-[45px] shrink-0 items-center gap-2.5 overflow-x-auto px-3.5">
         <Link href="/bench" className="shrink-0 text-[13px] text-muted hover:text-text">
           bench
@@ -98,7 +98,7 @@ export function BenchTrial({ trialId }: { trialId: string }) {
       ) : record.error ? (
         <Centered title="Failed to load trajectory" detail={(record.error as Error).message} />
       ) : (
-        <div className="grid min-h-0 grid-cols-1 overflow-clip lg:grid-cols-[minmax(420px,1.15fr)_1px_minmax(400px,1fr)]">
+        <div className="grid min-h-0 grid-cols-1 min-w-0 overflow-clip lg:grid-cols-[minmax(420px,1.15fr)_1px_minmax(400px,1fr)]">
           <ModuleHost
             layout={diagnosticsLayout}
             slot="trajectory"

@@ -1,34 +1,75 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 
-import { expect, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
+// Relative to web/, where vitest.config.mts runs every suite (effort-label.test.ts reads the same way).
 const SRC = "src";
-const FRAME_HEIGHTS = ["h-full", "h-screen", "min-h-0"];
-const STRINGS = /"([^"\n]*)"|`([^`\n]*)`/g;
+const FRAME_HEIGHTS = ["h-full", "h-screen", "h-dvh", "h-svh", "min-h-0"];
+const UNITS = /className=\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\}|className="[^"]*"|"[^"\n]*"|`[^`]*`/g;
+const CSS_RULES = /([^{}]+)\{([^{}]*)\}/g;
 
-/** List every non-test TSX module under web/src. */
+/** List every non-test TSX and CSS module under web/src. */
 function modules(dir: string): string[] {
-  return readdirSync(dir, { withFileTypes: true }).flatMap(/** Recurse into folders and keep component modules. */ (entry) => {
+  return readdirSync(dir, { withFileTypes: true }).flatMap(/** Recurse into folders and keep styled modules. */ (entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return modules(path);
-    return entry.name.endsWith(".tsx") && !entry.name.includes(".test") ? [path] : [];
+    return /\.(tsx|css)$/.test(entry.name) && !entry.name.includes(".test") ? [path] : [];
   });
 }
 
-/** Name each line whose class string gives a full-height layout frame `overflow-hidden`. */
-function hiddenFrames(): string[] {
-  return modules(SRC).flatMap(/** Scan one module line by line. */ (path) => readFileSync(path, "utf8").split("\n").flatMap(/** Flag a line holding a hidden frame. */ (line, index) => {
-    const frame = Array.from(line.matchAll(STRINGS)).some(/** Check one string literal's class tokens. */ (match) => {
-      const classes = new Set((match[1] ?? match[2] ?? "").split(/\s+/));
-      return classes.has("overflow-hidden") && FRAME_HEIGHTS.some(/** Spot a frame height token. */ (height) => classes.has(height));
-    });
-    return frame ? [`${relative(SRC, path)}:${index + 1}`] : [];
-  }));
+/** Return the 1-based line where `index` falls in `text`. */
+function lineAt(text: string, index: number) {
+  return text.slice(0, index).split("\n").length;
 }
 
-// Chrome's scrollIntoView and focus scroll overflow-hidden boxes, so an overflowing frame
-// scrolls its header off screen. An overflow-clip box cannot be scrolled at all.
-it("clips full-height layout frames so a reveal cannot scroll their headers away", () => {
-  expect(hiddenFrames()).toEqual([]);
+/** Name the lines of a TSX source whose class strings break the frame rule. */
+function tsxFrameFaults(source: string): number[] {
+  return Array.from(source.matchAll(UNITS)).flatMap(/** Judge one className or string literal. */ (match) => {
+    const classes = new Set(match[0].split(/[\s"'`{}$,?()&|]+/));
+    const hidden = classes.has("overflow-hidden") && FRAME_HEIGHTS.some(/** Spot a frame height token. */ (height) => classes.has(height));
+    const unbounded = classes.has("overflow-clip") && !(classes.has("min-h-0") && classes.has("min-w-0"));
+    return hidden || unbounded ? [lineAt(source, match.index + match[0].search(/overflow-(hidden|clip)/))] : [];
+  });
+}
+
+/** Name the lines of a stylesheet whose rules break the frame rule. */
+function cssFrameFaults(source: string): number[] {
+  return Array.from(source.matchAll(CSS_RULES)).flatMap(/** Judge one rule body. */ (match) => {
+    const body = match[2]!;
+    const frame = /min-height\s*:\s*0\b|(^|[\s;])height\s*:\s*100(%|vh|dvh|svh)/.test(body);
+    const hidden = frame && /overflow\s*:\s*hidden/.test(body);
+    const unbounded = /overflow\s*:\s*clip/.test(body) && !(/min-height\s*:\s*0\b/.test(body) && /min-width\s*:\s*0\b/.test(body));
+    return hidden || unbounded ? [lineAt(source, match.index + match[1]!.length)] : [];
+  });
+}
+
+describe("layout frames", () => {
+  // Chrome's scrollIntoView and focus scroll overflow-hidden boxes, so an overflowing frame
+  // scrolls its header off screen. An overflow-clip box cannot be scrolled at all.
+  it("clip, and keep zero minimums, in every TSX and CSS module", () => {
+    const faults = modules(SRC).flatMap(/** Collect one module's faults as path:line. */ (path) => {
+      const source = readFileSync(path, "utf8");
+      const lines = path.endsWith(".css") ? cssFrameFaults(source) : tsxFrameFaults(source);
+      return lines.map(/** Format one fault. */ (line) => `${relative(SRC, path)}:${line}`);
+    });
+    expect(faults).toEqual([]);
+  });
+
+  it("finds hidden frames split across a cn() call or glued to a template quote", () => {
+    expect(tsxFrameFaults('<div className={cn(\n  "grid h-full",\n  "overflow-hidden",\n)} />')).toEqual([3]);
+    expect(tsxFrameFaults('<aside className={`${open ? "flex h-full min-h-0 overflow-hidden" : "hidden"}`} />')).toEqual([1]);
+    expect(tsxFrameFaults('<p className="flex-1 overflow-hidden text-ellipsis" />')).toEqual([]);
+  });
+
+  it("requires a clipped frame to keep zero minimums, since clip does not zero a flex or grid item's", () => {
+    expect(tsxFrameFaults('<section className="flex min-h-0 flex-col overflow-clip" />')).toEqual([1]);
+    expect(tsxFrameFaults('<section className="flex min-h-0 min-w-0 flex-col overflow-clip" />')).toEqual([]);
+  });
+
+  it("reads CSS module frames the same way", () => {
+    expect(cssFrameFaults(".pane {\n  min-height: 0;\n  overflow: hidden;\n}")).toEqual([1]);
+    expect(cssFrameFaults(".pane {\n  min-width: 0;\n  min-height: 0;\n  overflow: clip;\n}")).toEqual([]);
+    expect(cssFrameFaults(".card { overflow: hidden; border-radius: 8px; }")).toEqual([]);
+  });
 });
