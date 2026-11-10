@@ -4,9 +4,6 @@ Batch gives every phase a fresh VM, so without this each phase re-pulls every
 task image from Artifact Registry (apex env: 5.57 GB, ~5.5 min). Repeatable:
 boot batch-debian in the private subnet, pull by digest, snapshot to an image
 family the instance template selects. Rerun after every `push_task_image.py`.
-
-With --sysbox it also installs fuse3 and Sysbox, pinned, for `runtime: sysbox-runc`
-tasks (Debian 12 ships FUSE 2; sysbox-fs needs fuse3's fusermount3).
 """
 
 from __future__ import annotations
@@ -21,7 +18,7 @@ from datetime import UTC, datetime
 SOURCE_IMAGE_FAMILY = "batch-debian-12-official"
 SOURCE_IMAGE_PROJECT = "batch-custom-image"
 SYSBOX_VERSION = "0.7.1"
-FUSE3_VERSION = "3.14.0-4"  # Debian 12's fuse3 and libfuse3-3
+FUSE3_VERSION = "3.14.0-4"  # Debian 12 ships FUSE 2; sysbox-fs needs fusermount3
 SYSBOX_DEB_SHA256 = "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
 SYSBOX_URL = (
     "https://github.com/nestybox/sysbox/releases/download/"
@@ -49,6 +46,8 @@ STARTUP = """#!/bin/bash
 set -euo pipefail
 HOST=%(host)s
 MD=http://metadata.google.internal/computeMetadata/v1
+trap 'curl -sf -X PUT -H "Metadata-Flavor: Google" -d failed \
+  "$MD/instance/guest-attributes/ge-bake/status" || true; shutdown -h now' ERR
 %(sysbox)sTOKEN=$(curl -sf -H 'Metadata-Flavor: Google' \
   "$MD/instance/service-accounts/default/token" \
   | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')

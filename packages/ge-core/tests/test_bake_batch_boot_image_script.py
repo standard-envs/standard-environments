@@ -87,6 +87,8 @@ def test_without_sysbox_the_image_carries_no_runtime(monkeypatch):
 
 
 STUB = "#!/bin/sh\ncat >/dev/null 2>&1\nexit 0\n"
+SHA256SUM = '#!/bin/sh\ncat >/dev/null 2>&1\n[ -n "$FAIL_SHA" ] && exit 1\nexit 0\n'
+LOGGED = '#!/bin/sh\necho "$(basename "$0") $*" >> "$CALLS"\necho token\n'
 SYSTEMCTL = (
     '#!/bin/sh\n[ "$1" = is-active ] && [ "$2" = "$FAIL_UNIT" ] && exit 3\nexit 0\n'
 )
@@ -103,8 +105,9 @@ DOCKER = (
         ({"FAIL_UNIT": "sysbox-mgr"}, False),
         ({"FAIL_UNIT": "sysbox-fs"}, False),
         ({"NO_RUNTIME": "1"}, False),
+        ({"FAIL_SHA": "1"}, False),
     ],
-    ids=["all-up", "mgr-down", "fs-down", "no-runtime"],
+    ids=["all-up", "mgr-down", "fs-down", "no-runtime", "bad-checksum"],
 )
 def test_the_install_block_stops_on_any_failed_gate(
     monkeypatch, tmp_path, env, reached
@@ -113,12 +116,7 @@ def test_the_install_block_stops_on_any_failed_gate(
     module = _load(monkeypatch)
     stubs = tmp_path / "bin"
     stubs.mkdir()
-    for name, body in {"systemctl": SYSTEMCTL, "docker": DOCKER}.items():
-        (stubs / name).write_text(body)
-    for name in ("apt-get", "curl", "sha256sum", "fusermount3", "rm"):
-        (stubs / name).write_text(STUB)
-    for stub in stubs.iterdir():
-        stub.chmod(0o755)
+    _stubs(stubs)
     done = subprocess.run(
         [
             "bash",
@@ -133,3 +131,44 @@ def test_the_install_block_stops_on_any_failed_gate(
     )
     assert ("REACHED" in done.stdout) is reached, done.stderr
     assert (done.returncode == 0) is reached
+
+
+def _stubs(stubs: Path) -> None:
+    """Stand-ins for every command the startup script runs; curl and shutdown log."""
+    bodies = {"systemctl": SYSTEMCTL, "docker": DOCKER, "sha256sum": SHA256SUM}
+    bodies |= {name: LOGGED for name in ("curl", "shutdown", "python3")}
+    bodies |= {name: STUB for name in ("apt-get", "fusermount3", "rm", "sync")}
+    for name, body in bodies.items():
+        (stubs / name).write_text(body)
+        (stubs / name).chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("env", "status"),
+    [({}, "ok"), ({"FAIL_UNIT": "sysbox-fs"}, "failed"), ({"FAIL_SHA": "1"}, "failed")],
+    ids=["baked", "unit-down", "bad-checksum"],
+)
+def test_a_failed_bake_reports_and_stops_its_vm(monkeypatch, tmp_path, env, status):
+    """The whole startup script: a failure reports "failed" and shuts the VM down."""
+    module = _load(monkeypatch)
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    _stubs(stubs)
+    calls = tmp_path / "calls"
+    script = module.STARTUP % {
+        "host": "h",
+        "refs": REF,
+        "sysbox": module.SYSBOX_INSTALL,
+    }
+    subprocess.run(
+        ["bash", "-c", script],
+        env={"PATH": f"{stubs}:/usr/bin:/bin", "CALLS": str(calls), **env},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        check=False,
+    )
+    logged = calls.read_text()
+    assert f"-d {status} " in logged
+    other = "failed" if status == "ok" else "ok"
+    assert f"-d {other} " not in logged
+    assert "shutdown -h now" in logged
