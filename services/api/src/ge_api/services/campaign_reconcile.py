@@ -26,6 +26,7 @@ from ge_api.services.analyze_stats import mark_dataset_boards
 from ge_api.services.campaign_cells import (
     CELL_COLUMNS,
     follow_carried,
+    follow_new_versions,
     open_cell,
     recompute_cells,
     recount_campaigns,
@@ -67,7 +68,7 @@ async def _repair_cells(session: AsyncSession) -> set[UUID]:
 async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
     """Reopen every old claim with no group, an ended campaign's too, and a purged
     group's cell or carried tile, whose key the purge cleared."""
-    freed = await session.scalars(
+    freed = await session.execute(
         sa.update(CampaignTask)
         .where(
             CampaignTask.group_id.is_(None),
@@ -78,9 +79,11 @@ async def _free_abandoned(session: AsyncSession, now: datetime) -> set[UUID]:
             ),
         )
         .values(**open_cell(now))
-        .returning(CampaignTask.campaign_id)
+        .returning(CampaignTask.campaign_id, CampaignTask.task_id)
     )
-    return set(freed)
+    tiles = [(campaign_id, task_id) for campaign_id, task_id in freed]
+    await follow_new_versions(session, tiles)
+    return {campaign_id for campaign_id, _ in tiles}
 
 
 async def _refollow_carried(session: AsyncSession, now: datetime) -> set[UUID]:
