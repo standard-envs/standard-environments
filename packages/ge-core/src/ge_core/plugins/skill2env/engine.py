@@ -461,7 +461,7 @@ async def validate_candidates(
                         raise ValueError(
                             "revalidation source image differs from approval"
                         )
-                build_policy = read_build_network_policy(root)
+                build_policy = await asyncio.to_thread(read_build_network_policy, root)
                 if not set(build_policy.allowed_hosts).issubset(build_allowed_hosts):
                     raise ValueError(
                         "revalidation build network exceeds the operator allowlist"

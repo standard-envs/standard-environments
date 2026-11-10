@@ -28,7 +28,6 @@ from ge_api.services.task_storage import task_storage_reachable
 from ge_core.bundle import CorruptBundleObject, LegacyTarballBundle, admission_view
 from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
 from ge_core.harbor.source_approval import approved_source_images
-from ge_core.harbor.source_network import read_build_network_policy
 from ge_core.models.review import ReviewState
 from ge_core.models.task import RUNG_TARGETS, TaskVisibility
 from ge_core.ports.identity import Principal
@@ -107,7 +106,6 @@ async def trust_task(
                         "the version declares no [metadata.ge] "
                         'image_policy = "on_demand"'
                     )
-                read_build_network_policy(root)
                 await asyncio.to_thread(approved_source_images, root, sources)
     except (ImageSourceError, LegacyTarballBundle) as exc:
         raise TrustRefused(f"the version's image sources are refused: {exc}") from exc

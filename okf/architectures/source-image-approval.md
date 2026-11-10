@@ -93,7 +93,9 @@ in every consuming task version; matching alias strings do not confer trust.
 Use a fully qualified registry/repository and an OCI digest. A tag beside the digest
 (`<host>/<repo>:<tag>@sha256:<hex>`) is accepted and ignored, as `docker pull` ignores it:
 `approved_source_images` returns the tagless `<repo>@sha256:<hex>`, which every build path
-and BuildKit's source policy then use (2026-10-28). An approved OCI
+and BuildKit's source policy then use (2026-10-28). It parses every source recipe's
+Dockerfile, so each async caller, `TaskImageBuilder`'s construction included, runs it in a
+worker thread (2026-11-10). An approved OCI
 index binds all its architecture manifests; a recipe's platform still selects
 the platform from that index. A regional mirror may change repository and host
 only when it preserves the approved digest; foreign targets or unavailable digests

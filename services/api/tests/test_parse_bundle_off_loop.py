@@ -80,10 +80,26 @@ def test_no_async_function_parses_compose_on_the_loop():
     assert inline == []
 
 
+def _class_inits() -> list[tuple[str, ast.FunctionDef]]:
+    """Each class in the sources with the `__init__` it defines."""
+    return [
+        (node.name, item)
+        for source in SOURCES
+        for path in sorted(source.rglob("*.py"))
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ClassDef)
+        for item in node.body
+        if isinstance(item, ast.FunctionDef) and item.name == "__init__"
+    ]
+
+
 def _reached_on_loop(functions, seeds: set[str], direct=lambda fn: False) -> list[str]:
     """Async functions calling a seed, or a function defined once that reaches one, on
     the loop; *direct* also flags an async function that does the work itself."""
     defined = Counter(fn.name for _, fn in functions)
+    # A class whose `__init__` reaches a seed carries reach through its own name.
+    inits = [(cls, init) for cls, init in _class_inits() if defined[cls] == 0]
+    named = Counter(cls for cls, _ in inits)
     reached = set(seeds)
     # Reach follows names defined once: a shared `close` or `add` would tie all callers.
     while True:
@@ -93,7 +109,7 @@ def _reached_on_loop(functions, seeds: set[str], direct=lambda fn: False) -> lis
             if isinstance(fn, ast.FunctionDef)
             and defined[fn.name] == 1
             and _calls(fn) & reached
-        }
+        } | {cls for cls, init in inits if named[cls] == 1 and _calls(init) & reached}
         if reaching <= reached:
             break
         reached |= reaching
@@ -121,4 +137,5 @@ def test_no_async_function_validates_a_task_config_on_the_loop():
 def test_no_async_function_parses_a_dockerfile_on_the_loop():
     """Source approval parsed 1,500 step recipes in 0.07 s on the loop (review, PR
     1712), so async code reaches the Dockerfile parser only through a worker thread."""
-    assert _reached_on_loop(_functions(), {"_dockerfile_instructions"}) == []
+    seeds = {"_dockerfile_instructions", "read_build_network_policy"}
+    assert _reached_on_loop(_functions(), seeds) == []

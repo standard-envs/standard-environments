@@ -72,7 +72,8 @@ async def creator_image(
             for recipe in sources.recipes
         ),
     )
-    builder = TaskImageBuilder(
+    builder = await asyncio.to_thread(
+        TaskImageBuilder,
         sources,
         "environment",
         work / "creator-image-build.jsonl",

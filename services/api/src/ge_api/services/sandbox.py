@@ -863,6 +863,8 @@ def _docker_image_facts_from(
     sources = _admission_sources(root, "docker")
     _require_frozen_pull_policies(root, sources, "docker", trusted_runtime)
     if sources is not None:
+        # Review (PR 1712 follow-up): this function runs in a worker thread; an async
+        # caller fails test_no_async_function_parses_a_dockerfile_on_the_loop.
         approved = _approved_sources(
             root, sources, task.state, "docker", trusted_runtime=trusted_runtime
         )

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import threading
 from pathlib import Path
 
 import pytest
 
 from ge_api.db.tables import Task
+from ge_api.services import task_runtime_backfill
 from ge_api.services.task_runtime import (
     RUNTIME_INDEX_REVISION,
     DeclaredLimits,
@@ -558,10 +560,6 @@ async def test_backfill_reads_the_case_key_as_the_indexer_does(session, users) -
 async def test_the_case_key_is_parsed_off_the_event_loop(monkeypatch) -> None:
     """Review (PR 1712): `_case_key` parses the whole task.toml, which dataset import
     lets grow with its step list, so the backfill reads it in a worker thread."""
-    import threading
-
-    from ge_api.services import task_runtime_backfill
-
     task_toml = b'[task]\nname = "aspi/workspace"\n[metadata]\ncase = "c1"\n'
     manifest = encode_layer_manifest(
         [

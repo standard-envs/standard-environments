@@ -70,7 +70,8 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         ):
             await super().start(force_build)
             return
-        self._source_builder = builder = TaskImageBuilder(
+        self._source_builder = builder = await asyncio.to_thread(
+            TaskImageBuilder,
             sources,
             role,
             self.trial_paths.trial_dir / f"image-build-{role.replace('/', '-')}.jsonl",

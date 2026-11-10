@@ -308,7 +308,6 @@ async def run_phase(
         approved_source_images,
         image_digest,
     )
-    from ge_core.harbor.source_network import read_build_network_policy
 
     approvals = []
     shared_tasks = False
@@ -320,7 +319,6 @@ async def run_phase(
         if sources is not None:
             if manifest.source_build_protocol != 3:
                 raise PhaseSetupError("source task requires source-build protocol 3")
-            read_build_network_policy(task_root)
             images = approved_mirrors(
                 await asyncio.to_thread(approved_source_images, task_root, sources),
                 manifest.images,

@@ -183,7 +183,8 @@ async def verify_project_world(
     config = await asyncio.to_thread(
         TaskConfig.model_validate_toml, (task / "task.toml").read_text()
     )
-    builder = TaskImageBuilder(
+    builder = await asyncio.to_thread(
+        TaskImageBuilder,
         sources,
         "environment",
         audit / "image-build-environment.jsonl",
