@@ -645,25 +645,33 @@ def test_a_yaml_timestamp_still_loads(tmp_path):
     assert validate_compose_networks(path) is not None
 
 
-def test_a_malformed_or_oversized_step_list_resolves_no_network_plan(
-    tmp_path, monkeypatch
-):
-    """Review (Codex, PR 659): 60,000 `[[steps]]` took 4 s to resolve on the upload
-    path; past the declared-step limit the parser refuses, so no plan is resolved."""
+def test_a_malformed_step_list_resolves_no_network_plan(tmp_path, monkeypatch):
+    """A step name outside the steps directory is refused before any plan resolves."""
     from ge_core.harbor import compose_networks
 
     calls = []
     monkeypatch.setattr(
         compose_networks, "resolve_trial_network_plan", lambda *a, **k: calls.append(a)
     )
-    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(257))
-    (tmp_path / "task.toml").write_text('[task]\nname = "a/b"\n' + steps)
-    assert egress_controlled_phases(tmp_path) == set()
     (tmp_path / "task.toml").write_text(
         '[task]\nname = "a/b"\n[[steps]]\nname = ".."\n'
     )
     assert egress_controlled_phases(tmp_path) == set()
     assert calls == []
+
+
+def test_a_task_past_256_steps_resolves_each_steps_network_plan(tmp_path):
+    """A 257-step task resolves its last step's network plan instead of refusing."""
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(256))
+    (tmp_path / "task.toml").write_text(
+        BASE + steps + "[[steps]]\nname='s256'\n"
+        "[steps.verifier]\nenvironment_mode='separate'\n"
+        "[steps.verifier.environment]\nnetwork_mode='no-network'\n"
+    )
+    tests = tmp_path / "steps" / "s256" / "tests"
+    tests.mkdir(parents=True)
+    (tests / "Dockerfile").write_text("FROM alpine:3.22\n")
+    assert egress_controlled_phases(tmp_path) == {"steps/s256/tests"}
 
 
 @pytest.mark.parametrize(

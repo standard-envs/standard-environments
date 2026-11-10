@@ -29,9 +29,8 @@ from ge_core.storage_stream import (
 if TYPE_CHECKING:
     from ge_core.ports.storage import ObjectStorage
 
-# These limits bound the existing serial reader; concurrency needs measured
-# latency and parity evidence before changing storage scheduling.
-MAX_EXPANDED_VIEW_FILES = 1024
+# What an expanded view may hold in bytes; it has no file-count limit.
+# Reads stay serial until latency and parity evidence justify concurrency.
 MAX_EXPANDED_VIEW_BYTES = 64 * 1024 * 1024
 
 
@@ -657,8 +656,6 @@ async def _fetch(
     ]
     if prior is not None:
         selected = [entry for entry in selected if entry.path not in prior]
-        if len(prior) + len(selected) > MAX_EXPANDED_VIEW_FILES:
-            raise TooLarge(f"expanded view exceeds {MAX_EXPANDED_VIEW_FILES} files")
         size = sum(map(len, prior.values())) + sum(
             entry.size or 0 for entry in selected
         )

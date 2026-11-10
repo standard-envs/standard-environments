@@ -431,7 +431,7 @@ async def validate_candidates(
                     != request.revalidate_archive_digest
                 ):
                     raise ValueError("revalidation archive differs from admitted bytes")
-                sources = inspect_image_sources(root)
+                sources = await asyncio.to_thread(inspect_image_sources, root)
                 if sources is None:
                     raise ValueError("revalidation requires an approved source build")
                 config = validate_harbor_task_toml(original_config.decode())

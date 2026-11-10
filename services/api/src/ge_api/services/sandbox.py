@@ -501,9 +501,13 @@ async def _resolve_sandbox(
                 kwargs.update(_task_gpus(toml_path.read_text()))
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources = (
-                _admission_sources(root, GCPBATCH) if toml_path.is_file() else None
+                await asyncio.to_thread(_admission_sources, root, GCPBATCH)
+                if toml_path.is_file()
+                else None
             )
-            _require_frozen_pull_policies(root, sources, GCPBATCH, trusted_runtime)
+            await asyncio.to_thread(
+                _require_frozen_pull_policies, root, sources, GCPBATCH, trusted_runtime
+            )
             approved = (
                 _approved_sources(
                     root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
@@ -511,7 +515,11 @@ async def _resolve_sandbox(
                 if sources is not None
                 else None
             )
-            local_refs = [] if sources is not None else local_image_references(root)
+            local_refs = (
+                []
+                if sources is not None
+                else await asyncio.to_thread(local_image_references, root)
+            )
         if approved is not None:
             kwargs["images"] = await _live_source_images(
                 _mirrored_sources(approved, settings.runner.source_image_mirrors),
@@ -728,7 +736,8 @@ async def _docker_task_facts(
         if root is None:
             return None
         try:
-            return _docker_image_facts_from(
+            return await asyncio.to_thread(
+                _docker_image_facts_from,
                 root,
                 task,
                 trusted_runtime=trusted_runtime,
@@ -1217,8 +1226,10 @@ async def _group_facts_with_budget(
     assert task.archive_digest is not None
     async with _admission(storage, task.archive_digest, GCPBATCH) as root:
         await _require_task_compose(root, GCPBATCH)
-        sources = _admission_sources(root, GCPBATCH)
-        _require_frozen_pull_policies(root, sources, GCPBATCH, trusted_runtime)
+        sources = await asyncio.to_thread(_admission_sources, root, GCPBATCH)
+        await asyncio.to_thread(
+            _require_frozen_pull_policies, root, sources, GCPBATCH, trusted_runtime
+        )
         approved = (
             _approved_sources(
                 root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
@@ -1226,7 +1237,11 @@ async def _group_facts_with_budget(
             if sources is not None
             else None
         )
-        refs = [] if sources is not None else local_image_references(root)
+        refs = (
+            []
+            if sources is not None
+            else await asyncio.to_thread(local_image_references, root)
+        )
         runtime_refs = (
             tuple(
                 ref
@@ -1241,11 +1256,11 @@ async def _group_facts_with_budget(
             getattr(task, "runtime_has_explicit_steps", None),
             getattr(task, "runtime_image_references", None),
         )
-        runtime = (
-            (None, None, None)
-            if indexed
-            else _retain_runtime(task, root, references=runtime_refs)
-        )
+        runtime: tuple[str | None, bool | None, list[str] | None] = (None, None, None)
+        if not indexed:
+            runtime = await asyncio.to_thread(
+                _retain_runtime, task, root, references=runtime_refs
+            )
         toml_path = root / "task.toml"
         toml = toml_path.read_text() if toml_path.is_file() else None
         gpus = _task_gpus(toml) if toml is not None else {}

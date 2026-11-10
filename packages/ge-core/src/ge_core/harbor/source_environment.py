@@ -61,7 +61,7 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         if not (root / "task.toml").is_file():
             await super().start(force_build)
             return
-        sources = inspect_image_sources(root)
+        sources = await asyncio.to_thread(inspect_image_sources, root)
         if sources is None or (
             not sources.ordered(role)
             and not any(key.startswith(role + "/") for key in sources.image_services)

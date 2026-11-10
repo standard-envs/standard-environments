@@ -203,17 +203,15 @@ async def _expanded_bundle(
 
 
 @pytest.mark.parametrize("role", ["environment", "steps/one/tests"])
-@pytest.mark.parametrize("limit", ["files", "bytes"])
 async def test_expanded_view_refuses_an_over_budget_batch_before_recipe_reads(
-    tmp_path: Path, role: str, limit: str
+    tmp_path: Path, role: str
 ) -> None:
-    """The offending expansion transfers no recipe, including the second round."""
+    """An expansion past the 64 MiB view total transfers no recipe, either round."""
     from ge_core.bundle import admission_view
     from ge_core.storage_stream import TooLarge
 
-    count, large = (1023, False) if limit == "files" else (32, True)
     storage, digest, recipes, compose, _paths = await _expanded_bundle(
-        tmp_path, role=role, count=count, large=large
+        tmp_path, role=role, count=32, large=True
     )
     with pytest.raises(TooLarge):
         async with admission_view(storage, digest):  # type: ignore[arg-type]
@@ -269,9 +267,8 @@ async def test_expanded_view_accepts_exact_byte_budget(tmp_path: Path) -> None:
     assert compose.issubset(storage.reads)
 
 
-@pytest.mark.parametrize("limit", ["files", "bytes"])
 async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads(
-    tmp_path: Path, limit: str
+    tmp_path: Path,
 ) -> None:
     """Initial README and step-instruction selections are budgeted before transfer."""
     from ge_core.adapters.local_storage import LocalFileStorage
@@ -284,16 +281,14 @@ async def test_parse_view_refuses_an_over_budget_initial_batch_before_file_reads
         '[task]\nname = "fixture/task"\n[[steps]]\nname = "one"\n'
     )
     (root / "steps" / "one" / "instruction.md").write_text("Step instruction\n")
-    count = 1023 if limit == "files" else 32
-    for index in range(count):
+    for index in range(32):
         data = f"README {index}\n".encode()
-        if limit == "bytes":
-            data += b"x" * (SMALL_OBJECT_BYTES - len(data))
+        data += b"x" * (SMALL_OBJECT_BYTES - len(data))
         (root / f"README-{index:04d}").write_bytes(data)
     inner = LocalFileStorage(tmp_path / "cas")
     digest = (await inner.put_dir_layered(root)).digest
     storage = _CountingPrefix(inner)
-    with pytest.raises(TooLarge, match=limit):
+    with pytest.raises(TooLarge, match="bytes"):
         async with parse_view(storage, digest):  # type: ignore[arg-type]
             pass
     assert storage.reads
@@ -368,3 +363,26 @@ async def test_prebuilt_main_default_is_fetched_when_sidecar_builds_it(tmp_path)
     with pytest.raises(TooLarge):
         async with admission_view(storage, digest):
             pass
+
+
+async def test_an_admission_view_reads_every_step_recipe_past_1024_files(tmp_path):
+    """A 1,025-step task's admission view reads every step's own recipe."""
+    from ge_core.adapters.local_storage import LocalFileStorage
+    from ge_core.bundle import admission_view
+
+    root = tmp_path / "task"
+    root.mkdir()
+    names = [f"s{i}" for i in range(1025)]
+    declared = "".join(f'[[steps]]\nname = "{name}"\n' for name in names)
+    (root / "task.toml").write_text('[task]\nname = "o/t"\n' + declared)
+    for name in names:
+        (root / "steps" / name / "tests").mkdir(parents=True)
+        (root / "steps" / name / "instruction.md").write_text(name)
+        (root / "steps" / name / "tests" / "Dockerfile").write_text(
+            "FROM alpine:3.22\n"
+        )
+    storage = LocalFileStorage(tmp_path / "cas")
+    digest = (await storage.put_dir_layered(root)).digest
+    async with admission_view(storage, digest) as view:
+        last = view / "steps" / "s1024" / "tests" / "Dockerfile"
+        assert last.read_text() == "FROM alpine:3.22\n"

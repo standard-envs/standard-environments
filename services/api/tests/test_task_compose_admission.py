@@ -436,15 +436,17 @@ async def test_a_stored_upload_parses_its_compose_off_the_event_loop(
     assert len(parsed_on) >= 2 and threading.get_ident() not in parsed_on
 
 
-def test_a_task_past_the_step_limit_is_told_the_limit(tmp_path):
-    """257 well-formed steps are refused by name, not called a malformed list."""
+def test_a_task_past_256_steps_has_its_last_step_compose_checked(tmp_path):
+    """A 257-step task parses, and its last step's Compose is held to policy."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(257))
     (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
-    step = tmp_path / "steps" / "s0" / "tests"
+    step = tmp_path / "steps" / "s256" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
-    with pytest.raises(TaskComposeRefused, match="more than 256 steps"):
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with pytest.raises(TaskComposeRefused, match="steps/s256/tests/docker-compose"):
         parse_bundle(tmp_path)
 
 

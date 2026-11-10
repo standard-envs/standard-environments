@@ -170,7 +170,7 @@ async def ordinary_inventory(tmp_path):
 
 @pytest.mark.parametrize("fixture", ["source_inventory", "ordinary_inventory"])
 @pytest.mark.parametrize("boundary", ["direct", "activity"])
-@pytest.mark.parametrize("cap", ["dependencies", "view_files", "view_bytes", "file"])
+@pytest.mark.parametrize("cap", ["dependencies", "view_bytes", "file"])
 async def test_inventory_view_and_image_caps(
     fixture, boundary, cap, source_inventory, ordinary_inventory, tmp_path, monkeypatch
 ):
@@ -184,10 +184,6 @@ async def test_inventory_view_and_image_caps(
         monkeypatch.setattr(image_sources, "MAX_IMAGE_WORK", 1)
         expected = "source_image_invalid"
         message = "budget exceeded"
-    elif cap == "view_files":
-        monkeypatch.setattr(task_tree, "MAX_EXPANDED_VIEW_FILES", 0)
-        expected = "bundle_inventory_too_large"
-        message = "expanded view"
     elif cap == "view_bytes":
         monkeypatch.setattr(task_tree, "MAX_EXPANDED_VIEW_BYTES", 0)
         expected = "bundle_inventory_too_large"

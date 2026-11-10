@@ -55,7 +55,7 @@ async def creator_image(
     }
     config = TaskConfig(task=PackageInfo(name="skill2env/creator"), metadata=metadata)
     (root / "task.toml").write_text(config.model_dump_toml())
-    sources = inspect_image_sources(root)
+    sources = await asyncio.to_thread(inspect_image_sources, root)
     assert sources is not None
     metadata["ge"]["source_images"] = {
         ref: pinned_image(ref) for ref in sources.base_images

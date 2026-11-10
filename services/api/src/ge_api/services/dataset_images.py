@@ -798,9 +798,11 @@ async def _stored_image_inventory(
             continue
         try:
             async with admission_view(storage, digest) as root:
-                sources = inspect_image_sources(root)
+                sources = await asyncio.to_thread(inspect_image_sources, root)
                 if sources is None:
-                    required.extend(inspect_image_references(root))
+                    required.extend(
+                        await asyncio.to_thread(inspect_image_references, root)
+                    )
                 elif runnable:
                     source_aliases.update(sources.aliases)
                     source_aliases.update(sources.base_images)

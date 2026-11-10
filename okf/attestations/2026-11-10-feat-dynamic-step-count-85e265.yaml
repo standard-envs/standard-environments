@@ -1,0 +1,135 @@
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:52Z"
+  kind: reread
+  status: pass
+  method: "Read the Runnable Compose paragraph (line 89) against ge_core.task_layout.declared_step_names (no MAX_DECLARED_STEPS), ge_core.task_tree._fetch (no MAX_EXPANDED_VIEW_FILES), bundle.MAX_BUNDLE_ENTRIES and the 13 to_thread call sites; test_a_task_past_256_steps_has_its_last_step_compose_checked and test_no_async_function_parses_compose_on_the_loop red on 6783e3929, green here. The rest of the note was not re-read."
+  details: "The step count and view file count lose their caps; image-source and runtime inspections run off the event loop, held by the widened AST test."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:53Z"
+  kind: reread
+  status: pass
+  method: "Read the expanded-view paragraph (lines 454-456) against ge_core.task_tree._fetch; test_an_admission_view_reads_every_step_recipe_past_1024_files red on 6783e3929, green here. The rest of the note was not re-read."
+  details: "Expanded views keep the 64 MiB total and lose the 1,024-file limit."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:54Z"
+  kind: reread
+  status: pass
+  method: "Read the admission-view paragraphs (lines 1580-1605) against ge_core.bundle._named_files, task_layout.step_files, task_tree._fetch and sandbox._resolve_sandbox/_group_facts_with_budget; same red-then-green tests as above. The rest of the note was not re-read."
+  details: "Admission views read every declared step with no step cap and no file-count limit; admission's image-source inspections run in a worker thread."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/schemas/task-toml.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/aws-ec2-lane.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T18:22:55Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check because a covered file moved a parser call into asyncio.to_thread or lost a cap. Searched each body for 256, 1,024, 1024, event loop, on the loop, to_thread, worker thread, MAX_DECLARED, step count/cap/limit and more than N steps; every hit is an unrelated bound (hash sizes, record counts, path lengths, caches) or already says the work runs in a worker thread. Not otherwise re-read."
