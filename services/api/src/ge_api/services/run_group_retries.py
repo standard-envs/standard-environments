@@ -435,7 +435,7 @@ async def _refused_regrades(
             continue  # unreadable now: offered, and the press names the reason
         if isinstance(text, BaseException):
             raise text
-        reasons = task_toml_regrade_reasons(task, text, trial, regrades)
+        reasons = await task_toml_regrade_reasons(task, text, trial, regrades)
         if task_regrade_refusal_reason(reasons) is not None:
             refused += 1
     return refused

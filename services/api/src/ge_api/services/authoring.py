@@ -1441,7 +1441,7 @@ async def patch_draft_config(
     # tolerates extra tables, and tomllib re-parse guarantees the dump is
     # well-formed TOML independent of tomlkit.
     try:
-        _validate_against_harbor_schema(tomllib.loads(updated))
+        await asyncio.to_thread(_validate_against_harbor_schema, tomllib.loads(updated))
     except tomllib.TOMLDecodeError as exc:  # pragma: no cover - tomlkit bug
         raise AuthoringValidationError(
             f"patched task.toml does not re-parse: {exc}"
@@ -1589,7 +1589,8 @@ async def compile_draft(
             "task.toml contains reserved app-selection metadata; deselect apps first"
         )
     try:
-        compiled = compile_task_toml(
+        compiled = await asyncio.to_thread(
+            compile_task_toml,
             task_data.decode("utf-8"),
             [
                 ConfigOperation(

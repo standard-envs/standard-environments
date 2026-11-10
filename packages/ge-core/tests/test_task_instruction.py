@@ -149,9 +149,8 @@ def test_a_symlinked_instruction_file_is_not_followed(tmp_path: Path) -> None:
         "[steps]\nname = 'a'\n",
         '[[steps]]\nname = "a"\n[[steps]]\nname = "a"\n',
         '[[steps]]\nname = "a\\u0000b"\n',
-        "".join(f'[[steps]]\nname = "s{i}"\n' for i in range(257)),
     ],
-    ids=["non-list", "duplicate", "nul", "over-cap"],
+    ids=["non-list", "duplicate", "nul"],
 )
 def test_a_malformed_steps_declaration_fails_even_with_a_root_file(
     tmp_path: Path, toml: str
@@ -161,6 +160,17 @@ def test_a_malformed_steps_declaration_fails_even_with_a_root_file(
 
     assert not has_required_instruction(task)
     assert resolve_instruction_path(task) is None
+
+
+def test_a_task_past_256_steps_resolves_every_instruction(tmp_path: Path) -> None:
+    """A 257-step task needs only each step's own instruction."""
+    steps = {f"s{i}": f"step {i}" for i in range(257)}
+    task = _task(tmp_path / "t", root_text=None, steps=steps)
+
+    assert has_required_instruction(task)
+    assert resolve_instruction_path(task) == task / "steps" / "s0" / "instruction.md"
+    (task / "steps" / "s256" / "instruction.md").unlink()
+    assert not has_required_instruction(task)
 
 
 def test_taxonomy_evidence_refuses_a_stale_root_when_the_first_step_is_missing(

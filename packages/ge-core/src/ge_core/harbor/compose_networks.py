@@ -558,7 +558,7 @@ def egress_controlled_phases(root: TaskPath) -> set[str]:
     try:
         raw = tomllib.loads((root / "task.toml").read_text())
         if not all(map(is_step_name, declared_step_names(raw))):
-            return set()  # a malformed or oversized step list, as below
+            return set()  # a malformed step list, as below
         task = TaskConfig.model_validate(raw)
     except (OSError, ValueError):
         return set()  # an unreadable task.toml is the parser's refusal, not this one

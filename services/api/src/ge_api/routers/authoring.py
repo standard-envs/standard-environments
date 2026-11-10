@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -284,7 +285,9 @@ async def read_task_workspace(
 ) -> TaskWorkspaceRead:
     """A task's read-only workspace, projected from its stored manifest."""
     workspace = await load_task_workspace(session, storage, principal, task_id)
-    config, verifier_modes = parsed_task_toml(workspace.task_toml)
+    config, verifier_modes = await asyncio.to_thread(
+        parsed_task_toml, workspace.task_toml
+    )
     task_read = await serialize_task(session, workspace.task)
     task_read.author_run_status = await authored_task_run_status(
         session, workspace.task

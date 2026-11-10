@@ -8,7 +8,9 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 STEPS_DIR = "steps"
-MAX_DECLARED_STEPS = 256
+#: The most entries an upload may hold, the per-task limit dataset import applies;
+#: every step ships its own instruction.md, so no valid task declares more steps.
+MAX_BUNDLE_ENTRIES = 100_000
 COMPOSE_FILES: tuple[str, ...] = (
     "environment/docker-compose.yaml",
     "environment/docker-compose.yml",
@@ -26,11 +28,15 @@ MAX_STEP_COMPOSE_BYTES = 64 * 1024
 
 
 def declared_step_names(task_toml: Mapping[str, Any]) -> list[str]:
-    """Return declared step names, or a malformed marker for invalid input."""
+    """Return declared step names, or a malformed marker for invalid input, including
+    a list longer than any bundle could hold (`MAX_BUNDLE_ENTRIES`)."""
     if STEPS_DIR not in task_toml:
         return []
     steps = task_toml[STEPS_DIR]
-    if not isinstance(steps, list) or len(steps) > MAX_DECLARED_STEPS:
+    # Review (PR 1712): uploads refuse a task.toml over 256 KiB (at most ~13,000
+    # steps, 0.9 s in parse_bundle); dataset import, whose tasks may reach 8 GiB,
+    # took 7.5 s for 100,000 steps with no step files, so no tighter bound is set.
+    if not isinstance(steps, list) or len(steps) > MAX_BUNDLE_ENTRIES:
         return [""]
     names = [
         s["name"] if isinstance(s, Mapping) and isinstance(s.get("name"), str) else ""
@@ -69,10 +75,7 @@ def step_files(task_toml: bytes, patterns: Iterable[str]) -> tuple[str, ...] | N
         names = declared_step_names(tomllib.loads(task_toml.decode("utf-8")))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
         return ()
-    # Findings shown invalid (PR 1700): no step cap here; files keep their 64 KiB cap
-    # and MAX_DECLARED_STEPS bounds the list. A view passes 1,024 files only if ~250
-    # steps each ship both Compose names or their own recipe; no stored task has step
-    # Compose (refused past 32 steps until PR 1700); the 177-step OCR task reads 182.
+    # Each file keeps 64 KiB and a view 64 MiB; declared_step_names bounds the list.
     if not all(map(is_step_name, names)):
         return None
     return tuple(pattern.replace("*", name) for name in names for pattern in patterns)

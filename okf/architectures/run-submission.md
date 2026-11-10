@@ -1582,7 +1582,7 @@ path now reads a task's small files through its layer manifest instead
 the role Dockerfiles and Compose files) plus the Dockerfiles its executed Compose
 build services name (`declared_build_files`, matched by exact path), and
 each declared step's `steps/<name>/tests` Compose and Dockerfile (`step_files`, for
-every step `declared_step_names` accepts, up to 256), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
+every step `declared_step_names` accepts, bounded since 2026-11-10 only by `MAX_BUNDLE_ENTRIES`), held in memory as a `ManifestTree` under per-file caps (SN-U2/U3), never written to a
 temporary tree. For a non-on-demand task, a role with a prebuilt image skips its
 Compose main service's build recipe, while still reading sidecar recipes; an on-demand
 task reads its main recipe even when it names the image to build. Default role
@@ -1593,8 +1593,11 @@ files may require a second bounded fetch to discover their build Dockerfiles.
 Harbor's executed `docker-compose.yaml` names build recipes; `.yml` is still read for
 validation but does not expand unused recipes.
 An over-cap admission file is refused at submit with its path and cap on both lanes.
-Expanded metadata views also allow at most 1,024 selected file paths and 64 MiB
-of file bytes cumulatively across the initial selection and both named-file rounds.
+Expanded metadata views also allow at most 64 MiB of file bytes cumulatively
+across the initial selection and both named-file rounds, with no file-count limit
+(1,024 paths until 2026-11-10). Admission's image-source inspections on that view
+(`_admission_sources`, `local_image_references`, `_retain_runtime`) run in a worker
+thread, as Compose validation does.
 Each batch is checked against the manifest before its files transfer; per-file
 caps still apply, and an over-budget view is refused whole rather than truncated.
 Image analysis also refuses the whole task after 16,384 dependency work items,

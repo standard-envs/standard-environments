@@ -61,7 +61,9 @@ class SourceDockerEnvironment(GuardedDockerEnvironment):
         if not (root / "task.toml").is_file():
             await super().start(force_build)
             return
-        sources = inspect_image_sources(root)
+        # Finding shown invalid (headless review, 2026-11-10): `_validate_task_compose`
+        # above already reads this tree in a worker thread; this read adds no new race.
+        sources = await asyncio.to_thread(inspect_image_sources, root)
         if sources is None or (
             not sources.ordered(role)
             and not any(key.startswith(role + "/") for key in sources.image_services)

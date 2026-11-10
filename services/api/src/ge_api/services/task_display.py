@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 from dataclasses import asdict
@@ -69,6 +70,7 @@ async def store_task_display(
     session: AsyncSession, task: Task, projection: tuple[str, str, CriteriaProjection]
 ) -> None:
     """Store the full verified content without caller-specific authorization facts."""
+    document = await asyncio.to_thread(task_display_document, projection)
     values: dict[str, Any] = dict(
         task_id=task.task_id,
         source_digest=task.digest,
@@ -76,7 +78,7 @@ async def store_task_display(
         source_revision=task_source_revision(task),
         projector_version=PROJECTOR_VERSION,
         state="ready",
-        document=task_display_document(projection),
+        document=document,
         reason=None,
         updated_at=sa.func.now(),
     )

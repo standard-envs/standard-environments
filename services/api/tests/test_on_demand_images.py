@@ -425,9 +425,12 @@ async def test_group_index_failure_cannot_skip_scratch_source_approval(
     monkeypatch.setattr(
         "ge_api.services.sandbox.preflight_reasons", lambda *a, **kw: []
     )
-    monkeypatch.setattr(
-        "ge_api.services.sandbox._retain_runtime", lambda *_a, **_kw: (None, None, None)
-    )
+
+    async def unindexed(*_a, **_kw):
+        """Leave the task's runtime facts unindexed."""
+        return None, None, None
+
+    monkeypatch.setattr("ge_api.services.sandbox._retain_runtime", unindexed)
     with pytest.raises(
         JobSubmissionRefused,
         match="runtime metadata is not indexed" if accepted else "published, accepted",

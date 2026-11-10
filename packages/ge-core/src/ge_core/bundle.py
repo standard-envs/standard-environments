@@ -42,6 +42,7 @@ from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
 from ge_core.task_layout import COMPOSE_FILENAMES as COMPOSE_FILENAMES
 from ge_core.task_layout import COMPOSE_FILES as COMPOSE_FILES
+from ge_core.task_layout import MAX_BUNDLE_ENTRIES as MAX_BUNDLE_ENTRIES
 from ge_core.task_layout import MAX_STEP_COMPOSE_BYTES as MAX_STEP_COMPOSE_BYTES
 from ge_core.task_layout import STEP_BUILD_FILES as STEP_BUILD_FILES
 from ge_core.task_layout import STEP_COMPOSE_FILES as STEP_COMPOSE_FILES
@@ -57,8 +58,6 @@ logger = logging.getLogger(__name__)
 MAX_BUNDLE_BYTES = 256 * 1024 * 1024
 #: The most an upload may unpack to; a gzip bomb stops here.
 MAX_BUNDLE_DECOMPRESSED_BYTES = 2 * 1024**3
-#: The most entries an upload may hold, the per-task limit dataset import applies.
-MAX_BUNDLE_ENTRIES = 100_000
 #: The most entries a stored task tree may list, its folders included.
 MAX_TREE_ENTRIES = 100_000
 _STEP_COMPOSE_CAPS = dict.fromkeys(
