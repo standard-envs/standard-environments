@@ -2,7 +2,7 @@
 
 Zero is a read replica for task/trial display metadata and prepared task content. Cloud SQL remains authoritative, all mutations use the existing API, and large playback chunks stay on the bounded authenticated REST path.
 
-The exact `@rocicorp/zero` pin is **1.11.2**, published **2026-10-21T23:16:18.975Z**, resolved on 2026-11-06 from the npm registry. The lockfile was resolved with `npx npm@11.21.1 install --before=2026-10-23T00:00:00Z`, which keeps each Linux binding's `libc` (npm 10 drops it, and the musl image would then install glibc bindings too); dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
+The exact `@rocicorp/zero` pin is **1.11.3**, published **2026-10-23T21:52:50.281Z**, resolved on 2026-11-10 from the npm registry. The lockfile was resolved with `npx npm@11.21.1 install --before=2026-10-27T00:00:00Z`, which keeps each Linux binding's `libc` (npm 10 drops it, and the musl image would then install glibc bindings too); dependencies meet the repository's 14-day cutoff. The service pins `npm@10.9.9`, [released 2026-07-29](https://github.com/npm/cli/releases/tag/v10.9.9), matching the npm inside Zero's upstream image. Since 2026-10-26 the image runs that npm under `.nvmrc`'s Node 24.22.1 instead of the upstream Node 22.23.4; use Node 24.22.1 locally too, not the workstation's Node 26.
 
 ## Identity and authorization
 
@@ -43,7 +43,7 @@ For isolated local development, export `ZERO_UPSTREAM_DB` naming a loopback `ge_
 
 Local web development needs no install here: `mise run web` and the web checks link each package the shared sources import to web's copy (`make services/zero/node_modules`). `npm ci` above is for running this service. The hosted web image stages the shared Zero sources declared in [`images/web/Dockerfile`](../../images/web/Dockerfile), using its pinned Zero/Zod packages to compile them.
 
-The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build use `docker build -f services/zero/Dockerfile -t IMAGE .` from the repository root. The base is the official Zero image at the npm pin's version (1.11.2), so its SQLite native runtime matches the cache version; `web/package.json` and `landing/package.json` pin the same client version, and `cli/tests/test_aikido_dependency_floors.py` fails when the four differ. Dependabot's `zero` group moves all three npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
+The merge chain builds the image (`scripts/build_hosted_image.py zero`); for a local build use `docker build -f services/zero/Dockerfile -t IMAGE .` from the repository root. The base is the official Zero image at the npm pin's version (1.11.3), so its SQLite native runtime matches the cache version; `web/package.json` and `landing/package.json` pin the same client version, and `cli/tests/test_aikido_dependency_floors.py` fails when the four differ. Dependabot's `zero` group moves all three npm pins in one pull request; the base tag and its digest (`docker buildx imagetools inspect ghcr.io/rocicorp/zero:<version>`) move in that pull request by hand, since GHCR gives Dependabot no publish date to apply its 14-day cooldown to. The pilot image still needs an actual Linux build and provider-flow test before deployment acceptance; a TypeScript check does not prove replication.
 
 ## Stored custom-benchmark leaderboard pages
 
@@ -58,7 +58,7 @@ A schema change reaches an existing pilot through the merge chain alone (publica
 ## Server authorization experiment
 
 `proof/auth-events.ts` tests a server authorization hook against the exact Zero
-1.11.2 package. It requires an isolated worktree, its own `npm ci`, and an existing
+1.11.3 package. It requires an isolated worktree, its own `npm ci`, and an existing
 loopback `ge_test_zero_events` database with logical WAL. SQLite and operator files
 go under `~/.cache/ge-zero-events-proof`; retained logs may go in `.notes`.
 
