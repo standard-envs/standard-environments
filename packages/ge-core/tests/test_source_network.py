@@ -173,6 +173,29 @@ async def test_run_steps_get_their_own_port_and_hosts(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_both_proxy_ports_outwait_a_mirrors_stall_before_headers(tmp_path):
+    """gost's 15 s default answered 503 to mirrors that send headers after 26-30 s."""
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    policy = BuildNetworkPolicy("allowlist", ("archive.ubuntu.com",))
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert [s["addr"] for s in proxy["services"]] == [":3128", ":3129"]
+    assert [s["handler"]["metadata"] for s in proxy["services"]] == [
+        {"readTimeout": "120s"},
+        {"readTimeout": "120s"},
+    ]
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("existing_policy_root", [False, True])
 async def test_public_policy_is_readable_under_restrictive_umask(
     tmp_path, existing_policy_root

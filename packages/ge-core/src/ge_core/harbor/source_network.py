@@ -17,6 +17,9 @@ from ge_core.task_tree import TaskPath
 _PORT = 3128
 #: RUN steps' own proxy port when they are held to narrower hosts than the daemon.
 _RUN_PORT = 3129
+#: gost 503s at 15 s without upstream headers, but mirrors stall 26-30 s first and apt
+#: waits 30 s; a duration string, since gost ignores a JSON number.
+_HEADER_WAIT = "120s"
 _HOST = re.compile(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\Z")
 _DENY4 = (
     "0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, "
@@ -195,7 +198,10 @@ class BuildNetwork:
                         "name": name,
                         "addr": f":{port}",
                         "bypass": name + "-approved",
-                        "handler": {"type": "http"},
+                        "handler": {
+                            "type": "http",
+                            "metadata": {"readTimeout": _HEADER_WAIT},
+                        },
                         "listener": {"type": "tcp"},
                     }
                     for name, port, _ in listeners
