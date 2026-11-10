@@ -28,6 +28,7 @@ export type SourceValues = Record<string, unknown>;
 
 /** A save the plugin refused: the field at fault and why. */
 export class SourceRefusal extends Error {
+  /** Keep the refusal's message and the field it names. */
   constructor(
     message: string,
     readonly field: string,

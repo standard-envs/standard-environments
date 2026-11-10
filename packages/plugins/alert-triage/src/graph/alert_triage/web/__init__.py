@@ -84,6 +84,9 @@ class WebClient:
             return True
         if answer.status_code != 200:
             return None
+        # RobotFileParser lacks Google's `*`/`$` wildcards and longest-match rule. That is enough
+        # here: our sites' robots.txt is Cloudflare's managed file with no rules (read live
+        # 2026-11-10), and url_status reads only our sites. A wildcard rule needs Google's matcher.
         rules = RobotFileParser()
         rules.parse(answer.text.splitlines())
         return rules.can_fetch("Googlebot", url)
@@ -109,5 +112,7 @@ class WebClient:
             html = response.text
             canonical = _attribute(_CANONICAL, _HREF, html)
             found["canonical"] = urljoin(url, canonical) if canonical else None
+            # The first robots meta tag only: no page on our sites emits a robots or googlebot tag
+            # (live pages and web/src read 2026-11-10). A page that adds one needs them all combined.
             found["robots"] = _attribute(_ROBOTS, _CONTENT, html)
         return found

@@ -51,10 +51,13 @@ async def plugin_context(
 ) -> TriggerContext:
     """What a plugin's API-run functions get: its state, project, a worker token."""
     batch = services.settings.gcpbatch
+    state = await load_trigger_state(session, name)
+    # End the read: the plugin then calls Google for up to a minute on no connection.
+    await session.commit()
     return TriggerContext(
         name,
         batch.project or "",
-        await load_trigger_state(session, name),
+        state,
         lazy_worker_token(batch.worker_service_account or ""),
     )
 

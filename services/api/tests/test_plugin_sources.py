@@ -4,6 +4,8 @@ plugin refuses comes back as a 422 naming the field."""
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 import sqlalchemy as sa
 
@@ -97,6 +99,17 @@ async def test_saving_stores_the_list_and_reading_returns_it(
         {"values": rows[0], "checks": [{"name": "label", "ok": True, "detail": ""}]}
     ]
     assert body["needs_sign_in"] is True and body["sign_in"] is False
+
+
+async def test_the_context_holds_no_transaction_while_the_plugin_runs(
+    session, sourced
+) -> None:
+    """A suggestion scan calls Gmail for most of a minute, so no connection waits."""
+    batch = SimpleNamespace(project="p", worker_service_account="worker@p")
+    services = SimpleNamespace(settings=SimpleNamespace(gcpbatch=batch))
+    context = await sign_in_route.plugin_context(session, services, PLUGIN)  # type: ignore[arg-type]
+
+    assert dict(context.state) == {} and not session.in_transaction()
 
 
 async def test_a_row_the_plugin_refuses_is_a_422_naming_its_field(
