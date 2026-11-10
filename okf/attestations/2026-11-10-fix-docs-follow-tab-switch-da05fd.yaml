@@ -11,3 +11,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because docs-rendering.md changed; the change holds the docs provider's history writes in web/src/lib/docs-context.tsx while an in-app link navigation is pending. Searched docs-authoring.md for follow, Scroll to selection, replaceState and docs-context: no matches. The rest of the note was not read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:44:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontmatter covers list and the Following app context section against writeDocsUrl, restore(), the router-transition subscription and followTarget in web/src/lib/docs-context.tsx, web/src/lib/router-transitions.ts, web/src/instrumentation-client.ts, and Next 16.4.3's navigator, sequential-router-queue and router-transition modules plus its instrumentation-client doc; the rest of the note was not re-read."
+  details: "Following app context now says the provider skips docs history writes while any App Router navigation away from the current location is pending (link, router.push or router.replace), learned from onRouterTransitionStart through instrumentation-client.ts and router-transitions.ts; covers gains both new files."

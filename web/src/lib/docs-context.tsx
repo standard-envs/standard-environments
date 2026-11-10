@@ -3,6 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { DOCS_TARGETS, docsRouteTarget, docsTargetHostsPath, type DocsTargetKey } from "./docs-targets";
+import { subscribeRouterTransitions } from "./router-transitions";
 
 type DocsHistoryMode = "push" | "replace";
 type DocsState = {
@@ -27,17 +28,6 @@ function appLocation(url: URL): string {
   params.delete("docs"); params.delete("docsBlock");
   const search = params.toString();
   return search ? `${url.pathname}?${search}` : url.pathname;
-}
-
-/** Whether an ordinary click on an app link starts a navigation away from the current location. */
-function startsAppNavigation(event: MouseEvent): boolean {
-  if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-  // Review note: only workspace links count. A follow fires only from controls inside docs targets,
-  // which all sit in the workspace, and the reader's own links pick a guide without navigating the app.
-  const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("[data-docs-workspace] a[href]") : null;
-  if (!link || link.hasAttribute("download") || (link.target && link.target !== "_self")) return false;
-  const url = new URL(link.href, window.location.href);
-  return url.origin === window.location.origin && appLocation(url) !== appLocation(new URL(window.location.href));
 }
 
 /** Keep a reveal on its initial route until it reaches the destination family. */
@@ -89,23 +79,13 @@ export function DocsProvider({ children }: { children: ReactNode }) {
   const initialized = useRef(false);
   const revealingFocus = useRef(false);
   const lastContext = useRef<DocsTargetKey | undefined>(undefined);
-  // Next discards a pending navigation when history is replaced, so no docs write runs until the app moves.
-  const hold = useRef<{ from: string; href: string } | undefined>(undefined);
-  const heldWrite = useRef<URL | undefined>(undefined);
-  const replaceDocsUrl = useCallback(/** Replace history with a docs URL, or hold it while an app link's navigation is pending. */ (url: URL) => {
-    if (hold.current?.from === appLocation(url)) heldWrite.current = url;
+  // Next discards a pending navigation when history is written, so docs writes are skipped until it
+  // lands; restore() then writes the selected guide into the new URL.
+  const navigatingFrom = useRef<string | undefined>(undefined);
+  const writeDocsUrl = useCallback(/** Write a docs URL to history unless an app navigation away from it is pending. */ (url: URL, mode: DocsHistoryMode = "replace") => {
+    if (navigatingFrom.current === appLocation(url)) return;
+    if (mode === "push") window.history.pushState(null, "", url);
     else window.history.replaceState(null, "", url);
-  }, []);
-  const releaseHold = useCallback(/** End a navigation hold, writing its held docs parameters when the click only jumped within the page. */ (replay: boolean) => {
-    const held = heldWrite.current;
-    hold.current = undefined; heldWrite.current = undefined;
-    if (!held || !replay) return;
-    const url = new URL(window.location.href);
-    for (const name of ["docs", "docsBlock"]) {
-      const value = held.searchParams.get(name);
-      if (value === null) url.searchParams.delete(name); else url.searchParams.set(name, value);
-    }
-    window.history.replaceState(null, "", url);
   }, []);
   const contextVersion = useRef(0);
   const closedContextVersion = useRef(0);
@@ -134,10 +114,10 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
       url.searchParams.delete("docs");
       url.searchParams.delete("docsBlock");
-      replaceDocsUrl(url);
+      writeDocsUrl(url);
     }
     try { localStorage.setItem("ge.docs.open", String(value)); } catch { /* Layout still works without storage. */ }
-  }, [open, follow, replaceDocsUrl]);
+  }, [open, follow, writeDocsUrl]);
   const setFollow = useCallback(/** Update the follow preference. */ (value: boolean) => {
     updateFollow(value);
     if (!value) {
@@ -154,19 +134,16 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     if (url.hash && url.searchParams.has("docs") && !url.searchParams.has("docsBlock")) url.hash = "";
     url.searchParams.set("docs", pageSlug);
     url.searchParams.set("docsBlock", blockId ?? "");
-    if (historyMode === "replace") replaceDocsUrl(url);
-    else window.history.pushState(null, "", url);
-  }, [setOpen, replaceDocsUrl]);
+    writeDocsUrl(url, historyMode);
+  }, [setOpen, writeDocsUrl]);
   useEffect(/** Restore the selected passage on navigation. */ () => {
     /** Restore a direct passage link or the user's previous layout. */
     function restore(event?: PopStateEvent) {
-      if (hold.current) {
-        // Review note: while held the URL is unchanged, so the skipped resync and pruning would change nothing.
-        const here = new URL(window.location.href);
-        const stayed = hold.current.from === appLocation(here);
-        if (stayed && event?.type !== "popstate") return;
-        // Only the click's own hash jump keeps the exact path and query; Back to another entry drops the write.
-        releaseHold(stayed && hold.current.href === `${here.pathname}${here.search}`);
+      if (navigatingFrom.current) {
+        // Review note: while held the URL still names the old guide, so resyncing from it would undo the
+        // follow; the skipped pruning runs once the app moves.
+        if (navigatingFrom.current === appLocation(new URL(window.location.href)) && event?.type !== "popstate") return;
+        navigatingFrom.current = undefined;
       }
       const url = new URL(window.location.href);
       setOpeningTarget(/** Discard context captured on a different route. */ (previous) => previous && previous.pathname !== url.pathname ? undefined : previous);
@@ -186,7 +163,7 @@ export function DocsProvider({ children }: { children: ReactNode }) {
       if (url.searchParams.has("docs")) {
         if (!url.hash && !url.searchParams.has("docsBlock")) {
           url.searchParams.set("docsBlock", "");
-          replaceDocsUrl(url);
+          writeDocsUrl(url);
         }
         setSelection(/** Preserve the selected documentation passage. */ (previous) => previous.slug === selected && previous.blockId === blockId && previous.pathname === url.pathname ? previous : { slug: selected, blockId, pathname: url.pathname });
         if (!selected) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
@@ -199,9 +176,11 @@ export function DocsProvider({ children }: { children: ReactNode }) {
         if (savedOpen) setOpeningTarget({ pathname: url.pathname, key: openingContext(url.pathname, lastContext.current) });
         updateOpen(savedOpen);
       } else if (open && selection.slug && (!follow || selection.pathname === pathname || Boolean(pendingTarget && pendingPathAllowed(pathname, pendingTarget)))) {
+        // Review note: while following, the URL keeps a selection only on its own path, whichever link
+        // left it, so a page with no guide of its own (such as /trials) shows the last guide without `docs`.
         url.searchParams.set("docs", selection.slug);
         url.searchParams.set("docsBlock", selection.blockId ?? "");
-        replaceDocsUrl(url);
+        writeDocsUrl(url);
       }
       if (!initialized.current) updateFollow(preference("ge.docs.follow"));
       initialized.current = true;
@@ -209,25 +188,13 @@ export function DocsProvider({ children }: { children: ReactNode }) {
     restore();
     window.addEventListener("popstate", restore);
     return /** Remove the registered event listener. */ () => window.removeEventListener("popstate", restore);
-  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, replaceDocsUrl, releaseHold]);
-  useEffect(/** Hold docs history writes while an app link's navigation is pending. */ () => {
-    /** Write the held guide after a hash-only jump, which starts no navigation. */
-    function hashJump() { releaseHold(true); }
-    /** Record the location an app link click is leaving. */
-    function noteNavigation(event: MouseEvent) {
-      if (!startsAppNavigation(event)) return;
-      const here = new URL(window.location.href);
-      hold.current = { from: appLocation(here), href: `${here.pathname}${here.search}` };
-    }
-    // Review note: a later plain click does not end the hold, since its own write (closing the dock)
-    // would then discard a tab still loading. The one in-workspace link that never navigates and never
-    // jumps to a hash is the campaign grid's drag guard, which sits under no docs target, so no follow
-    // write waits on it; its hold ends at the next location change.
-    // Capture, so the hold exists before a page handler can jump to a hash in the same click.
-    document.addEventListener("click", noteNavigation, true);
-    window.addEventListener("hashchange", hashJump);
-    return /** Remove the registered event listeners. */ () => { document.removeEventListener("click", noteNavigation, true); window.removeEventListener("hashchange", hashJump); };
-  }, [releaseHold]);
+  }, [pathname, query, open, follow, pendingTarget, selection.slug, selection.blockId, selection.pathname, writeDocsUrl]);
+  useEffect(/** Hold docs history writes while an App Router navigation is pending. */ () => subscribeRouterTransitions(/** Record the location a push or replace leaves. */ (href, type) => {
+    if (type === "traverse") return;
+    const here = new URL(window.location.href);
+    // A navigation back to the current location replaces the pending one, so no move would end the hold.
+    navigatingFrom.current = appLocation(new URL(href, here)) === appLocation(here) ? undefined : appLocation(here);
+  }), []);
   useEffect(/** Remember the last focused contextual control. */ () => {
     /** Remember the last contextual control even while Docs is closed. */
     function remember(event: Event) {

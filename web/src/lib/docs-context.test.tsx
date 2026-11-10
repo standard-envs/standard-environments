@@ -10,6 +10,8 @@ import { SETTINGS_SECTIONS } from "@/app/(app)/settings/settings-sections";
 import { SettingsSurface } from "@/app/(app)/settings/settings-surface";
 import { TaskPageSection } from "@/components/task-sections/task-sections";
 import { OutputLinkBoundary } from "@/components/trial-outputs";
+import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
+import { onRouterTransitionStart } from "@/instrumentation-client";
 
 const push = vi.fn();
 const navigation = vi.hoisted(/** Create the context test state. */ () => ({ pathname: "/benchmarks" }));
@@ -525,13 +527,20 @@ function FollowWorkspace({ children }: { children: ReactNode }) {
   return <div data-docs-workspace><output>{docs.open ? docs.slug : "closed"}</output>{children}</div>;
 }
 
+/** Click an app link the way Next's Link does: it reports the navigation start before the page's listeners run. */
+function clickAppLink(name: string) {
+  const link = screen.getByRole("link", { name });
+  link.addEventListener("click", /** Call the hook Next calls from `instrumentation-client.ts`. */ () => onRouterTransitionStart(link.getAttribute("href") ?? "", "push"), { once: true });
+  fireEvent.click(link);
+}
+
 it("writes no history while a Settings tab's navigation is pending and records the followed guide once it lands", /** Next discards a pending navigation when history is replaced. */ () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
   const view = render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
   const replaceState = vi.spyOn(window.history, "replaceState");
   try {
-    fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+    clickAppLink("Credentials");
     fireEvent.focusIn(screen.getByText("Follow credentials"));
     expect(replaceState).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
@@ -553,7 +562,7 @@ it("closes the dock without writing history while a Settings tab's navigation is
   const view = render(<DocsProvider><CloseWorkspace section="profile" /></DocsProvider>);
   const replaceState = vi.spyOn(window.history, "replaceState");
   try {
-    fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+    clickAppLink("Credentials");
     fireEvent.click(screen.getByText("Close docs"));
     expect(replaceState).not.toHaveBeenCalled();
     expect(screen.getByRole("status")).toHaveTextContent("closed");
@@ -564,12 +573,79 @@ it("closes the dock without writing history while a Settings tab's navigation is
   } finally { replaceState.mockRestore(); }
 });
 
+it("picks a guide without pushing history while a Settings tab's navigation is pending", /** A manual pick's pushState would discard the tab navigation too. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
+  /** Offer a manual guide pick beside the real Settings surface. */
+  function PickWorkspace({ section }: { section: "profile" | "credentials" }) {
+    const docs = useDocs();
+    return <FollowWorkspace><button onClick={/** Pick a guide from the tree. */ () => docs.select("results")}>Pick results</button><SettingsSurface section={section} /></FollowWorkspace>;
+  }
+  const view = render(<DocsProvider><PickWorkspace section="profile" /></DocsProvider>);
+  const pushState = vi.spyOn(window.history, "pushState");
+  try {
+    clickAppLink("Credentials");
+    fireEvent.click(screen.getByText("Pick results"));
+    expect(pushState).not.toHaveBeenCalled();
+  } finally { pushState.mockRestore(); }
+  window.history.pushState(null, "", "/settings");
+  view.rerender(<DocsProvider><PickWorkspace section="credentials" /></DocsProvider>);
+  expect(window.location.pathname + window.location.search).toBe("/settings?docs=results&docsBlock=");
+});
+
+it("writes no history while a control's router.push is pending", /** Buttons such as Analyze's View navigate through the router, not a link. */ () => {
+  navigation.pathname = "/tasks/example";
+  window.history.replaceState(null, "", "/tasks/example?docs=tasks&docsBlock=");
+  push.mockImplementation(/** Report the navigation start, as Next's router.push does. */ (href: string) => onRouterTransitionStart(href, "push"));
+  const tree = () => <DocsProvider><FollowWorkspace><FocusFollow slug="results" label="Follow results" /><button onClick={/** Open the analysis, as AnalyzeControl's onView does. */ () => push("/benchmarks/analyses/a1")}>View analysis</button></FollowWorkspace></DocsProvider>;
+  const view = render(tree());
+  const replaceState = vi.spyOn(window.history, "replaceState");
+  try {
+    fireEvent.click(screen.getByText("View analysis"));
+    fireEvent.focusIn(screen.getByText("Follow results"));
+    expect(replaceState).not.toHaveBeenCalled();
+  } finally { replaceState.mockRestore(); }
+  navigation.pathname = "/benchmarks/analyses/a1";
+  window.history.pushState(null, "", "/benchmarks/analyses/a1");
+  view.rerender(tree());
+  expect(window.location.pathname + window.location.search).toBe("/benchmarks/analyses/a1?docs=results&docsBlock=");
+});
+
+it("keeps writing history after a campaign grid drag, which starts no navigation", /** A link click whose handler cancels it must not hold docs writes. */ () => {
+  navigation.pathname = "/campaigns/c1";
+  window.history.replaceState(null, "", "/campaigns/c1?docs=results&docsBlock=");
+  const running = { campaignId: "c1", taskId: "00000001-4444-4444-8444-444444444444", ordinal: 1, taskName: "task-1", state: "running", contributorRef: "other", contributorLabel: "Ana", jobId: "55555555-5555-4555-8555-555555555555", trialId: null, reward: null, returnCount: 0, lastFailure: null, finishedAt: null, updatedAt: 1 };
+  /** Offer the dock's close action beside the real campaign grid. */
+  function GridWorkspace() {
+    const docs = useDocs();
+    return <FollowWorkspace><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button><CampaignTaskGrid taskTotal={3} tiles={[running]} range={null} onRange={vi.fn()} /></FollowWorkspace>;
+  }
+  render(<DocsProvider><GridWorkspace /></DocsProvider>);
+  const tile = (ordinal: number) => document.querySelector<HTMLElement>(`[data-ordinal="${ordinal}"]`)!;
+  fireEvent.pointerDown(tile(0), { button: 0, buttons: 1 });
+  fireEvent.pointerOver(tile(1), { buttons: 1 });
+  fireEvent.click(tile(1), { detail: 1 });
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByText("Close docs"));
+  expect(window.location.pathname + window.location.search).toBe("/campaigns/c1");
+});
+
+it("ends the hold when a later navigation returns to the current location", /** Clicking back to the open tab replaces the pending navigation, so nothing will land. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=profile&docs=credentials&docsBlock=");
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
+  clickAppLink("Credentials");
+  clickAppLink("Profile");
+  fireEvent.focusIn(screen.getByText("Follow credentials"));
+  expect(window.location.pathname + window.location.search).toBe("/settings?section=profile&docs=settings-credentials&docsBlock=");
+});
+
 it("drops the held guide when Back leaves for another entry while a tab is loading", /** A history traversal keeps the entry's own guide. */ async () => {
   navigation.pathname = "/settings";
   window.history.replaceState(null, "", "/settings?section=profile&docs=guide-a&docsBlock=");
   window.history.pushState(null, "", "/settings?section=profile&docs=guide-b&docsBlock=");
   render(<DocsProvider><FollowWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /><SettingsSurface section="profile" /></FollowWorkspace></DocsProvider>);
-  fireEvent.click(screen.getByRole("link", { name: "Credentials" }));
+  clickAppLink("Credentials");
   fireEvent.focusIn(screen.getByText("Follow credentials"));
   await act(/** Go back to the first guide's entry while the tab is still loading. */ async () => {
     const back = new Promise(/** Resolve once the browser reports the traversal. */ (resolve) => window.addEventListener("popstate", resolve, { once: true }));
@@ -580,17 +656,15 @@ it("drops the held guide when Back leaves for another entry while a tab is loadi
   expect(screen.getByRole("status")).toHaveTextContent("guide-a");
 });
 
-it("ends the history hold when an intercepted link only jumps to a hash, writing the followed guide", /** A link that never navigates must not hold docs writes. */ async () => {
+it("writes the followed guide at once when an intercepted link only jumps to a hash", /** A link that never navigates must not hold docs writes. */ () => {
   window.history.replaceState(null, "", "/benchmarks?docs=guide&docsBlock=");
   const rows = [{ name: "answer.md", kind: "output-file", mediaType: "text/markdown", sizeBytes: 10, modifiedAt: "2026-11-06T00:00:00Z", truncated: false }] as const;
-  render(<DocsProvider><FollowWorkspace><FocusFollow slug="results" blockId="score" label="Follow score" /><FocusFollow slug="results" blockId="other" label="Follow other" /><OutputLinkBoundary rows={rows}><a href="answer.md">Open output</a></OutputLinkBoundary></FollowWorkspace></DocsProvider>);
+  render(<DocsProvider><FollowWorkspace><FocusFollow slug="results" blockId="score" label="Follow score" /><OutputLinkBoundary rows={rows}><a href="answer.md">Open output</a></OutputLinkBoundary></FollowWorkspace></DocsProvider>);
   fireEvent.click(screen.getByText("Open output"));
   fireEvent.focusIn(screen.getByText("Follow score"));
-  await waitFor(/** Wait for the hash jump to end the hold. */ () => expect(new URL(window.location.href).searchParams.get("docs")).toBe("results"));
+  expect(new URL(window.location.href).searchParams.get("docs")).toBe("results");
   expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("score");
   expect(window.location.hash).toBe("#output-direct-answer-md");
-  fireEvent.focusIn(screen.getByText("Follow other"));
-  expect(new URL(window.location.href).searchParams.get("docsBlock")).toBe("other");
 });
 
 it("resolves a visible section target with hostPaths as opening context when Docs opens", /** Open Docs at the active section binding even when the target has no contextNotice. */ () => {
