@@ -1438,8 +1438,8 @@ async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     )
     service.request = GoogleCloudBuild.request.__get__(service)
     service.create = GoogleCloudBuild.create.__get__(service)
-    # Review note: each status's outcome is stated here on purpose, as it was before;
-    # deriving it from `request`'s own rule would make this test restate that rule.
+    # Review note: each status's outcome is stated here on purpose; deriving it from
+    # `request`'s own rule would make this test restate that rule.
     refused = status in (400, 403)
     # Review note: a BuildRejected for the other statuses fails this match, and its
     # phase would be preparation-failed, which the else branch below rejects.
