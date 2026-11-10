@@ -724,9 +724,12 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   verifier allowlist only, and public and offline verifiers keep their policy.
   When the job ends the worker marks the route ended, and the reconcile that revokes plugin
   keys revokes this one. Because the launch does this, fresh runs, retries, regrades, rounds
-  and added judges share one path. A new provider becomes a judge with an upstream row alone,
-  and needs no new selector, SQL shape or migration. Google has no upstream row, so it stays
-  run-only. While own-key routing is on, a judge named on its provider's own route with a key
+  and added judges share one path. A new provider becomes a judge with no new selector, SQL
+  shape or migration once it has two rows: a `PROVIDER_UPSTREAMS` entry, which gives it an
+  own-key prefix, and a `MODEL_PROVIDERS` row that serves `ModelSurface.JUDGE` with a catalog
+  the picker can list. `test_every_row_the_gateway_can_call_is_offered_as_a_judge` fails when
+  a row gets the first without the second. Google has neither: it has no upstream entry, and
+  its row is run-only. While own-key routing is on, a judge named on its provider's own route with a key
   (`openrouter/<vendor>/<model>`, `openai/cheaperinference/<model>`) is moved to that row's
   `own_key_judge_prefix`. This happens at submit, and on a regrade for the judge and key it
   inherits (`_judge_key_through_gateway`). Only an agent retry of a job stored with the old

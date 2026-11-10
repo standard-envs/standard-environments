@@ -24,6 +24,7 @@ import type {
   CatalogUnavailableReason,
   Credential,
   CredentialDraft,
+  CredentialKind,
   CredentialPatch,
   CredentialOption,
   CredentialUsage,
@@ -925,7 +926,7 @@ const judgeSourceWireSchema = z.object({
   credential_required: z.boolean().default(true),
   judge_route_prefix: z.string().min(1).nullable().optional(),
   own_key_route_prefix: z.string().min(1).nullable().optional(),
-  credential_kinds: z.array(z.string()).default([]),
+  credential_kinds: z.array(credentialKindWireSchema).default([]),
   disabled_reason: z.string().nullable().optional(),
 });
 
@@ -953,7 +954,7 @@ export interface JudgeSourceCatalog {
   /** The prefix a picked saved API key uses: every key judges through the gateway. */
   readonly ownKeyRoutePrefix?: string;
   /** The stored credential kinds this row can run on; empty when it takes none. */
-  readonly credentialKinds?: readonly string[];
+  readonly credentialKinds?: readonly CredentialKind[];
   readonly disabledReason?: string;
 }
 
