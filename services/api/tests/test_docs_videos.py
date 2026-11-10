@@ -143,6 +143,19 @@ async def test_range_past_the_end_is_416(client, users):
     assert response.headers["content-range"] == f"bytes */{len(MP4)}"
 
 
+@pytest.mark.parametrize(
+    "header", ["bytes=" + "9" * 5000 + "-", "bytes=-" + "9" * 5000]
+)
+async def test_an_oversized_range_position_is_ignored_not_a_500(client, users, header):
+    """A position past `int()`'s 4,300-digit limit gets the whole video, not a 500."""
+    uploaded = (await upload(client)).json()
+    response = await client.get(
+        f"/docs/videos/{uploaded['sha256']}", headers={**ADMIN, "range": header}
+    )
+    assert response.status_code == 200
+    assert response.content == MP4
+
+
 async def test_bridge_shaped_upload_without_content_length_is_stored(client, users):
     """The bridge streams the body chunked, so the size comes from the query."""
     response = await client.post(

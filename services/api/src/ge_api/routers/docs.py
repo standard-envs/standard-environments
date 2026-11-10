@@ -665,7 +665,9 @@ async def upload_video(
 def byte_range(header: str | None, size: int) -> tuple[int, int] | None:
     """The inclusive byte span a single `bytes=` Range header asks for, or None
     without one; raises 416 when that span lies outside the video."""
-    match = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+    # Past 19 digits a position exceeds any stored size, and `int()` refuses past 4,300,
+    # so such a header is ignored as unparsable and the whole video is served.
+    match = re.fullmatch(r"bytes=(\d{0,19})-(\d{0,19})", (header or "").strip())
     if match is None or match.group(1) == match.group(2) == "":
         return None
     first, last = match.groups()

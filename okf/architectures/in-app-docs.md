@@ -156,7 +156,7 @@ recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type; it
 BIGINT (migration `3b8e5d1f9a27`), so a video of 2 GiB or more records its size. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
 `image` block the image route; either naming the other's route is refused. `GET
 /docs/videos/{sha256}` authorizes as image reads do, answers one `Range` header with 206 and
-`Content-Range` (416 with `bytes */<size>` past the end), and reads storage 1 MiB at a time. It
+`Content-Range` (416 with `bytes */<size>` past the end; a position longer than 19 digits is ignored and the whole video served), and reads storage 1 MiB at a time. It
 does not take the image route's read slots or 30-second send deadline, which would cut playback.
 The image route answers 404 for a video row.
 

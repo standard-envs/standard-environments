@@ -103,3 +103,10 @@
   status: pass
   method: "Read the video upload paragraph against DocImage.size_bytes in services/api/src/ge_api/db/tables/docs.py, migration 20261110_doc_images_size_bigint.py and test_a_video_of_two_gib_or_more_records_its_size; the rest of the note was not re-read."
   details: "Review round four: doc_images.size_bytes is BIGINT (migration 3b8e5d1f9a27), so a video of 2 GiB or more records its size instead of failing on commit."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T22:59:39Z"
+  kind: reread
+  status: pass
+  method: "Read the GET /docs/videos range sentence against byte_range in services/api/src/ge_api/routers/docs.py and test_an_oversized_range_position_is_ignored_not_a_500; the rest of the note was not re-read."
+  details: "Review round five: a Range position longer than 19 digits is ignored and the whole video served, instead of int() raising past its 4,300-digit limit."
