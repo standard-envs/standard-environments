@@ -1,22 +1,30 @@
 """Companion hosts: reviewed redirect targets an allowlist carries with their source."""
 
+import json
+
 import pytest
 
+from ge_core.harbor.harness_hosts import INSTALLER_HOSTS
 from ge_core.harbor.host_companions import (
+    BUILD_PLATFORM_HOSTS,
     COMPANIONS,
     with_companions,
     with_platform_hosts,
     without_companions,
 )
-from ge_core.harbor.source_network import build_network_policy
+from ge_core.harbor.source_network import (
+    BuildNetwork,
+    build_network_policy,
+    read_build_network_policy,
+)
 
 
 def test_companions_follow_their_host_once():
     """A companion sits right after its host and is not repeated."""
     hosts = with_companions(
-        ["pypi.org", "astral.sh", "releases.astral.sh", "github.com"]
+        ["pypi.org", "astral.sh", "releases.astral.sh", "example.com"]
     )
-    assert hosts == ("pypi.org", "astral.sh", "releases.astral.sh", "github.com")
+    assert hosts == ("pypi.org", "astral.sh", "releases.astral.sh", "example.com")
 
 
 def test_rustup_installer_carries_its_distribution_host():
@@ -53,6 +61,69 @@ def test_pytorch_index_carries_its_wheel_host():
         "download-r2.pytorch.org",
     )
     assert "download-r2.pytorch.org" not in with_companions(["github.com"])
+
+
+def test_github_carries_its_release_archive_and_raw_hosts():
+    """Archives, releases and `/raw/` links leave github.com for these hosts."""
+    assert with_companions(["github.com"]) == (
+        "github.com",
+        "codeload.github.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com",
+    )
+    assert "codeload.github.com" not in with_companions(["pypi.org"])
+
+
+def test_github_row_adds_no_host_to_an_agent_setup_list():
+    """Every harness lists github.com, so its row may only name installer hosts it
+    already carries; a new one would widen every agent's runtime allowlist."""
+    assert set(COMPANIONS["github.com"]) <= set(INSTALLER_HOSTS)
+
+
+def test_huggingface_carries_its_cdn_hosts():
+    """An Xet download asks cas-server, then the caller's cloud CDN, for the bytes."""
+    assert with_companions(["huggingface.co"]) == (
+        "huggingface.co",
+        "cas-server.xethub.hf.co",
+        "us.aws.cdn.hf.co",
+        "us.gcp.cdn.hf.co",
+    )
+    assert "us.gcp.cdn.hf.co" not in with_companions(["github.com"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parent", ["github.com", "huggingface.co"])
+async def test_download_host_companions_reach_both_build_and_run_proxies(
+    tmp_path, parent
+):
+    """A task listing only the download host reaches its redirect targets in RUN too."""
+    root = tmp_path / "task"
+    root.mkdir()
+    (root / "task.toml").write_text(
+        '[metadata.ge.build_network]\nmode = "allowlist"\n'
+        f'allowed_hosts = ["{parent}"]\n'
+    )
+    policy = read_build_network_policy(root)
+
+    async def command(*args, **kwargs):
+        """Answer the inspections start makes."""
+        if args[:2] == ("image", "inspect"):
+            return "sha256:" + "a" * 64
+        if args[0] == "inspect":
+            return json.dumps({"fixture-network": {"IPAddress": "172.18.0.2"}})
+        return ""
+
+    network = BuildNetwork("fixture", tmp_path, policy, policy, platform_hosts=True)
+    await network.start(command)
+    proxy = json.loads((network.policy_root / "build-proxy.json").read_text())
+    assert {b["name"] for b in proxy["bypasses"]} == {"build-approved", "run-approved"}
+    for bypass in proxy["bypasses"]:
+        assert bypass["matchers"] == [
+            parent,
+            *COMPANIONS[parent],
+            *with_companions(BUILD_PLATFORM_HOSTS),
+        ]
+    assert policy.allowed_hosts == (parent,)
 
 
 @pytest.mark.parametrize(
