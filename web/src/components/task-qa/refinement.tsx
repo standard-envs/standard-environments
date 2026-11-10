@@ -14,6 +14,7 @@ import {
   type QaSession,
 } from "@/data/task-qa-client";
 import { fetchPluginSettings } from "@/data/plugin-settings-client";
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { FourRowScroll } from "@/components/four-row-scroll";
 import { ComparisonVerdicts } from "@/components/measured-verdicts";
 import { Experiment } from "./experiment";
@@ -445,7 +446,7 @@ export function Refinement({
             {configured?.model
               ? `Refinement runs with ${configured.agent} · ${configured.model}. `
               : "Configure Skill refinement before launching. "}
-            <a href="/settings?section=plugins" className="underline">Settings → Plugins → Skill refinement</a>
+            <a href={pluginSettingsHref(configured?.plugin)} className="underline">Settings → Plugins → Skill refinement</a>
           </p>
           {targets.error ? (
             <div role="alert" className="text-err">
@@ -747,7 +748,9 @@ function RevisionCard({
           {busy ? "Retrying…" : "Retry artifacts"}
         </button>
       ) : null}
-      {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision or reset it in Settings.</p> : null}
+      {/* Only admins reach this card (Task QA is admin-only), and Roll back reads no source
+          evidence (test_legacy_archived_source_preserves_activation_recovery), so this holds. */}
+      {revision.evidence_unavailable ? <p>Source access is unavailable. You can still roll back an active revision.</p> : null}
       {revision.status === "prepared" && !revision.evidence_unavailable ? (
         <button
           className="button-primary"

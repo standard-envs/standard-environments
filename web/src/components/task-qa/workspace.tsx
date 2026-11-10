@@ -16,6 +16,7 @@ import { IssueStart } from "./issue-start";
 import { MAX_SELECTED_RUNS, emptyFilter, executionContext, executionIdentityCount, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 
 const emptyContext: QaContext = {
@@ -391,7 +392,7 @@ export function TaskQaWorkspace({
                   <p>{plugin.intro}</p>
                   <p>
                     Admins set its harness, model and credential in{" "}
-                    <a className="underline" href="/settings?section=plugins">Settings → Plugins</a>.
+                    <a className="underline" href={pluginSettingsHref(plugin.name)}>Settings → Plugins</a>.
                   </p>
                 </> : <>
                   <p>

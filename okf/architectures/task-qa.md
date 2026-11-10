@@ -69,7 +69,6 @@ covers:
   - "web/src/components/task-qa/timeline.test.ts"
   - "web/qa/task-qa-short-pane.check.js"
   - "web/src/components/task-qa/prompts-draft-review.tsx"
-  - "web/src/components/task-qa/skill-activations.tsx"
   - "packages/ge-core/src/ge_core/conversation.py"
   - "packages/ge-core/tests/test_conversation.py"
   - "packages/ge-core/src/ge_core/conversation_harness.py"
@@ -1051,7 +1050,7 @@ The retained non-benchmark API supports registered plugins that opt in through
 evaluation tasks; ordinary plugin runs pass `$HOME/<[inputs] folder>`, where
 `plugin_exec.stage_inputs` lays the inputs out apart from the installed skill.
 New benchmark refinement requests must name the Prompts target; historical
-refinements remain readable and their owned rollback/reset remains available.
+refinements remain readable and their owned rollback remains available.
 Discovery reads the canonical repository selection without synchronizing or
 writing the prompt workspace. It uses the overlay builder's canonical basename
 validation; duplicate skill names require renaming or disabling one in Prompts.
@@ -1271,7 +1270,7 @@ Overlay discovery and preparation require a private benchmark; public and unscop
 conversations offer plugin targets only. Discovery refuses archived sources and sources marked for deletion.
 Preparation shares the source benchmark lock before locking its conversation, and
 refuses archived sources and committed deletion before retaining a revision. Legacy
-archives still allow owned activation reset and rollback; admitted deletion retains
+archives still allow owned rollback; admitted deletion retains
 its existing recovery fence. Benchmark deletion refuses while a linked induction is
 queued; cancel it or wait for completion first. Generic analysis deletion refuses
 executions still referenced by a refinement, preserving its retained history.
@@ -1295,7 +1294,7 @@ match between arms. Configuration share-locks the evaluation benchmark and requi
 every selected task to be a current member before retaining a proposal. Evaluation
 admission locks the source benchmark, activation target, refinement and proposal in
 that order through the comparison transaction. It refuses a changed active baseline,
-so reset, replacement or rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
+so replacement or rejection cannot overtake an admitted launch. A skill proposal has `evaluation_ready` status and can lack a
 chat turn; it does not approve or write a prompt workspace. Existing prompt proposal
 approval rules remain unchanged.
 Controlled comparison reruns reauthorize the same frozen proposal before submission,
@@ -1318,24 +1317,22 @@ their retained scope without this activation-only freshness check.
 
 Activation requires both comparison arms to finish with every planned trial scored,
 plus an explicit human decision and reason. Adoption and rejection reauthorize the
-frozen evidence; ownership-only rollback/reset remain available for recovery. Completion alone does not claim improved
+frozen evidence; ownership-only rollback remains available for recovery. Completion alone does not claim improved
 quality. The decision retains the evaluation summary and atomically replaces the
 user's active pointer only if its expected predecessor still matches. Plugin
 activation affects that user's newly admitted executions of the same plugin version.
-Queued-launch deduplication includes the resolved overlay identity, so resetting or
-changing the active skill admits a distinct run while preserving existing work.
+Queued-launch deduplication includes the resolved overlay identity, so changing
+the active skill admits a distinct run while preserving existing work.
 A private override must belong to the configured credential owner, checked at admission
 and again by the worker before staging and secret materialization. Launches on an
 Admins-only card's credential still work for shipped plugin instructions. Before staging any private
 override, the installed plugin name/version must match the admitted producer; a
 deployment change refuses the queued override and requires a fresh launch.
 New admissions use the shipped bundle until a compatible revision is prepared.
-Settings treats plugin compatibility as unverified when registry discovery fails
-on an invalid package; owned pointers and reset remain available. It shows
-incompatible revisions and lets the owner reset any active pointer
-without reading its source evidence. Every signed-in owner can also reset through
-Settings → Private skill revisions after losing the admin role; ownership and the
-expected active pointer are still checked. Benchmark activation supplies the overlay only
+Settings lists no skill revisions: its Private skill revisions section and the
+`/task-qa/skill-activations` list and reset routes were retired on 2026-11-10, when no
+activation was live. An owner recovers an active revision through Roll back in Task QA,
+which needs the admin role. Benchmark activation supplies the overlay only
 when the user opts into `use_active_skill` and supplies no explicit overlay.
 The submit route freezes the resolved overlay in the saved launch request and each
 child job configuration; omitting the opt-in retains the image default. Frozen
@@ -1370,9 +1367,9 @@ Benchmark rounds and overall leaderboards apply owner-only group, trial and job
 privacy before aggregation, including snapshot metadata and failure counts.
 Ordinary admin diagnostics retain their established access policy. Benchmark deletion
 refuses while it would remove an active revision or a rollback predecessor; the
-owner can reset that activation in Settings first. Reset marks the revision rolled
-back as it clears the pointer. Rollback and deletion pins use the same reachable
-predecessor chain, stopping at a reset or shipped default while retaining the full
+owner can roll back that activation in Task QA first. Rollback and deletion pins use the
+same reachable predecessor chain, stopping at a recorded reset or the shipped default
+while retaining the full
 audit history. Mutations lock the source benchmark, target activation and revision
 rows in that order. Deletion holds the benchmark lock through validated purge admission
 and commits `deletion_started_at` with the purge audit before deleting any artifacts.

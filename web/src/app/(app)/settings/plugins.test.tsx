@@ -9,6 +9,32 @@ import * as pluginsApi from "@/data/plugin-settings-client";
 import { stubAgentRoster } from "@/data/roster.test-support";
 import * as download from "@/lib/download";
 import * as identityStore from "@/lib/identity-store";
+import { paletteForEntity } from "@/components/ui/entity-chip";
+
+/** The page's URL as Next's router would hold it: push changes it and re-renders readers. */
+const nav = vi.hoisted(() => {
+  let search = new URLSearchParams();
+  const listeners = new Set<() => void>();
+  return {
+    search: () => search,
+    go(href: string) {
+      search = new URLSearchParams(href.split("?")[1] ?? "");
+      listeners.forEach((listener) => listener());
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+});
+vi.mock("next/navigation", async () => {
+  const { useSyncExternalStore } = await import("react");
+  return {
+    useSearchParams: () => useSyncExternalStore(nav.subscribe, nav.search),
+    useRouter: () => ({ push: nav.go }),
+    usePathname: () => "/settings",
+  };
+});
 
 import { Plugins } from "./plugins";
 
@@ -19,6 +45,7 @@ afterEach(() => {
 beforeEach(() => {
   vi.spyOn(pluginsApi, "fetchPluginRuns").mockResolvedValue([]);
   identityStore.setIdentity(identityStore.PRESETS.admin);
+  nav.go("/settings?section=plugins&plugin=run-analysis");
 });
 
 const CREDENTIAL_ID = "3f2a1b0c-9d8e-4f7a-8b6c-5d4e3f2a1b0c";
@@ -153,10 +180,8 @@ it("saves who may launch a plugin, and an unpicked plugin as waiting", async () 
 
   expect(await screen.findByText("Launches wait until a CLI, model and credential are picked.")).toBeInTheDocument();
   expect(screen.getByText("Supported harnesses: codex.")).toBeInTheDocument();
-  expect(screen.getByRole("link", { name: "Manage private skill revisions" })).toHaveAttribute("href", "/settings?section=skill-revisions");
-  expect(screen.getByText(/run's agent holds the credential while it reads the run's files/)).toBeInTheDocument();
-  expect(screen.getByRole("group", { name: "how your runs are made" })).toBeInTheDocument();
-  await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
+  expect(screen.getByRole("group", { name: "How your runs are made" })).toBeInTheDocument();
+  await user.selectOptions(screen.getByLabelText("Who can launch it"), "admins");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith("run-analysis", {
@@ -186,13 +211,14 @@ it.each([
   vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([settings]);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
   const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue({ ...settings, launch: expected });
+  nav.go(`/settings?section=plugins&plugin=${settings.plugin}`);
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <Plugins />
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByLabelText("who can launch it")).toHaveValue(expected);
+  expect(await screen.findByLabelText("Who can launch it")).toHaveValue(expected);
   await user.click(screen.getByRole("button", { name: "Save" }));
   expect(save).toHaveBeenCalledWith(settings.plugin, expect.objectContaining({ launch: expected }));
   expect(await screen.findByRole("status")).toHaveTextContent("Saved.");
@@ -218,7 +244,7 @@ it("saves Off even when the saved pick is no longer runnable", async () => {
 
   const button = await screen.findByRole("button", { name: "Save" });
   expect(button).toBeDisabled();
-  await user.selectOptions(screen.getByLabelText("who can launch it"), "off");
+  await user.selectOptions(screen.getByLabelText("Who can launch it"), "off");
   await user.click(button);
 
   expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({ launch: "off" }));
@@ -244,7 +270,7 @@ it("reopens the picker on the card's own pick once the switch has moved", async 
   );
 
   expect(await screen.findByRole("button", { name: "Save" })).toBeEnabled();
-  await user.selectOptions(screen.getByLabelText("who can launch it"), "admins");
+  await user.selectOptions(screen.getByLabelText("Who can launch it"), "admins");
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   // The admin holds no such credential, so a picker reopened on it blocks the save.
@@ -285,6 +311,7 @@ it.each([
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
   stubAgentRoster({ items: [AGY_ROSTER] });
   identityStore.setIdentity(identityStore.PRESETS.admin);
+  nav.go(`/settings?section=plugins&plugin=${plugin}`);
   const renderPlugins = () => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <Plugins />
@@ -351,15 +378,16 @@ it("saves a separate pick for each role a plugin declares", async () => {
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
   stubAgentRoster({ items: [AGY_ROSTER] });
   identityStore.setIdentity(identityStore.PRESETS.admin);
+  nav.go("/settings?section=plugins&plugin=alert-triage");
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <Plugins />
     </QueryClientProvider>,
   );
 
-  const graph = await screen.findByRole("group", { name: "how the graph role runs" });
-  const executor = screen.getByRole("group", { name: "how the executor role runs" });
-  expect(screen.queryByRole("group", { name: "how its runs are made" })).not.toBeInTheDocument();
+  const graph = await screen.findByRole("group", { name: "How the graph role runs" });
+  const executor = screen.getByRole("group", { name: "How the executor role runs" });
+  expect(screen.queryByRole("group", { name: "How its runs are made" })).not.toBeInTheDocument();
   expect(await within(executor).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
   await user.selectOptions(within(executor).getByRole("combobox", { name: "antigravity-cli route" }), AGY_SECOND_CREDENTIAL_ID);
   expect(within(graph).getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
@@ -480,8 +508,8 @@ it("gives a non-admin the same card, on their own pick, with no switch and no re
     </QueryClientProvider>,
   );
 
-  expect(await screen.findByRole("group", { name: "how your runs are made" })).toBeInTheDocument();
-  expect(screen.queryByLabelText("who can launch it")).not.toBeInTheDocument();
+  expect(await screen.findByRole("group", { name: "How your runs are made" })).toBeInTheDocument();
+  expect(screen.queryByLabelText("Who can launch it")).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Recent runs" })).not.toBeInTheDocument();
   expect(pluginsApi.fetchPluginRuns).not.toHaveBeenCalled();
   expect(admins).not.toHaveBeenCalled();
@@ -495,6 +523,91 @@ it("gives a non-admin the same card, on their own pick, with no switch and no re
     pickedModel: null,
   });
   expect(savedByAdmin).not.toHaveBeenCalled();
+});
+
+/** The page opens on one tile per plugin with its chips; a tile opens that plugin's page in
+ *  the URL, and "← All plugins" returns to the tiles. */
+it("shows each plugin as a tile that opens its own page", async () => {
+  const user = userEvent.setup();
+  const triage: pluginsApi.PluginSettings = {
+    ...UNSET,
+    plugin: "alert-triage",
+    title: "Alert triage",
+    description: "Triage an alert email.",
+    launch: "admins",
+    agent: "codex",
+    model: "openai/gpt-6-luna",
+    pickedModel: "gpt-6-luna",
+    credentialId: CREDENTIAL_ID,
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET, triage]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([]);
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const analysis = await screen.findByRole("button", { name: /Run analysis/ });
+  expect(within(analysis).getByText("Everyone")).toBeInTheDocument();
+  expect(within(analysis).getByText("Needs setup")).toBeInTheDocument();
+  const tile = screen.getByRole("button", { name: /Alert triage/ });
+  expect(within(tile).getByText("Admins only")).toBeInTheDocument();
+  expect(within(tile).getByText("Set up")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+
+  await user.click(tile);
+  expect(nav.search().get("plugin")).toBe("alert-triage");
+  expect(await screen.findByRole("heading", { name: "Alert triage" })).toBeInTheDocument();
+  expect(screen.getByRole("form", { name: "Alert triage settings" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Run analysis/ })).not.toBeInTheDocument();
+
+  await user.click(screen.getByRole("button", { name: "← All plugins" }));
+  expect(nav.search().get("plugin")).toBeNull();
+  expect(await screen.findByRole("button", { name: /Run analysis/ })).toBeInTheDocument();
+});
+
+/** A plugin's badge takes the app's stable entity color for its name, as model chips do. */
+it("colors each plugin's badge by the shared entity palette", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Run analysis/ });
+  expect(tile.querySelector("[data-palette]")).toHaveAttribute("data-palette", paletteForEntity("plugin", "run-analysis"));
+});
+
+it("shows the tiles when the URL names a plugin the viewer cannot see", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([UNSET]);
+  nav.go("/settings?section=plugins&plugin=retired-plugin");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  expect(await screen.findByRole("button", { name: /Run analysis/ })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+});
+
+it("shows a non-admin's tile without who may launch it", async () => {
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(pluginsApi, "fetchOwnPluginPicks").mockResolvedValue([UNSET]);
+  nav.go("/settings?section=plugins");
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Plugins />
+    </QueryClientProvider>,
+  );
+
+  const tile = await screen.findByRole("button", { name: /Run analysis/ });
+  expect(within(tile).getByText("Needs setup")).toBeInTheDocument();
+  expect(within(tile).queryByText("Everyone")).not.toBeInTheDocument();
 });
 
 it("tells a non-admin when no plugin is open to everyone", async () => {

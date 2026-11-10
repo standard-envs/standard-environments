@@ -18,7 +18,6 @@
 
 import Link from "next/link";
 
-import { SkillActivations } from "@/components/task-qa/skill-activations";
 import { buttonVariants } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { WorkspaceHeader } from "@/components/workspace-header";
@@ -56,7 +55,6 @@ const SECTION_BODY: Record<SettingsSection, () => React.ReactNode> = {
   "dataset-imports": () => <DatasetImports />,
   "failed-runs": () => <FailedRuns />,
   plugins: () => <Plugins />,
-  "skill-revisions": () => <SkillActivations />,
   people: () => <People />,
   "compute-usage": () => <ComputeUsage />,
   activity: () => <Activity />,

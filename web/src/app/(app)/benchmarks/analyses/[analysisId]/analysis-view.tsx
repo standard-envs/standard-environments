@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { pluginSettingsHref } from "@/app/(app)/settings/settings-sections";
 import { AnalysisDeleteMenu } from "@/components/analysis-delete";
 import { AnalysisReport } from "@/components/analysis-report";
 import { Button } from "@/components/ui/button";
@@ -35,11 +36,12 @@ function targetOf(detail: AnalysisDetail): AnalysisTarget | null {
 
 /** The header's link back, title and what the analysis read, per target kind. */
 function heading(detail: AnalysisDetail): { href: string; eyebrow: string; title: string } {
+  // Event and refinement analyses are plugin runs, stored as `name@version` (plugin_runs.py).
   if (detail.targetKind === "event") return {
-    href: "/settings?section=plugins", eyebrow: "plugins / event run", title: "Event run",
+    href: pluginSettingsHref(detail.producer.split("@")[0]), eyebrow: "plugins / event run", title: "Event run",
   };
   if (detail.targetKind === "refinement") return {
-    href: "/settings?section=plugins", eyebrow: "plugins / skill refinement", title: "Skill refinement",
+    href: pluginSettingsHref(detail.producer.split("@")[0]), eyebrow: "plugins / skill refinement", title: "Skill refinement",
   };
   if (detail.targetKind === "comparison") return {
     href: detail.customBenchmarkId ? `/benchmarks/custom/${detail.customBenchmarkId}?view=analyze&comparison=${detail.analysisId}` : detail.datasetId ? `/benchmarks/${detail.datasetId}?view=analyze&comparison=${detail.analysisId}` : "/tasks",

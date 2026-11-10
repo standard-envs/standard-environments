@@ -349,7 +349,10 @@ async def _refuse_pinned_skills(session: AsyncSession, benchmark_id: UUID) -> No
             activation_chain(str(activation.refinement_id), activation.history)
         )
         if ids & referenced:
+            # Roll back is admin-only; the any-owner Settings reset was retired on
+            # 2026-11-10 with no activation live (principal's call), so an owner who
+            # loses the admin role keeps the pointer until the role is restored.
             raise CustomBenchmarkConflict(
-                "Reset the active skill in Settings "
+                "Roll back the active skill in Task QA "
                 "before deleting its source benchmark"
             )
