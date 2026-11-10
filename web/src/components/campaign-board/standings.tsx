@@ -30,11 +30,12 @@ function runModel(run: CampaignComparisonRow): string {
   return `${run.modelProvider}/${run.modelName}`;
 }
 
-/** *value* to two places with its sign, and no sign once it rounds to zero. */
+/** *value* to two places with its sign, rounding halves away from zero alike on both
+ *  sides, and no sign once it rounds to zero. */
 function signed(value: number): string {
-  const rounded = Math.round(value * 100) / 100;
-  if (rounded === 0) return "0.00";
-  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}`;
+  const shown = value.toFixed(2);
+  if (Number(shown) === 0) return "0.00";
+  return value > 0 ? `+${shown}` : shown;
 }
 
 /** The team's move on the ladder since the last tile landed. */

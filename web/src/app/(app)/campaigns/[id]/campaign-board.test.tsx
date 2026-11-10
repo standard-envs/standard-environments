@@ -269,6 +269,15 @@ describe("campaign standings", () => {
     expect(await within(standings).findByRole("row", { name: "openai/close 0.00 9" })).toBeInTheDocument();
     expect(standings).not.toHaveTextContent("-0.00");
   });
+
+  it("rounds a negative half-cent away from zero, as a positive one", async () => {
+    const tiles = Array.from({ length: 10 }, (_unused, ordinal) => finished(ordinal, 0.5));
+    renderBoard(campaign(), tiles, [run("behind", 9, 0.625), run("ahead", 8, 0.375)]);
+
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    expect(await within(standings).findByRole("row", { name: "openai/behind -0.13 9" })).toBeInTheDocument();
+    expect(within(standings).getByRole("row", { name: "openai/ahead +0.13 8" })).toBeInTheDocument();
+  });
 });
 
 describe("the task grid", () => {
