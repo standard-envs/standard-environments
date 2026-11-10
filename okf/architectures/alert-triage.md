@@ -36,7 +36,7 @@ covers:
 
 # The alert-triage plugin
 
-Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up.
+Alert triage reads an alert email (Aikido, Google Cloud), decides whether it is real, and for a real one proposes a change as a pull request that a person approves. It moved here from the standalone deep-alert-triage bot, which ran the same graph on Cloud Run with its own listener, store and Postgres checkpointer. In the app it is an ordinary one-shot plugin (`run-analysis-plugin.md`): the intake starts a run per email, two roles do the agent work, and two trusted steps do everything that needs a credential. The plugin stays Off until an admin sets it up. The repository it works on is the `target` in `src/config/settings.toml`, a row under `src/graph/targets/`: `general-environments` since 2026-11-10, after the first runs went to the `ge-smoke-target` copy.
 
 ![One alert from email to pull request, across the trust boundary](../diagrams/alert-triage.png)
 
@@ -99,7 +99,7 @@ Alerts repeat: Google gives each firing a new incident id, and Aikido sends an o
 | its pull request closed unmerged | starts a run |
 | the last run failed or recorded no outcome, or GitHub cannot say what its pull request is | starts a run once a day (`RETRY_AFTER`, chosen 2026-11-09 after two policies started 62 failing runs), and is labeled until then |
 
-An email that started the issue's latest run is skipped and not labeled when it is read again. A refused launch can leave the cursor behind it, and launching it would only return its old run, so a fresh email about the issue starts the retry instead.
+A recorded pull request is looked up on the repository its URL names, so records kept from an earlier target are still read correctly after `target` changes. An email that started the issue's latest run is skipped and not labeled when it is read again. A refused launch can leave the cursor behind it, and launching it would only return its old run, so a fresh email about the issue starts the retry instead.
 
 A retry's `event.json` carries `history`, how the last attempt ended, and the agent reads it as part of the alert. `after` returns the label, pull request, reason and verdict, stored as `analysis_events.outcome`. Runs from before the log have an issue (the migration fills it) and no outcome, so they count as failed.
 

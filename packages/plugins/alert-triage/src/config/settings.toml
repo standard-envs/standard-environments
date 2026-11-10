@@ -1,6 +1,6 @@
 # What the trusted step needs that is not a secret. Secrets are in Secret Manager.
 # The target alert triage opens pull requests on: a row in src/graph/targets/.
-target = "ge-smoke-target"
+target = "general-environments"
 # The read-only service account whose short-lived token the triage role reads Monitoring and Logging with.
 reader_account = "alert-triage-reader"
 

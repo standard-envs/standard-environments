@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
-import tomllib
 from datetime import datetime, timedelta
-from pathlib import Path
 
 import httpx
 
@@ -20,16 +18,10 @@ from .senders import Sender
 logger = logging.getLogger(__name__)
 
 GITHUB_APP_SECRET = "alert-triage-github-app"
-SRC = Path(__file__).resolve().parents[1]
 #: A failed run's issue waits this long: on 2026-11-09 two policies started 62 runs, every one failing.
 RETRY_AFTER = timedelta(days=1)
-PULL_NUMBER = re.compile(r"/pull/(\d+)")
-
-
-def _target_repo() -> str:
-    """The repository alert triage opens pull requests on, from the plugin's settings."""
-    target = tomllib.loads((SRC / "config" / "settings.toml").read_text())["target"]
-    return str(tomllib.loads((SRC / "graph" / "targets" / f"{target}.toml").read_text())["repo"])
+#: A recorded URL names its own repository, which may be an earlier target than today's.
+PULL_URL = re.compile(r"github\.com/([^/]+/[^/]+)/pull/(\d+)")
 
 
 class PullStates:
@@ -37,25 +29,26 @@ class PullStates:
 
     def __init__(self, secrets: SecretStore, transport: httpx.BaseTransport | None = None) -> None:
         """Keep the secret store; `transport` stands in for GitHub in tests."""
-        self._secrets, self._transport, self._token = secrets, transport, ""
+        self._secrets, self._transport = secrets, transport
+        self._tokens: dict[str, str] = {}
 
     def __call__(self, url: str) -> str:
         """Return `open`, `merged` or `closed`; `unknown` when GitHub cannot say, and the issue then waits."""
-        found = PULL_NUMBER.search(url)
+        found = PULL_URL.search(url)
         if found is None:
             return "unknown"
+        repo, number = found.groups()
         try:
-            repo = _target_repo()
-            if not self._token:
+            if repo not in self._tokens:
                 app = GithubApp(self._secrets.read(GITHUB_APP_SECRET), transport=self._transport)
                 try:
-                    self._token = app.token(repo, READ)
+                    self._tokens[repo] = app.token(repo, READ)
                 finally:
                     app.close()
             with httpx.Client(transport=self._transport, timeout=30.0) as http:
                 reply = http.get(
-                    f"https://api.github.com/repos/{repo}/pulls/{found.group(1)}",
-                    headers={"Authorization": f"Bearer {self._token}", "Accept": "application/vnd.github+json"},
+                    f"https://api.github.com/repos/{repo}/pulls/{number}",
+                    headers={"Authorization": f"Bearer {self._tokens[repo]}", "Accept": "application/vnd.github+json"},
                 )
             reply.raise_for_status()
         except Exception as error:  # the fix must not depend on this lookup
