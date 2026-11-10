@@ -322,6 +322,8 @@ names = ["cli_home_root"]
 host = "SCRATCH"
 reason = "the main VM's listing sweep: one 0700 vendor CLI home per call, removed on exit"
 
+# Review (pre-push), shown not a defect: rows key on module, function and name, so this
+# covers all of `serve`, as the runner_work_dir row above does; a reviewer reads each new use.
 [[allow]]
 module = "services/worker/src/ge_worker/main.py"
 function = "serve"
