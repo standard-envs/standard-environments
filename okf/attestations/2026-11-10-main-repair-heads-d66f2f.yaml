@@ -1,0 +1,36 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/main-repair-heads"
+  at: "2026-11-10T14:06:41Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: services/api/openapi.json was regenerated; its only change is one endpoint description (container capability text to 'One tool call for as long as the broker that sent it is listening.'), no path, schema or field changed. The notes were not read."
