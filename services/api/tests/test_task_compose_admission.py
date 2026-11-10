@@ -412,16 +412,17 @@ async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_stor
     assert read == {"one"}
 
 
-def test_a_task_with_too_many_steps_may_not_ship_step_compose(tmp_path):
-    """Past the step limit no step Compose is read, so shipping one is refused."""
+def test_a_task_past_32_steps_has_its_last_step_compose_checked(tmp_path):
+    """Every declared step's Compose is read, so the 33rd step's is held to policy."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(33))
     (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
-    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
-    step = tmp_path / "steps" / "s0" / "tests"
+    step = tmp_path / "steps" / "s32" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
-    with pytest.raises(TaskComposeRefused, match="more than 32 steps may not ship"):
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with pytest.raises(TaskComposeRefused, match="steps/s32/tests/docker-compose"):
         parse_bundle(tmp_path)
 
 

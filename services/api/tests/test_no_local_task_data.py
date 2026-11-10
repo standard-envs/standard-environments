@@ -712,9 +712,11 @@ async def test_draft_seed_edit_revert_fork_and_gate_copy_no_bundle(
     assert world not in guard.reads
 
 
-@pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps"])
+@pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps", "many-steps"])
 async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
-    """`PARSE_FILES` drift guard: the skeleton view must parse as the tree does."""
+    """`PARSE_FILES` drift guard: the skeleton view must parse as the tree does.
+
+    `many-steps` is a multi-step eval: 33 steps, the last graded by its own image."""
     from ge_api.services.bundles import (
         harbor_content_digest,
         harbor_content_digest_from_entries,
@@ -738,6 +740,16 @@ async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
         (root / "steps/one/instruction.md").write_text(
             (root / "instruction.md").read_text()
         )
+    if shape == "many-steps":
+        names = [f"call_{n:02d}" for n in range(1, 33)] + ["report"]
+        toml = root / "task.toml"
+        steps = "".join(f'\n[[steps]]\nname = "{name}"\n' for name in names)
+        toml.write_text(toml.read_text() + steps)
+        for name in names:
+            (root / "steps" / name).mkdir(parents=True)
+            (root / "steps" / name / "instruction.md").write_text("Answer the job.\n")
+        (root / "steps/report/tests").mkdir()
+        (root / "steps/report/tests/Dockerfile").write_text("FROM python:3.13-slim\n")
     storage = LocalFileStorage(tmp_path / "cas")
     guard = WholeBundleGuard(storage)
 
