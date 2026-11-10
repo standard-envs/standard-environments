@@ -179,6 +179,32 @@ def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:
     assert module.delete("r/ge/web", "sha256:x") == "exit -9"
 
 
+def test_only_a_version_still_listed_after_the_pass_is_a_refusal(monkeypatch) -> None:
+    """Deploy 785d30723: beast may delete but not read the operation, and a child goes
+    with its index; both exited non-zero and warned on a release that had pruned."""
+    module = _load()
+    versions = [*_build("a", 1), *_build("b", 10), *_build("c", 20)]
+    stuck = "sha256:a-attestation"
+    listings = iter([versions, [v for v in versions if "a-" not in v["version"]]])
+    monkeypatch.setattr(module, "list_versions", lambda package: next(listings))
+    monkeypatch.setattr(module, "index_children", lambda package, token: _children)
+    monkeypatch.setattr(
+        module, "delete", lambda package, digest: "PERMISSION_DENIED on operation"
+    )
+    assert module.prune("r/ge/web", "token", 2, 2) == (3, [])
+
+    listings = iter(
+        [
+            versions,
+            [v for v in versions if "a-" not in v["version"] or v["version"] == stuck],
+        ]
+    )
+    assert module.prune("r/ge/web", "token", 2, 2) == (
+        3,
+        ["PERMISSION_DENIED on operation"],
+    )
+
+
 def test_one_image_whose_index_cannot_be_read_does_not_stop_the_rest(
     monkeypatch, capsys
 ) -> None:
