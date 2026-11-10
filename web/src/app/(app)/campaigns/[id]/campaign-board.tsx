@@ -247,6 +247,8 @@ export function CampaignBoard({
                 provisional={provisional}
                 loading={comparison.isPending}
               >
+                {/* Review finding shown invalid: this note cannot vanish with a hidden panel, since
+                    `outside` reads the comparison data and is 0 whenever a failed read hides it. */}
                 {outside > 0 ? (
                   <p className="font-mono text-[11px] text-muted">
                     {outside} other trials of this setup are already public. They join this row on the

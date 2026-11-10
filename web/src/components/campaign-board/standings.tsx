@@ -24,9 +24,17 @@ function runSetup(run: CampaignComparisonRow): string {
   return campaignSetupLine({ ...run, reasoningEffort: effortLabel(run), provider: run.modelProvider, model: run.modelName });
 }
 
-/** The model a run group ran, the one name its row shows. */
+/** The model a run group ran, the one name its row shows. Owner's call (2026-11-10):
+ *  rows name only the model, and `runSetup` tells two setups of one model apart on hover. */
 function runModel(run: CampaignComparisonRow): string {
   return `${run.modelProvider}/${run.modelName}`;
+}
+
+/** *value* to two places with its sign, and no sign once it rounds to zero. */
+function signed(value: number): string {
+  const rounded = Math.round(value * 100) / 100;
+  if (rounded === 0) return "0.00";
+  return `${rounded > 0 ? "+" : ""}${rounded.toFixed(2)}`;
 }
 
 /** The team's move on the ladder since the last tile landed. */
@@ -52,7 +60,7 @@ interface Column {
 function StandingsTable({ label, columns, children }: { label: string; columns: readonly Column[]; children: ReactNode }) {
   return (
     <FourRowScroll label={label} rows={VISIBLE_ROWS}>
-      <table aria-label={label} className="w-full text-left font-mono text-[11px]">
+      <table className="w-full text-left font-mono text-[11px]">
         <thead className="sticky top-0 z-10 bg-panel text-[10.5px] text-faint">
           <tr>
             {columns.map(({ label: column, numeric }) => (
@@ -113,7 +121,7 @@ export function CampaignStandings({
                     )}
                   >
                     <td className="py-1 pr-3 tabular-nums">{rung.position}</td>
-                    <td className="w-full max-w-0 truncate py-1 pr-3" title={rung.run ? runSetup(rung.run) : undefined}>
+                    <td className="w-full py-1 pr-3 [overflow-wrap:anywhere]" title={rung.run ? runSetup(rung.run) : undefined}>
                       {rung.run ? runModel(rung.run) : "This campaign"}
                     </td>
                     <td className="py-1 pr-3 text-right tabular-nums">{rung.score.toFixed(2)}</td>
@@ -121,11 +129,11 @@ export function CampaignStandings({
                 ))}
               </StandingsTable>
             </div>
-          ) : short.length === 0 ? (
+          ) : (
             <p className="font-mono text-[11.5px] text-muted">
               Not ranked yet: no other run group has finished all {finished} of these tasks.
             </p>
-          ) : null}
+          )}
           {short.length > 0 ? (
             <div className="flex flex-col gap-2">
               <p className="font-mono text-[11px] text-muted">
@@ -135,9 +143,9 @@ export function CampaignStandings({
               <StandingsTable label="Run groups on shared tasks" columns={[{ label: "Model" }, { label: "Difference", numeric: true }, { label: "Shared tasks", numeric: true }]}>
                 {short.map((row) => (
                   <tr key={row.run.configDigest} className="border-t border-border-soft text-muted">
-                    <td className="w-full max-w-0 truncate py-1 pr-3" title={runSetup(row.run)}>{runModel(row.run)}</td>
+                    <td className="w-full py-1 pr-3 [overflow-wrap:anywhere]" title={runSetup(row.run)}>{runModel(row.run)}</td>
                     <td className="py-1 pr-3 text-right tabular-nums">
-                      {row.difference >= 0 ? "+" : ""}{row.difference.toFixed(2)}
+                      {signed(row.difference)}
                     </td>
                     <td className="whitespace-nowrap py-1 pr-3 text-right tabular-nums">{row.shared}</td>
                   </tr>
