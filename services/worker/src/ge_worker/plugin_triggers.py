@@ -189,12 +189,13 @@ async def renew_triggers(
     state; every plugin is tried, then the first failure fails the pass so it shows."""
     renewed, failed = 0, None
     for item in triggered_plugins() if plugins is None else plugins:
-        renew = load_renew(item)
-        if renew is None:
-            continue
-        async with sessionmaker() as session:
-            state = await load_trigger_state(session, item.name)
         try:
+            # Loading the function and reading its state fail one plugin, not the pass.
+            renew = load_renew(item)
+            if renew is None:
+                continue
+            async with sessionmaker() as session:
+                state = await load_trigger_state(session, item.name)
             await asyncio.to_thread(
                 renew, TriggerContext(item.name, project, state, token)
             )

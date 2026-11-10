@@ -436,3 +436,37 @@ async def test_the_daily_renewal_calls_each_plugins_renew_on_its_stored_state(
     assert [(c.plugin, c.project, c.state["history_id"].value) for c in seen] == [
         ("second-demo", "proj-1", "41")
     ]
+
+
+async def test_a_renew_that_cannot_be_loaded_still_lets_the_next_plugin_renew(
+    session, tmp_path, monkeypatch
+) -> None:
+    """A manifest naming a missing renew function fails its own plugin, not the pass."""
+    from ge_core.run_plugins import PluginManifestError
+
+    first = write_triggered_plugin(tmp_path / "renewing", "first-demo")
+    second = write_triggered_plugin(tmp_path / "renewing", "second-demo")
+    for folder, entry in ((first, "intake:missing"), (second, "intake:renew")):
+        manifest = folder / "plugin.toml"
+        manifest.write_text(
+            manifest.read_text().replace(
+                'intake = "intake:ingest"\n',
+                f'intake = "intake:ingest"\nrenew = "{entry}"\n',
+            )
+        )
+    intake = second / "intake" / "__init__.py"
+    intake.write_text(
+        intake.read_text()
+        + '\n\nSEEN = []\n\n\ndef renew(context):\n    """A stub renew."""\n'
+        + "    SEEN.append(context)\n"
+    )
+    monkeypatch.setenv("GE_PLUGINS_ROOT", str(tmp_path / "renewing"))
+    found = plugin_triggers.triggered_plugins()
+
+    with pytest.raises(PluginManifestError, match="missing"):
+        await plugin_triggers.renew_triggers(
+            worker_sessions(session), "proj-1", lambda: "token", found
+        )
+
+    loaded = next(item for item in found if item.name == "second-demo")
+    assert len(plugin_triggers.load_renew(loaded).__globals__["SEEN"]) == 1

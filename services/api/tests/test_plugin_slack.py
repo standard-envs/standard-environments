@@ -65,6 +65,11 @@ def test_slacks_published_example_verifies_and_a_changed_byte_does_not() -> None
     assert not signature_matches(SECRET, "1531420618", claimed, body, 1531420618 + 301)
 
 
+def test_a_timestamp_too_long_to_be_a_number_is_refused_not_raised() -> None:
+    """Python refuses to convert a digit string past its limit; that must be a 401."""
+    assert not signature_matches(SECRET, "9" * 5000, "v0=00", b"body", 1531420618)
+
+
 @pytest.fixture
 def plugin_root(tmp_path, monkeypatch) -> None:  # noqa: ANN001
     """The triggered fixture with a `[slack]` table and an answering function."""

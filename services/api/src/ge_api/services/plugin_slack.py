@@ -40,10 +40,11 @@ def signature_matches(
 ) -> bool:
     """True when `claimed` is Slack's `v0=` HMAC-SHA256 of `v0:<stamp>:<body>`, signed
     within the replay window."""
-    if (
-        not (stamp.isascii() and stamp.isdigit())
-        or abs(now - int(stamp)) > REPLAY_SECONDS
-    ):
+    try:
+        signed_at = int(stamp) if stamp.isascii() and stamp.isdigit() else None
+    except ValueError:  # past Python's digit limit: not a time Slack sends
+        signed_at = None
+    if signed_at is None or abs(now - signed_at) > REPLAY_SECONDS:
         return False
     return hmac.compare_digest(slack_signature(secret, stamp, body), claimed)
 
