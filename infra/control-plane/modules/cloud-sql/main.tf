@@ -112,8 +112,10 @@ resource "google_sql_database_instance" "this" {
     }
 
     ip_configuration {
-      ipv4_enabled = true
-      ssl_mode     = "ENCRYPTED_ONLY"
+      # Public stays for laptops; machines on `private_network` dial the private address.
+      ipv4_enabled    = true
+      private_network = var.private_network
+      ssl_mode        = "ENCRYPTED_ONLY"
     }
 
     maintenance_window {

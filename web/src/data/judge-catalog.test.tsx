@@ -16,6 +16,7 @@ const pending: JudgeSourceCatalog = {
   reason: "listing",
   models: [],
   credentialProvider: "anthropic",
+  credentialKinds: ["oauth_subscription", "api_key"],
   credentialRequired: true,
 };
 const live: JudgeSourceCatalog = {

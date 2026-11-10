@@ -159,6 +159,7 @@ def test_a_recorded_aikido_alert_that_passed_dmarc_is_one_event(ingest, mailbox)
     assert verdict["source_ref"] == "52083655"
     assert verdict["subject"] == "davidbzyk: Aikido detected a new critical issue"
     assert "undici" in verdict["text"]
+    assert verdict["sites"] == []  # the shipped Aikido row lists no site, so triage reads no page
     assert batch.state == {CURSOR_KEY: "3864281"}
 
 
@@ -726,7 +727,10 @@ def test_the_sign_in_link_asks_for_the_mailbox_scope_and_a_refresh_token(tmp_pat
     start.__globals__["SecretStore"] = lambda project, token: Secrets()
     query = parse_qs(urlsplit(start(_context(), "st-1")).query)
     assert query["client_id"] == ["web-id"] and query["state"] == ["st-1"]
-    assert query["scope"] == ["https://www.googleapis.com/auth/gmail.modify"]
+    granted = query["scope"][0].split()
+    assert granted == [
+        f"https://www.googleapis.com/auth/gmail.{name}" for name in ("modify", "settings.basic", "settings.sharing")
+    ]
     assert (query["access_type"], query["prompt"]) == (["offline"], ["consent"])
     assert query["redirect_uri"] == ["https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback"]
     assert "web-secret" not in start(_context(), "st-1")

@@ -50,7 +50,8 @@ deployment did not succeed (or none ever has), since the head is then unknown an
 clears it. It reads those deployment records, which only real migrate runs create, and
 diffs that range with `git` (no file cap) up to the commit it migrates: the commit CI
 tested, read from `Build images`' run name, never `main`'s tip, which another actor may
-have moved.
+have moved. A deployment whose newest status is `inactive` counts as successful, since
+GitHub writes that status only over a `success` ([main VM runbook](main-vm.md)).
 Otherwise it starts nothing. `Deploy` follows it, so production's code and schema change
 with the same merge ([main VM runbook](main-vm.md)). The repository owner can also
 dispatch it from `main` to deploy by hand; a dispatch makes the same decision, so it

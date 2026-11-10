@@ -17,6 +17,8 @@ class Settings:
     slack_channel: str
     run_url: str
     sign_in_url: str
+    #: The Gmail search whose senders Settings offers as new sources.
+    suggest_query: str
 
 
 def load_settings(path: Path = CONFIG) -> Settings:
@@ -24,5 +26,10 @@ def load_settings(path: Path = CONFIG) -> Settings:
     raw = tomllib.loads(path.read_text())
     slack = raw["slack"]
     return Settings(
-        raw["target"], raw["reader_account"], slack["channel"], slack["run_url"], raw["gmail"]["sign_in_url"]
+        raw["target"],
+        raw["reader_account"],
+        slack["channel"],
+        slack["run_url"],
+        raw["gmail"]["sign_in_url"],
+        raw["gmail"]["suggest_query"],
     )

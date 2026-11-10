@@ -1,0 +1,189 @@
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:52:51Z"
+  kind: reread
+  status: pass
+  method: "Read each added passage against the diff: the launchd state on the Mac (launchctl print-disabled), deploy.yml's prune job and scripts/prune_hosted_images.py, infra/main-vm/env.example, infra/litellm/gcp/variables.tf and main.tf, network_app.tf with the cloud-sql module, and services/zero/src/config.ts and launcher.ts. The rest of each note was not re-read."
+  details: "GCP cost reduction (2026-11-10): nightly Mac backup stopped; Deploy prunes hosted images to two builds; Spot is the deployment default; the runtime proxy scales to zero with a launch wake-up; ge-dev-pg takes a private address the main VM and Zero dial."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:26Z"
+  kind: reread
+  status: pass
+  method: "Read the added paragraph against services/worker/src/ge_worker/service.py (_wake_gateway, wake_gateway_at_launch, _runtime_on_lane) and infra/litellm/gcp/variables.tf and main.tf; the 60 s figure is from the service's Cloud Run start-up logs on 2026-11-10. The rest of the note was not re-read."
+  details: "Runtime facade scales to zero; the worker wakes it at launch (2026-11-10)."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/gcp-cost-optimization-6c291a"
+  at: "2026-11-10T21:55:27Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for provisioning_model, Spot, min_instance, healthz, wake, cloud_sql, ip_type, private address, public address, ge-backup, prune, registry_cleanup and _runtime_on_lane. Eleven have no match. The matches in live-events, temporal-orchestration, worker-loop, run-submission, campaigns, dataset-loading-pipeline, dataset-taxonomy-publication, dataset-image-readiness and cloud-sql-database-cutover are about dispatcher wake-ups, the Spot retry already described, and the cutover's own private socket; none states the database address type, the gateway's instance floor or image retention. None was re-read."
+  details: "GCP cost reduction (2026-11-10): no text change in these notes."

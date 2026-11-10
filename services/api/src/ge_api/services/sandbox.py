@@ -297,15 +297,15 @@ def _admission_images(
 def _approved_sources(
     root: TaskPath,
     sources: ImageSources,
-    task: StoredRunSubject,
+    state: ReviewState,
     provider: str,
     selected: dict[str, str] | None = None,
     *,
     trusted_runtime: bool = False,
 ) -> dict[str, str]:
-    """Approve source bases for accepted tasks, author-scoped versions and drafts, or
-    exactly retained private creations."""
-    if not source_build_admitted(task.state, trusted_runtime):
+    """Approve source bases for tasks in *state*: accepted tasks, author-scoped versions
+    and drafts, or exactly retained private creations; it parses every step recipe."""
+    if not source_build_admitted(state, trusted_runtime):
         raise JobSubmissionRefused(
             f"{provider} source builds require a published, accepted task version"
         )
@@ -500,7 +500,7 @@ async def _resolve_sandbox(
                 reasons.append("task bundle has no task.toml")
             else:
                 toml_reasons, toml_kwargs = await asyncio.to_thread(
-                    _gcpbatch_toml_admission, toml_path.read_text()
+                    _gcpbatch_toml_admission, toml_path
                 )
                 reasons.extend(toml_reasons)
                 kwargs.update(toml_kwargs)
@@ -513,8 +513,13 @@ async def _resolve_sandbox(
                 inspect=toml_path.is_file(),
             )
             approved = (
-                _approved_sources(
-                    root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+                await asyncio.to_thread(
+                    _approved_sources,
+                    root,
+                    sources,
+                    task.state,
+                    GCPBATCH,
+                    trusted_runtime=trusted_runtime,
                 )
                 if sources is not None
                 else None
@@ -584,9 +589,10 @@ async def _retain_runtime(
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
 
 
-def _gcpbatch_toml_admission(task_toml: str) -> tuple[list[str], dict[str, Any]]:
+def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, Any]]:
     """Refusals and sandbox kwargs a gcpbatch submit takes from its task.toml; Harbor
     validates every declared step here, so async callers run it in a worker thread."""
+    task_toml = toml_path.read_text()
     reasons: list[str] = []
     kwargs: dict[str, Any] = {}
     try:
@@ -602,9 +608,10 @@ def _gcpbatch_toml_admission(task_toml: str) -> tuple[list[str], dict[str, Any]]
     return reasons, kwargs
 
 
-def _task_step_facts(task_toml: str) -> tuple[dict[str, Any], list[str]]:
+def _task_step_facts(toml_path: TaskPath) -> tuple[dict[str, Any], list[str]]:
     """A task's `gpus` kwarg and step-verifier refusals, both of which validate every
     declared step, so async callers run this in a worker thread."""
+    task_toml = toml_path.read_text()
     return _task_gpus(task_toml), _step_verifier_reasons(task_toml)
 
 
@@ -858,8 +865,10 @@ def _docker_image_facts_from(
     sources = _admission_sources(root, "docker")
     _require_frozen_pull_policies(root, sources, "docker", trusted_runtime)
     if sources is not None:
+        # Review (PR 1712 follow-up): this function runs in a worker thread; an async
+        # caller fails test_no_async_function_parses_a_dockerfile_on_the_loop.
         approved = _approved_sources(
-            root, sources, task, "docker", trusted_runtime=trusted_runtime
+            root, sources, task.state, "docker", trusted_runtime=trusted_runtime
         )
         return _DockerImageFacts(
             (), (), _mirrored_sources(approved, source_image_mirrors or {})
@@ -1252,8 +1261,13 @@ async def _group_facts_with_budget(
             _admission_images, root, GCPBATCH, trusted_runtime
         )
         approved = (
-            _approved_sources(
-                root, sources, task, GCPBATCH, trusted_runtime=trusted_runtime
+            await asyncio.to_thread(
+                _approved_sources,
+                root,
+                sources,
+                task.state,
+                GCPBATCH,
+                trusted_runtime=trusted_runtime,
             )
             if sources is not None
             else None
@@ -1277,7 +1291,7 @@ async def _group_facts_with_budget(
             runtime = await _retain_runtime(task, root, references=runtime_refs)
         toml_path = root / "task.toml"
         gpus, steps = (
-            await asyncio.to_thread(_task_step_facts, toml_path.read_text())
+            await asyncio.to_thread(_task_step_facts, toml_path)
             if toml_path.is_file()
             else ({}, [])
         )

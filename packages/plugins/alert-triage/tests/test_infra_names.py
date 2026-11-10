@@ -37,3 +37,11 @@ def test_the_reader_account_the_step_impersonates_is_the_one_terraform_creates()
         r'resource "google_service_account" "alert_triage_reader" \{.*?account_id\s*=\s*"([^"]+)"', TERRAFORM, re.S
     )
     assert created and created.group(1) == settings.reader_account
+
+
+def test_the_topic_gmail_is_told_to_publish_to_is_the_one_the_worker_subscribes_to():
+    """The watch names a topic; `plugin_trigger.tf` subscribes the worker to that same topic."""
+    sources = step_module("intake.sources")
+    trigger = (REPO_ROOT / "infra/control-plane/dev/plugin_trigger.tf").read_text()
+    topics = re.findall(r'\btopic\s*=\s*"([^"]+)"', trigger)
+    assert sources.WATCH_TOPIC in topics

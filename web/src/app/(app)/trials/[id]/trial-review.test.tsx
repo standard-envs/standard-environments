@@ -131,6 +131,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     models: [{ slug: "gpt-5.6-sol", efforts: ["low", "ultra"], defaultEffort: "low" }],
     label: "codex — Codex CLI",
     credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
     credentialRequired: true,
   },
 ];
@@ -222,6 +223,7 @@ it("offers credentialless self-hosted judges in the regrade picker (445)", async
       models: [{ slug: "sh-0123abcd-judge-7b", efforts: [] }],
       label: "self-hosted — your servers",
       credentialProvider: "self_hosted",
+      credentialKinds: [],
       credentialRequired: false,
       judgeRoutePrefix: "openai",
     },

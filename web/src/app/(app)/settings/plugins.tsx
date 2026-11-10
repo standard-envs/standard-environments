@@ -40,6 +40,8 @@ import { cn, formatViewerDate } from "@/lib/utils";
 
 import { pluginSettingsHref } from "./settings-sections";
 
+import { PluginSourcesSection } from "./plugin-sources";
+
 const PLUGINS_KEY = ["settings", "plugins"] as const;
 
 /** Measure a run's wrapped summary while leaving its expanded files below the cap. */
@@ -326,55 +328,58 @@ function PluginForm({ plugin, admin }: { plugin: PluginSettings; admin: boolean 
   const setUp = isSetUp(plugin);
 
   return (
-    <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-      <form
-        aria-label={`${plugin.title} settings`}
-        className="flex min-w-0 flex-col gap-4 text-[12px]"
-        onSubmit={(event) => {
-          event.preventDefault();
-          save.mutate();
-        }}
-      >
-        {admin ? (
-          <Panel title="Access">
-            <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
-              Who can launch it
-              <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
-                {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
-                  <option key={value} value={value}>
-                    {LAUNCH_LABEL[value]}
-                  </option>
-                ))}
-              </select>
-            </label>
+    <>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <form
+          aria-label={`${plugin.title} settings`}
+          className="flex min-w-0 flex-col gap-4 text-[12px]"
+          onSubmit={(event) => {
+            event.preventDefault();
+            save.mutate();
+          }}
+        >
+          {admin ? (
+            <Panel title="Access">
+              <label className="grid max-w-[340px] gap-1 text-[12px] text-muted">
+                Who can launch it
+                <select className="input" value={launch} onChange={(event) => setLaunch(event.target.value as PluginLaunch)}>
+                  {(Object.keys(LAUNCH_LABEL) as PluginLaunch[]).filter((value) => !plugin.conversational || value !== "everyone").map((value) => (
+                    <option key={value} value={value}>
+                      {LAUNCH_LABEL[value]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </Panel>
+          ) : null}
+          <Panel title="How it runs">
+            {roles.length > 0 ? (
+              roles.map((role) => (
+                <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
+              ))
+            ) : (
+              <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
+            )}
           </Panel>
-        ) : null}
-        <Panel title="How it runs">
-          {roles.length > 0 ? (
-            roles.map((role) => (
-              <PickSelector key={`${plugin.launch}:${role.role}`} label={pickLegend(launch, role.role)} saved={role} clis={role.clis} onReport={report(role.role)} />
-            ))
-          ) : (
-            <PickSelector key={plugin.launch} label={pickLegend(launch, null)} saved={plugin} clis={plugin.clis} onReport={report(SINGLE)} />
-          )}
-        </Panel>
-        <div className="flex flex-wrap items-center gap-3">
-          {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
-          <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
-            {save.isPending ? "Saving…" : "Save"}
-          </Button>
-          {!setUp ? (
-            <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
-          ) : null}
-          {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
-          {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
-          {plugin.updatedAt ? (
-            <span className="ml-auto font-mono text-[11px] text-faint">updated {formatViewerDate(plugin.updatedAt)}</span>
-          ) : null}
-        </div>
-      </form>
-      {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
-    </div>
+          <div className="flex flex-wrap items-center gap-3">
+            {/* Off saves even when the saved pick went bad, which is when an admin needs it. */}
+            <Button type="submit" variant="primary" disabled={save.isPending || (blocked && launch !== "off")}>
+              {save.isPending ? "Saving…" : "Save"}
+            </Button>
+            {!setUp ? (
+              <span className="font-mono text-[11px] text-warn">Launches wait until a CLI, model and credential are picked.</span>
+            ) : null}
+            {save.isSuccess ? <span role="status" className="font-mono text-[11px] text-faint">Saved.</span> : null}
+            {save.error ? <span role="alert" className="font-mono text-[11px] text-err">{save.error.message}</span> : null}
+            {plugin.updatedAt ? (
+              <span className="ml-auto font-mono text-[11px] text-faint">updated {formatViewerDate(plugin.updatedAt)}</span>
+            ) : null}
+          </div>
+        </form>
+        {admin ? <PluginRuns plugin={plugin.plugin} /> : null}
+      </div>
+      {admin && plugin.sources ? <PluginSourcesSection plugin={plugin.plugin} spec={plugin.sources} /> : null}
+    </>
   );
 }
 

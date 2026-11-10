@@ -1,0 +1,29 @@
+{
+  "id": "1a1bf7e7a9bbe500",
+  "threadId": "1a1bf7e7a9bbe500",
+  "labelIds": [
+    "CATEGORY_UPDATES",
+    "INBOX"
+  ],
+  "snippet": "New reasons preventing your pages from being indexed",
+  "sizeEstimate": 16214,
+  "historyId": "3904050",
+  "internalDate": "1794214099000",
+  "payload": {
+    "mimeType": "multipart/alternative",
+    "headers": [
+      {
+        "name": "Authentication-Results",
+        "value": "mx.google.com;       dkim=pass header.i=@google.com header.s=20260707 header.b=F1kCcsv9;       spf=pass (google.com: domain of sc-noreply@google.com designates 209.85.220.73 as permitted sender) smtp.mailfrom=sc-noreply@google.com;       dmarc=pass (p=REJECT sp=REJECT dis=NONE) header.from=google.com"
+      },
+      {
+        "name": "Subject",
+        "value": "New reasons prevent pages from being indexed on site standardenvs.com"
+      },
+      {
+        "name": "From",
+        "value": "Google Search Console Team <sc-noreply@google.com>"
+      }
+    ]
+  }
+}

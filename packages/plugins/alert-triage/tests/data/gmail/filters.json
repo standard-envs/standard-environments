@@ -1,0 +1,55 @@
+{
+  "filter": [
+    {
+      "id": "ANe1Bm-gcp-filter",
+      "criteria": {
+        "from": "alerting-noreply@google.com"
+      },
+      "action": {
+        "addLabelIds": [
+          "Label_4938176943291652122"
+        ],
+        "removeLabelIds": [
+          "INBOX"
+        ]
+      }
+    },
+    {
+      "id": "ANe1Bm-news-filter",
+      "criteria": {
+        "from": "news@example.com"
+      },
+      "action": {
+        "addLabelIds": [
+          "Label_news"
+        ],
+        "removeLabelIds": [
+          "INBOX"
+        ]
+      }
+    },
+    {
+      "id": "ANe1Bm-sc-subject-filter",
+      "criteria": {
+        "from": "sc-noreply@google.com",
+        "subject": "indexing"
+      },
+      "action": {
+        "addLabelIds": [
+          "Label_sc"
+        ]
+      }
+    },
+    {
+      "id": "ANe1Bm-subject-filter",
+      "criteria": {
+        "subject": "invoice"
+      },
+      "action": {
+        "addLabelIds": [
+          "Label_bills"
+        ]
+      }
+    }
+  ]
+}

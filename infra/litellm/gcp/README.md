@@ -13,7 +13,8 @@ What it creates, all in the batch project:
   `--config /config/config.yaml` from `../config.yaml`, min 1 instance so the
   worker's 10 s control-plane calls never hit a cold start.
 - Cloud Run v2 service `ge-litellm-<env>-runtime` with no secrets or database
-  access. It forwards only the reviewed inference route allowlist to LiteLLM.
+  access, min 0 instances: the worker sends it one `/healthz` request when it launches a
+  gateway job, so it is up before the agent's first call. It forwards only the reviewed inference route allowlist to LiteLLM.
 - Cloud SQL Postgres 16 (`db-f1-micro`, 10 GB) for LiteLLM's keys, budgets and
   registered models, reached over the Cloud SQL connector socket.
 - Secret Manager secrets for the master key (generated), database URL,

@@ -11,6 +11,8 @@ from google.auth import impersonated_credentials
 from google.cloud.sql.connector import Connector, create_async_connector
 from sqlalchemy.engine import make_url
 
+from ge_api.settings import get_api_settings
+
 #: `sqlservice.login` is the scope an IAM database login needs.
 _SCOPES = (
     "https://www.googleapis.com/auth/sqlservice.login",
@@ -22,7 +24,13 @@ class CloudSqlCreator:
     """An `async_creator` for SQLAlchemy: each call opens one asyncpg connection
     to `instance` as the URL's IAM user and database."""
 
-    def __init__(self, instance: str, database_url: str, impersonate: str) -> None:
+    def __init__(
+        self,
+        instance: str,
+        database_url: str,
+        impersonate: str,
+        ip_type: str | None = None,
+    ) -> None:
         url = make_url(database_url)
         if not url.username or not url.database:
             raise ValueError(
@@ -33,6 +41,8 @@ class CloudSqlCreator:
         self._user = url.username
         self._database = url.database
         self._impersonate = impersonate
+        # The engine passes its settings' type; a lease or LISTEN reads the process's.
+        self._ip_type = ip_type or get_api_settings().cloud_sql_ip_type
         self._connector: Connector | None = None
 
     def _credentials(self) -> Any:
@@ -51,7 +61,9 @@ class CloudSqlCreator:
         if self._connector is None:
             # Built on first use so it binds to the event loop that connects.
             self._connector = await create_async_connector(
-                credentials=self._credentials(), refresh_strategy="lazy"
+                credentials=self._credentials(),
+                refresh_strategy="lazy",
+                ip_type=self._ip_type,
             )
         return await self._connector.connect_async(
             self._instance,

@@ -132,12 +132,9 @@ async def test_unaccepted_on_demand_source_is_not_inventoried(
     inspect.assert_not_called()
 
 
-async def test_invalid_source_approval_remains_refused(
-    source_inventory, tmp_path, monkeypatch
-):
+async def test_invalid_source_approval_remains_refused(source_inventory, tmp_path):
     """Successful source inspection still requires approved source images."""
     session, storage, _, _ = source_inventory
-    monkeypatch.setattr(di, "read_build_network_policy", lambda _: None)
     with pytest.raises(di.ImagePublishError) as exc:
         await di.dataset_source_builds(
             session, storage, dataset="ds", bundle_root=tmp_path

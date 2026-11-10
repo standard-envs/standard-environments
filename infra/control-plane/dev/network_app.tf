@@ -4,8 +4,10 @@
 locals {
   app_network_name = "ge-dev-app"
   app_subnet_cidr  = "10.123.0.0/24"
-  app_vm_tag       = "ge-dev-main"
-  iap_tcp_source   = "35.235.240.0/20"
+  # Clear of the app (10.123), Temporal (10.122) and batch (10.121) ranges.
+  sql_private_range = "10.124.0.0"
+  app_vm_tag        = "ge-dev-main"
+  iap_tcp_source    = "35.235.240.0/20"
 }
 
 resource "google_compute_network" "app" {
@@ -22,6 +24,25 @@ resource "google_compute_subnetwork" "app" {
   network                  = google_compute_network.app.id
   ip_cidr_range            = local.app_subnet_cidr
   private_ip_google_access = true
+}
+
+# Private services access: ge-dev-pg takes an address in this range, so the main VM and Zero
+# reach it inside Google, off the internet transfer rate the public address bills at.
+resource "google_compute_global_address" "sql_private_range" {
+  name          = "${local.app_network_name}-sql"
+  project       = var.project_id
+  purpose       = "VPC_PEERING"
+  address_type  = "INTERNAL"
+  address       = local.sql_private_range
+  prefix_length = 20
+  network       = google_compute_network.app.id
+}
+
+resource "google_service_networking_connection" "app" {
+  network                 = google_compute_network.app.id
+  service                 = "servicenetworking.googleapis.com"
+  reserved_peering_ranges = [google_compute_global_address.sql_private_range.name]
+  depends_on              = [google_project_service.required]
 }
 
 resource "google_compute_network_peering" "app_to_temporal" {

@@ -35,6 +35,7 @@ const CODEX_JUDGE: JudgeSourceCatalog = {
   models: [{ slug: "gpt-5.6-sol", efforts: [], defaultEffort: "low" }],
   label: "codex — Codex CLI",
   credentialProvider: "openai",
+  credentialKinds: ["oauth_subscription", "api_key"],
   credentialRequired: true,
 };
 
@@ -254,6 +255,7 @@ describe("a join's locked launcher", () => {
       models: [{ slug: "claude-haiku-5-5", efforts: [], defaultEffort: "low" }],
       label: "claude-code — Claude Code",
       credentialProvider: "anthropic",
+      credentialKinds: ["oauth_subscription", "api_key"],
       credentialRequired: true,
     };
     vi.spyOn(api, "fetchJudgeCatalog").mockResolvedValue([CODEX_JUDGE, claude]);

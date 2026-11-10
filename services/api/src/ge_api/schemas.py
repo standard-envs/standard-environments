@@ -5216,6 +5216,25 @@ class PluginRoleRead(PluginPickWrite):
     gateway: Literal["litellm"] | None = None
 
 
+class PluginSourceFieldRead(BaseModel):
+    """One field of a plugin's source as the Settings form shows it."""
+
+    name: str
+    label: str
+    kind: Literal["text", "list", "flag"] = "text"
+    required: bool = False
+    help: str = ""
+
+
+class PluginSourcesRead(BaseModel):
+    """A triggered plugin's editable sources: the section title, which field names a
+    source, and the fields; the list itself is read from its own route."""
+
+    title: str
+    key: str
+    fields: list[PluginSourceFieldRead]
+
+
 class PluginSettingsRead(PluginPickWrite):
     """One shipped plugin with its admin settings."""
 
@@ -5236,6 +5255,8 @@ class PluginSettingsRead(PluginPickWrite):
     updated_at: datetime | None = None
     #: Set when the saved pick is a gateway route, so the picker reopens on it.
     gateway: Literal["litellm"] | None = None
+    #: The plugin's `[sources]` table, when it declares one.
+    sources: PluginSourcesRead | None = None
 
 
 class AnalysisDetailRead(AnalysisRead):

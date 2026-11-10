@@ -71,6 +71,7 @@ from ge_api.routers import (
     people,
     plugin_sign_in,
     plugin_slack,
+    plugin_sources,
     prompt_workspaces,
     repo_sources,
     review,
@@ -743,6 +744,7 @@ def create_app(api_settings: ApiSettings | None = None) -> FastAPI:
     app.include_router(workos_webhook.router)
     app.include_router(plugin_slack.router)
     app.include_router(plugin_sign_in.router)
+    app.include_router(plugin_sources.router)
     _publish_streamed_body_schemas(app)
     return app
 

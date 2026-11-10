@@ -485,10 +485,10 @@ describe("run section layout (487)", () => {
     const panel = (await screen.findByText("Set up a run")).parentElement as HTMLElement;
     const column = panel.parentElement as HTMLElement;
     expect([...column.classList]).toEqual(
-      expect.arrayContaining(["flex", "min-h-0", "flex-1", "flex-col", "overflow-hidden"]),
+      expect.arrayContaining(["flex", "min-h-0", "flex-1", "flex-col", "overflow-clip"]),
     );
     expect([...(column.parentElement as HTMLElement).classList]).toEqual(
-      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-hidden"]),
+      expect.arrayContaining(["flex", "min-h-0", "flex-col", "overflow-clip"]),
     );
     expect(column.parentElement?.tagName).toBe("SECTION");
     expect([...panel.classList]).toEqual(expect.arrayContaining(["min-h-0", "flex-1", "overflow-y-auto"]));
@@ -552,6 +552,7 @@ describe("Codex judge effort", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -964,6 +965,7 @@ describe("harness routing", () => {
           models: [],
           label: "codex — Codex CLI",
           credentialProvider: "openai",
+          credentialKinds: ["oauth_subscription", "api_key"],
           credentialRequired: true,
         },
       ],
@@ -1116,6 +1118,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1163,6 +1166,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}
@@ -1206,6 +1210,7 @@ describe("gcpbatch boot disk (ticket 415)", () => {
             ],
             label: "codex — Codex CLI",
             credentialProvider: "openai",
+            credentialKinds: ["oauth_subscription", "api_key"],
             credentialRequired: true,
           },
         ]}

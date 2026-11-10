@@ -954,8 +954,9 @@ export interface JudgeSourceCatalog {
   readonly judgeRoutePrefix?: string;
   /** The prefix a picked saved API key uses: every key judges through the gateway. */
   readonly ownKeyRoutePrefix?: string;
-  /** The stored credential kinds this row can run on; empty when it takes none. */
-  readonly credentialKinds?: readonly CredentialKind[];
+  /** The stored credential kinds this row can run on; empty when it takes none.
+   *  Required: the picker lists no credential for a source that names no kind. */
+  readonly credentialKinds: readonly CredentialKind[];
   readonly disabledReason?: string;
 }
 

@@ -67,6 +67,7 @@ invalid diagrams retain their source as a readable fallback.
 ## Reader
 
 The app header opens a resizable documentation pane beside the mounted app.
+The dock's `aside`, workspace and wrapper use `overflow-clip`, not `overflow-hidden`, so a passage jump or an app reveal scrolls only the reader pane or the app's own pane, never the shell that holds the header.
 Initial benchmark-cache setup keeps the shell and documentation mounted while
 routed app content waits. A cross-tab account change removes the private reader,
 editor, recovery state and command palette, leaving role-neutral navigation and Reload.

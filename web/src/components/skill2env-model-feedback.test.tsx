@@ -23,6 +23,7 @@ function catalog(models: { slug: string; efforts: string[] }[]) {
       id: "codex",
       label: "Codex",
       credentialProvider: "openai",
+      credentialKinds: ["oauth_subscription", "api_key"],
       credentialRequired: true,
       state: "live",
       models,

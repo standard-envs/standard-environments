@@ -10,16 +10,14 @@ from ge_core.scrubber import scrub
 
 from .gmail.consent import ConsentError
 from .gmail.mailbox import gmail_client
-from .ingest import SENDERS, label_ids
 from .secret_store import SLACK_TOKEN_SECRET, SecretStore
-from .senders import load_senders
 from .settings import load_settings
 from .slack import Slack, escape
+from .sources import WATCH_TOPIC, stored_senders, watch_senders
 
 logger = logging.getLogger(__name__)
 
-#: The Pub/Sub topic Gmail publishes to, in the plugin's project (`plugin_trigger.tf`).
-WATCH_TOPIC = "alert-triage-gmail"
+__all__ = ["WATCH_TOPIC", "failure_text", "renew"]
 
 
 def failure_text(error: Exception, sign_in_url: str) -> str:
@@ -40,8 +38,7 @@ def renew(context: TriggerContext) -> int:
     with SecretStore(context.project, token=context.token) as secrets:
         try:
             with gmail_client(secrets) as gmail:
-                topic = f"projects/{context.project}/topics/{WATCH_TOPIC}"
-                return gmail.watch(topic, label_ids(gmail, load_senders(SENDERS)))
+                return watch_senders(gmail, context.project, stored_senders(context.state))
         except Exception as error:
             _tell_slack(secrets, settings.slack_channel, failure_text(error, settings.sign_in_url))
             raise

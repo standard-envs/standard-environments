@@ -97,6 +97,7 @@ const JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     ],
     label: "codex — Codex CLI",
     credentialProvider: "openai",
+    credentialKinds: ["oauth_subscription", "api_key"],
     credentialRequired: true,
   },
 ];
@@ -108,6 +109,7 @@ const OPENROUTER_JUDGE_SOURCES: readonly JudgeSourceCatalog[] = [
     models: [{ slug: "openai/gpt-5", efforts: [] }],
     label: "OpenRouter",
     credentialProvider: "openrouter",
+    credentialKinds: ["api_key"],
     credentialRequired: true,
   },
 ];
@@ -2340,7 +2342,7 @@ describe("BenchmarkRunLauncher", () => {
         harborModelName: `openai/${judgeAlias}`, loadOptions: {...entryModel.loadOptions!, contextLength: 128000, parallelSlots: 1}},
     ]}]);
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai",
       models: [{slug: judgeAlias, efforts: []}],
     }]);
@@ -2439,7 +2441,7 @@ describe("BenchmarkRunLauncher", () => {
   it("awaits the Studio judge settings and refuses a failed load before submission", async () => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2474,7 +2476,7 @@ describe("BenchmarkRunLauncher", () => {
   it.each([true, false])("checks fresh Studio judge certification after settings save (changed: %s)", async (changed) => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2523,7 +2525,7 @@ describe("BenchmarkRunLauncher", () => {
   it.each(["loaded", "failed"] as const)("rebinds a judge variant alias after %s settlement and holds the obsolete launch request", async (outcome) => {
     const alias = "sh-1a2b3c4d-muse";
     vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+      id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
       credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: alias, efforts: []}],
     }]);
     vi.mocked(api.fetchEndpoints).mockResolvedValue([{
@@ -2553,7 +2555,7 @@ describe("BenchmarkRunLauncher", () => {
               speculativeType: null, gpuMemoryMode: null, llamaExtraArgs: []}},
           harborModelName: `openai/${updatedAlias}`}))})));
       vi.mocked(api.fetchJudgeCatalog).mockResolvedValue([{
-        id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai",
+        id: "self-hosted", state: "live", label: "Self-hosted", credentialProvider: "openai", credentialKinds: [],
         credentialRequired: false, judgeRoutePrefix: "openai", models: [{slug: updatedAlias, efforts: []}],
       }]);
       return {state: original[0]!.models[0]!.gatewayAlias === alias ? outcome : "loaded", phase: null, fraction: null, bytesLoaded: null, bytesTotal: null, startedAt: null, error: null};
