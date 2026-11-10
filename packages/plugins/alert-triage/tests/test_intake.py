@@ -473,8 +473,41 @@ def test_the_github_client_is_closed_once_the_token_is_minted(ingest, monkeypatc
     states = ingest.__globals__["PullStates"]
     record = states.__call__.__globals__
     monkeypatch.setitem(record, "GithubApp", App)
-    monkeypatch.setitem(record, "_target_repo", lambda: "o/r")
     reply = httpx.MockTransport(lambda request: httpx.Response(200, json={"state": "open", "merged": False}))
 
     assert states(type("Secrets", (), {"read": lambda self, name: "{}"})(), reply)(RECORDED_PR) == "open"
     assert [app.closed for app in made] == [True]
+
+
+def test_a_pull_request_is_asked_about_on_the_repository_its_url_names(ingest, monkeypatch) -> None:
+    """A record kept from an earlier target names that repository; the same number elsewhere is another PR."""
+    minted: list[str] = []
+    asked: list[str] = []
+
+    class App:
+        """Stands in for the GitHub App client, noting which repository each token is for."""
+
+        def __init__(self, credentials: str, *, transport: Any = None) -> None:
+            """Take the same arguments as the real client."""
+
+        def token(self, repo: str, permissions: Any) -> str:
+            """Note the repository and return a token for it."""
+            minted.append(repo)
+            return f"tok-{repo}"
+
+        def close(self) -> None:
+            """Nothing to give back."""
+
+    def github(request: httpx.Request) -> httpx.Response:
+        """Answer every pull request as merged, noting the path asked."""
+        asked.append(request.url.path)
+        return httpx.Response(200, json={"state": "closed", "merged": True})
+
+    states = ingest.__globals__["PullStates"]
+    monkeypatch.setitem(states.__call__.__globals__, "GithubApp", App)
+    lookup = states(type("Secrets", (), {"read": lambda self, name: "{}"})(), httpx.MockTransport(github))
+
+    assert lookup("https://github.com/davidbzyk/ge-smoke-target/pull/20") == "merged"
+    assert lookup("https://github.com/davidbzyk/general-environments/pull/7") == "merged"
+    assert asked == ["/repos/davidbzyk/ge-smoke-target/pulls/20", "/repos/davidbzyk/general-environments/pulls/7"]
+    assert minted == ["davidbzyk/ge-smoke-target", "davidbzyk/general-environments"]
