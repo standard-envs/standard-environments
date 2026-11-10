@@ -16,6 +16,8 @@ from bounded_suite import OVER_BUDGET, SHARE
 def own_peak() -> int:
     """This process's own peak resident memory in `ru_maxrss`'s unit, read as `VmHWM`
     where `/proc` has it: `ru_maxrss` starts at the peak of whatever launched it."""
+    # Review note: proc(5) fixes the `VmHWM:` line's format, and a status without it
+    # keeps the `ru_maxrss` reading, which is no worse than before.
     try:
         for line in Path("/proc/self/status").read_text().splitlines():
             if line.startswith("VmHWM:"):
@@ -28,6 +30,9 @@ def own_peak() -> int:
 def peak_mb() -> float:
     """This process's peak resident memory or its largest finished child's, whichever
     is larger: a child starts at its launcher's peak, so adding them counts it twice."""
+    # Review note: a max, not a sum, since a child's peak already holds its launcher's;
+    # memory a lane and a child hold at once is the runner's `guard`, which sums the
+    # live tree.
     peak = max(own_peak(), resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     return peak / (1024 * 1024) if sys.platform == "darwin" else peak / 1024
 
@@ -37,8 +42,8 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
     """After each test, stop the session once its peak passes the share."""
     yield
     share = os.environ.get(SHARE)
-    if share and peak_mb() > int(share):
+    if share and (peak := peak_mb()) > int(share):
         pytest.exit(
-            f"rss-budget: {peak_mb():.0f} MB after {item.nodeid}, over {share} MB",
+            f"rss-budget: {peak:.0f} MB after {item.nodeid}, over {share} MB",
             returncode=OVER_BUDGET,
         )

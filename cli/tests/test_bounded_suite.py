@@ -1,12 +1,14 @@
 """Bounded runs: small chunks on a few lanes, inside one memory and CPU cap."""
 
 import os
+import resource
 import signal
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -740,6 +742,10 @@ sys.exit(bounded_suite.run([[str(root / "test_a.py")]], budget, [], cwd=root))
 """
 
 
+@pytest.mark.skipif(
+    not Path("/proc/self/status").exists(),
+    reason="the lane's own peak comes from /proc",
+)
 def test_a_lane_does_not_inherit_the_peak_of_the_process_that_launched_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -754,6 +760,23 @@ def test_a_lane_does_not_inherit_the_peak_of_the_process_that_launched_it(
         text=True,
     )
     assert done.returncode == 0, done.stdout + done.stderr
+
+
+def test_a_peak_without_proc_is_the_rusage_reading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Where /proc is missing, as on macOS, a process's own peak is its `ru_maxrss`."""
+    monkeypatch.syspath_prepend(str(REPO / "scripts" / "lanes"))
+    import rss_budget
+
+    def no_proc(_: str) -> SimpleNamespace:
+        """Stand in for `Path` where nothing answers under /proc."""
+        raise FileNotFoundError
+
+    monkeypatch.setattr(rss_budget, "Path", no_proc)
+    before = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak = rss_budget.own_peak()
+    assert before <= peak <= resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
 def test_a_finished_child_does_not_count_its_lanes_peak_a_second_time(
