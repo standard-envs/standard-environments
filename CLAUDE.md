@@ -18,7 +18,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 
 ## UI
 
-1. Anything that does something on the page is a button with visible button styling, never a text link or styled text.
+1. Anything a person clicks looks like a button with visible button styling, never a text link or styled text; navigation keeps its `<a>` element (new tab, copy link) under that styling.
 2. Actions, status and notices each get their own color, so none of them blends into the text around it.
 
 ## Tests
