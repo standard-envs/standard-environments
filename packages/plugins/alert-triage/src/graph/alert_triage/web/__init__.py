@@ -73,7 +73,7 @@ class WebClient:
         parts = urlsplit(url)
         where = f"{parts.scheme}://{parts.netloc}/robots.txt"
         try:
-            for _ in range(5):
+            for _ in range(6):  # the first request plus five redirects
                 answer = self._get(where)
                 if answer.status_code not in (301, 302, 307, 308) or "location" not in answer.headers:
                     break

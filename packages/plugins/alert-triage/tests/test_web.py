@@ -83,6 +83,25 @@ def test_a_robots_txt_rule_that_blocks_googlebot_is_reported():
     assert client.status("https://standardenvs.com/")["googlebot_allowed"] is True
 
 
+@pytest.mark.parametrize(("hops", "allowed"), [(5, False), (6, None)])
+def test_robots_txt_is_read_through_five_redirects(hops: int, allowed: bool | None):
+    """Googlebot follows five robots.txt redirects, so a file five hops away is read and a sixth is unknown."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """robots.txt redirects `hops` times, /robots.txt to /r1 and on, then blocks every crawler."""
+        if request.url.path == "/robots.txt" or request.url.path.startswith("/r"):
+            step = 0 if request.url.path == "/robots.txt" else int(request.url.path.removeprefix("/r"))
+            if step < hops:
+                return httpx.Response(301, headers={"location": f"/r{step + 1}"})
+            return httpx.Response(200, text="User-agent: *\nDisallow: /\n")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
+
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"]
+    )
+    assert client.status("https://standardenvs.com/")["googlebot_allowed"] is allowed
+
+
 def test_the_request_goes_to_the_address_that_was_checked():
     """A host that answers public for the check and private after (DNS rebinding) never reaches the private one."""
     answers = iter([["104.21.32.1"], ["169.254.169.254"], ["169.254.169.254"], ["169.254.169.254"]])
