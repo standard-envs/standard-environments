@@ -80,12 +80,34 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 | Label on the email | When | Pull request |
 | --- | --- | --- |
 | `triage/pr` | a verdict `real` (one placed at the no-action level is raised to the first level that acts), a routed actor finished, the patch applied and pushed | opened ready (not a draft) |
-| `triage/no-action` | a proven verdict other than `real`, an alert that already has an open pull request, or an email that starts no run ("One issue, one run") | none |
-| `triage/needs-you` | a run that could not finish: triage or the routed actor did not run or wrote no report, no decision, no outcome, no change or no patch, the gate failed, the executor rejected the plan or recorded no verdict on it, the patch was refused, or the push failed | none |
+| `triage/no-action` | a proven verdict other than `real`, an alert that already has an open pull request, an email that starts no run ("One issue, one run"), an actor that finished and changed nothing (Slack shows its note), or an executor that rejected the plan (Slack shows its reasons) | none |
+| `triage/needs-you` | a run that broke: triage or the routed actor did not run or wrote no report, no decision or no outcome, the executor recorded no verdict on the plan, the gate failed, there was no patch, the patch was refused, or the push failed | none |
+
+Until 2026-11-10 an actor that changed nothing and an executor `reject` ended `triage/needs-you`; in the 16 Google Cloud runs read that day, 9 ended that way, mostly after correctly finding no repository defect. `step/ending.py` now ends both `NO_ACTION`.
 
 A crash in `after` still labels the email and updates Slack, then fails the run.
 
-Slack is notifications only. `before` posts one message per run to the channel in `src/config/settings.toml`; `after` updates it with the verdict, level, summary, the pull request or reason, and a link to the run. Text is masked and escaped so an alert's words cannot mention or link. A Slack failure is logged masked and never fails the run or loses the pull request (`src/step/slack.py`, with the bot token read from `alert-triage-slack-bot-token`).
+`before` posts one message per run to the channel in `src/config/settings.toml`; `after` updates it with the verdict, level, summary, the pull request or reason, and a link to the run. Text is masked and escaped so an alert's words cannot mention or link. A Slack failure is logged masked and never fails the run or loses the pull request (`src/step/slack.py`, with the bot token read from `alert-triage-slack-bot-token`; the client itself is `src/intake/slack.py`, so the intake can post from the worker too).
+
+## The Slack buttons
+
+A `triage/needs-you` ending carries two buttons, **Run again** and **Close as no action**, each valued `{"plugin", "analysis_id"}`. Slack posts a press to `https://dev.standardenvs.com/api/slack/interactions`, which the web app relays unsigned-in (`web/src/proxy.ts` exempts that one path) to `POST /plugin-events/slack`. The API checks Slack's `v0` signature against `GE_API_SLACK_SIGNING_SECRET` (unset: 404) within a five-minute window, then hands the press to the function the manifest's `[slack] action` names (`src/intake:on_slack`), run in a thread as the Batch worker account:
+
+- Only the Slack user ids in `[slack] allowed_users` may press; anyone else gets a reply only they see, and the buttons stay.
+- **Close as no action** labels the email `triage/no-action`, takes `triage/needs-you` off it, and merges `{"label": "triage/no-action", "why": ...}` into the run's stored outcome, so "One issue, one run" treats the issue as handled.
+- **Run again** returns a new event keyed `<message id>~again~<analysis id>` whose `history` says how the pressed run ended; the API launches it like a trigger's.
+- Every press is appended to the outcome's `slack_presses`, and the message is replaced through Slack's `response_url` with its text plus who did what.
+
+## Gmail's watch
+
+Gmail's push watch on the two sender labels lasts 7 days. Nothing renewed it in the app until 2026-11-10; the standalone bot's daily Cloud Scheduler push to its listener's `/reconcile` did. The manifest's `[trigger] renew` names `src/intake:renew`, and the worker's `plugin-trigger-renew` housekeeping row calls it once a day. It watches `projects/<project>/topics/alert-triage-gmail`. When renewal fails, it posts the reason to the channel, and if Google refused the stored token it adds a **Sign in again** link (`[gmail] sign_in_url` in the settings).
+
+The link goes to `GET /api/ge/plugin-events/alert-triage/sign-in` (admins only). The API keeps a one-time state row for that admin (`sign-in-state:<state>`, ten minutes), and the web proxy passes its 303 to Google's consent page. Google calls back to `.../sign-in/callback` on the Web OAuth client `alert-triage web sign-in` (secret `alert-triage-gmail-web-client`). A Desktop client takes only loopback redirects. The plugin's `finish_sign_in` stores the new refresh token, then the Web client JSON as the new `alert-triage-gmail-oauth-client`, because a refresh token works only with the client that issued it. The API then calls `renew` at once.
+
+## What triage reads
+
+- A `job failed` log line ends with `error="..."`, the attempt's stored failure message (`last_error`, already one line of at most 500 characters), scrubbed and quoted after the metric's ` kind=` and ` reason=` labels. Before this, triage could not tell a 429 quota from a timeout and stopped on "this copy cannot read the database" (run `f6edcee4`, 2026-11-09).
+- `iam_policy(member)` reads the project's live IAM bindings (policy version 3, conditions included) with the reader account's token, so a plan about grants compares what is live with what `/repo/infra/` declares (run `bd45efcb` stopped without it).
 
 ## One issue, one run
 
@@ -107,9 +129,9 @@ A retry's `event.json` carries `history`, how the last attempt ended, and the ag
 
 ## Infrastructure
 
-`infra/control-plane/dev/alert_triage.tf` grants the plugin job's account `secretAccessor` on four secrets, by name: `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. The secrets are created outside Terraform. It also creates `alert-triage-reader` with `roles/monitoring.viewer` and `roles/logging.viewer` and lets only the job's account mint its tokens. This is the first Terraform grant of a Secret Manager role to the job's account; `test_plugin_run_access.py` allows a secret grant to the job's account only as a per-secret accessor binding in this file, for names starting `alert-triage-`, and fails on any other. `test_infra_names.py` ties the names the code reads to the names Terraform grants.
+`infra/control-plane/dev/alert_triage.tf` grants the plugin job's account `secretAccessor` on four secrets, by name: `alert-triage-github-app`, `alert-triage-gmail-oauth-client`, `alert-triage-gmail-refresh-token` and `alert-triage-slack-bot-token`. The secrets are created outside Terraform. It also creates `alert-triage-reader` with `roles/monitoring.viewer`, `roles/logging.viewer` and `roles/iam.securityReviewer` (read policies, change none) and lets only the job's account mint its tokens. This is the first Terraform grant of a Secret Manager role to the job's account; `test_plugin_run_access.py` allows a secret grant to the job's account only as a per-secret accessor binding in this file, for names starting `alert-triage-`, and fails on any other. `test_infra_names.py` ties the names the code reads to the names Terraform grants.
 
-`infra/control-plane/dev/plugin_trigger.tf` also lets the worker's account read `alert-triage-github-app`, which the intake uses to mint a read token and look up a recorded pull request's state. It is the App's whole key, so the worker can mint a write token too; the intake asks only for read.
+`infra/control-plane/dev/plugin_trigger.tf` also lets the worker's account read `alert-triage-github-app`, which the intake uses to mint a read token and look up a recorded pull request's state. It is the App's whole key, so the worker can mint a write token too; the intake asks only for read. Since 2026-11-10 that account also reads `alert-triage-slack-bot-token` (the renewal's failure post) and `alert-triage-gmail-web-client` (the sign-in link), and may add versions to `alert-triage-gmail-oauth-client` and `alert-triage-gmail-refresh-token` (`secretVersionAdder`, the `writes` list of `var.plugin_triggers`). The API runs the button and sign-in functions as the same impersonated account.
 
 `images/plugin-run/Dockerfile` adds `git` and `github-mcp-server` v2.0.3 (SHA-256 pinned; the digest was checked against the release archive on 2026-11-08). The image was not built in this change. Every merge rebuilds this layer, so the download uses `curl --retry 8`, which keeps retrying for about four minutes when GitHub's release host fails.
 
@@ -118,4 +140,5 @@ A retry's `event.json` carries `history`, how the last attempt ended, and the ag
 - The executor has no GitHub token, so a dependency on a private repository (`harbor-patches`) is unreachable for it.
 - The deep-alert-triage bot ran a review command on each fix; it is dropped here (the target rows lost `review_command`, `review_output` and `dependency_repos`), and the pull request goes to its normal review instead.
 - `before` clones the whole repository, with history. A large target costs job disk.
-- The Slack channel id, run link template and reader account name are settings, not constants; a new channel is a settings edit.
+- The Slack channel id, run link template, reader account name and sign-in link are settings, not constants; a new channel is a settings edit.
+- The Settings › Plugins picker shows "loading langgraph models…" for the triage role and never finishes. No model-provider row names `langgraph`, so the read never settles. A run started by an email does not use the picker and is not affected.

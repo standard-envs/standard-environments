@@ -510,7 +510,10 @@ dispatcher restarts them, and the vault orphan sweep (`secret-gc`, every
 `collect_orphaned_secrets` at most 500 deletes a pass, and the harness release sync
 (`harness-release-sync`, every `harness_release_sync_interval_seconds`, an hour by
 default; not scheduled at 0), which runs `sync_harness_releases` so a launch's
-harness-version freeze pins the newest npm release, and the round registry
+harness-version freeze pins the newest npm release, the trigger renewal
+(`plugin-trigger-renew`, daily, only where `plugin_trigger_project` is set), which runs
+`renew_plugin_triggers` to call each triggered plugin's `[trigger] renew` (Gmail's watch lasts
+7 days), and the round registry
 (`round-registry`, every 5 minutes), which
 runs `register_completed_rounds` to give each complete community round a stored id
 (run-outcome-classification.md), and the score drain ask (`score-drain-ask`, every
