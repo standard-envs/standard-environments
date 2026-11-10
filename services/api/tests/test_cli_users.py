@@ -6,7 +6,7 @@ from __future__ import annotations
 import asyncio
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 import sqlalchemy as sa
@@ -546,3 +546,27 @@ async def test_issue_refuses_a_tombstoned_owner_inside_the_insert_transaction(
             )
             == 0
         )
+
+
+async def test_api_key_revoke_tells_the_gateway_at_once(
+    isolated_engine, monkeypatch, capsys
+):
+    """The gateway hears of a revoke no other way before its next sweep."""
+    _use_oidc_backend(monkeypatch)
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "alice")
+    issue_args = api_cli.build_parser().parse_args(
+        ["users", "api-key", "issue", "alice"]
+    )
+    await api_cli._run_users_api_key_issue(issue_args)
+    prefix = capsys.readouterr().out.strip()[len("ge-sk-") :].split(".", 1)[0]
+    told = AsyncMock()
+    monkeypatch.setattr(api_cli, "sync_saved_keys", told, raising=False)
+    monkeypatch.setattr(api_cli, "build_services", MagicMock())
+
+    rc = await api_cli._run_users_api_key_revoke(
+        api_cli.build_parser().parse_args(["users", "api-key", "revoke", prefix])
+    )
+
+    assert rc == 0
+    assert told.await_args.args[3] == "alice"

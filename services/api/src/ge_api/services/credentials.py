@@ -1442,9 +1442,11 @@ async def register_credential(
     that serialises it wholesale still cannot leak one -- which is a better
     guarantee than a response model that remembers to exclude a field.
 
-    **`label` is optional and defaults to the provider's display name.**
+    **`label` is optional and defaults to the provider's display name in the
+    saved-key name format, numbered when taken.** `default_name` replaces that
+    display name for a caller with its own, such as an import.
     Nobody is required to invent a name to get a working credential, and a
-    contributor who declines to name one gets "OpenRouter" rather than "" or
+    contributor who declines to name one gets `openrouter` rather than "" or
     a 422 -- production found a row named after the debug run that created it
     (`run-104-apex`), which is the failure mode this default exists to make
     impossible: an empty or missing label was never refused, so nothing stops

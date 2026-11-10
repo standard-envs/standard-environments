@@ -44,8 +44,9 @@ export function ApiKeys() {
       <p data-docs-target="settings-api-keys-cli" tabIndex={-1} className="max-w-3xl text-[13px] leading-relaxed text-muted">
         Keys for the <code>se</code> command line: <code>se auth --url {"<site>"}/api/ge</code>, then{" "}
         <code>se push</code>. A key acts as you. It can upload and run tasks but cannot make or revoke
-        keys; do that here. The same key also calls models on every API key saved under Credentials,
-        from any machine: put the saved key&apos;s name in the URL. Sign-ins can&apos;t be used this way.
+        keys; do that here. A key made here also calls models on every API key saved under Credentials,
+        from any machine: put the saved key&apos;s name in the URL. One made before this arrived can&apos;t, so
+        make a new key. Sign-ins can&apos;t be used this way.
       </p>
 
       {/* Keys exist for `se push`, which only an account that can write may use. */}

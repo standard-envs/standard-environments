@@ -594,9 +594,7 @@ async def create_user_credential(
     # Built first: a failed sync rolls the session back and expires this row.
     read = _read(credential)
     await session.commit()
-    await sync_saved_keys(
-        session, services.gateway_route_lifecycle, services.secrets, principal.user_id
-    )
+    await _sync_saved_keys(session, services, principal.user_id)
     return read
 
 
@@ -825,9 +823,7 @@ async def update_user_credential(
             await services.secrets.delete(replaced)
         except Exception:
             logger.exception("credential edit: cleanup pending for %s", replaced)
-    await sync_saved_keys(
-        session, services.gateway_route_lifecycle, services.secrets, principal.user_id
-    )
+    await _sync_saved_keys(session, services, principal.user_id)
     return read
 
 
@@ -870,9 +866,7 @@ async def delete_user_credential(
     # Committed first, so the gateway is never ahead of a revoke that rolled back.
     read = _read(credential)
     await session.commit()
-    await sync_saved_keys(
-        session, services.gateway_route_lifecycle, services.secrets, principal.user_id
-    )
+    await _sync_saved_keys(session, services, principal.user_id)
     return read
 
 
@@ -1009,9 +1003,7 @@ async def delete_api_key(
             status_code=status.HTTP_404_NOT_FOUND, detail=f"no live key {prefix!r}"
         )
     await session.commit()  # before 204, for the same reason as create
-    await sync_saved_keys(
-        session, services.gateway_route_lifecycle, services.secrets, principal.user_id
-    )
+    await _sync_saved_keys(session, services, principal.user_id)
 
 
 def _own_profile(row: User | None) -> ProfileRead:

@@ -15,6 +15,7 @@ from ge_core.adapters.litellm_proxy import (
 )
 from ge_core.models.saved_key_routes import (
     REVOKED_CREDENTIAL_VALUE,
+    SE_KEY_NAMESPACE,
     SavedKeyRoute,
     se_key_allowlist,
 )
@@ -171,7 +172,7 @@ class LiteLlmRouteLifecycle:
     ) -> str:
         """Allow this SE key every saved key under its scope; returns its token id."""
         grant = await self._proxy.mint_scoped_key(
-            alias=f"ge-se-{scope}",
+            alias=f"{SE_KEY_NAMESPACE}{scope}",
             models=[se_key_allowlist(scope)],
             max_budget_usd=None,
             duration=f"{days}d" if days is not None else None,

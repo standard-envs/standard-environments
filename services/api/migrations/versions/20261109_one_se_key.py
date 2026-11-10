@@ -97,6 +97,9 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     """Restore the old table empty; names keep their new form, which still works."""
+    # Open SE keys never refuse this: a rollback must not wait on the gateway, and the
+    # release chain never downgrades. Their LiteLLM keys outlive these rows, so revoke
+    # SE keys in Settings before rolling this back by hand.
     op.drop_index(
         "uq_user_credentials_live_label",
         table_name="user_credentials",

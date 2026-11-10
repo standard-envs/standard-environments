@@ -3432,7 +3432,7 @@ class UserCredentialCreate(BaseModel):
     #: provider are otherwise indistinguishable in a list.
     #:
     #: Optional. A caller who declines to name one gets the provider's own
-    #: display name (`register_credential`), not an empty string and not a
+    #: display name in this format (`register_credential`), not an empty string and not a
     #: 422 -- and never whatever ad-hoc debug string a client happened to
     #: send, which is how a production row ended up named after a test run.
     label: str | None = Field(

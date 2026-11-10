@@ -193,6 +193,8 @@ async def _converge(
     lifecycle: GatewayRouteLifecycle,
     store: SecretStore,
     user_id: str,
+    *,
+    byok_enabled: bool,
 ) -> None:
     """Bring the gateway to this user's state; every gateway call is safe to repeat, so
     a failure leaves its row unfinished and the next pass does it again."""
@@ -206,8 +208,11 @@ async def _converge(
         except Exception as exc:  # noqa: BLE001 -- retried next pass; never blocks the rest
             _log_pending(access.prefix, exc)
     live = [row for row in working if row.gateway_id == lifecycle.gateway_id]
-    settled = True
+    settled = byok_enabled
     for credential, held, route in saved:
+        # With own-key routing off only cleanup runs: nothing new reaches the gateway.
+        if not byok_enabled and credential.revoked_at is None:
+            continue
         try:
             await _sync_saved_key(
                 session, lifecycle, store, credential, held, route, live, now
@@ -226,13 +231,15 @@ async def sync_saved_keys(
     lifecycle: GatewayRouteLifecycle | None,
     store: SecretStore,
     user_id: str,
+    *,
+    byok_enabled: bool,
 ) -> None:
     """Send a committed edit to the gateway now; a failure is left to the sweep,
     so the request still succeeds."""
     if lifecycle is None:
         return
     try:
-        await _converge(session, lifecycle, store, user_id)
+        await _converge(session, lifecycle, store, user_id, byok_enabled=byok_enabled)
         await session.commit()
     except Exception as exc:  # noqa: BLE001 -- the sweep retries; the edit is already saved
         _log_pending(user_id, exc)
@@ -248,11 +255,12 @@ async def grant_se_key(
     user_id: str,
     key: str,
     expires_in_days: int | None,
+    byok_enabled: bool,
 ) -> bool:
     """Set up a just-issued SE key while its text exists; False leaves it API-only.
 
     Its row commits before the sync so a saved key added meanwhile cannot miss it."""
-    if lifecycle is None:
+    if lifecycle is None or not byok_enabled:
         return False
     try:
         token_id = await lifecycle.mint_se_key(
@@ -280,12 +288,15 @@ async def grant_se_key(
         await session.rollback()
         await lifecycle.revoke_gateway_key(token_id, gateway_id=lifecycle.gateway_id)
         return False
-    await sync_saved_keys(session, lifecycle, store, user_id)
+    await sync_saved_keys(session, lifecycle, store, user_id, byok_enabled=True)
     return True
 
 
-def _users_to_repair(gateway_id: str, now: datetime) -> sa.Select[tuple[str]]:
-    """Users whose SE key or saved key differs from what the gateway holds."""
+def _users_to_repair(
+    gateway_id: str, now: datetime, *, byok_enabled: bool
+) -> sa.Select[tuple[str]]:
+    """Users whose SE key or saved key differs from what the gateway holds;
+    with own-key routing off, only those with something to stop."""
     open_access = SeKeyAccess.released_at.is_(None)
     dead = (
         sa.select(SeKeyAccess.user_id)
@@ -312,6 +323,19 @@ def _users_to_repair(gateway_id: str, now: datetime) -> sa.Select[tuple[str]]:
     )
     is_held = GatewayKeyCredential.credential_id.is_not(None)
     is_live = UserCredential.revoked_at.is_(None)
+    stale = sa.and_(~is_live, is_held, GatewayKeyCredential.retired_at.is_(None))
+    drifted = sa.or_(
+        sa.and_(is_live, ~is_held, has_access),
+        sa.and_(
+            is_live,
+            is_held,
+            sa.or_(
+                GatewayKeyCredential.registered_at.is_(None),
+                GatewayKeyCredential.synced_fingerprint != UserCredential.fingerprint,
+                GatewayKeyCredential.synced_name.is_distinct_from(UserCredential.label),
+            ),
+        ),
+    )
     saved = (
         sa.select(UserCredential.user_id)
         .outerjoin(
@@ -321,25 +345,11 @@ def _users_to_repair(gateway_id: str, now: datetime) -> sa.Select[tuple[str]]:
         .where(
             UserCredential.kind == CredentialKind.API_KEY,
             UserCredential.provider.in_(saved_key_providers()),
-            sa.or_(
-                sa.and_(~is_live, is_held, GatewayKeyCredential.retired_at.is_(None)),
-                sa.and_(is_live, ~is_held, has_access),
-                sa.and_(
-                    is_live,
-                    is_held,
-                    sa.or_(
-                        GatewayKeyCredential.registered_at.is_(None),
-                        GatewayKeyCredential.synced_fingerprint
-                        != UserCredential.fingerprint,
-                        GatewayKeyCredential.synced_name.is_distinct_from(
-                            UserCredential.label
-                        ),
-                    ),
-                ),
-            ),
+            sa.or_(stale, drifted) if byok_enabled else stale,
         )
     )
-    users = sa.union(dead, unfinished, saved).subquery()
+    pending = (dead, unfinished, saved) if byok_enabled else (dead, saved)
+    users = sa.union(*pending).subquery()
     return sa.select(users.c.user_id)
 
 
@@ -349,16 +359,21 @@ async def sweep_se_key_access(
     store: SecretStore,
     *,
     limit: int,
+    byok_enabled: bool,
 ) -> int:
     """Repair edits that never reached the gateway and stop SE keys that no longer work.
 
     Random, so users that keep failing cannot keep the others out of the bound."""
     pending = await session.scalars(
-        _users_to_repair(lifecycle.gateway_id, datetime.now(UTC))
+        _users_to_repair(
+            lifecycle.gateway_id, datetime.now(UTC), byok_enabled=byok_enabled
+        )
         .order_by(sa.func.random())
         .limit(limit)
     )
     users = list(pending)
     for user_id in users:
-        await sync_saved_keys(session, lifecycle, store, user_id)
+        await sync_saved_keys(
+            session, lifecycle, store, user_id, byok_enabled=byok_enabled
+        )
     return len(users)

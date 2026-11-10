@@ -17,6 +17,7 @@ from ge_core.models.model_providers import litellm_byok_provider
 __all__ = [
     "REVOKED_CREDENTIAL_VALUE",
     "SAVED_KEY_NAME_PATTERN",
+    "SE_KEY_NAMESPACE",
     "SE_KEY_PREFIX",
     "SavedKeyRoute",
     "saved_key_name",
@@ -33,6 +34,8 @@ REVOKED_CREDENTIAL_VALUE = "ge-revoked"
 
 #: How an SE key starts; the front door keeps its own copy, pinned by a test.
 SE_KEY_PREFIX = "ge-sk-"
+#: Starts every LiteLLM entry, entry id and key alias an SE key owns.
+SE_KEY_NAMESPACE = "ge-se-"
 
 #: What a saved key's name may hold, because the name is the `/k/<name>` URL part.
 SAVED_KEY_NAME_PATTERN = r"^[a-z0-9_]+$"
@@ -60,7 +63,7 @@ def se_key_bearer(key: str) -> str:
 
 def se_key_allowlist(scope: str) -> str:
     """The one allowlist row that covers every saved key under this SE key."""
-    return f"ge-se-{scope}/*"
+    return f"{SE_KEY_NAMESPACE}{scope}/*"
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,13 +83,16 @@ class SavedKeyRoute:
 
     def entries(self, scope: str, name: str) -> tuple[tuple[str, str], tuple[str, str]]:
         """Both catch-alls as (model_name, id): bare, and with the caller's prefix."""
-        base = f"ge-se-{scope}/{name}"
+        base = f"{SE_KEY_NAMESPACE}{scope}/{name}"
         marker = hashlib.sha256(f"{base}/{self.credential_id}".encode()).hexdigest()[
             :32
         ]
         return (
-            (f"{base}/*", f"ge-se-{marker}-bare"),
-            (f"{base}/{self.harbor_prefix}/*", f"ge-se-{marker}-{self.harbor_prefix}"),
+            (f"{base}/*", f"{SE_KEY_NAMESPACE}{marker}-bare"),
+            (
+                f"{base}/{self.harbor_prefix}/*",
+                f"{SE_KEY_NAMESPACE}{marker}-{self.harbor_prefix}",
+            ),
         )
 
 

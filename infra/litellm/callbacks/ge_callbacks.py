@@ -33,6 +33,12 @@ class ServingProviderStamp(CustomLogger):
                 md["spend_logs_metadata"] = meta
         return kwargs, result
 
+    async def async_pre_call_hook(self, user_api_key_dict, cache, data, call_type):
+        """Drop a caller's credential name: LiteLLM spends whichever credential the body
+        names, so any key allowed a model could spend another's (proof 2026-11-09)."""
+        data.pop("litellm_credential_name", None)
+        return data
+
     async def async_pre_call_deployment_hook(self, kwargs, call_type):
         """Refuse a call whose named credential holds no key: LiteLLM would otherwise
         fall back to this gateway's own provider key (proof 2026-11-08, finding 2)."""

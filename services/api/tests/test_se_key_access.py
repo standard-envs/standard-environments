@@ -289,19 +289,46 @@ async def test_revoking_an_se_key_stops_it_then_removes_its_entries(
 async def test_two_people_can_use_the_same_name_and_never_share_an_entry(
     client, users, gateway
 ):
-    """The scope comes from the key, so the same name is two separate entries."""
-    await _saved_id(client, label="main", user=OWNER)
-    await _saved_id(client, label="main", user=OTHER, secret=SECOND_KEY)
+    """The scope comes from the key, and each scope opens only its owner's saved key."""
+    owners = await _saved_id(client, label="main", user=OWNER)
+    others = await _saved_id(client, label="main", user=OTHER, secret=SECOND_KEY)
 
     mine = await _se_key(client, user=OWNER)
     theirs = await _se_key(client, user=OTHER)
 
-    opened = {(call[2], call[3]) for call in gateway.named("open")}
-    assert opened == {
-        (se_key_scope(mine["key"]), "main"),
-        (se_key_scope(theirs["key"]), "main"),
-    }
-    assert len(opened) == 2
+    opened = [call[1:] for call in gateway.named("open")]
+    assert sorted(opened, key=str) == sorted(
+        [
+            (owners, se_key_scope(mine["key"]), "main"),
+            (others, se_key_scope(theirs["key"]), "main"),
+        ],
+        key=str,
+    )
+
+
+async def test_the_own_key_switch_stops_new_custody_and_keeps_cleanup(
+    client, api_app, session, users, gateway
+):
+    """Off, nothing new reaches the gateway; a saved key revoked then still stops."""
+    saved = await _saved_id(client)
+    await _se_key(client)
+    gateway.calls.clear()
+    services = api_app.state.services
+    api_app.state.services = dataclasses.replace(
+        services,
+        settings=services.settings.model_copy(
+            update={"cheaperinference_byok_enabled": False}
+        ),
+    )
+
+    late = await _se_key(client)
+    await _saved_id(client, label="added_while_off", secret=SECOND_KEY)
+    assert late["reaches_models"] is False
+    assert gateway.calls == []
+
+    revoked = await client.delete(f"{SAVED}/{saved}", headers=as_user(OWNER))
+    assert revoked.status_code == 204, revoked.text
+    assert [call[0] for call in gateway.calls] == ["retire", "close"]
 
 
 async def test_a_gateway_outage_still_gives_the_key_and_says_models_are_off(

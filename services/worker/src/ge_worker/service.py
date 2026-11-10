@@ -6413,8 +6413,8 @@ class JobService:
         return len(routes)
 
     async def _sweep_se_key_access(self) -> None:
-        """Finish SE key and saved key edits in their own session, ahead of the route
-        releases, so a failure there can never hold back or undo a revoke."""
+        """Finish SE key and saved key edits in their own session, after the route
+        releases, so a fault here can never hold back or undo a revoke."""
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
             return
@@ -6424,10 +6424,10 @@ class JobService:
                 lifecycle,
                 self._services.secrets,
                 limit=self._settings.max_gateway_releases_per_tick,
+                byok_enabled=self._services.settings.cheaperinference_byok_enabled,
             )
 
     async def sweep_gateway_routes(self) -> int:
-        await self._sweep_se_key_access()
         async with self._sessionmaker() as session:
             swept = await self._sweep_terminal_gateway_routes(session)
             await self._end_finished_jobs_judge_routes(session)
@@ -6440,7 +6440,8 @@ class JobService:
                 # Entries of revoked logins and replaced keys leave the gateway here.
                 await sweep_stale_login_models(session, lifecycle)
             await session.commit()
-            return swept
+        await self._sweep_se_key_access()
+        return swept
 
     async def purge_log_contexts(self) -> int:
         async with self._sessionmaker() as session:

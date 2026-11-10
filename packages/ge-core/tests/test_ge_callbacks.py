@@ -9,11 +9,15 @@ import sys
 import types
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import litellm
 import pytest
 from litellm.exceptions import AuthenticationError, BadRequestError
 from litellm.types.utils import CredentialItem
+
+from ge_core.models.credential import CredentialProvider
+from ge_core.models.saved_key_routes import SE_KEY_NAMESPACE, saved_key_route
 
 ROOT = Path(__file__).resolve().parents[3]
 
@@ -353,3 +357,24 @@ async def test_guard_ignores_a_call_naming_no_credential(monkeypatch) -> None:
     )
 
     assert returned is kwargs
+
+
+async def test_a_caller_cannot_name_a_credential_in_its_request() -> None:
+    """The name picks whose key pays, so only an entry's own settings may hold it."""
+    data = {"model": "ge-se-a/mine/x", "litellm_credential_name": "ge-gw-cred-other"}
+
+    returned = await _callbacks().proxy_handler_instance.async_pre_call_hook(
+        {}, None, data, "acompletion"
+    )
+
+    assert returned == {"model": "ge-se-a/mine/x"}
+
+
+def test_the_filter_knows_the_entries_the_routes_write() -> None:
+    """The filter only sees ids under this prefix, so it must be the routes' own."""
+    prefix = _callbacks().SAVED_KEY_ENTRY_PREFIX
+    route = saved_key_route(uuid4(), CredentialProvider.ANTHROPIC)
+
+    assert route is not None
+    assert prefix == SE_KEY_NAMESPACE
+    assert all(entry_id.startswith(prefix) for _, entry_id in route.entries("a", "n"))
