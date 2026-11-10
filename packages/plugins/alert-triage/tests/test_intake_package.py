@@ -1,16 +1,18 @@
-"""The intake package exposes every function the manifest names: the worker and the API
-load them by name, so a missing one would fail only at runtime."""
+"""The intake package imports on its own, as the worker and the API load it (a top-level
+package, so nothing may reach above it), and exposes every function the manifest names."""
 
+import importlib
 import tomllib
 
+import pytest
 from at_support import PLUGIN
-from step_world import step_module
-
-intake = step_module("intake")
 
 
-def test_the_intake_package_has_every_function_the_manifest_names() -> None:
+def test_the_intake_package_has_every_function_the_manifest_names(monkeypatch: pytest.MonkeyPatch) -> None:
     """Each `src/intake:<name>` in `plugin.toml` is one of the package's exports."""
+    monkeypatch.syspath_prepend(str(PLUGIN / "src"))
+    monkeypatch.delitem(__import__("sys").modules, "intake", raising=False)
+    intake = importlib.import_module("intake")
     manifest = tomllib.loads((PLUGIN / "plugin.toml").read_text())
     named = [
         entry.split(":", 1)[1]

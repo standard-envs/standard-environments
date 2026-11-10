@@ -13,4 +13,3 @@ def test_the_buttons_carry_the_action_ids_the_press_handler_answers() -> None:
     ctx = SimpleNamespace(plugin="alert-triage", analysis_id="a-1")
     [_, row] = slack.buttons(ctx, "Needs you")
     assert [button["action_id"] for button in row["elements"]] == [actions.RUN_AGAIN, actions.CLOSE]
-
