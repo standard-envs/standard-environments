@@ -95,7 +95,9 @@ def answered(api_app, monkeypatch) -> list[tuple[str, dict[str, Any]]]:  # noqa:
         posted.append((url, body))
 
     monkeypatch.setattr(route, "post_reply", post_reply)
-    monkeypatch.setattr(route, "_token", lambda account: lambda: "google-token")
+    monkeypatch.setattr(
+        route, "lazy_worker_token", lambda account: lambda: "google-token"
+    )
     return posted
 
 

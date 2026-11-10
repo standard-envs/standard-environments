@@ -288,6 +288,14 @@ class SlackSpec(_Strict):
         return users
 
 
+class SignInSpec(_Strict):
+    """A source whose sign-in can lapse: `start` builds the provider's consent link and
+    `finish` stores what the provider returns (`ge_core.plugin_trigger`)."""
+
+    start: str = Field(pattern=ENTRY_PATTERN)
+    finish: str = Field(pattern=ENTRY_PATTERN)
+
+
 class StepSpec(_Strict):
     """Trusted code the run calls in the job, outside the agents' sandbox: `before` runs
     ahead of the first role and `after` once the roles are done; each is optional."""
@@ -324,6 +332,7 @@ class PluginManifest(_Strict):
     roles: tuple[RoleSpec, ...] = ()
     trigger: TriggerSpec | None = None
     slack: SlackSpec | None = None
+    sign_in: SignInSpec | None = None
     step: StepSpec | None = None
 
     @model_validator(mode="after")
@@ -391,6 +400,10 @@ class PluginManifest(_Strict):
         if self.slack is not None and self.trigger is None:
             raise ValueError(
                 "Slack buttons act on a triggered run, so they need a trigger"
+            )
+        if self.sign_in is not None and self.trigger is None:
+            raise ValueError(
+                "a sign-in serves a trigger's source, so it needs a trigger"
             )
         return self
 
@@ -540,6 +553,9 @@ def _load(folder: Path) -> Plugin:
         entries = {"intake": manifest.trigger.intake, "renew": manifest.trigger.renew}
         if manifest.slack is not None:
             entries["slack action"] = manifest.slack.action
+        if manifest.sign_in is not None:
+            entries["sign-in start"] = manifest.sign_in.start
+            entries["sign-in finish"] = manifest.sign_in.finish
         for role, entry in entries.items():
             if entry is None:
                 continue

@@ -224,13 +224,18 @@ def test_a_slack_table_names_who_may_press_and_the_function_that_answers(
     assert found.manifest.slack is not None
     assert found.manifest.slack.allowed_users == ("U0ABCDE12",)
     assert action is not None
-    assert action(TriggerContext("alerts", "p", {}, lambda: "t"), press).reply == "close"
+    assert (
+        action(TriggerContext("alerts", "p", {}, lambda: "t"), press).reply == "close"
+    )
 
 
 @pytest.mark.parametrize(
     ("table", "why"),
     [
-        (TRIGGER + SLACK.replace("U0ABCDE12", "dave@example.com"), "not a Slack user id"),
+        (
+            TRIGGER + SLACK.replace("U0ABCDE12", "dave@example.com"),
+            "not a Slack user id",
+        ),
         (SLACK, "need a trigger"),
     ],
 )

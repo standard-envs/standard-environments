@@ -30,6 +30,11 @@ renew = "src/intake:renew"
 allowed_users = ["U0CFBL2LMLP"]
 action = "src/intake:on_slack"
 
+# The "Sign in again" link a failed renewal posts: Google's consent page and back.
+[sign_in]
+start = "src/intake:sign_in_url"
+finish = "src/intake:finish_sign_in"
+
 # Trusted code, outside every sandbox: `before` clones the target and holds the read tokens,
 # `after` applies the patch, pushes with the write token and opens the pull request.
 [step]

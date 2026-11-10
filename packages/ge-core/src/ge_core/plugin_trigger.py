@@ -77,6 +77,8 @@ class TriggerBatch:
 
 #: A plain function the worker runs in a thread: it may block on its source.
 Intake = Callable[[TriggerContext, Sequence[TriggerMessage]], TriggerBatch]
+
+
 @dataclass(frozen=True, slots=True)
 class SlackPress:
     """One allowed press of a button on a run's Slack message: which button, who pressed
@@ -103,6 +105,11 @@ class SlackAnswer:
 
 #: A plain function the API runs in a thread for one press; it may call its source.
 SlackAction = Callable[[TriggerContext, SlackPress], SlackAnswer]
+
+#: `start(context, state)`: the provider's consent link, which returns `state`.
+SignInStart = Callable[[TriggerContext, str], str]
+#: `finish(context, code)`: store what the provider returned for the code.
+SignInFinish = Callable[[TriggerContext, str], object]
 
 #: A plain function the worker's daily sweep runs in a thread to keep its source's
 #: watch alive; it raises when the renewal failed.
@@ -167,6 +174,15 @@ def load_slack_action(found: Plugin) -> SlackAction | None:
     return cast(SlackAction, load_plugin_function(found, spec.action))
 
 
+def load_sign_in(found: Plugin) -> tuple[SignInStart, SignInFinish] | None:
+    """The two functions *found*'s `[sign_in]` table names, or None when it has none."""
+    spec = found.manifest.sign_in
+    if spec is None:
+        return None
+    start = cast(SignInStart, load_plugin_function(found, spec.start))
+    return start, cast(SignInFinish, load_plugin_function(found, spec.finish))
+
+
 def google_token(credentials: Any) -> Callable[[], str]:
     """A token supplier over *credentials*, refreshed when it has expired."""
 
@@ -177,5 +193,22 @@ def google_token(credentials: Any) -> Callable[[], str]:
 
             credentials.refresh(Request())
         return str(credentials.token)
+
+    return token
+
+
+def lazy_worker_token(account: str) -> Callable[[], str]:
+    """A token supplier for the Batch worker *account*, impersonated on its first call, so
+    a caller that never asks mints nothing; it blocks, so call it in a thread."""
+    supplier: Callable[[], str] | None = None
+
+    def token() -> str:
+        """A valid access token of the worker account."""
+        nonlocal supplier
+        if supplier is None:
+            from ge_core.gcp_batch.credentials import worker_credentials
+
+            supplier = google_token(worker_credentials(account))
+        return supplier()
 
     return token

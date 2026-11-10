@@ -10,6 +10,8 @@ import httpx
 DEFAULT_BASE_URL = "https://secretmanager.googleapis.com"
 GMAIL_CLIENT_SECRET = "alert-triage-gmail-oauth-client"
 GMAIL_TOKEN_SECRET = "alert-triage-gmail-refresh-token"
+#: The Web OAuth client the "Sign in again" link uses; a Desktop client takes loopback only.
+GMAIL_WEB_CLIENT_SECRET = "alert-triage-gmail-web-client"
 SLACK_TOKEN_SECRET = "alert-triage-slack-bot-token"
 
 
@@ -53,3 +55,13 @@ class SecretStore:
             raise SecretError(f"reading secret {name} returned {response.status_code}")
         value = base64.b64decode(response.json()["payload"]["data"]).decode()
         return value
+
+    def add_version(self, name: str, value: str) -> None:
+        """Store `value` as the new latest version of secret `name`."""
+        path = f"/v1/projects/{self._project}/secrets/{name}:addVersion"
+        data = base64.b64encode(value.encode()).decode()
+        response = self._http.post(
+            path, json={"payload": {"data": data}}, headers={"Authorization": f"Bearer {self._token()}"}
+        )
+        if response.status_code != httpx.codes.OK:
+            raise SecretError(f"adding a version of secret {name} returned {response.status_code}")

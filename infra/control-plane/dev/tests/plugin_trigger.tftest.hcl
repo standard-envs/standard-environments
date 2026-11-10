@@ -83,13 +83,23 @@ run "the_worker_account_consumes_the_subscriptions_and_reads_only_the_intakes_se
 
   assert {
     condition = (
-      toset([for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets : grant.secret_id]) == toset(["alert-triage-gmail-oauth-client", "alert-triage-gmail-refresh-token", "alert-triage-github-app"])
+      toset([for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets : grant.secret_id]) == toset(["alert-triage-gmail-oauth-client", "alert-triage-gmail-refresh-token", "alert-triage-github-app", "alert-triage-slack-bot-token", "alert-triage-gmail-web-client"])
       && alltrue([
         for grant in google_secret_manager_secret_iam_member.worker_reads_plugin_trigger_secrets :
         grant.role == "roles/secretmanager.secretAccessor"
         && grant.member == "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
       ])
     )
-    error_message = "ge-batch-worker reads exactly the two Gmail secrets and the GitHub App secret the intake names, once however many deployments there are."
+    error_message = "ge-batch-worker reads exactly the Gmail, Web client, GitHub App and Slack secrets the intake names, once however many deployments there are."
+  }
+  assert {
+    condition = (
+      toset([for grant in google_secret_manager_secret_iam_member.worker_writes_plugin_sign_in_secrets : grant.secret_id]) == toset(["alert-triage-gmail-oauth-client", "alert-triage-gmail-refresh-token"])
+      && alltrue([
+        for grant in google_secret_manager_secret_iam_member.worker_writes_plugin_sign_in_secrets :
+        grant.role == "roles/secretmanager.secretVersionAdder"
+      ])
+    )
+    error_message = "A sign-in adds versions only to the Gmail client and refresh token, and reads nothing through that grant."
   }
 }

@@ -603,7 +603,7 @@ def test_a_lapsed_sign_in_tells_slack_how_to_sign_in_again_and_fails(renew, mail
     [(channel, text)] = mailbox.posted
     assert channel == "C0CFMNLB1PF"
     assert "could not be renewed" in text and "invalid_grant" in text
-    assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/gmail/sign-in" in text
+    assert "Sign in again: https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in" in text
 
 
 @pytest.fixture
@@ -664,3 +664,79 @@ def test_run_again_is_a_new_event_carrying_the_last_attempt(on_slack) -> None:
     assert answer.event.key == "m-aikido~again~a-1"
     assert answer.event.issue == "aikido:52083655"
     assert "triage/needs-you: the push failed" in answer.event.verdict["history"]
+
+
+def test_the_sign_in_link_asks_for_the_mailbox_scope_and_a_refresh_token(tmp_path: Path) -> None:
+    """Google returns a refresh token only for offline access with consent asked again."""
+    from urllib.parse import parse_qs, urlsplit
+
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    start = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:sign_in_url")
+    web = json.dumps({"web": {"client_id": "web-id", "client_secret": "web-secret"}})
+
+    class Secrets(_NoSecrets):
+        """Holds the Web client."""
+
+        def read(self, name: str) -> str:
+            """The Web client's JSON."""
+            assert name == "alert-triage-gmail-web-client"
+            return web
+
+    start.__globals__["SecretStore"] = lambda project, token: Secrets()
+    query = parse_qs(urlsplit(start(_context(), "st-1")).query)
+    assert query["client_id"] == ["web-id"] and query["state"] == ["st-1"]
+    assert query["scope"] == ["https://www.googleapis.com/auth/gmail.modify"]
+    assert (query["access_type"], query["prompt"]) == (["offline"], ["consent"])
+    assert query["redirect_uri"] == ["https://dev.standardenvs.com/api/ge/plugin-events/alert-triage/sign-in/callback"]
+    assert "web-secret" not in start(_context(), "st-1")
+
+
+def test_finishing_a_sign_in_stores_the_token_beside_the_client_that_issued_it(tmp_path: Path) -> None:
+    """A refresh token works only with its own client, so both secrets move together."""
+    from ge_core.plugin_trigger import load_plugin_function
+
+    folder = write_triggered_plugin(tmp_path / "plugins", "alert-triage")
+    shutil.rmtree(folder / "intake")
+    shutil.copytree(HERE.parent / "src" / "intake", folder / "intake", ignore=shutil.ignore_patterns("__pycache__"))
+    shutil.copytree(HERE.parent / "src" / "config", folder / "config")
+    finish = load_plugin_function(plugin("alert-triage", tmp_path / "plugins"), "intake:finish_sign_in")
+    web = json.dumps({"web": {"client_id": "web-id", "client_secret": "web-secret"}})
+    added: list[tuple[str, str]] = []
+
+    class Secrets(_NoSecrets):
+        """Holds the Web client and records new versions."""
+
+        def read(self, name: str) -> str:
+            """The Web client's JSON."""
+            return web
+
+        def add_version(self, name: str, value: str) -> None:
+            """Record the new version."""
+            added.append((name, value))
+
+    # Google's token endpoint answer to an authorization_code grant (OAuth 2.0 for web server apps).
+    issued = {
+        "access_token": "ya29.a",
+        "expires_in": 3599,
+        "refresh_token": "1//new",
+        "scope": "x",
+        "token_type": "Bearer",
+    }
+    real_client = finish.__globals__["httpx"].Client
+    finish.__globals__["SecretStore"] = lambda project, token: Secrets()
+    finish.__globals__["httpx"] = type(
+        "H",
+        (),
+        {
+            "Client": lambda timeout: real_client(
+                transport=httpx.MockTransport(lambda r: httpx.Response(200, json=issued))
+            )
+        },
+    )
+    finish(_context(), "code-1")
+    assert added == [("alert-triage-gmail-refresh-token", "1//new"), ("alert-triage-gmail-oauth-client", web)]
