@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 from harbor_dataset_test_support import admin_principal, write_base_fixture
 
+from ge_api.services import bundles
 from ge_api.services.bundles import (
     TaskComposeRefused,
     harbor_content_digest,
@@ -390,7 +392,7 @@ async def test_a_team_tasks_validator_grader_is_a_source_recipe_at_admission(
 
 async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_storage):
     """Review (Codex, PR 659): a wildcard read every `steps/*/tests` Compose file an
-    upload carried; now only the task's declared steps are read, at most 32."""
+    upload carried; now only the task's declared steps are read, at most 256."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
     for name in ("one", "stray-1", "stray-2", "stray-3"):
@@ -410,6 +412,28 @@ async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_stor
 
     read = {name for name, digest in step_files.items() if digest in guard.reads}
     assert read == {"one"}
+
+
+async def test_a_stored_upload_checks_its_compose_off_the_event_loop(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Review (PR 1700): 256 steps of 64 KiB Compose took 16-21 s to check, so the
+    stored upload runs the check in a worker thread, not on the loop's."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    checked_on: list[int] = []
+    check = bundles.validate_task_compose
+
+    def recording(root):
+        """Record the checking thread, then check as usual."""
+        checked_on.append(threading.get_ident())
+        check(root)
+
+    monkeypatch.setattr(bundles, "validate_task_compose", recording)
+
+    await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+
+    assert checked_on and threading.get_ident() not in checked_on
 
 
 def test_a_task_past_the_step_limit_is_told_the_limit(tmp_path):

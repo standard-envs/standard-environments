@@ -40,7 +40,7 @@ from ge_api.db.tables import (
     ValidityGateResult,
     ValidityGateRun,
 )
-from ge_api.services.bundles import harbor_content_digest, parse_bundle
+from ge_api.services.bundles import harbor_content_digest, parse_bundle_off_loop
 from ge_api.services.gate import (
     GATE_KIND,
     GateEnqueueResult,
@@ -217,7 +217,7 @@ async def prepare_draft_quality_check(
     )
     if harbor_content_digest(source) != quality.digest:
         raise GateRunRefused("quality check materialised digest changed")
-    metadata = parse_bundle(source)
+    metadata = await parse_bundle_off_loop(source)
     if (metadata.org, metadata.name) != (subject.org, subject.name):
         raise GateRunRefused("quality check materialised task identity changed")
     definition = assemble_quality_check_task(source, wrapper)

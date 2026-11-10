@@ -48,3 +48,23 @@
   status: pass
   method: "Read the Runnable Compose paragraph (line 89) against ge_core.task_layout.step_files, declared_step_names (MAX_DECLARED_STEPS = 256) and MAX_STEP_COMPOSE_BYTES; test_a_task_past_32_steps_has_its_last_step_compose_checked passes. The rest of the note was not re-read."
   details: "Stored-bundle views keep the 64 KiB file bound and read every declared step up to 256; the 32-step bound it named is removed."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/fix-step-file-cap"
+  at: "2026-11-10T14:57:29Z"
+  kind: reread
+  status: pass
+  method: "Read the Runnable Compose bullet against bundles.parse_bundle_off_loop (asyncio.to_thread over parse_bundle) and its six async callers: prepare_bundle, prepare_stored_bundle, forks.fork_task, authoring.seed_draft_gate_projection, review.mint_task_from_revision, draft_quality.prepare_draft_quality_check. test_no_async_function_parses_a_bundle_on_the_loop listed those six plus gate.prepare_gate_run (_check_draft_identity) and ingest._link_images/_ingest_one_task (_declared_images) before the fix and passes after; test_a_stored_upload_checks_its_compose_off_the_event_loop failed before and passes after. The rest of the note was not re-read."
+  details: "Async callers now run parse_bundle in a worker thread; 256 steps of 64 KiB Compose measured 16.2-20.9 s per check."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix-step-file-cap"
+  at: "2026-11-10T14:57:30Z"
+  kind: reread
+  status: pass
+  method: "Read the phase-scoped credentials row sentence 'Publish and import refuse a task whose Compose the runtime would refuse (parse_bundle, task_compose_refused)' against parse_bundle_off_loop, which calls parse_bundle unchanged in a worker thread, so the same TaskComposeRefused reaches each caller; test_task_compose_admission.py's refusal tests pass. The rest of the note was not re-read."
+  details: "No control changed: the Compose check now runs off the API event loop for async callers."
+- note: "okf/architectures/task-orgs.md"
+  by: "claude/fix-step-file-cap"
+  at: "2026-11-10T14:57:31Z"
+  kind: reread
+  status: pass
+  method: "Attestation only: bundles.py, authoring.py and review.py now await parse_bundle_off_loop instead of calling parse_bundle; searched the body for parse_bundle, thread, event loop and the six async caller names. It names index_prepared_bundle and fork_task's org refusals, which run on the same BundleMetadata, so no org or name rule changed. The rest of the note was not re-read."

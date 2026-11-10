@@ -57,7 +57,7 @@ from ge_api.services.bundles import (
     harbor_content_digest_from_entries,
     index_prepared_bundle,
     lock_task_identity,
-    parse_bundle,
+    parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.custom_benchmarks import (
@@ -256,7 +256,9 @@ async def fork_task(
     try:
         async with parse_view(storage, parent.archive_digest) as opened:
             rewrite_task_name(opened.root / "task.toml", qualified)
-            metadata = parse_bundle(opened.root, allow_unresolved_review_defaults=True)
+            metadata = await parse_bundle_off_loop(
+                opened.root, allow_unresolved_review_defaults=True
+            )
             stored, entries = await derive_bundle(
                 storage, opened.entries, opened.changes()
             )

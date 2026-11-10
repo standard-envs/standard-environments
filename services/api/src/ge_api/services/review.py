@@ -52,7 +52,7 @@ from ge_api.services.bundles import (
     BundleMetadata,
     harbor_content_digest_from_entries,
     lock_task_identity,
-    parse_bundle,
+    parse_bundle_off_loop,
 )
 from ge_api.services.controlled_taxonomy import inherit_task_taxonomy
 from ge_api.services.orgs import org_refusal
@@ -550,7 +550,7 @@ async def mint_task_from_revision(
         if digest != revision.harbor_digest:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED)
         try:
-            metadata = parse_bundle(opened.root)
+            metadata = await parse_bundle_off_loop(opened.root)
         except BundleError as exc:
             raise IllegalTransition(ReviewState.DRAFT, ReviewState.ACCEPTED) from exc
     if (metadata.org, metadata.name) != (draft.org, draft.name):
