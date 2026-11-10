@@ -278,3 +278,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: dataset_leaderboard.py and leaderboard_groups.py changed by one code comment each, so nothing these notes describe moved; the note bodies were not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-10T00:24:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed by one clause about a null effort_label. Searched this note for effort_label with no hits; its body was not read."
