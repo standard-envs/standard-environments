@@ -175,7 +175,7 @@ def test_a_deployment_pulls_its_own_subscription() -> None:
 def test_a_trigger_may_name_a_renew_function_its_lease_keepalive(
     tmp_path: Path,
 ) -> None:
-    """A source whose watch expires names `renew`; the worker calls it on the context."""
+    """A source whose watch expires names `renew`; the worker calls it daily."""
     folder = _triggered(
         tmp_path,
         trigger=TRIGGER.replace('ingest"\n', 'ingest"\nrenew = "src/intake:renew"\n'),
@@ -242,7 +242,7 @@ def test_a_slack_table_names_who_may_press_and_the_function_that_answers(
 def test_a_slack_table_the_api_cannot_use_is_refused(
     tmp_path: Path, table: str, why: str
 ) -> None:
-    """A name or address is not an id Slack sends, and a button acts on a triggered run."""
+    """A name or address is not an id Slack sends; a button acts on a triggered run."""
     _triggered(tmp_path, trigger=table)
 
     with pytest.raises(PluginManifestError, match=why):

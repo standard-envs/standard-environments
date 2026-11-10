@@ -556,10 +556,10 @@ def _load(folder: Path) -> Plugin:
         if manifest.sign_in is not None:
             entries["sign-in start"] = manifest.sign_in.start
             entries["sign-in finish"] = manifest.sign_in.finish
-        for role, entry in entries.items():
-            if entry is None:
+        for role, function_entry in entries.items():
+            if function_entry is None:
                 continue
-            where = entry_parts(entry)[0]
+            where = entry_parts(function_entry)[0]
             if not (_inside(folder, where, name) / "__init__.py").is_file():
                 raise PluginManifestError(
                     f"{name}: trigger {role} {where} is not a package"
