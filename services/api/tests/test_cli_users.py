@@ -4,6 +4,7 @@ the operator promotes the role and, optionally, issues or revokes a CLI key."""
 from __future__ import annotations
 
 import asyncio
+import types
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
@@ -140,6 +141,33 @@ async def test_api_key_issue_prints_plaintext_once_and_writes_a_hashed_row(
         assert row.user_id == "alice"
         assert row.label == "laptop"
         assert printed not in row.key_hash
+
+
+async def test_api_key_issue_still_exits_cleanly_when_the_gateway_setup_raises(
+    isolated_engine, monkeypatch, capsys
+):
+    """The key is printed before the gateway setup, so a failure there only warns."""
+    _use_oidc_backend(monkeypatch)
+    sessions = _wire_real_db(monkeypatch, isolated_engine)
+    await _seed_user(sessions, "alice")
+
+    async def raises(*_args, **_kwargs) -> bool:
+        """Fail as a database hiccup during the SE key's setup would."""
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr(api_cli, "grant_se_key", raises)
+    monkeypatch.setattr(
+        api_cli,
+        "build_services",
+        lambda _settings: types.SimpleNamespace(gateway_route_lifecycle=None),
+    )
+    args = api_cli.build_parser().parse_args(["users", "api-key", "issue", "alice"])
+    rc = await api_cli._run_users_api_key_issue(args)
+
+    captured = capsys.readouterr()
+    assert rc == 0
+    assert captured.out.strip().startswith("ge-sk-")
+    assert "cannot call models" in captured.err
 
 
 async def test_api_key_issue_for_unknown_user_fails(

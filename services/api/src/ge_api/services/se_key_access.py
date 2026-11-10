@@ -142,15 +142,19 @@ async def grant_se_key(
         _log_pending(prefix, exc)
         minted = False
     # A revoke during the mint may be settled before the key exists, so ask again.
-    access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-    if access is not None and not await _still_works(session, access):
-        access.released_at = None
-        session.add(
-            GatewaySyncAsk(
-                kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
+    try:
+        access = await session.get(SeKeyAccess, prefix, populate_existing=True)
+        if access is not None and not await _still_works(session, access):
+            access.released_at = None
+            session.add(
+                GatewaySyncAsk(
+                    kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
+                )
             )
-        )
-    await session.commit()
+        await session.commit()
+    except Exception as exc:  # noqa: BLE001 -- the key is issued; a later revoke still asks
+        _log_pending(prefix, exc)
+        await session.rollback()
     return minted
 
 
@@ -180,8 +184,9 @@ async def _apply(
     now = datetime.now(UTC)
     route = saved_key_route(credential.credential_id, credential.provider)
     if revoked or route is None:
-        # A key saved since under this name is held again on its next call, which costs
-        # one extra first-use ask when it lands after the revoke commits, before this.
+        # A key saved since under this name is held again on its next call. Skipping the
+        # blank because another live key has the name would keep this revoked value
+        # serving it: the hook asks the API only about a blank or missing credential.
         for each in sorted(stale | {name}):
             await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
         held.retired_at = now

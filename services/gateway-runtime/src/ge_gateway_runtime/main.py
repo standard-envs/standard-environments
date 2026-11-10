@@ -252,6 +252,8 @@ def create_app(
             headers["x-session-id"] = sid
         if named and parts is not None:
             key = _presented_key(request.headers)
+            # Production keeps the default prefix (no GE_IDENTITY__API_KEY_PREFIX set,
+            # review 2026-11-10); a deployment that changes it changes this one too.
             if not key or not key.startswith(_SE_KEY_PREFIX):
                 return JSONResponse(
                     {"detail": "An SE key is required"}, status_code=401

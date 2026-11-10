@@ -5236,16 +5236,19 @@ async def _grant_issued_key(user_id: str, key: str, days: int | None) -> bool:
     except Exception:  # noqa: BLE001 -- the key is issued and printed; only models are off
         return False
     prefix = key.removeprefix(settings.identity.api_key_prefix).partition(".")[0]
-    async with session_scope() as session:
-        return await grant_se_key(
-            session,
-            services.gateway_route_lifecycle,
-            prefix=prefix,
-            user_id=user_id,
-            key=key,
-            expires_in_days=days,
-            byok_enabled=settings.cheaperinference_byok_enabled,
-        )
+    try:
+        async with session_scope() as session:
+            return await grant_se_key(
+                session,
+                services.gateway_route_lifecycle,
+                prefix=prefix,
+                user_id=user_id,
+                key=key,
+                expires_in_days=days,
+                byok_enabled=settings.cheaperinference_byok_enabled,
+            )
+    except Exception:  # noqa: BLE001 -- the key is issued and printed; only models are off
+        return False
 
 
 async def _run_users_api_key_issue(args: argparse.Namespace) -> int:

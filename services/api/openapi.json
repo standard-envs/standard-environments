@@ -33323,6 +33323,20 @@
             "title": "Fingerprint",
             "type": "string"
           },
+          "gateway_env": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway Env"
+          },
           "health": {
             "$ref": "#/components/schemas/CredentialHealth"
           },

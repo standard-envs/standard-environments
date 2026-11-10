@@ -1012,8 +1012,13 @@ async def create_api_key(
             expires_in_days=body.expires_in_days,
             byok_enabled=services.settings.cheaperinference_byok_enabled,
         ),
-        gateway_base_url=meter.litellm_public_base_url
-        or meter.litellm_runtime_base_url,
+        # Only where a key can reach models; the page reads a URL with none as failed.
+        gateway_base_url=(
+            (meter.litellm_public_base_url or meter.litellm_runtime_base_url)
+            if services.gateway_route_lifecycle is not None
+            and services.settings.cheaperinference_byok_enabled
+            else None
+        ),
     )
 
 

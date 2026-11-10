@@ -4,9 +4,11 @@ call, and each later edit or SE key stop reaches it through a gateway-sync ask."
 from __future__ import annotations
 
 import dataclasses
+import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 from uuid import UUID
 
 import pytest
@@ -724,6 +726,29 @@ async def test_each_live_saved_api_key_lists_its_own_gateway_lines(
     }
 
 
+async def test_no_gateway_url_on_a_new_key_while_own_key_routing_is_off(
+    client, api_app, users, gateway
+):
+    """The page reads a URL with no models as a failed setup, so none is sent here."""
+    _switch(api_app, byok=False, lifecycle=gateway)
+
+    made = await _se_key(client)
+
+    assert made["reaches_models"] is False
+    assert made["gateway_base_url"] is None
+
+
+def test_the_checked_in_openapi_names_the_gateway_fields_settings_returns() -> None:
+    """Clients built from `openapi.json` see what Settings sends for SE keys."""
+    path = Path(__file__).resolve().parents[1] / "openapi.json"
+    schemas = json.loads(path.read_text())["components"]["schemas"]
+
+    assert {"reaches_models", "gateway_base_url"} <= set(
+        schemas["ApiKeyCreated"]["properties"]
+    )
+    assert "gateway_env" in schemas["UserCredentialRead"]["properties"]
+
+
 async def test_no_gateway_lines_while_own_key_routing_is_off(
     client, api_app, users, gateway
 ):
@@ -740,6 +765,23 @@ async def test_no_gateway_lines_while_own_key_routing_is_off(
     listed = await client.get(SAVED, headers=as_user(OWNER))
 
     assert [row["gateway_env"] for row in listed.json()] == [None]
+
+
+async def test_a_failed_recheck_after_the_mint_still_gives_the_key(
+    client, users, gateway, monkeypatch
+):
+    """The key row is committed and its text exists only in this answer."""
+
+    async def raises(*_args) -> bool:
+        """Fail as a database hiccup after the mint would."""
+        raise RuntimeError("the database went away")
+
+    monkeypatch.setattr("ge_api.services.se_key_access._still_works", raises)
+
+    made = await _se_key(client)
+
+    assert made["key"].startswith("ge-sk-")
+    assert made["reaches_models"] is True
 
 
 async def test_a_gateway_outage_still_gives_the_key_and_says_models_are_off(

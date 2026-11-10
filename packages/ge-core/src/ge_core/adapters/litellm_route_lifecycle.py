@@ -160,6 +160,8 @@ class LiteLlmRouteLifecycle:
         await self._proxy.mint_scoped_key(
             alias=se_key_alias(prefix),
             models=[],
+            # No cap (review 2026-11-10): an SE key acts as its owner (ADR-0013) on the
+            # owner's own saved keys, and a cap needs a measured reason first.
             max_budget_usd=None,
             duration=f"{days}d" if days is not None else None,
             metadata={"ge_user_id": user_id, "ge_se_key": prefix},
