@@ -1,0 +1,7 @@
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/gost-header-wait"
+  at: "2026-11-10T18:33:57Z"
+  kind: reread
+  status: pass
+  method: "Read the Enforcement boundary section against BuildNetwork.start (two listeners, handler type http, ports 3128 and 3129, bypass matchers) and checked the new paragraph against go-gost/x v0.8.1: handler/http/metadata.go (readTimeout default 15 s), handler.go (ResponseHeaderTimeout on the plain-HTTP Transport, CONNECT piped with no header wait), config/parsing/service/parse.go (only handler metadata reaches Init) and metadata/util GetDuration (int or string, no float64). Ran gost 3.2.6 locally: 503 at about 15 s before, 200 for stalls up to 110 s and 503 at 120 s after, on both ports; a JSON number and service-level metadata were ignored. The rest of the note was not re-read."
+  details: "New paragraph in Enforcement boundary: both proxy listeners set the HTTP handler readTimeout to 120 s (gost default 15 s), so a mirror that stalls 26-30 s before response headers no longer gets an empty 503."
