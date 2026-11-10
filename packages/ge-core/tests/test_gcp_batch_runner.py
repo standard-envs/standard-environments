@@ -1685,6 +1685,61 @@ async def test_factory_bundle_close_invokes_every_gcp_client(
     assert [kwargs["http_pool_size"] for kwargs in cas_kwargs] == [pool_size]
 
 
+async def test_google_secret_ensure_rides_out_a_transient_unavailable() -> None:
+    """One 503 from Secret Manager no longer fails the launch: the write is repeated."""
+    from google.api_core.exceptions import NotFound, ServiceUnavailable
+
+    payload = b'{"credential":"opaque"}'
+
+    class FlakySecrets:
+        def __init__(self) -> None:
+            self.calls = 0
+            self.policy = SimpleNamespace(bindings=[])
+            self.policy.bindings = _Bindings()
+
+        def create_secret(self, **_kwargs: object) -> None:
+            return None
+
+        def get_iam_policy(self, **_kwargs: object) -> SimpleNamespace:
+            return self.policy
+
+        def set_iam_policy(self, **_kwargs: object) -> None:
+            return None
+
+        def access_secret_version(self, **_kwargs: object) -> None:
+            raise NotFound("no version yet")
+
+        def add_secret_version(self, **_kwargs: object) -> SimpleNamespace:
+            self.calls += 1
+            if self.calls == 1:
+                raise ServiceUnavailable("The service is currently unavailable.")
+            return SimpleNamespace(name="projects/proj/secrets/ge-plugin-1/versions/1")
+
+    raw = FlakySecrets()
+    client = GoogleSecretClient.__new__(GoogleSecretClient)
+    client._project = PROJECT
+    client._worker_email = "worker@proj.iam.gserviceaccount.com"
+    client._client = raw
+
+    version = await client.ensure_secret(
+        "ge-plugin-1",
+        payload,
+        accessor="runner@proj.iam.gserviceaccount.com",
+        labels={MANAGED_LABEL: "true"},
+    )
+
+    assert version.endswith("/versions/1")
+    assert raw.calls == 2
+
+
+class _Bindings(list):
+    """A policy's bindings, which the real client grows with `add`."""
+
+    def add(self, *, role: str, members: list[str]) -> None:
+        """Append one binding the way the protobuf list does."""
+        self.append(SimpleNamespace(role=role, members=list(members)))
+
+
 async def test_google_secret_ensure_reuses_only_an_exact_existing_payload() -> None:
     payload = b'{"credential":"opaque"}'
 
