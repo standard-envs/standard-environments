@@ -15,7 +15,7 @@ const BOARD_WIDTH = 760;
 const BOARD_SCALE = 1.35;
 
 const TIMES: BoardTimes = {
-  pledgeAt: (band) => (band < 4 ? 465 + band * 28 : 600),
+  pledgeAt: /** The frame band *band* starts pledging. */ (band) => (band < 4 ? 465 + band * 28 : 600),
   pledgeFrames: 26,
   fireAt: 640,
   finishFrom: 650,
@@ -27,15 +27,15 @@ function Board({ from, dim = false }: { from: number; dim?: boolean }) {
   const frame = useCurrentFrame() + from;
   const tiles = boardAt(frame, TIMES);
   const fired = frame >= TIMES.fireAt;
-  const finished = tiles.filter((tile) => tile.state === "finished");
-  const score = finished.length > 0 ? finished.reduce((sum, tile) => sum + (tile.reward ?? 0), 0) / finished.length : null;
+  const finished = tiles.filter(/** Keep finished tiles. */ (tile) => tile.state === "finished");
+  const score = finished.length > 0 ? finished.reduce(/** Add one finished tile's reward. */ (sum, tile) => sum + (tile.reward ?? 0), 0) / finished.length : null;
   const zoom = interpolate(frame, [BEAT.split[0], BEAT.run[1]], [1, 1.04], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <div className="absolute left-1/2 top-6 space-y-4" style={{ width: BOARD_WIDTH, opacity: dim ? 0.14 : 1, transform: `translateX(-50%) scale(${BOARD_SCALE * zoom})`, transformOrigin: "50% 0%" }}>
       {fired ? (
-        <CampaignScoreboard score={score} finished={finished.length} running={tiles.filter((tile) => tile.state === "running").length} taskTotal={recordedTaskTotal} provisional />
+        <CampaignScoreboard score={score} finished={finished.length} running={tiles.filter(/** Keep running tiles. */ (tile) => tile.state === "running").length} taskTotal={recordedTaskTotal} provisional />
       ) : (
-        <CampaignPledgeProgress pledged={tiles.filter((tile) => tile.state !== "open").length} taskTotal={recordedTaskTotal} />
+        <CampaignPledgeProgress pledged={tiles.filter(/** Keep pledged tiles. */ (tile) => tile.state !== "open").length} taskTotal={recordedTaskTotal} />
       )}
       <div className="rounded-lg border border-border bg-panel p-4">
         <CampaignTaskGrid taskTotal={recordedTaskTotal} tiles={tiles} range={null} filling={!fired} />

@@ -16,7 +16,7 @@ export interface BoardTimes {
 
 /** The board at a frame: open, then pledged band by band, then running at the fire, then finished in order. */
 export function boardAt(frame: number, times: BoardTimes): CampaignTask[] {
-  return recordedTiles.map((tile) => {
+  return recordedTiles.map(/** One recorded tile's state and contributor at *frame*. */ (tile) => {
     const band = Math.floor(tile.ordinal / BAND);
     const ref = CONTRIBUTORS[band];
     const label = `Contributor ${band + 1}`;

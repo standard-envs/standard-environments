@@ -47,6 +47,19 @@ describe("documentation blocks", /** Cover the read-only block renderer. */ () =
     expect(container.querySelector("#hidden video")).toHaveAttribute("src", `/api/ge/docs/videos/${sha}`);
   });
 
+
+  it("follows a video's saved preview setting when it changes under the same URL", /** Check that a later showPreview change is rendered, as image blocks render it. */ () => {
+    const url = `/api/ge/docs/videos/${"e".repeat(64)}`;
+    /** One video block with the given preview setting. */
+    const blocks = (showPreview: boolean) => [{ id: "clip", type: "video", props: { url, name: "clip.mp4", showPreview }, children: [] }];
+    const { container, rerender } = render(<DocsBlocks blocks={blocks(false)} />);
+    expect(container.querySelector("#clip video")).toBeNull();
+    rerender(<DocsBlocks blocks={blocks(true)} />);
+    expect(container.querySelector("#clip video")).toHaveAttribute("src", url);
+    rerender(<DocsBlocks blocks={blocks(false)} />);
+    expect(container.querySelector("#clip video")).toBeNull();
+  });
+
   it("renders Mermaid source as a diagram", /** Check diagram blocks retain their source. */ () => {
     const { container } = render(<DocsBlocks blocks={[{ id: "diagram", type: "codeBlock", props: { language: "mermaid" }, content: [{ type: "text", text: "flowchart LR\nA[Choose task] --> B[Run agent]" }] }]} />);
     expect(screen.getByRole("figure", { name: "Rendered diagram" })).toHaveTextContent("Choose task");

@@ -24,7 +24,7 @@ export function Shot({ name, zoomTo = 1.45, pan: panning = true }: { name: Scree
     <AbsoluteFill className="bg-bg" style={{ opacity: fade }}>
       <div className="absolute inset-0" style={{ transform: `translate(${shiftX}px, ${shiftY}px) scale(${zoom})`, transformOrigin: `${originX}px ${originY}px` }}>
         <Img src={staticFile(screen.file)} className="absolute" style={{ left, top, width: screen.w * fit, height: screen.h * fit }} />
-        {screen.targets.map((target, index) => (
+        {screen.targets.map(/** Draw one focus ring over the screen. */ (target, index) => (
           <div
             key={index}
             className="absolute rounded-md border-2 border-accent"

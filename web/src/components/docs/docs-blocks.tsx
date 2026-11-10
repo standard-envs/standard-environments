@@ -208,7 +208,7 @@ function Block({ block, context, placement = {} }: { block: DocsBlock; context: 
     const width = Number(block.props?.previewWidth);
     const videoAlignment = block.props?.textAlignment === "center" ? "mx-auto" : block.props?.textAlignment === "right" ? "ml-auto" : "";
     const name = String(block.props?.name ?? "") || "Documentation video";
-    body = <figure>{src ? <DocsVideo key={src} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
+    body = <figure>{src ? <DocsVideo key={`${src}:${block.props?.showPreview !== false}`} src={src} name={name} width={width > 0 && width <= 4096 ? width : undefined} alignment={videoAlignment} preview={block.props?.showPreview !== false} /> : <p>Video unavailable</p>}{Boolean(block.props?.caption) && <figcaption data-doc-block-content={block.id} className="mt-2 text-sm text-muted">{String(block.props?.caption)}</figcaption>}</figure>;
   } else if (block.type === "codeBlock") {
     body = isCodeWindow(block) ? <DocsCode blockId={block.id} source={codeSource(block)} language={block.props?.language} header={codeHeader} /> : <DocsDiagram code={codeSource(block)} />;
   } else if (callout) {

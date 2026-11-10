@@ -1,5 +1,6 @@
 """Documentation video upload, access and byte-range contracts."""
 
+import asyncio
 from unittest.mock import AsyncMock
 
 import pytest
@@ -7,6 +8,7 @@ import sqlalchemy as sa
 
 from ge_api.db.tables.docs import DocImage
 from ge_api.testing import as_user
+from ge_core.ports.storage import StoredObject
 
 ADMIN = as_user("dev-admin")
 READER = as_user("dev-contributor")
@@ -181,6 +183,26 @@ async def test_non_video_upload_is_refused_before_storage(
     assert response.status_code == 422
     put.assert_not_awaited()
     assert await session.scalar(sa.select(sa.func.count()).select_from(DocImage)) == 0
+
+
+async def test_a_video_of_two_gib_or_more_records_its_size(
+    client, users, session, api_app, monkeypatch
+):
+    """No bridge or API cap stops a 2 GiB video, so its row must hold that size."""
+    size = 2**31 + 5
+
+    async def put(reader, *, size, content_type=None):
+        """Drain the body as storage would and report the declared size."""
+        await asyncio.to_thread(reader.read)
+        return StoredObject(
+            digest="sha256:" + "ab" * 32, size_bytes=size, content_type=content_type
+        )
+
+    monkeypatch.setattr(api_app.state.services.storage, "put_stream", put)
+    response = await upload(client, size=size)
+    assert response.status_code == 200, response.text
+    row = await session.get(DocImage, "ab" * 32)
+    assert row is not None and row.size_bytes == size
 
 
 async def test_contributor_cannot_upload_a_video(client, users, api_app, monkeypatch):
