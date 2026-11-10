@@ -3,16 +3,18 @@ call, and each later edit or SE key stop reaches it through a gateway-sync ask."
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from ge_api.db.tables import (
     GatewayKeyCredential,
@@ -22,10 +24,18 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion
-from ge_api.services.se_key_access import drain_sync_asks, settle_saved_key
+from ge_api.services.credentials import register_credential
+from ge_api.services.se_key_access import (
+    drain_sync_asks,
+    hold_on_first_use,
+    settle_saved_key,
+)
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
+from ge_core.adapters.local_secrets import LocalFileSecretStore
+from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.models.saved_key_routes import saved_key_credential_name, se_key_bearer
+from ge_core.models.user import Role
 
 KEYS = "/settings/api-keys"
 SAVED = "/settings/credentials"
@@ -438,31 +448,78 @@ async def test_a_rename_left_half_done_is_finished_by_the_next_one(
     assert gateway.held() == {_name("third")}
 
 
-async def test_a_settle_overtaken_by_another_blanks_the_name_it_wrote(
-    client, session, users, gateway, api_app
+async def test_a_first_use_that_loses_its_reply_leaves_no_old_name_live(
+    engine, tmp_path
 ):
-    """Its own late write lands after the other settle blanked that name."""
-    saved = await _saved_id(client, label="first")
-    await _first_use(client, "first")
-    await client.patch(
-        f"{SAVED}/{saved}", json={"label": "second"}, headers=as_user(OWNER)
-    )
-    secrets = api_app.state.services.secrets
-
-    async def renamed_and_settled_first() -> None:
-        """A rename to third and its settle both finish before this write lands."""
-        await session.execute(
-            sa.update(UserCredential)
-            .where(UserCredential.credential_id == saved)
-            .values(label="third")
+    """A rename's settle waits for the first use, so its blank follows a late write."""
+    factory = async_sessionmaker(engine, expire_on_commit=False)
+    gateway = _Gateway()
+    user_id = f"settle-race-{uuid4()}"
+    store = LocalFileSecretStore(tmp_path / "settle-race")
+    async with factory() as setup:
+        setup.add(User(user_id=user_id, role=Role.CONTRIBUTOR))
+        await setup.commit()
+        credential = await register_credential(
+            setup,
+            store,
+            user_id=user_id,
+            provider=CredentialProvider.ANTHROPIC,
+            kind=CredentialKind.API_KEY,
+            secret=ANTHROPIC_KEY,
+            salt="settle-race",
+            label="old",
         )
-        await session.commit()
-        await settle_saved_key(session, gateway, secrets, saved, byok_enabled=True)
+        await setup.commit()
+    saved = credential.credential_id
+    worker: asyncio.Task[bool] | None = None
 
-    gateway.before["hold"] = renamed_and_settled_first
-    await settle_saved_key(session, gateway, secrets, saved, byok_enabled=True)
+    async def worker_settle() -> bool:
+        """The worker's settle of the rename's ask, in its own session."""
+        async with factory() as session:
+            return await settle_saved_key(
+                session, gateway, store, saved, byok_enabled=True
+            )
 
-    assert gateway.held() == {_name("third")}
+    async def lost_reply() -> None:
+        """The first use's write has landed; its answer never comes back."""
+        raise LiteLlmProxyError("the reply was lost")
+
+    async def renamed_while_writing() -> None:
+        """Rename to new and start the worker while the first use is writing."""
+        nonlocal worker
+        async with factory() as editor:
+            await editor.execute(
+                sa.update(UserCredential)
+                .where(UserCredential.credential_id == saved)
+                .values(label="new")
+            )
+            await editor.commit()
+        worker = asyncio.create_task(worker_settle())
+        await asyncio.wait({worker}, timeout=1)
+        gateway.during["hold"] = lost_reply
+
+    try:
+        gateway.before["hold"] = renamed_while_writing
+        async with factory() as first_use:
+            with pytest.raises(LiteLlmProxyError):
+                await hold_on_first_use(
+                    first_use, gateway, store, user_id=user_id, name="old"
+                )
+        assert worker is not None
+        await worker
+
+        assert gateway.held() == {_name("new", user_id)}
+    finally:
+        async with engine.begin() as connection:
+            for table, column in (
+                (GatewayKeyCredential, GatewayKeyCredential.credential_id),
+                (UserCredential, UserCredential.credential_id),
+            ):
+                await connection.execute(sa.delete(table).where(column == saved))
+            await connection.execute(
+                sa.delete(GatewaySyncAsk).where(GatewaySyncAsk.subject == str(saved))
+            )
+            await connection.execute(sa.delete(User).where(User.user_id == user_id))
 
 
 async def test_revoking_a_held_key_blanks_it(client, session, users, gateway, api_app):
@@ -503,7 +560,7 @@ async def test_a_failed_sync_keeps_its_ask_for_the_retry(
 async def test_a_rename_landing_during_a_first_use_still_reaches_the_gateway(
     client, session, users, gateway
 ):
-    """No lock: the first use reads the key again after writing it, and follows."""
+    """The first use reads the key again after writing it, and follows."""
     saved = await _saved_id(client, label="before")
 
     async def rename() -> None:

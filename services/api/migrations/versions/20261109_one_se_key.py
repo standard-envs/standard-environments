@@ -27,6 +27,8 @@ def _renamed(label: str, taken: set[str]) -> str:
 def _rename_live_saved_keys() -> None:
     """Give every live saved key a valid name, unique per person; a valid one stays."""
     connection = op.get_bind()
+    # Sign-ins too (review 2026-11-10): the approved one-SE-key plan puts every live
+    # credential under the name rule, so names stay unique across a person's vault.
     rows = connection.execute(
         sa.text(
             "SELECT credential_id, user_id, label FROM user_credentials "

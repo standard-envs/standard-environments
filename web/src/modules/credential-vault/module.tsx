@@ -403,6 +403,8 @@ function CredentialRow({
               <summary className="cursor-pointer font-mono text-[10.5px] text-faint">
                 call models on this key with an SE key
               </summary>
+              {/* Unquoted on purpose (review 2026-11-10): a placeholder left in place fails in
+                  the shell instead of being sent as the key; names and URLs need no quoting. */}
               <pre className="mt-1 overflow-x-auto rounded bg-elev p-2 font-mono text-[11px]">
                 {Object.entries(credential.gatewayEnv)
                   .map(([name, value]) => `export ${name}=${value}`)

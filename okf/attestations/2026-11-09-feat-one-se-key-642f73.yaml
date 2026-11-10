@@ -118,3 +118,10 @@
   status: pass
   method: "Read the new gateway-sync paragraph against se_key_access.run_gateway_sync and drain_sync_asks, worker_wakes.subscription, and the wake trigger in 20261109_one_se_key.py; the rest of the note was not re-read."
   details: "Adds the gateway-sync consumer on ge_worker_queues: trigger-appended asks, one settle per subject, failure-only backoff, no timer."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/one-se-key"
+  at: "2026-11-10T22:27:48Z"
+  kind: reread
+  status: pass
+  method: "Read the Edits and stops paragraph against settle_saved_key, _settling_alone and _apply in services/api/src/ge_api/services/se_key_access.py; test_a_first_use_that_loses_its_reply_leaves_no_old_name_live fails on c8eee8300 and passes here. The rest of the note was not re-read."
+  details: "Saved-key settles (2026-11-10, PR 1724 review round 5): settles of one saved key, the first use's included, take turns under an advisory lock in a transaction of their own; the overtaken-settle clause and 'with no lock' are gone."
