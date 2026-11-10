@@ -1,5 +1,5 @@
 """A task's own `[metadata.ge] privileged_environment = true` lets its agent environment
-run privileged services on a wholly public network, and unlocks nothing else."""
+run privileged or Sysbox services on a wholly public network, and nothing else."""
 
 from unittest.mock import AsyncMock
 
@@ -9,7 +9,10 @@ from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
-from ge_core.harbor.compose_networks import egress_controlled_phases
+from ge_core.harbor.compose_networks import (
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
@@ -28,6 +31,7 @@ DIND = (
     "    cpus: 2\n"
     "    mem_limit: 4g\n"
 )
+SYSBOX = DIND.replace("privileged: true", "runtime: sysbox-runc")
 OPT_IN = "[metadata.ge]\nprivileged_environment = true\n"
 ALLOWLIST = (
     "[environment]\nnetwork_mode = 'allowlist'\nallowed_hosts = ['example.com']\n"
@@ -73,10 +77,52 @@ def test_the_opt_in_admits_a_privileged_environment_on_a_public_network(tmp_path
     )  # sizing reads the file; the flag changes none
 
 
+def test_the_opt_in_admits_the_sysbox_runtime_on_a_public_network(tmp_path):
+    """Import, admission and sizing admit `runtime: sysbox-runc` for `privileged`."""
+    task(tmp_path, OPT_IN, SYSBOX)
+    validate_task_compose(tmp_path)
+    plain = tmp_path / "plain"
+    plain.mkdir()
+    task(plain, compose=SYSBOX.replace("    runtime: sysbox-runc\n", ""))
+    assert task_resources(tmp_path) == task_resources(plain)
+
+
+def test_without_the_opt_in_the_sysbox_runtime_is_refused(tmp_path):
+    """The runtime key opens only under the opt-in, at import, admission and sizing."""
+    task(tmp_path, compose=SYSBOX)
+    with pytest.raises(ValueError, match="key 'runtime' on service 'docker'"):
+        validate_task_compose(tmp_path)
+    with pytest.raises(ValueError, match="runtime"):
+        task_resources(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "runc",
+        "io.containerd.runc.v2",
+        "nvidia",
+        "sysbox-runc-dev",
+        "Sysbox-Runc",
+        "''",
+        "['sysbox-runc']",
+        "true",
+    ],
+)
+def test_only_the_exact_sysbox_runtime_opens(tmp_path, value):
+    """Any other runtime, in any type, stays refused even under the opt-in."""
+    task(tmp_path, OPT_IN, SYSBOX.replace("sysbox-runc", value))
+    with pytest.raises(ValueError, match="may only be sysbox-runc"):
+        validate_task_compose(tmp_path)
+    with pytest.raises(ValueError, match="may only be sysbox-runc"):
+        task_resources(tmp_path)
+
+
+@pytest.mark.parametrize("compose", [DIND, SYSBOX], ids=["privileged", "sysbox"])
 @pytest.mark.parametrize("network", [ALLOWLIST, NO_NETWORK], ids=["allowlist", "none"])
-def test_the_opt_in_is_refused_under_a_restricted_network(tmp_path, network):
-    """A privileged service could change the egress firewall, so it needs public."""
-    task(tmp_path, OPT_IN + network)
+def test_the_opt_in_is_refused_under_a_restricted_network(tmp_path, network, compose):
+    """A privileged or Sysbox service needs a wholly public agent network."""
+    task(tmp_path, OPT_IN + network, compose)
     with pytest.raises(ValueError, match="needs a wholly public agent network"):
         validate_task_compose(tmp_path)
     with pytest.raises(ValueError, match="needs a wholly public agent network"):
@@ -106,8 +152,9 @@ def test_a_malformed_opt_in_is_refused(tmp_path, value):
         "userns_mode: host",
     ],
 )
-def test_the_opt_in_unlocks_nothing_but_the_privileged_flag(tmp_path, service):
-    """Host paths, devices, cgroup, stack limits and capabilities stay refused."""
+def test_the_opt_in_unlocks_only_privileged_and_the_sysbox_runtime(tmp_path, service):
+    """Only the boolean privileged flag and runtime: sysbox-runc open; host paths,
+    devices, cgroup, stack limits and capabilities stay refused."""
     task(
         tmp_path,
         OPT_IN,
@@ -115,6 +162,36 @@ def test_the_opt_in_unlocks_nothing_but_the_privileged_flag(tmp_path, service):
     )
     with pytest.raises(ValueError):
         validate_task_compose(tmp_path)
+
+
+def test_sysbox_replaces_privileged_rather_than_joining_it(tmp_path):
+    """A service setting both cannot start on Sysbox, so the pair is refused."""
+    task(
+        tmp_path,
+        OPT_IN,
+        DIND.replace(
+            "    privileged: true\n", "    privileged: true\n    runtime: sysbox-runc\n"
+        ),
+    )
+    with pytest.raises(ValueError, match="in place of privileged: true"):
+        validate_task_compose(tmp_path)
+
+
+@pytest.mark.parametrize("opted", [False, True])
+def test_a_dedicated_verifier_never_gets_the_sysbox_runtime(tmp_path, opted):
+    """Verifier services keep their own key set, whatever the agent opt-in says."""
+    directory = task(
+        tmp_path,
+        OPT_IN,
+        "services:\n  judge:\n    runtime: sysbox-runc\n",
+        role="tests",
+    )
+    with pytest.raises(ValueError, match="key 'runtime' on service 'judge'"):
+        validate_compose_networks(
+            directory / "docker-compose.yaml",
+            dedicated_verifier=True,
+            privileged_environment=opted,
+        )
 
 
 def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network(
@@ -185,15 +262,18 @@ async def test_the_opt_in_opens_only_the_compose_file_harbor_loads(
         await env.start(False)
 
 
-def test_the_opt_in_never_reaches_a_shared_verifier_directory(tmp_path):
+@pytest.mark.parametrize("key", ["privileged: true", "runtime: sysbox-runc"])
+def test_the_opt_in_never_reaches_a_shared_verifier_directory(tmp_path, key):
     """Only the agent environment is unlocked; a tests folder keeps its own policy."""
     task(
         tmp_path,
         OPT_IN + "[verifier]\nenvironment_mode = 'shared'\n",
-        "services:\n  judge:\n    privileged: true\n",
+        f"services:\n  judge:\n    {key}\n",
         role="tests",
     )
-    with pytest.raises(ValueError, match="key 'privileged' on service 'judge'"):
+    with pytest.raises(
+        ValueError, match=f"key '{key.split(':')[0]}' on service 'judge'"
+    ):
         validate_task_compose(tmp_path)
 
 

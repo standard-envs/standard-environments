@@ -17,12 +17,38 @@ from datetime import UTC, datetime
 
 SOURCE_IMAGE_FAMILY = "batch-debian-12-official"
 SOURCE_IMAGE_PROJECT = "batch-custom-image"
+SYSBOX_VERSION = "0.7.1"
+FUSE3_VERSION = "3.14.0-4"  # Debian 12 ships FUSE 2; sysbox-fs needs fusermount3
+SYSBOX_DEB_SHA256 = "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
+SYSBOX_URL = (
+    "https://github.com/nestybox/sysbox/releases/download/"
+    f"v{SYSBOX_VERSION}/sysbox-ce_{SYSBOX_VERSION}.linux_amd64.deb"
+)
+
+# Before any pull (the package restarts dockerd). Any failed check stops the script
+# before "ok": each unit checked alone; grep reads all of docker's output (pipefail).
+SYSBOX_INSTALL = f"""export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq fuse3={FUSE3_VERSION} libfuse3-3={FUSE3_VERSION}
+DEB=/root/sysbox-ce.deb
+curl -fsSL -o "$DEB" {SYSBOX_URL}
+echo "{SYSBOX_DEB_SHA256}  $DEB" | sha256sum -c -
+apt-get install -y -qq "$DEB"
+rm -f "$DEB"
+command -v fusermount3
+systemctl start sysbox-mgr sysbox-fs
+systemctl is-active sysbox-mgr
+systemctl is-active sysbox-fs
+docker info --format '{{{{json .Runtimes}}}}' | grep '"sysbox-runc"' >/dev/null
+"""
 
 STARTUP = """#!/bin/bash
 set -euo pipefail
 HOST=%(host)s
 MD=http://metadata.google.internal/computeMetadata/v1
-TOKEN=$(curl -sf -H 'Metadata-Flavor: Google' \
+trap 'curl -sf -X PUT -H "Metadata-Flavor: Google" -d failed \
+  "$MD/instance/guest-attributes/ge-bake/status" || true; shutdown -h now' ERR
+%(sysbox)sTOKEN=$(curl -sf -H 'Metadata-Flavor: Google' \
   "$MD/instance/service-accounts/default/token" \
   | python3 -c 'import json,sys;print(json.load(sys.stdin)["access_token"])')
 echo "$TOKEN" | docker login -u oauth2accesstoken --password-stdin "https://$HOST"
@@ -52,6 +78,11 @@ def main() -> int:
     p.add_argument("--disk-gb", type=int, default=50)
     p.add_argument("--machine-type", default="e2-standard-4")
     p.add_argument("--keep-vm", action="store_true")
+    p.add_argument(
+        "--sysbox",
+        action="store_true",
+        help=f"also install the Sysbox runtime {SYSBOX_VERSION} (runtime: sysbox-runc)",
+    )
     p.add_argument("refs", nargs="+", help="registry refs, digest-pinned")
     a = p.parse_args()
     bad = [r for r in a.refs if "@sha256:" not in r]
@@ -61,7 +92,11 @@ def main() -> int:
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     vm = f"ge-bake-{stamp}"
     image = f"{a.family}-{stamp}"
-    script = STARTUP % {"host": a.registry_host, "refs": " ".join(a.refs)}
+    script = STARTUP % {
+        "host": a.registry_host,
+        "refs": " ".join(a.refs),
+        "sysbox": SYSBOX_INSTALL if a.sysbox else "",
+    }
     g = ["gcloud", "--project", a.project, "--quiet"]
     print(f"creating bake VM {vm}", flush=True)
     run(
