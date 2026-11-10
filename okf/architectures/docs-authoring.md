@@ -27,7 +27,7 @@ Admin and Dev operators create and edit private drafts in a full-screen BlockNot
 editor. Edits preserve block IDs, support image and video upload and Mermaid preview, and
 are saved after 900 ms without further edits. Publishing requires an explicit
 operator action after the current local snapshot has been saved.
-The editor's file panel sends a video to the video route and any other file to the image route.
+The editor's file panel sends a video to the video route and any other file to the image route; a file the browser could not type goes by its `.mp4` or `.webm` extension.
 Opening an existing editor loads its draft and complete hierarchy before enabling
 editing. A failed load offers Retry; each attempt cancels the preceding request.
 

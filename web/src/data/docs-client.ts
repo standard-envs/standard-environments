@@ -140,9 +140,11 @@ export async function uploadDocsVideo(file: File): Promise<string> {
   return `${API_BASE_URL}/docs/videos/${video.sha256}`;
 }
 
-/** Send a video to the video route and any other file to the image route. */
+/** Send a video to the video route and any other file to the image route; a file the
+ *  browser could not type goes by its `.mp4` or `.webm` extension. */
 export function uploadDocsMedia(file: File): Promise<string> {
-  return file.type.startsWith("video/") ? uploadDocsVideo(file) : uploadDocsImage(file);
+  const video = file.type.startsWith("video/") || (!file.type && /\.(?:mp4|webm)$/i.test(file.name));
+  return video ? uploadDocsVideo(file) : uploadDocsImage(file);
 }
 
 /** Import missing guides and return stable IDs for already existing guides. */

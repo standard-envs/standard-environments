@@ -82,6 +82,15 @@ it("streams a video as the raw body to the video route and keeps images on the i
   expect(String(fetcher.mock.calls[1][0])).toMatch(/\/docs\/images$/);
 });
 
+it("sends an MP4 or WebM the browser could not type to the video route", /** Route an untyped video by its extension. */ async () => {
+  const sha = "c".repeat(64);
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(/** Answer each upload with its stored digest. */ async () => new Response(JSON.stringify({ sha256: sha, url: "", content_type: "video/mp4", size_bytes: 5 })));
+  expect(await uploadDocsMedia(new File(["video"], "clip.MP4", { type: "" }))).toContain(`/docs/videos/${sha}`);
+  expect(await uploadDocsMedia(new File(["video"], "clip.webm", { type: "" }))).toContain(`/docs/videos/${sha}`);
+  expect(await uploadDocsMedia(new File(["image"], "photo.mp4.png", { type: "" }))).toContain(`/docs/images/${sha}`);
+  expect(String(fetcher.mock.calls[0][0])).toMatch(/\/docs\/videos\?size=5$/);
+});
+
 it("shows FastAPI validation messages from documentation requests", /** Preserve validation details through the shared API error policy. */ async () => {
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(JSON.stringify({ detail: [{ msg: "Invalid guide", loc: ["body"] }] }), { status: 422 }));
   await expect(fetchDocsPage("guide")).rejects.toThrow("Invalid guide");

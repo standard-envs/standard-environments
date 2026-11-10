@@ -5,8 +5,7 @@ import { enableTailwind } from "@remotion/tailwind-v4";
 const motion = process.cwd();
 const web = path.resolve(motion, "../web");
 
-/** Render web components as they are: `@/` is web's source, Next's router and link are stand-ins. */
-Config.overrideWebpackConfig((config) => {
+Config.overrideWebpackConfig(/** Render web components as they are: `@/` is web's source, Next's router and link are stand-ins. */ (config) => {
   const withTailwind = enableTailwind(config);
   const alias = (withTailwind.resolve?.alias ?? {}) as Record<string, string>;
   return {

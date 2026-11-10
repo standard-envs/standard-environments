@@ -110,3 +110,10 @@
   status: pass
   method: "Read the GET /docs/videos range sentence against byte_range in services/api/src/ge_api/routers/docs.py and test_an_oversized_range_position_is_ignored_not_a_500; the rest of the note was not re-read."
   details: "Review round five: a Range position longer than 19 digits is ignored and the whole video served, instead of int() raising past its 4,300-digit limit."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T23:20:49Z"
+  kind: reread
+  status: pass
+  method: "Read the file-panel routing sentence against uploadDocsMedia in web/src/data/docs-client.ts and its docs-client.test.ts case; the rest of the note was not re-read."
+  details: "Review round six: a file the browser could not type goes to the video route by its .mp4 or .webm extension."
