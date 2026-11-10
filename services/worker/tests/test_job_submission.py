@@ -5999,7 +5999,8 @@ async def test_the_wake_up_is_one_health_request_and_never_fails_a_launch() -> N
 
     await _wake_gateway("https://gateway.example.com/", httpx.MockTransport(answer))
 
-    assert seen == ["https://gateway.example.com/healthz"]
+    # Not `/healthz`: on run.app Google answers that path itself and starts no instance.
+    assert seen == ["https://gateway.example.com/"]
 
 
 async def test_a_second_wake_while_one_is_in_flight_sends_nothing(

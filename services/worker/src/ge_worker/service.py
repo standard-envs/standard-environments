@@ -405,7 +405,9 @@ async def _wake_gateway(
     VM boots; best-effort, since the agent's own first call waits out a cold start."""
     try:
         async with httpx.AsyncClient(timeout=60.0, transport=transport) as client:
-            await client.get(f"{base_url.rstrip('/')}/healthz")
+            # Any path the service itself answers: Cloud Run's front takes `/healthz`
+            # on a run.app address and starts no instance (measured 2026-11-10).
+            await client.get(f"{base_url.rstrip('/')}/")
     except httpx.HTTPError as exc:
         logger.info("gateway wake-up did not answer: %s", type(exc).__name__)
 

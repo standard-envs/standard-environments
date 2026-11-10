@@ -274,7 +274,7 @@ refuses gcpbatch gateway runs at submit and at claim, naming this env key.
 ## 5. Size and cost
 
 The runtime proxy scales to zero (`runtime_min_instances`, 2026-11-10): the worker sends it
-one `/healthz` request when it launches a gateway job (`wake_gateway_at_launch`), minutes
+one request to `/` (Cloud Run's front answers `/healthz` on a run.app address itself and starts no instance) when it launches a gateway job (`wake_gateway_at_launch`), minutes
 before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
 start and the worker's control calls allow 10 s.
 

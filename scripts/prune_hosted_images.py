@@ -35,6 +35,9 @@ _MANIFEST_TYPES = (
     "application/vnd.docker.distribution.manifest.v2+json",
 )
 
+#: gcloud's last line when the version is deleted although the command exits non-zero.
+_DONE_ANYWAY = ("Permission denied on operation ", "Requested entity was not found")
+
 
 def builds(versions: Iterable[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
     """The versions a release build tagged, newest first."""
@@ -130,7 +133,9 @@ def delete(package: str, digest: str) -> str | None:
     )
     if done.returncode == 0:
         return None
-    return (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
+    line = (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
+    # Accepted but its operation unreadable by this login, or gone with its index.
+    return None if any(done_anyway in line for done_anyway in _DONE_ANYWAY) else line
 
 
 def prune(
