@@ -79,3 +79,9 @@ variable "logical_decoding_enabled" {
   type        = bool
   default     = false
 }
+
+variable "private_network" {
+  description = "VPC the instance also takes a private address on, or null for public only; adding it restarts the instance."
+  type        = string
+  default     = null
+}

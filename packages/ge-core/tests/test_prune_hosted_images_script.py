@@ -1,0 +1,124 @@
+"""The hosted image pruner: exact packages, newest builds kept, their children held."""
+
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
+
+
+def _load():
+    """Import the script the way the workflow runs it, from `scripts/`."""
+    sys.path.insert(0, str(SCRIPTS))
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "prune_hosted_images", SCRIPTS / "prune_hosted_images.py"
+        )
+        module = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(module)
+        return module
+    finally:
+        sys.path.remove(str(SCRIPTS))
+
+
+def _version(digest: str, minute: int, tag: str | None = None) -> dict:
+    """One registry listing row, in the shape `gcloud ... images list` prints."""
+    return {
+        "version": f"sha256:{digest}",
+        "createTime": f"2026-11-10T21:{minute:02d}:04.860991Z",
+        "tags": [f"sha-{tag}"] if tag else [],
+        "package": "us-east1-docker.pkg.dev/p/ge/web",
+    }
+
+
+def _build(name: str, minute: int) -> list[dict]:
+    """A release build as buildx pushes it: image, attestation, tagged index."""
+    return [
+        _version(f"{name}-image", minute),
+        _version(f"{name}-attestation", minute),
+        _version(f"{name}-index", minute + 1, tag=name),
+    ]
+
+
+def _children(digest: str) -> list[str]:
+    """The index reader the tests stand in for the registry's manifest API."""
+    name = digest.removeprefix("sha256:").removesuffix("-index")
+    return [f"sha256:{name}-image", f"sha256:{name}-attestation"]
+
+
+def test_everything_older_than_the_two_newest_builds_goes_parents_first() -> None:
+    module = _load()
+    versions = [*_build("a", 1), *_build("b", 10), *_build("c", 20), *_build("d", 30)]
+
+    gone = module.superseded(versions, _children)
+
+    assert gone[:2] == ["sha256:a-index", "sha256:b-index"]
+    assert sorted(gone) == sorted(
+        f"sha256:{n}-{part}" for n in "ab" for part in ("image", "attestation", "index")
+    )
+
+
+def test_an_old_image_a_kept_index_still_names_stays() -> None:
+    """An unchanged image keeps its digest, so a kept index can name an old one."""
+    module = _load()
+    versions = [*_build("a", 1), *_build("c", 20), *_build("d", 30)]
+
+    def children(digest: str) -> list[str]:
+        """Build `c` reuses build `a`'s image."""
+        if digest == "sha256:c-index":
+            return ["sha256:a-image", "sha256:c-attestation"]
+        return _children(digest)
+
+    gone = module.superseded(versions, children)
+
+    assert "sha256:a-image" not in gone
+    assert "sha256:a-index" in gone
+
+
+def test_fewer_builds_than_the_keep_count_deletes_nothing() -> None:
+    module = _load()
+    assert module.superseded([*_build("a", 1)], _children) == []
+
+
+def test_an_untagged_version_alone_is_never_a_build() -> None:
+    """A version with no build tag never counts toward the kept builds."""
+    module = _load()
+    versions = [_version("loose", 50), *_build("a", 1), *_build("b", 10)]
+    assert module.builds(versions) == [versions[6], versions[3]]
+    assert module.superseded(versions, _children) == []
+
+
+def test_only_the_exact_package_is_listed(monkeypatch) -> None:
+    """`web` must never reach `webbench-*`: the listing keeps the package asked."""
+    module = _load()
+    rows = [
+        {**_version("x", 1), "package": "r/ge/web"},
+        {**_version("y", 1), "package": "r/ge/webbench-wb-deskops"},
+    ]
+    monkeypatch.setattr(module, "_gcloud", lambda *args: __import__("json").dumps(rows))
+    assert [v["version"] for v in module.list_versions("r/ge/web")] == ["sha256:x"]
+
+
+def test_every_hosted_image_row_is_pruned_by_default() -> None:
+    """Parity: a new row in `IMAGES` is pruned with no edit here."""
+    module = _load()
+    seen: list[str] = []
+    module.list_versions = lambda package: seen.append(package) or []
+    assert module.main([]) == 0
+    assert sorted(p.rsplit("/", 1)[1] for p in seen) == sorted(
+        image.repository for image in module.IMAGES.values()
+    )
+
+
+def test_deploy_prunes_only_after_a_release_landed() -> None:
+    """A paused or failed release must not delete the image a VM still names."""
+    import yaml
+
+    workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"
+    job = yaml.safe_load(workflow.read_text())["jobs"]["prune"]
+    assert "apply" in job["needs"]
+    assert "needs.apply.result == 'success'" in job["if"]
+    assert "scripts/prune_hosted_images.py --delete" in job["steps"][-1]["run"]

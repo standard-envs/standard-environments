@@ -393,6 +393,29 @@ _DOCKER_DAEMON_FAILURE = (
 )
 
 
+#: Wake requests still in flight; held so the loop does not drop them mid-request.
+_GATEWAY_WAKES: set[asyncio.Task[None]] = set()
+
+
+async def _wake_gateway(
+    base_url: str, transport: httpx.AsyncBaseTransport | None = None
+) -> None:
+    """Send the lane's gateway one request so a service scaled to zero starts while the
+    VM boots; best-effort, since the agent's own first call waits out a cold start."""
+    try:
+        async with httpx.AsyncClient(timeout=60.0, transport=transport) as client:
+            await client.get(f"{base_url.rstrip('/')}/healthz")
+    except httpx.HTTPError as exc:
+        logger.info("gateway wake-up did not answer: %s", type(exc).__name__)
+
+
+def wake_gateway_at_launch(base_url: str) -> None:
+    """Start one wake-up request for *base_url* without holding the launch."""
+    task = asyncio.get_running_loop().create_task(_wake_gateway(base_url))
+    _GATEWAY_WAKES.add(task)
+    task.add_done_callback(_GATEWAY_WAKES.discard)
+
+
 def _reject_untrusted_artifact(_value: str) -> str:
     raise ValueError("exact terminal scrubber is unavailable")
 
@@ -920,7 +943,9 @@ class JobService:
         if current_gateway:
             lane_url = meter.runtime_base_url_for(job.environment)
             if lane_url:
-                return replace(runtime, base_url=validated_runtime_base_url(lane_url))
+                lane_url = validated_runtime_base_url(lane_url)
+                wake_gateway_at_launch(lane_url)
+                return replace(runtime, base_url=lane_url)
         elif job.environment != RunnerEnvironment.DOCKER.value:
             unreachable = meter.unreachable_gateway_host(runtime.base_url)
             if unreachable is not None:

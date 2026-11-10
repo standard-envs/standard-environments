@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 
 from ge_api.db import cloud_sql, session
-from ge_api.settings import ApiSettings
+from ge_api.settings import ApiSettings, get_api_settings
 
 #: What the root `.env` carries on a shared-mode checkout (`.env.local.example`).
 RUNTIME_URL = "postgresql+asyncpg://ge-dev-runtime%40general-envs-poc-20260824.iam@/ge"
@@ -62,11 +62,43 @@ async def test_an_instance_in_env_connects_in_process_as_the_urls_iam_user(
                 },
             )
         ]
-        assert made == {"credentials": "creds", "refresh_strategy": "lazy"}
+        assert made == {
+            "credentials": "creds",
+            "refresh_strategy": "lazy",
+            "ip_type": "public",
+        }
         assert engine.url.database == "ge"
     finally:
         await session.dispose_engine()
     assert fake.closed
+
+
+async def test_every_connection_dials_the_address_type_env_names(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """On the instance's own network `private` keeps the traffic off the internet;
+    the engine, a lease and LISTEN all build this one creator."""
+    made: dict[str, Any] = {}
+
+    async def create(**kwargs: Any) -> _FakeConnector:
+        made.update(kwargs)
+        return _FakeConnector()
+
+    monkeypatch.setattr(cloud_sql, "create_async_connector", create)
+    monkeypatch.setattr(cloud_sql.CloudSqlCreator, "_credentials", lambda self: "creds")
+    monkeypatch.setenv("GE_API_CLOUD_SQL_IP_TYPE", "private")
+    get_api_settings.cache_clear()
+    try:
+        await cloud_sql.connect_one(RUNTIME_URL, instance=INSTANCE)
+    finally:
+        monkeypatch.delenv("GE_API_CLOUD_SQL_IP_TYPE")
+        get_api_settings.cache_clear()
+    assert made["ip_type"] == "private"
+
+
+def test_an_unknown_address_type_is_refused() -> None:
+    with pytest.raises(ValueError, match="cloud_sql_ip_type"):
+        ApiSettings(cloud_sql_ip_type="psc")  # type: ignore[arg-type]
 
 
 async def test_without_an_instance_the_url_is_used_as_is() -> None:

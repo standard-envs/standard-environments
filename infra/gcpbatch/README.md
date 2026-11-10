@@ -75,8 +75,10 @@ The runtime builds an inline instance policy per job from:
 - `GE_GCPBATCH__MACHINE_TYPE` (default `e2-standard-4`), overridable per job via
   `sandbox.machine_type`.
 - `GE_GCPBATCH__PROVISIONING_MODEL=STANDARD|SPOT`, overridable per job via
-  `sandbox.provisioning_model`. Spot draws on the `PREEMPTIBLE_CPUS` regional quota (0 on a
-  fresh project — request it first); a preempted phase is re-run from scratch.
+  `sandbox.provisioning_model`. The code default is `STANDARD`; the hosted deployment sets
+  `SPOT` (`infra/main-vm/env.example`, 2026-11-10). Spot draws on the `PREEMPTIBLE_CPUS`
+  regional quota (0 on a fresh project — request it first; 5,000 per batch region here); a
+  preempted phase is re-run from scratch, up to twice.
 - `GE_GCPBATCH__FALLBACK_MACHINE_TYPE` with `GE_GCPBATCH__PLACEMENT_TIMEOUT_SECONDS`
   (default 600): a SCHEDULED phase whose Batch events report
   `RESOURCE_POOL_EXHAUSTED`, or that outlives the timeout, is cancelled and recreated once

@@ -321,3 +321,20 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
+
+  prune:
+    # After a release lands, each hosted image keeps its two newest builds (the release and
+    # the one before it). Beast's own registry login deletes; the deployer account cannot.
+    needs: [pending, apply]
+    if: always() && needs.apply.result == 'success'
+    runs-on: [self-hosted, beast]
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.pending.outputs.commit }}
+          persist-credentials: false
+      - name: Delete superseded builds of the hosted images
+        run: |
+          uv run python scripts/prune_hosted_images.py --delete \
+            || echo "::warning title=Old images not pruned::the next release retries"

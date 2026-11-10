@@ -200,7 +200,9 @@ connection while it waits. Cloud SQL latency will differ from these local runs.
 - **What concurrency changes:** how fast work finishes, not what it costs. VMs exist only during
   a run, so 2,800 jobs cost about $220 at 1,000 VMs in one hour or at 25 VMs in 40 hours.
 - **Cheaper machines:** at list price Spot saves 40%, `e2-standard-4` saves 31%, and both save 59%.
-  A preempted Spot trial reruns, and today's fleet is all on demand.
+  A preempted Spot trial reruns. The deployment runs Spot by default since 2026-11-10
+  (`GE_GCPBATCH__PROVISIONING_MODEL=SPOT` in the main VM's environment); the November
+  figures above are from the on-demand fleet.
 - **Charging:** `compute_markups` holds a multiplier of 2.0 from 2026-08-01, and nothing is charged yet.
 - **Always on:** networking, Cloud SQL, Artifact Registry, Cloud Storage and the control-plane VMs
   came to $318 over the last 14 days, about $23 a day before credits, with or without runs.

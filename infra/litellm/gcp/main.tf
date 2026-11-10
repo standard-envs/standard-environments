@@ -356,7 +356,7 @@ resource "google_cloud_run_v2_service" "runtime_proxy" {
     timeout                          = "900s"
     max_instance_request_concurrency = 80
     scaling {
-      min_instance_count = var.min_instances
+      min_instance_count = var.runtime_min_instances
       max_instance_count = var.max_instances
     }
 

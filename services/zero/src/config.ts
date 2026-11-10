@@ -1,5 +1,12 @@
 import {dirname} from 'node:path';
 
+/** The instance address to dial: private only when the environment says so. */
+export function cloudSqlIpType(env: NodeJS.ProcessEnv): 'PUBLIC' | 'PRIVATE' {
+  const value = (env.GE_API_CLOUD_SQL_IP_TYPE ?? 'public').toLowerCase();
+  if (value !== 'public' && value !== 'private') throw new Error('GE_API_CLOUD_SQL_IP_TYPE must be public or private');
+  return value === 'private' ? 'PRIVATE' : 'PUBLIC';
+}
+
 /** Configure the private connector socket for the pinned PostgreSQL driver's environment parser. */
 export function cloudSqlEnvironment(socketDirectory: string, user: string, database: string): NodeJS.ProcessEnv {
   const url = new URL(`postgresql:///${encodeURIComponent(database)}`);
