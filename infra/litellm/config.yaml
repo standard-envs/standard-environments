@@ -43,6 +43,7 @@ model_list:
       model: deepseek/*
       api_key: ge-no-key
       allowed_openai_params: [reasoning_effort]
+      additional_drop_params: [response_format]
 
 general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY

@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 import httpx
 import pytest
+import yaml
 from pydantic import SecretStr
 
 from ge_core.adapters.litellm_proxy import LiteLlmProxyClient
@@ -16,9 +17,11 @@ from ge_core.adapters.litellm_route_lifecycle import LiteLlmRouteLifecycle
 from ge_core.adapters.local_secrets import LocalFileSecretStore
 from ge_core.models.credential import CredentialProvider
 from ge_core.models.model_providers import own_key_gateway_providers
+from ge_core.models.provider_upstreams import provider_upstream
 from ge_core.models.saved_key_routes import (
     REVOKED_CREDENTIAL_VALUE,
     SAVED_KEY_CREDENTIAL_PREFIX,
+    SAVED_KEY_ENTRY_PREFIX,
     SAVED_KEY_NAME_PATTERN,
     saved_key_credential_name,
     saved_key_name,
@@ -116,6 +119,33 @@ def test_a_saved_key_is_served_by_its_providers_catch_all(
     assert route.entry == entry
 
 
+def test_each_catch_all_in_the_gateway_config_follows_its_providers_row() -> None:
+    """The config holds no key and drops what the provider's row says it refuses,
+    as a task's entry does, so the SE key path keeps parity with tasks."""
+    config = yaml.safe_load(
+        (Path(__file__).parents[3] / "infra/litellm/config.yaml").read_text()
+    )
+    entries = {
+        item["model_name"]: item["litellm_params"]
+        for item in config["model_list"]
+        if item["model_name"].startswith(SAVED_KEY_ENTRY_PREFIX)
+    }
+    wanted: dict[str, dict] = {}
+    for provider in saved_key_providers():
+        route = saved_key_route(uuid4(), provider)
+        assert route is not None
+        upstream = provider_upstream(provider)
+        assert upstream is not None
+        params = {"model": f"{route.litellm_provider}/*", "api_key": "ge-no-key"}
+        if upstream.gateway_drop_params:
+            params["additional_drop_params"] = list(upstream.gateway_drop_params)
+        wanted.setdefault(f"{route.entry}/*", params)
+    assert {
+        name: {k: v for k, v in params.items() if k != "allowed_openai_params"}
+        for name, params in entries.items()
+    } == wanted
+
+
 async def test_holding_stores_the_key_base_and_entry_on_the_credential(
     tmp_path: Path,
 ) -> None:
@@ -208,7 +238,7 @@ async def test_minting_names_the_owner_and_never_sends_the_key(
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
         token_id = await _lifecycle(http, tmp_path).mint_se_key(
-            prefix="ge-sk-0123456789ab", bearer=bearer, user_id="user-a", days=days
+            prefix="0123456789ab", bearer=bearer, user_id="user-a", days=days
         )
 
     assert token_id == "hashed-token"
@@ -216,10 +246,10 @@ async def test_minting_names_the_owner_and_never_sends_the_key(
     assert (seen[0][0], seen[0][1]) == ("POST", "/key/generate")
     assert body["key"] == bearer
     assert body["models"] == []
-    assert body["key_alias"] == "ge-se-ge-sk-0123456789ab"
+    assert body["key_alias"] == "ge-se-0123456789ab"
     assert body["metadata"] == {
         "ge_user_id": "user-a",
-        "ge_se_key": "ge-sk-0123456789ab",
+        "ge_se_key": "0123456789ab",
     }
     assert {k: body[k] for k in ("duration",) if k in body} == duration
     assert SE_KEY not in json.dumps(body)
