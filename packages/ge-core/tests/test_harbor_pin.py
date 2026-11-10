@@ -775,6 +775,8 @@ def test_the_pinned_rewardkit_installs_the_digest_checked_artifact(
 
     monkeypatch.setattr(judge_minimum.urllib.request, "urlopen", serve)
     monkeypatch.setattr(judge_minimum.platform, "machine", lambda: machine)
+    # The pinned artifacts are Linux builds and the grader is Linux, whatever runs this.
+    monkeypatch.setattr(judge_minimum.platform, "system", lambda: "Linux")
     monkeypatch.setattr(judge_minimum, "_FAILED", {})
     stale = _codex_cli(tmp_path / "bin", "0.150.1")
     monkeypatch.setenv("PATH", f"{stale}:/usr/bin:/bin")
