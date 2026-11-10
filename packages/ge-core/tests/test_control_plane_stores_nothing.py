@@ -18,7 +18,7 @@ ROOTS = (
     "services/worker/src/ge_worker",
     "packages/ge-core/src/ge_core",
 )
-HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH"})
+HOSTS = frozenset({"EH", "BH", "DT", "CONFIG", "SCRATCH", "DERIVED"})
 GUARDED_ATTRIBUTES = frozenset(
     {
         "bundle_root",
