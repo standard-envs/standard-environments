@@ -272,7 +272,7 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests take the bridge's default upload bound, 256 MiB plus 1 MiB, and the API sets none. The API repeats the per-user limit after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API; the upload deadlines below still apply. The API repeats the per-user limit after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis, Skill2Env source and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader (429). FastAPI still
 authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB

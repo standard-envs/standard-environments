@@ -629,6 +629,10 @@ async def upload_video(
         async for chunk in chunks:
             yield counted(chunk)
 
+    # A body past `size` can leave its first `size` bytes stored (review finding), as
+    # `stream_into` ends the reader cleanly when the producer raises. Only a hand-made
+    # request does that (the editor sends `file.size`), the object gets no row so
+    # nothing reads it, and the fix belongs in `stream_into`, shared with bundles.
     try:
         stored = await stream_into(
             lambda reader: storage.put_stream(

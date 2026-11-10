@@ -719,3 +719,25 @@ it("bounds docs image uploads on every bridge while permitting the full request 
     expect((await lane(limit + 1, true)).status).toBe(413);
   }
 });
+
+it("passes a docs video upload of any declared size on every bridge", /** Check that no bridge caps a video below the API's own size count. */ async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded upload. */ async (_url, init) => {
+    await new Response(init?.body).arrayBuffer();
+    return new Response("{}", { status: 201 });
+  });
+  const path = ["docs", "videos"];
+  // Only the declared length is checked up front, so no body of that size is built here.
+  /** Build a video upload that declares *bytes* bytes. */
+  const make = (bytes: number) => new Request(`https://ge.test/api/ge/docs/videos?size=${bytes}`, {
+    method: "POST", headers: { origin: configuration.origin, "content-length": String(bytes) }, body: "x",
+  });
+  const lanes = [
+    /** Forward with a presented API key. */
+    (bytes: number) => forwardApiKeyRequest(make(bytes), path, configuration, "ge-sk-0123456789ab.secret", fetcher),
+    /** Forward with the browser session token. */
+    (bytes: number) => forwardAuthenticatedRequest(make(bytes), path, configuration, "token", fetcher),
+    /** Forward with a local development identity. */
+    (bytes: number) => forwardDevHeaderRequest(make(bytes), path, configuration, "dev-user", fetcher),
+  ];
+  for (const lane of lanes) expect((await lane(4 * 1024 ** 3)).status).toBe(201);
+});

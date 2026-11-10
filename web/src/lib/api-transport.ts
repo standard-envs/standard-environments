@@ -254,6 +254,8 @@ function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
   if (request.method === "POST" && route === "harnesses/versions") return 32 * 1024 * 1024;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
+  // Videos have no size cap (owner's call); the API refuses a body unlike its declared `size`.
+  if (request.method === "POST" && route === "docs/videos") return Number.POSITIVE_INFINITY;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }

@@ -150,8 +150,8 @@ Video uploads use the same operator check and per-user upload slot as images. `P
 web bridge forwards the body chunked, with no Content-Length. When the first 12 bytes are not an
 MP4 `ftyp` box or a WebM EBML header it answers 422 and stores nothing; otherwise it streams the
 body into the shared CAS without holding it whole, and a body longer or shorter than `size` is
-refused with 422 and leaves no row. The API sets no size limit; the
-web bridge applies its default upload bound, the bundle limit of 256 MiB plus 1 MiB. A video is
+refused with 422 and leaves no row. Neither the API nor the web bridge sets a size limit; the
+bridge's upload deadlines (60 seconds with nothing sent, 15 minutes in all) still apply. A video is
 recorded as a `DocImage` row with a `video/mp4` or `video/webm` content type. A `video` block must name `/api/ge/docs/videos/<sha256>` and an
 `image` block the image route; either naming the other's route is refused. `GET
 /docs/videos/{sha256}` authorizes as image reads do, answers one `Range` header with 206 and

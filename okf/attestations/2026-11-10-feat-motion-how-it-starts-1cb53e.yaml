@@ -75,3 +75,24 @@
   status: pass
   method: "Read the sentence against store_seed_media in docs_seed.py and test_update_names_a_guide_video_with_no_checked_in_file. The rest of the note was not re-read."
   details: "Review fix: guide media with neither a DocImage row nor a checked-in file is refused with its digest."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:57:09Z"
+  kind: reread
+  status: pass
+  method: "Read the video upload sentence in in-app-docs.md and the bridge-limit paragraph in workos-auth-foundation.md against uploadBodyLimit and the upload deadline timers in web/src/lib/api-transport.ts and the new api-transport.test.ts case; the rest of both notes was not re-read."
+  details: "Review round three (OpenCodeReview): documentation video uploads no longer take the web bridge's 256 MiB plus 1 MiB default bound; no bridge lane or the API sets a size limit, and the bridge's 60-second idle and 15-minute upload deadlines still apply."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:57:09Z"
+  kind: reread
+  status: pass
+  method: "Read the video upload sentence in in-app-docs.md and the bridge-limit paragraph in workos-auth-foundation.md against uploadBodyLimit and the upload deadline timers in web/src/lib/api-transport.ts and the new api-transport.test.ts case; the rest of both notes was not re-read."
+  details: "Review round three (OpenCodeReview): documentation video uploads no longer take the web bridge's 256 MiB plus 1 MiB default bound; no bridge lane or the API sets a size limit, and the bridge's 60-second idle and 15-minute upload deadlines still apply."
+- note: "okf/architectures/live-events.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:58:57Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for upload, body, 413, maxBody, limit, docs/videos and docs/images; it makes no claim about upload body bounds. The note's live-event and stream sections were not re-read."
+  details: "Named by the impact check only because web/src/lib/api-transport.ts and its test changed: documentation video POSTs now carry no bridge body bound; nothing this note describes changed."

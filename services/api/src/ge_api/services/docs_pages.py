@@ -228,6 +228,9 @@ async def validate_snapshot(
 
 async def validate_images(session: AsyncSession, blocks: list[dict[str, Any]]) -> None:
     """Require uploaded metadata for every validated image or video reference."""
+    # Digests only, not stored kinds (review finding): the video route admits only
+    # MP4/WebM and a block must name its own kind's route, so a mismatch needs a
+    # hand-built URL; refusing it on save would be a new rule, the owner's call.
     digests = {sha for block in walk_blocks(blocks) if (sha := media_digest(block))}
     if digests:
         uploaded = set(

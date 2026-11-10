@@ -43,8 +43,8 @@ async function isRevisionConflict(error: unknown, pageId: string, baseRevisionId
 function DocsImagePanel({ blockId }: FilePanelProps) {
   const components = useComponentsContext()!;
   const [loading, setLoading] = useState(false);
-  const [tab, setTab] = useState("Upload image");
-  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload image" tabs={[{ name: "Upload image", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
+  const [tab, setTab] = useState("Upload");
+  return <components.FilePanel.Root className="bn-panel" loading={loading} openTab={tab} setOpenTab={setTab} defaultOpenTab="Upload" tabs={[{ name: "Upload", tabPanel: <UploadTab blockId={blockId} setLoading={setLoading} /> }]} />;
 }
 
 /** Guard both browser exits and internal anchor navigation while edits are unsaved. */
