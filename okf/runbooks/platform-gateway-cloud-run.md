@@ -278,7 +278,7 @@ one `/healthz` request when it launches a gateway job (`wake_gateway_at_launch`)
 before the agent's first call. LiteLLM keeps one instance, because it takes about 60 s to
 start and the worker's control calls allow 10 s.
 
-Idle: one warm instance with CPU billed only while serving, plus `db-f1-micro`,
+Idle: LiteLLM's one warm instance with CPU billed only while serving (the proxy at zero), plus `db-f1-micro`,
 about $15 a month. Raise `max_instances` for large benchmarks; the database is
 the ceiling and can be resized in place (`sql_tier`). Cloud SQL's smallest
 instance takes roughly 25 connections per LiteLLM instance; watch

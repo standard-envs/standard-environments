@@ -3,8 +3,11 @@
 One pass per row of `build_hosted_image.IMAGES`, by exact package name: the registry's
 own cleanup policy matches by prefix, so `web` would take every `webbench-*` task image.
 
+Everything older than the kept builds goes, whatever its tag: the owner keeps two builds
+per image and nothing else (2026-11-10). A release names its own build with `--release`.
+
     uv run python scripts/prune_hosted_images.py            # prints what would go
-    uv run python scripts/prune_hosted_images.py --delete
+    uv run python scripts/prune_hosted_images.py --delete --release sha-<commit>
 """
 
 from __future__ import annotations
@@ -24,9 +27,12 @@ from build_hosted_image import DEFAULT_REGISTRY, IMAGES
 KEEP_BUILDS = 2
 #: A release build's tag, `sha-<commit>` (`build-images.yml`).
 BUILD_TAG_PREFIX = "sha-"
-_INDEX_TYPES = (
+#: Asked for together: a kept build may be an index or one plain image.
+_MANIFEST_TYPES = (
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.list.v2+json",
+    "application/vnd.oci.image.manifest.v1+json",
+    "application/vnd.docker.distribution.manifest.v2+json",
 )
 
 
@@ -44,16 +50,19 @@ def superseded(
     versions: Sequence[Mapping[str, Any]],
     children: Callable[[str], Iterable[str]],
     keep: int = KEEP_BUILDS,
+    release: str | None = None,
 ) -> list[str]:
-    """The digests to delete, parents first: every version older than the oldest kept
-    build, less whatever a kept build's index names (*children* of its digest)."""
-    kept = builds(versions)[:keep]
-    if len(kept) < keep:
+    """The digests to delete, parents first: every version older than the oldest of the
+    *keep* newest builds, less the build tagged *release* and what kept indexes name."""
+    newest = builds(versions)[:keep]
+    if len(newest) < keep:
         return []
+    # A rollback releases an older build; the VM pins it by digest, so it stays.
+    kept = [*newest, *(v for v in versions if release in v.get("tags", ()))]
     held = {v["version"] for v in kept}
     for build in kept:
         held.update(children(build["version"]))
-    oldest = min(v["createTime"] for v in kept)
+    oldest = min(v["createTime"] for v in newest)
     gone = [
         v for v in versions if v["createTime"] < oldest and v["version"] not in held
     ]
@@ -93,7 +102,7 @@ def index_children(package: str, token: str) -> Callable[[str], list[str]]:
             f"https://{host}/v2/{path}/manifests/{digest}",
             headers={
                 "Authorization": f"Bearer {token}",
-                "Accept": ", ".join(_INDEX_TYPES),
+                "Accept": ", ".join(_MANIFEST_TYPES),
             },
         )
         with urllib.request.urlopen(request, timeout=60) as response:
@@ -119,14 +128,18 @@ def delete(package: str, digest: str) -> str | None:
         capture_output=True,
         text=True,
     )
-    return None if done.returncode == 0 else done.stderr.strip().splitlines()[-1]
+    if done.returncode == 0:
+        return None
+    return (done.stderr.strip().splitlines() or [f"exit {done.returncode}"])[-1]
 
 
-def prune(package: str, token: str, keep: int, workers: int) -> tuple[int, list[str]]:
+def prune(
+    package: str, token: str, keep: int, workers: int, release: str | None = None
+) -> tuple[int, list[str]]:
     """Delete *package*'s superseded versions; returns how many were tried and the
     registry's refusals."""
     versions = list_versions(package)
-    gone = superseded(versions, index_children(package, token), keep)
+    gone = superseded(versions, index_children(package, token), keep, release)
     tagged = {v["version"] for v in versions if v.get("tags")}
     failures: list[str | None] = []
     with ThreadPoolExecutor(workers) as pool:
@@ -146,6 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--registry", default=DEFAULT_REGISTRY)
     parser.add_argument("--keep", type=int, default=KEEP_BUILDS)
     parser.add_argument("--delete", action="store_true")
+    parser.add_argument("--release", help="the released build's tag, always kept")
     parser.add_argument("--workers", type=int, default=8)
     args = parser.parse_args(argv)
     unknown = sorted(set(args.images) - set(IMAGES))
@@ -158,10 +172,18 @@ def main(argv: list[str] | None = None) -> int:
         if not args.delete:
             # A dry pass does not read the kept indexes, so it may count their children.
             versions = list_versions(package)
-            gone = superseded(versions, lambda _digest: (), args.keep)
+            gone = superseded(versions, lambda _digest: (), args.keep, args.release)
             print(f"{name}: {len(versions)} versions, up to {len(gone)} to delete")
             continue
-        tried, failures = prune(package, token, args.keep, args.workers)
+        try:
+            tried, failures = prune(
+                package, token, args.keep, args.workers, args.release
+            )
+        except (OSError, subprocess.CalledProcessError) as exc:
+            # An image whose listing or index cannot be read loses nothing; the rest go on.
+            print(f"{name}: not pruned: {type(exc).__name__}: {exc}", file=sys.stderr)
+            refused += 1
+            continue
         print(f"{name}: deleted {tried - len(failures)} of {tried}")
         for line in sorted(set(failures))[:5]:
             print(f"  refused: {line}", file=sys.stderr)

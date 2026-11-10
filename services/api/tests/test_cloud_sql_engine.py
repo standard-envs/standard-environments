@@ -97,6 +97,7 @@ async def test_every_connection_dials_the_address_type_env_names(
 
 
 def test_an_unknown_address_type_is_refused() -> None:
+    """Only the two address types the instance has are accepted."""
     with pytest.raises(ValueError, match="cloud_sql_ip_type"):
         ApiSettings(cloud_sql_ip_type="psc")  # type: ignore[arg-type]
 

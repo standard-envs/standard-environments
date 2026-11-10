@@ -393,8 +393,9 @@ _DOCKER_DAEMON_FAILURE = (
 )
 
 
-#: Wake requests still in flight; held so the loop does not drop them mid-request.
-_GATEWAY_WAKES: set[asyncio.Task[None]] = set()
+#: Wake requests in flight by address: held so the loop keeps them, and so a job's agent
+#: and judge routes send one between them.
+_GATEWAY_WAKES: dict[str, asyncio.Task[None]] = {}
 
 
 async def _wake_gateway(
@@ -410,10 +411,13 @@ async def _wake_gateway(
 
 
 def wake_gateway_at_launch(base_url: str) -> None:
-    """Start one wake-up request for *base_url* without holding the launch."""
+    """Start one wake-up request for *base_url* without holding the launch; a second
+    ask while one is in flight sends nothing."""
+    if base_url in _GATEWAY_WAKES:
+        return
     task = asyncio.get_running_loop().create_task(_wake_gateway(base_url))
-    _GATEWAY_WAKES.add(task)
-    task.add_done_callback(_GATEWAY_WAKES.discard)
+    _GATEWAY_WAKES[base_url] = task
+    task.add_done_callback(lambda _done: _GATEWAY_WAKES.pop(base_url, None))
 
 
 def _reject_untrusted_artifact(_value: str) -> str:

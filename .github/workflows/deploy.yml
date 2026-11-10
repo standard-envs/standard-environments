@@ -329,6 +329,8 @@ jobs:
     if: always() && needs.apply.result == 'success'
     runs-on: [self-hosted, beast]
     timeout-minutes: 15
+    env:
+      COMMIT: ${{ needs.pending.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -336,5 +338,8 @@ jobs:
           persist-credentials: false
       - name: Delete superseded builds of the hosted images
         run: |
-          uv run python scripts/prune_hosted_images.py --delete \
+          # Not serialized with Build images: only versions older than two builds go, and
+          # the registry refuses a child a pushed index names, so a racing build is safe
+          # unless it reuses a byte-identical old image within this step's seconds.
+          uv run python scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}" \
             || echo "::warning title=Old images not pruned::the next release retries"

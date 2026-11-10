@@ -122,3 +122,49 @@ def test_deploy_prunes_only_after_a_release_landed() -> None:
     assert "apply" in job["needs"]
     assert "needs.apply.result == 'success'" in job["if"]
     assert "scripts/prune_hosted_images.py --delete" in job["steps"][-1]["run"]
+
+
+def test_a_rolled_back_release_keeps_its_older_build() -> None:
+    """Review: Deploy can release an older commit, and the VM pins that digest."""
+    module = _load()
+    versions = [*_build("a", 1), *_build("b", 10), *_build("c", 20), *_build("d", 30)]
+
+    gone = module.superseded(versions, _children, release="sha-a")
+
+    assert not [digest for digest in gone if "a-" in digest]
+    assert "sha256:b-index" in gone
+
+
+def test_a_failed_delete_with_no_message_is_still_reported(monkeypatch) -> None:
+    """Review: a killed gcloud leaves stderr empty, which raised IndexError."""
+    import subprocess
+
+    module = _load()
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda command, **kwargs: subprocess.CompletedProcess(command, -9, "", ""),
+    )
+    assert module.delete("r/ge/web", "sha256:x") == "exit -9"
+
+
+def test_one_image_whose_index_cannot_be_read_does_not_stop_the_rest(
+    monkeypatch, capsys
+) -> None:
+    """Review: an HTTP error reading a kept index aborted every later image."""
+    module = _load()
+    seen: list[str] = []
+
+    def prune(package: str, *args: object) -> tuple[int, list[str]]:
+        """Fail the first image the way urllib does, then succeed."""
+        seen.append(package)
+        if len(seen) == 1:
+            raise OSError("HTTP Error 404")
+        return 3, []
+
+    monkeypatch.setattr(module, "_gcloud", lambda *args: "token")
+    monkeypatch.setattr(module, "prune", prune)
+
+    assert module.main(["--delete"]) == 1
+    assert len(seen) == len(module.IMAGES)
+    assert "not pruned: OSError" in capsys.readouterr().err

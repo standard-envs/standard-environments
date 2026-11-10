@@ -25,11 +25,18 @@ from ge_api.testing import (  # noqa: F401 -- re-exported as fixtures
 )
 
 
+class _Wakes(list[str]):
+    """The addresses a test's launches asked to wake, with the real starter beside them."""
+
+    real: object
+
+
 @pytest.fixture(autouse=True)
-def gateway_wakes(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+def gateway_wakes(monkeypatch: pytest.MonkeyPatch) -> _Wakes:
     """Keep launches off the network: record each gateway wake-up, send none."""
     from ge_worker import service
 
-    woken: list[str] = []
+    woken = _Wakes()
+    woken.real = service.wake_gateway_at_launch
     monkeypatch.setattr(service, "wake_gateway_at_launch", woken.append)
     return woken
