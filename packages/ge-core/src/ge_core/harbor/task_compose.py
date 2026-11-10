@@ -10,6 +10,7 @@ from ge_core.harbor.compose_networks import (
 )
 from ge_core.task_layout import (
     COMPOSE_FILES,
+    MAX_DECLARED_STEPS,
     MAX_STEP_COMPOSE_BYTES,
     STEP_COMPOSE_FILES,
     step_compose_files,
@@ -26,7 +27,8 @@ def validate_task_compose(root: TaskPath) -> None:
     if steps is None:
         if any(path for glob in STEP_COMPOSE_FILES for path in root.glob(glob)):
             raise ValueError(
-                "a task with a malformed step list may not ship a step Compose file"
+                "a task with a malformed step list or more than "
+                f"{MAX_DECLARED_STEPS} steps may not ship a step Compose file"
             )
         steps = ()
     for compose in (*COMPOSE_FILES, *steps):

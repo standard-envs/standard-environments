@@ -714,9 +714,8 @@ async def test_draft_seed_edit_revert_fork_and_gate_copy_no_bundle(
 
 @pytest.mark.parametrize("shape", ["plain", "apex", "source", "steps", "many-steps"])
 async def test_a_parse_view_parses_like_the_whole_tree(tmp_path, shape) -> None:
-    """`PARSE_FILES` drift guard: the skeleton view must parse as the tree does.
-
-    `many-steps` is a multi-step eval: 33 steps, the last graded by its own image."""
+    """`PARSE_FILES` drift guard: the skeleton view must parse as the tree does,
+    including `many-steps`, a 33-step eval whose last step has its own image."""
     from ge_api.services.bundles import (
         harbor_content_digest,
         harbor_content_digest_from_entries,

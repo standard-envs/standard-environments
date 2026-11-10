@@ -412,6 +412,18 @@ async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_stor
     assert read == {"one"}
 
 
+def test_a_task_past_the_step_limit_is_told_the_limit(tmp_path):
+    """257 well-formed steps are refused by name, not called a malformed list."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(257))
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
+    step = tmp_path / "steps" / "s0" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    with pytest.raises(TaskComposeRefused, match="more than 256 steps"):
+        parse_bundle(tmp_path)
+
+
 def test_a_task_past_32_steps_has_its_last_step_compose_checked(tmp_path):
     """Every declared step's Compose is read, so the 33rd step's is held to policy."""
     _task(tmp_path, DEALBENCH_NETWORKS)

@@ -41,3 +41,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named because bundle.py, task_layout.py, a test or run-submission.md changed. Searched each note for step_files, step Compose, steps/<name>/tests, 32 steps, MAX_STEP and declared step: no match except task-qa.md line 939 (pickers exclude undeclared step files), which still holds. The notes were not otherwise re-read."
+- note: "okf/architectures/conversion-import-boundary.md"
+  by: "claude/fix-step-file-cap"
+  at: "2026-11-10T14:37:54Z"
+  kind: reread
+  status: pass
+  method: "Read the Runnable Compose paragraph (line 89) against ge_core.task_layout.step_files, declared_step_names (MAX_DECLARED_STEPS = 256) and MAX_STEP_COMPOSE_BYTES; test_a_task_past_32_steps_has_its_last_step_compose_checked passes. The rest of the note was not re-read."
+  details: "Stored-bundle views keep the 64 KiB file bound and read every declared step up to 256; the 32-step bound it named is removed."
