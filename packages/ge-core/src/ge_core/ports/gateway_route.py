@@ -224,6 +224,8 @@ class LoginModelRegistration:
     cache_markers: bool = False
     #: The rule's points. None keeps the boolean's default pair.
     cache_control_injection_points: tuple[Mapping[str, object], ...] | None = None
+    #: Request fields the gateway drops on this entry; the provider refuses them.
+    drop_params: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         """Refuse an entry with a blank name or a price that is not a real number."""

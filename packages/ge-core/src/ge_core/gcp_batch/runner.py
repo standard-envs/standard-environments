@@ -201,6 +201,7 @@ def _build_spec(
         submitted_by=manifest.submitted_by,
         litellm_key=payload.litellm_key,
         gateway_runtime=payload.gateway_runtime,
+        judge_gateway_runtime=payload.judge_gateway_runtime,
         extra_env=dict(manifest.extra_env),
         credential=payload.credential,
         judge_credential=payload.judge_credential,

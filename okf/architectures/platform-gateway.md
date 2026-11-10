@@ -407,8 +407,8 @@ targets are bare ids, so the gateway row is marked `shared_with_openrouter`:
 `normalize_platform_gateway_model` keeps a bare `deepseek/<model>` on the
 platform route as OpenRouter's (its pre-460 meaning), while a DeepSeek key
 routes the same id through the native row. A platform-funded DeepSeek
-registration is therefore not selectable by bare id; none is wired. DeepSeek is
-run-surface only: a judge row also needs a `job_env` SQL shape and migration.
+registration is therefore not selectable by bare id; none is wired. A DeepSeek key
+judges like every other own-key provider (Own-key judges, below).
 `provider_sync.py` registers platform-funded rows the same way, skipping a model
 the row does not price.
 
@@ -709,6 +709,44 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   and OpenAI keys keep the live probe they had.
 - Google, xAI and Hugging Face get a row each once a live probe passes (principal, 2026-10-22).
 - **Plugin runs (2026-11-07).** A plugin run on an API key takes the own-key route, and only that route: a key of any provider with an upstream row reaches any CLI whose row takes a key, the CLI speaking its own protocol (`gateway_channel`, from the row's `api_key_env`) and the key's provider being the upstream, as for a job. The settings page saves such a pick by the roster's gateway selection id (`openai/gpt-6-luna`, or OpenRouter's bare id), and `plugin_runs.picked_model` reads it as a job does (`own_key_model`): the route's model is `<prefix>/<id>`, the run and its key use `<id>`. A CLI row's `gateway_files` (path under HOME to text with `{base_url}`) are written beside its env; Codex's is a named-provider `.codex/config.toml`, since its built-in provider sends a compaction item gateways reject (Harbor `codex.py`, harbor-patches#38). A deployment with no gateway, or user-funded routing off, refuses the run (`gateway_required`); a sign-in is the only plugin credential that stays direct. `freeze_gateway_route` prices it with `admit_own_key_price` (the job admission's own check) into `plugin_run_gateway_routes`, and the plugin worker calls `ensure_login_model` and `prepare` at launch and `release` at finish. Its key's only model is the CLI's own id, aliased to the login's entry, and a CLI row's `gateway_env` pins the CLI's other model settings to it. The stale-entry sweep treats an unreleased plugin route as in use while its current key's 16-day lifetime lasts, aged from `minted_at`, which each activation sets, so a conversation's old row with a fresh key still holds its entry. A plugin that declares roles has one route per role, keyed (run, role): each route's `route_id` (`role_route_id`) is the run's own id for the `default` role and an id derived from the run and the role otherwise, and the gateway names the key alias (`ge-job-<route_id>`), the secret and the revoke backoff by it, so two roles never share a key. Task QA conversations take the same route, keyed on the session and minted per generation (`okf/architectures/task-qa.md`). Activation honours the user-funded routing switch as job activation does, and prices a route again with `admit_own_key_price` when its frozen price is past the freshness limit or the credential's key was replaced since, rather than refusing it. Finish marks the route `ended_at` before it revokes. The worker's gateway reconcile (`_sweep_ended_plugin_routes`, beside the job-route sweep and under its per-tick cap) retries an ended route whose revoke failed. `PluginRunGatewayRoute` references are in the vault registry the orphan sweep and `migrate_secret_store` read; a route owns material only once `minted_at` is set (`_SECRET_OWNER_WRITTEN`), so an unminted route never blocks a migration. The reconcile revokes ended routes concurrently and on any gateway the lifecycle reaches, within the per-tick budget the job sweep leaves.
+- **Own-key judges (2026-11-09).** A judge on a saved API key goes through the gateway like
+  every other own-key spend, and its provider key never reaches a grader. The selector is one
+  namespace for every provider with an upstream row: `openai/byok/<harbor prefix>/<model>`
+  (`OWN_KEY_JUDGE_ROUTE_PATTERN`, `own_key_judge_row`). RewardKit calls it through
+  `OPENAI_BASE_URL`; `openai/` is the LiteLLM wrapper, so the gateway sees `byok/<prefix>/<model>`.
+  The worker freezes the route at launch, priced by `admit_own_key_price`, as a
+  `plugin_run_gateway_routes` row keyed `(job_id, "judge")`, then mints through
+  `activate_gateway`. The grader gets its own virtual key (`JobSpec.judge_gateway_runtime`,
+  `SecretPayload`, scrubbed like the agent's), whatever the agent runs on, so agent and judge
+  spend stay apart. The launch does not resolve the JUDGE binding into the grader's environment.
+  A task cannot name this deployment's gateway, so `local_runner` writes its host to Harbor's
+  `verifier.extra_allowed_hosts` for every judge that calls the gateway; Harbor merges it into a
+  verifier allowlist only, and public and offline verifiers keep their policy.
+  When the job ends the worker marks the route ended, and the reconcile that revokes plugin
+  keys revokes this one. Because the launch does this, fresh runs, retries, regrades, rounds
+  and added judges share one path. A new provider becomes a judge with no new selector, SQL
+  shape or migration once it has two rows: a `PROVIDER_UPSTREAMS` entry, which gives it an
+  own-key prefix, and a `MODEL_PROVIDERS` row that serves `ModelSurface.JUDGE` with a catalog
+  the picker can list. `test_every_row_the_gateway_can_call_is_offered_as_a_judge` fails when
+  a row gets the first without the second. Google has neither: it has no upstream entry, and
+  its row is run-only. While own-key routing is on, a judge named on its provider's own route with a key
+  (`openrouter/<vendor>/<model>`, `openai/cheaperinference/<model>`) is moved to that row's
+  `own_key_judge_prefix`. This happens at submit, and on a regrade for the judge and key it
+  inherits (`_judge_key_through_gateway`). Only an agent retry of a job stored with the old
+  selector keeps its direct key. Submit refuses a saved-key judge with no key, with another
+  provider's key, or when `GE_CHEAPERINFERENCE_BYOK_ENABLED` is off; a regrade refuses one
+  when no gateway is configured. `/judges/models` disables the
+  rows that have only this route while it is off, and a row lists only the kinds it takes.
+  CheaperInference's platform-billed row opens to a non-owner who holds a key of their own only
+  while own-key routing is on. With routing off, that key has no route to grade on, so the row
+  keeps the owner-only reason.
+- **Fields a provider refuses (2026-11-09).** `ProviderUpstream.gateway_drop_params` names
+  request fields the gateway removes from every call on that provider's entries, sent as the
+  entry's `additional_drop_params` and recorded on `gateway_login_models.drop_params`, so an
+  entry written earlier is rewritten at the login's next launch. DeepSeek drops
+  `response_format`: both models answer 400 to any `json_schema` format on `/v1` and `/beta`
+  (probes `2026-11-09-direct-key-judges/`), and a RewardKit prompt asks for JSON and its parser
+  reads plain text.
 
 ## Prompt caching (2026-10-18)
 

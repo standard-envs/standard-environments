@@ -29,6 +29,7 @@ import {
   useVault,
 } from "@/data/hooks";
 import {
+  credentialsForJudge,
   judgeConfigurationRefusal,
   judgeRouteRefusal,
   judgeTakesEffort,
@@ -84,13 +85,6 @@ function gatewayPickDelisted(
     gatewayPickPastPage(agent, target.providerModelId, target.gateway) &&
     confirmedDelisted.has(delistedTargetKey(target.harness, target.providerModelId))
   );
-}
-
-function credentialsForProvider(
-  credentials: readonly Credential[],
-  provider: string | undefined,
-): readonly Credential[] {
-  return credentials.filter((credential) => credential.provider === provider);
 }
 
 function initialTarget(agent: AgentRosterEntry): RunTargetSelection | null {
@@ -689,7 +683,13 @@ export function useRunSetupController(
         judgeEffort,
         judgeCredentialId,
       ) ??
-      judgeRouteRefusal(judgeSources, judgeBackend, roster, selectedTargets),
+      judgeRouteRefusal(
+        judgeSources,
+        judgeBackend,
+        roster,
+        selectedTargets,
+        judgeCredentialId,
+      ),
     [
       pickRefusal,
       endpoints,
@@ -787,15 +787,13 @@ export function useJudgeSetup(devUserId: string) {
     () => vault.resources.credentials ?? [],
     [vault.resources.credentials],
   );
-  const providerByJudge = useMemo(
-    () =>
-      new Map(catalogSources.map((source) => [source.id, source.credentialProvider])),
+  const sourceByJudge = useMemo(
+    () => new Map(catalogSources.map((source) => [source.id, source])),
     [catalogSources],
   );
   const providerJudgeCredentials = useMemo(
-    () =>
-      credentialsForProvider(judgeChoices, providerByJudge.get(judgeBackend)),
-    [judgeBackend, judgeChoices, providerByJudge],
+    () => credentialsForJudge(judgeChoices, sourceByJudge.get(judgeBackend)),
+    [judgeBackend, judgeChoices, sourceByJudge],
   );
   const usableJudgeCredentials = useMemo(
     () => providerJudgeCredentials.filter((credential) => credential.usable),
@@ -820,13 +818,13 @@ export function useJudgeSetup(devUserId: string) {
       setJudgeBackend(backend);
       setJudgeModel("");
       setJudgeEffort("");
-      const matches = credentialsForProvider(
+      const matches = credentialsForJudge(
         judgeChoices,
-        providerByJudge.get(backend),
+        sourceByJudge.get(backend),
       ).filter((credential) => credential.usable);
       setJudgeCredentialChoice(selectPreferredCredential(matches)?.id ?? null);
     },
-    [judgeChoices, providerByJudge],
+    [judgeChoices, sourceByJudge],
   );
   const pickJudgeModel = useCallback((model: string) => {
     setJudgeModel(model);
@@ -930,10 +928,7 @@ export function JudgeControls({
   const selectedJudgeModel = judgeModelChoices.find(
     (model) => model.slug === judgeModel,
   );
-  const judgeCredentialChoices = credentialsForProvider(
-    judgeChoices,
-    judgeSource?.credentialProvider,
-  );
+  const judgeCredentialChoices = credentialsForJudge(judgeChoices, judgeSource);
   const soleJudgeCredential = judgeCredentialChoices[0];
   const soleUsableCredentialIsSelected =
     judgeCredentialChoices.length === 1 &&

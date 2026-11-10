@@ -47,6 +47,8 @@ TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement", "
 #: The one role a plugin with no `[[roles]]` runs in: its single pick, kept in
 #: `plugin_settings`, with the gateway route a run froze for it.
 DEFAULT_ROLE = "default"
+#: A job's grader, when its judge spends a saved API key on the gateway.
+JUDGE_ROLE = "judge"
 
 
 def role_route_id(run_id: UUID, role: str) -> UUID:

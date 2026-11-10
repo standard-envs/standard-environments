@@ -312,6 +312,27 @@ describe("fetchJudgeCatalog", () => {
       defaultEffort: "low",
     });
   });
+
+  it("holds a row's credential kinds to the shared credential-kind contract", async () => {
+    const row = {
+      id: "anthropic",
+      state: "live",
+      models: [],
+      credential_provider: "anthropic",
+      credential_kinds: ["api_key"],
+    };
+    const respond = (kinds: string[]) =>
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ sources: [{ ...row, credential_kinds: kinds }] }), {
+          status: 200,
+        }),
+      );
+
+    vi.stubGlobal("fetch", respond(["api_key"]));
+    expect((await client.fetchJudgeCatalog())[0]?.credentialKinds).toEqual(["api_key"]);
+    vi.stubGlobal("fetch", respond(["api-key"]));
+    await expect(client.fetchJudgeCatalog()).rejects.toThrow();
+  });
 });
 
 describe("fetchTaskList", () => {

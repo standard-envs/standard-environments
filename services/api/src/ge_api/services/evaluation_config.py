@@ -44,6 +44,7 @@ from ge_core.models.load_settings import LOAD_SETTINGS
 from ge_core.models.market import CredentialSource
 from ge_core.models.model_providers import MODEL_PROVIDERS, JudgeSelector
 from ge_core.models.model_shapes import (
+    is_own_key_judge_route,
     is_self_hosted_alias,
     is_self_hosted_judge_route,
     is_self_hosted_model,
@@ -726,7 +727,10 @@ def _safe_options(
     try:
         if agent_routed:
             agent_channel = gateway_channel_for(harness)
-        if uses_gateway_route:
+        # A judge on a saved key reaches the gateway under its own key, route or not.
+        if uses_gateway_route or is_own_key_judge_route(
+            (judge_env or {}).get("REWARDKIT_JUDGE", "")
+        ):
             verifier_channel = gateway_protocol_definition(
                 GatewayProtocol.OPENAI_COMPATIBLE
             )
@@ -739,6 +743,11 @@ def _safe_options(
         verifier_controls = {
             name: value for name, value in verifier.items() if name != "env"
         }
+        hosts = verifier_controls.get("extra_allowed_hosts")
+        # The runner adds the one gateway host a gateway judge calls. Read as that
+        # host uncompared: only the runner writes it; no task or request can set it.
+        if verifier_channel is not None and type(hosts) is list and len(hosts) == 1:
+            del verifier_controls["extra_allowed_hosts"]
         if not _uses_only_defaults(verifier_controls, _VERIFIER_CONTROL_DEFAULTS) or (
             "env" in verifier
             and not _safe_retained_env(

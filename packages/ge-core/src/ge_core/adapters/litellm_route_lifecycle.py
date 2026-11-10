@@ -107,6 +107,7 @@ class LiteLlmRouteLifecycle:
                     registration.cache_creation_input_token_cost
                 ),
                 cache_markers=registration.cache_markers,
+                additional_drop_params=list(registration.drop_params) or None,
                 cache_control_injection_points=(
                     None
                     if registration.cache_control_injection_points is None

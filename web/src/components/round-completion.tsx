@@ -647,6 +647,7 @@ function CompletionJudgePicker({
     judge.judgeBackend,
     judge.judgeModel,
     judge.judgeEffort,
+    judge.judgeCredentialId,
   );
   const refusal =
     judge.judgeCatalogRefusal ??

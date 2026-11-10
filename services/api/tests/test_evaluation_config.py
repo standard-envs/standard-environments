@@ -467,6 +467,60 @@ def test_gateway_judge_requires_persisted_route() -> None:
     )
 
 
+def test_a_saved_key_judge_records_its_gateway_env_without_an_agent_route() -> None:
+    """A saved-key judge's verifier channel is recorded when the agent has no route."""
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    trial["config"]["verifier"] = {
+        "env": {
+            "OPENAI_API_KEY": "[redacted:credential]",
+            "OPENAI_BASE_URL": "https://gateway.example/v1",
+            "REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5",
+        }
+    }
+
+    assert (
+        evaluation_config(
+            trial,
+            credential_source=CredentialSource.BYO_API_KEY,
+            judge_credential_source=CredentialSource.BYO_API_KEY,
+            judge_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+            uses_gateway_route=False,
+        )
+        is not None
+    )
+
+
+@pytest.mark.parametrize(
+    ("hosts", "resolved"),
+    [(["gateway.example"], True), (["gateway.example", "other.example"], False)],
+)
+def test_a_gateway_judge_may_add_only_its_one_host(
+    hosts: list[str], resolved: bool
+) -> None:
+    """The runner adds the judge's gateway host; a second host is not the runner's."""
+    trial = payload()
+    trial["config"]["agent"]["model_name"] = "anthropic/claude-sonnet-5"
+    trial["config"]["verifier"] = {
+        "extra_allowed_hosts": hosts,
+        "env": {
+            "OPENAI_API_KEY": "[redacted:credential]",
+            "OPENAI_BASE_URL": "https://gateway.example/v1",
+            "REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5",
+        },
+    }
+
+    result = evaluation_config(
+        trial,
+        credential_source=CredentialSource.BYO_API_KEY,
+        judge_credential_source=CredentialSource.BYO_API_KEY,
+        judge_env={"REWARDKIT_JUDGE": "openai/byok/anthropic/claude-opus-5-5"},
+        uses_gateway_route=False,
+    )
+
+    assert (result is not None) is resolved
+
+
 def test_additional_gateway_judge_model_exposure_requires_comparability() -> None:
     fresh_job = {"agents": [{"name": "claude-code"}]}
     grader_job = {"source_jobs": [{"source_job_id": "job"}]}

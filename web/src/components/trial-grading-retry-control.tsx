@@ -306,7 +306,13 @@ export function JudgePicker({
     );
   // No backend picked yet means no selectors, so nothing to submit.
   const env = judge.judgeBackend
-    ? judgeSelectionEnvironment(regradeSources, judge.judgeBackend, judge.judgeModel, judge.judgeEffort)
+    ? judgeSelectionEnvironment(
+        regradeSources,
+        judge.judgeBackend,
+        judge.judgeModel,
+        judge.judgeEffort,
+        judge.judgeCredentialId,
+      )
     : undefined;
   // Anchored below the header row: the trial header is a fixed 45px strip
   // inside an overflow-hidden grid, so an inline picker would be clipped.

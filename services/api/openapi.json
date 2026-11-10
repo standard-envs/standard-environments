@@ -15806,6 +15806,14 @@
             "$ref": "#/components/schemas/AccessMode",
             "default": "subscription_cli"
           },
+          "credential_kinds": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CredentialKind"
+            },
+            "title": "Credential Kinds",
+            "type": "array"
+          },
           "credential_provider": {
             "default": "",
             "title": "Credential Provider",
@@ -15858,6 +15866,17 @@
             },
             "title": "Models",
             "type": "array"
+          },
+          "own_key_route_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Own Key Route Prefix"
           },
           "reason": {
             "anyOf": [

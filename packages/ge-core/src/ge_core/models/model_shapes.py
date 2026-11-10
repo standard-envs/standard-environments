@@ -118,6 +118,13 @@ CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN = (
     r"^openai/cheaperinference/[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
 )
 
+#: Every judge on a saved API key: the gateway serves ``byok/<prefix>/<model>`` to the
+#: grader's own key, so a provider with a gateway upstream needs no route of its own.
+OWN_KEY_JUDGE_WRAPPER = "openai/byok"
+OWN_KEY_JUDGE_ROUTE_PATTERN = (
+    r"^openai/byok/[a-z0-9-]+/[A-Za-z0-9][A-Za-z0-9._:/-]{0,182}$"
+)
+
 _AGY_MODEL_ID = re.compile(AGY_MODEL_ID_PATTERN)
 _AGY_EFFORT_SUFFIX = re.compile(AGY_EFFORT_SUFFIX_PATTERN)
 _AGY_EFFORT_BASE = re.compile(AGY_EFFORT_BASE_PATTERN)
@@ -132,6 +139,7 @@ _OPENAI_MODEL_ID = re.compile(OPENAI_MODEL_ID_PATTERN)
 _GOOGLE_MODEL_ID = re.compile(GOOGLE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_MODEL_ID = re.compile(CHEAPERINFERENCE_MODEL_ID_PATTERN)
 _CHEAPERINFERENCE_JUDGE_ROUTE = re.compile(CHEAPERINFERENCE_JUDGE_ROUTE_PATTERN)
+_OWN_KEY_JUDGE_ROUTE = re.compile(OWN_KEY_JUDGE_ROUTE_PATTERN)
 _DEEPSEEK_MODEL_ID = re.compile(DEEPSEEK_MODEL_ID_PATTERN)
 _GROK_MODEL_ID = re.compile(GROK_MODEL_ID_PATTERN)
 
@@ -225,6 +233,11 @@ def is_cheaperinference_judge_route(value: str) -> bool:
     """CheaperInference LLM-judge route by reviewed shape (425): the
     litellm-native ``openai/`` wrapper around the exact harbor model name."""
     return bool(_CHEAPERINFERENCE_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
+
+
+def is_own_key_judge_route(value: str) -> bool:
+    """A judge route spending a saved API key through the gateway, by shape alone."""
+    return bool(_OWN_KEY_JUDGE_ROUTE.fullmatch(value)) and "sk-" not in value
 
 
 def is_deepseek_model_id(value: str) -> bool:

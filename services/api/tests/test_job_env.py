@@ -111,3 +111,114 @@ def test_the_database_pairs_an_agy_judge_model_with_its_tier(
                 {"job_id": job_id},
             )
         engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "openai/byok/anthropic/claude-opus-5-5",
+        "openai/byok/openrouter/anthropic/claude-opus-5-5",
+        "openai/byok/cheaperinference/glm-5.3-flash",
+    ],
+)
+def test_the_request_schema_admits_every_saved_key_judge(selector: str) -> None:
+    """The request schema admits every own-key judge selector unchanged."""
+    from ge_api.schemas import JobEnvSelectors
+
+    mapping = JobEnvSelectors.from_mapping({"REWARDKIT_JUDGE": selector}).as_mapping()
+
+    assert mapping == {"REWARDKIT_JUDGE": selector}
+
+
+def test_the_request_schema_refuses_a_saved_key_judge_the_gateway_cannot_serve() -> (
+    None
+):
+    """An own-key route for a provider without an upstream row fails validation."""
+    from pydantic import ValidationError
+
+    from ge_api.schemas import JobEnvSelectors
+
+    with pytest.raises(ValidationError):
+        JobEnvSelectors.from_mapping(
+            {"REWARDKIT_JUDGE": "openai/byok/google/gemini-3.1-pro"}
+        )
+
+
+LEGACY_JUDGE = {"REWARDKIT_JUDGE": "openrouter/anthropic/claude-opus-4.7"}
+
+
+def test_a_typed_openrouter_judge_with_a_key_takes_the_gateway_when_it_is_on() -> None:
+    """A typed OpenRouter judge named with a key moves to its own-key route."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    assert _judge_key_through_gateway(
+        LEGACY_JUDGE, judge_credential_id=uuid4(), gateway_on=True
+    ) == {"REWARDKIT_JUDGE": "openai/byok/openrouter/anthropic/claude-opus-4.7"}
+
+
+def test_a_platform_cheaperinference_judge_with_a_key_takes_the_own_key_route() -> None:
+    """Codex on PR 1703: a key named beside the platform route is the caller's key."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    assert _judge_key_through_gateway(
+        {"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"},
+        judge_credential_id=uuid4(),
+        gateway_on=True,
+    ) == {"REWARDKIT_JUDGE": "openai/byok/cheaperinference/glm-5.3-flash"}
+
+
+def test_an_own_key_judge_route_is_left_as_it_is() -> None:
+    """A selector that is already an own-key route is not rewritten."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    for judge in (
+        "openai/byok/openrouter/anthropic/claude-opus-4.7",
+        "openai/byok/anthropic/claude-haiku-5-5",
+    ):
+        assert _judge_key_through_gateway(
+            {"REWARDKIT_JUDGE": judge}, judge_credential_id=uuid4(), gateway_on=True
+        ) == {"REWARDKIT_JUDGE": judge}
+
+
+@pytest.mark.parametrize(
+    ("has_key", "gateway_on"), [(True, False), (False, True), (False, False)]
+)
+def test_a_typed_openrouter_judge_stays_put_without_a_key_or_a_gateway(
+    has_key: bool, gateway_on: bool
+) -> None:
+    """Without both a key and own-key routing, the typed route is kept."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    assert (
+        _judge_key_through_gateway(
+            LEGACY_JUDGE,
+            judge_credential_id=uuid4() if has_key else None,
+            gateway_on=gateway_on,
+        )
+        == LEGACY_JUDGE
+    )
+
+
+def test_other_judges_are_left_alone_on_the_way_to_the_gateway() -> None:
+    """A CLI judge, or no env at all, passes through unchanged."""
+    from uuid import uuid4
+
+    from ge_api.services.jobs import _judge_key_through_gateway
+
+    codex = {"REWARDKIT_JUDGE": "codex"}
+    assert (
+        _judge_key_through_gateway(codex, judge_credential_id=uuid4(), gateway_on=True)
+        == codex
+    )
+    assert (
+        _judge_key_through_gateway(None, judge_credential_id=uuid4(), gateway_on=True)
+        is None
+    )

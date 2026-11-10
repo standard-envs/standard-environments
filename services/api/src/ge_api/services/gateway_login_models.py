@@ -46,7 +46,16 @@ def _wanted(route: OwnKeyRoute, *, api_base: str, secret_ref: str) -> dict:
         "cache_read_input_token_cost": route.cache_read_input_token_cost,
         "cache_creation_input_token_cost": route.cache_creation_input_token_cost,
         "cache_markers": _cache_markers(route),
+        "drop_params": _drop_params(route),
     }
+
+
+def _drop_params(route: OwnKeyRoute) -> list[str] | None:
+    """The request fields this route's provider refuses; None when it refuses none."""
+    upstream = provider_upstream(route.provider) if route.provider else None
+    if upstream is None or not upstream.gateway_drop_params:
+        return None
+    return list(upstream.gateway_drop_params)
 
 
 def _cache_points(route: OwnKeyRoute) -> list[dict[str, object]] | None:
@@ -82,6 +91,7 @@ def _login_registration(
         cache_creation_input_token_cost=route.cache_creation_input_token_cost,
         cache_markers=points is not None,
         cache_control_injection_points=None if points is None else tuple(points),
+        drop_params=tuple(_drop_params(route) or ()),
     )
 
 
@@ -137,6 +147,7 @@ async def ensure_login_model(
                 for name in (
                     "cache_read_input_token_cost",
                     "cache_creation_input_token_cost",
+                    "drop_params",
                 )
             )
             or (row.cache_markers and not wanted["cache_markers"])
