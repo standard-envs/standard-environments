@@ -829,20 +829,27 @@ describe("runTargetRefusal with launch options (layer 3)", () => {
     ).toBe("Launch options apply to a single target.");
   });
 
-  it("tells a several-target order missing a level to launch that target on its own", () => {
-    const leveled = {
-      ...optioned,
-      launchOptions: [{ ...optioned.launchOptions![0], required: true }],
+  it("tells a several-target order missing a level how it can name one", () => {
+    const bound = optioned.launchOptions![0];
+    const roster = (option: typeof bound) => {
+      const leveled = { ...optioned, launchOptions: [option] };
+      return [leveled, { ...leveled, name: "goose" }];
     };
     const targets = [
       { harness: "aider", providerModelId: "acme/one", credentialId: "cred-1" },
       { harness: "goose", providerModelId: "acme/one", credentialId: "cred-1" },
     ];
-    expect(runTargetRefusal([leveled, { ...leveled, name: "goose" }], targets)).toBe(
+    // A CLI's own list of levels: options fit one target, so each goes on its own.
+    const own = { ...bound, catalogField: undefined, required: true };
+    expect(runTargetRefusal(roster(own), targets)).toBe(
       "acme/one needs a reasoning effort; a level applies to one target per launch, so launch it on its own.",
     );
-    expect(runTargetRefusal([leveled], targets.slice(0, 1))).toBe(
+    expect(runTargetRefusal(roster(own).slice(0, 1), targets.slice(0, 1))).toBe(
       "acme/one needs a reasoning effort; pick one of its tiers.",
+    );
+    // A tier-bound level on this OpenRouter key's direct route goes through the gateway.
+    expect(runTargetRefusal(roster({ ...bound, required: true }), targets)).toBe(
+      "acme/one needs a reasoning effort; a direct OpenRouter target cannot carry one, so launch it through the gateway, one target per launch.",
     );
   });
 

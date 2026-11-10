@@ -789,7 +789,8 @@ job of several agy bases is refused with the way out of naming each tier in its
 slug. Any other launch of several agents or models that needs a level is told to split
 into one agent and one model per job (`_how_to_name_a_level`), and the launcher says the
 same for an order of several targets (`launchOptionRefusal`). A direct OpenRouter order
-of several targets is told to go through the gateway, one target per job.
+of several targets is told to go through the gateway, one target per job, and the launcher
+sends a tier-bound CLI on a direct OpenRouter target to the gateway the same way.
 The launcher's effort control offers no "model default" and picks no tier for the
 user, since every catalog-bound effort option is `required`; an earlier run's tier-suffixed agy slug
 still admits through its base. The launcher's judge effort shows only for the agy and

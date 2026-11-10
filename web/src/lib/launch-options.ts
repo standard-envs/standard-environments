@@ -150,6 +150,10 @@ export function launchOptionRefusal(
   ).find((option) => launchOptionRequired(option, model) && target.options?.[option.name] === undefined);
   if (missing) {
     const needs = `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}`;
+    // A direct OpenRouter target cannot carry a tier-bound level (`_direct_target_without_effort`).
+    if (!gatewayRouted && missing.catalogField === "efforts" && agent.credentialProvider === "openrouter") {
+      return `${needs}; a direct OpenRouter target cannot carry one, so launch it through the gateway${alone ? "" : ", one target per launch"}.`;
+    }
     return alone
       ? `${needs}; pick one of its tiers.`
       : `${needs}; a level applies to one target per launch, so launch it on its own.`;
