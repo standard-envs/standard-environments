@@ -115,32 +115,24 @@ def test_every_hosted_image_row_is_pruned_by_default() -> None:
     )
 
 
-def test_deploy_prunes_only_after_a_release_landed() -> None:
-    """A paused or failed release must not delete the image a VM still names."""
+def test_deploy_prunes_inside_the_release_turn_and_never_on_a_skipped_merge() -> None:
+    """Review: pruning in its own job let a later rollback go live before it ran, and
+    a skipped merge is not the live release, so both would delete the running build."""
     import yaml
 
     workflow = SCRIPTS.parent / ".github" / "workflows" / "deploy.yml"
-    job = yaml.safe_load(workflow.read_text())["jobs"]["prune"]
-    assert "apply" in job["needs"]
-    assert "needs.apply.result == 'success'" in job["if"]
-    run = job["steps"][-1]["run"]
-    assert 'scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}"' in run
-    assert job["permissions"] == {"contents": "read"}
-
-
-def test_a_skipped_release_prunes_nothing() -> None:
-    """Review: a superseded apply succeeds without releasing, and its commit is not
-    the live one, so pruning then would delete the build production still runs."""
-    import yaml
-
-    jobs = yaml.safe_load(
-        (SCRIPTS.parent / ".github" / "workflows" / "deploy.yml").read_text()
-    )["jobs"]
-    assert "needs.apply.outputs.released == 'true'" in jobs["prune"]["if"]
-    step_id = jobs["apply"]["outputs"]["released"].split(".")[1]
-    landed = next(s for s in jobs["apply"]["steps"] if s.get("id") == step_id)
-    assert landed["if"] == "env.SUPERSEDED != 'true'"
-    assert "released=true" in landed["run"]
+    jobs = yaml.safe_load(workflow.read_text())["jobs"]
+    assert "prune" not in jobs
+    assert jobs["apply"]["concurrency"]["group"] == "production-deploy"
+    names = [step.get("name") for step in jobs["apply"]["steps"]]
+    at = names.index("Delete superseded builds of the hosted images")
+    assert names.index("Move beast's dataset worker to the release") < at
+    step = jobs["apply"]["steps"][at]
+    assert step["if"] == "env.SUPERSEDED != 'true'"
+    assert 'prune_hosted_images.py --delete --release "sha-${COMMIT}"' in step["run"]
+    # The job holds the deployer's credentials, which may not delete images.
+    assert "env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE" in step["run"]
+    assert "|| echo" in step["run"]
 
 
 def test_a_rolled_back_release_keeps_its_older_build() -> None:

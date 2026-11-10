@@ -176,7 +176,7 @@ def test_a_step_that_builds_images_leaves_git_its_own_github_login() -> None:
 def test_every_deploy_job_runs_on_beast_and_releases_only_in_production() -> None:
     jobs = _workflow()["jobs"]
 
-    assert set(jobs) == {"pending", "build", "apply", "prune"}
+    assert set(jobs) == {"pending", "build", "apply"}
     for name, job in jobs.items():
         assert job["runs-on"] == ["self-hosted", "beast"], name
     assert jobs["build"]["environment"] == "production"

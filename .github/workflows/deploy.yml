@@ -125,8 +125,6 @@ jobs:
     environment: production
     runs-on: [self-hosted, beast]
     timeout-minutes: 30
-    outputs:
-      released: ${{ steps.landed.outputs.released }}
     env:
       GH_TOKEN: ${{ github.token }}
       COMMIT: ${{ needs.pending.outputs.commit }}
@@ -315,11 +313,15 @@ jobs:
         if: env.SUPERSEDED != 'true'
         run: infra/beast/release.sh "$(jq -r .commit "$RUNNER_TEMP/payload.json")"
 
-      # A skipped merge succeeds here without releasing, so pruning asks for this instead.
-      - name: Say a release landed
-        id: landed
+      # Each hosted image keeps its two newest builds and this release. It runs here, inside
+      # the release's turn, so no later release or rollback can change what is live meanwhile.
+      - name: Delete superseded builds of the hosted images
         if: env.SUPERSEDED != 'true'
-        run: echo "released=true" >> "$GITHUB_OUTPUT"
+        run: |
+          # Beast's own registry login deletes; the deployer account this job holds cannot.
+          env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
+            uv run python scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}" \
+            || echo "::warning title=Old images not pruned::the next release retries"
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''
@@ -329,27 +331,3 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/${DEPLOYMENT_ID}/statuses" \
             -f state="$OUTCOME" \
             -f log_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" >/dev/null
-
-  prune:
-    # After a release lands, each hosted image keeps its two newest builds (the release and
-    # the one before it). Beast's own registry login deletes; the deployer account cannot.
-    needs: [pending, apply]
-    if: always() && needs.apply.result == 'success' && needs.apply.outputs.released == 'true'
-    permissions:
-      contents: read
-    runs-on: [self-hosted, beast]
-    timeout-minutes: 15
-    env:
-      COMMIT: ${{ needs.pending.outputs.commit }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.pending.outputs.commit }}
-          persist-credentials: false
-      - name: Delete superseded builds of the hosted images
-        run: |
-          # Not serialized with Build images: only versions older than two builds go, and
-          # the registry refuses a child a pushed index names, so a racing build is safe
-          # unless it reuses a byte-identical old image within this step's seconds.
-          uv run python scripts/prune_hosted_images.py --delete --release "sha-${COMMIT}" \
-            || echo "::warning title=Old images not pruned::the next release retries"
