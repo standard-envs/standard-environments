@@ -999,7 +999,6 @@ async def create_api_key(
     prefix = row.prefix
     # Commit before the secret is sent; the request's own commit runs after it.
     await session.commit()
-    meter = services.settings.meter
     return ApiKeyCreated(
         key=key,
         api_key=created,
@@ -1013,12 +1012,7 @@ async def create_api_key(
             byok_enabled=services.settings.cheaperinference_byok_enabled,
         ),
         # Only where a key can reach models; the page reads a URL with none as failed.
-        gateway_base_url=(
-            (meter.litellm_public_base_url or meter.litellm_runtime_base_url)
-            if services.gateway_route_lifecycle is not None
-            and services.settings.cheaperinference_byok_enabled
-            else None
-        ),
+        gateway_base_url=_gateway_base_url(services),
     )
 
 

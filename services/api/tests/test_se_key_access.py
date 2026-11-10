@@ -767,10 +767,10 @@ async def test_no_gateway_lines_while_own_key_routing_is_off(
     assert [row["gateway_env"] for row in listed.json()] == [None]
 
 
-async def test_a_failed_recheck_after_the_mint_still_gives_the_key(
+async def test_a_failed_recheck_after_the_mint_revokes_the_gateway_key(
     client, users, gateway, monkeypatch
 ):
-    """The key row is committed and its text exists only in this answer."""
+    """A revoke during the mint may go unseen, so the gateway key is revoked unasked."""
 
     async def raises(*_args) -> bool:
         """Fail as a database hiccup after the mint would."""
@@ -780,8 +780,12 @@ async def test_a_failed_recheck_after_the_mint_still_gives_the_key(
 
     made = await _se_key(client)
 
+    prefix = made["api_key"]["prefix"]
     assert made["key"].startswith("ge-sk-")
-    assert made["reaches_models"] is True
+    assert made["reaches_models"] is False
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
+    ]
 
 
 async def test_a_gateway_outage_still_gives_the_key_and_says_models_are_off(

@@ -1416,6 +1416,7 @@ async def test_two_renames_to_one_name_answer_a_conflict_not_a_500(
                 waiting.set()
 
         async def second_rename() -> None:
+            """Rename the other key to the same name in its own session."""
             async with factory() as second:
                 connection = await second.connection()
                 sa.event.listen(

@@ -152,9 +152,13 @@ async def grant_se_key(
                 )
             )
         await session.commit()
-    except Exception as exc:  # noqa: BLE001 -- the key is issued; a later revoke still asks
+    except Exception as exc:  # noqa: BLE001 -- the key is issued; only models are off
         _log_pending(prefix, exc)
         await session.rollback()
+        # Unchecked, a revoke during the mint may have gone unseen: fail closed.
+        with suppress(Exception):
+            await lifecycle.revoke_se_key(prefix, gateway_id=lifecycle.gateway_id)
+        return False
     return minted
 
 
