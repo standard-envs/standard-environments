@@ -16,6 +16,7 @@ from ge_core.models.model_providers import litellm_byok_provider
 from ge_core.ports.gateway_route import GatewayProtocol, gateway_protocol_definition
 
 __all__ = [
+    "PERSONAL_KEY_ENV",
     "REVOKED_CREDENTIAL_VALUE",
     "SAVED_KEY_CREDENTIAL_PREFIX",
     "SAVED_KEY_ENTRY_PREFIX",
@@ -51,6 +52,10 @@ SAVED_KEY_NAME_PATTERN = r"^[a-z0-9_]+$"
 #: Reasoning levels `/k/<name>/[<model>/]<level>/...` may name; LiteLLM maps the one
 #: `reasoning_effort` field to each provider's own (probe 2026-11-10).
 URL_REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
+
+#: The key variable a person's machine sets, where it differs from a job's: a signed-in
+#: Claude Code sends its own sign-in over ANTHROPIC_API_KEY (live check 2026-11-10).
+PERSONAL_KEY_ENV = {GatewayProtocol.ANTHROPIC_COMPATIBLE: "ANTHROPIC_AUTH_TOKEN"}
 
 
 def saved_key_name(text: str) -> str:
@@ -97,9 +102,12 @@ class SavedKeyRoute:
     def client_env(self, *, base_url: str, name: str, key: str) -> dict[str, str]:
         """The variables a caller sets to reach this saved key, named *name*, at
         *base_url*: its provider SDK's base URL and key variables."""
-        return gateway_protocol_definition(self.client_protocol).runtime_env(
-            key=key, base_url=f"{base_url}/k/{name}"
-        )
+        channel = gateway_protocol_definition(self.client_protocol)
+        env = channel.runtime_env(key=key, base_url=f"{base_url}/k/{name}")
+        personal = PERSONAL_KEY_ENV.get(self.client_protocol)
+        if personal is not None:
+            env[personal] = env.pop(channel.api_key_env)
+        return env
 
 
 def saved_key_route(

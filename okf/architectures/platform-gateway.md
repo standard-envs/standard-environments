@@ -907,8 +907,12 @@ reasoning level, `/k/<name>[/<model>][/<level>]/<route>`:
 
 ```
 export ANTHROPIC_BASE_URL=https://gateway.standardenvs.com/k/anthro_4_2
-export ANTHROPIC_API_KEY=<SE key>
+export ANTHROPIC_AUTH_TOKEN=<SE key>
 ```
+
+Anthropic-style lines use `ANTHROPIC_AUTH_TOKEN`, not `ANTHROPIC_API_KEY`: a signed-in Claude Code sent
+only its own sign-in token with the latter and the SE key with the former (live check 2026-11-10).
+The one row is `saved_key_routes.PERSONAL_KEY_ENV`; a job's runtime env keeps `ANTHROPIC_API_KEY`.
 
 This replaced #1650's one key per saved key. Sign-ins can't be used this way.
 `GE_METER__LITELLM_PUBLIC_BASE_URL` is the address Settings shows; unset, it shows the runtime address.

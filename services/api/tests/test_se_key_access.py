@@ -631,7 +631,7 @@ async def test_each_live_saved_api_key_lists_its_own_gateway_lines(
     lines = {row["label"]: row["gateway_env"] for row in listed.json()}
     assert lines == {
         "anthro_4": {
-            "ANTHROPIC_API_KEY": "<your SE key>",
+            "ANTHROPIC_AUTH_TOKEN": "<your SE key>",
             "ANTHROPIC_BASE_URL": f"{PUBLIC}/k/anthro_4",
         },
         "oai_main": {

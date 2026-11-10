@@ -261,7 +261,7 @@ async def test_minting_names_the_owner_and_never_sends_the_key(
         (
             CredentialProvider.ANTHROPIC,
             {
-                "ANTHROPIC_API_KEY": "<SE key>",
+                "ANTHROPIC_AUTH_TOKEN": "<SE key>",
                 "ANTHROPIC_BASE_URL": "https://gw.example/k/mine",
             },
         ),
