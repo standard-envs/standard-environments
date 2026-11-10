@@ -72,7 +72,7 @@ def read_tools(
     web: WebClient | None = None,
 ) -> list[BaseTool]:
     """Build the agent's tools; none can write outside the run's own evidence."""
-    site = web or WebClient()
+    site = web or WebClient(sites=())
     # The tool node runs one turn's calls on threads, and the evidence file is read then rewritten.
     evidence_lock = Lock()
 
@@ -157,8 +157,8 @@ def read_tools(
     @tool
     @_reported
     def url_status(url: str) -> str:
-        """Read one public http(s) URL without following redirects: status, redirect target, whether robots.txt
-        lets Googlebot in, and a page's canonical and robots tag. For a site alert: one call per URL."""
+        """Read one URL on this source's sites, without following redirects: status, redirect target, whether
+        robots.txt lets Googlebot in, and a page's canonical and robots tag. One call per URL."""
         found = site.status(url)
         with evidence_lock:
             evidence = run_dir / URL_CHECKS_FILE

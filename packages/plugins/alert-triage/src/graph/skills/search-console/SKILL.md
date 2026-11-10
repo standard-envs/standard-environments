@@ -12,6 +12,8 @@ description: Triage a Google Search Console notice (pages not indexed, a new ind
    points, whether the live robots.txt lets Googlebot in (`googlebot_allowed`), the canonical link
    and the robots tag. Also check the `http://`, `www.` and `https://`
    forms of the site's home page, since a "Page with redirect" reason usually names those.
+   `url_status` reads only the sites listed on this source in Settings: a refused host means the
+   site is not listed, so record `real` and say in `reason` which site to add.
 3. Find where the repository decides each answer: redirects and canonical links in the web app
    and landing code (`/repo/web/`, `/repo/landing/`), and the DNS and proxy rules in `/repo/infra/`.
    Search pull requests for the site's name and the reason.

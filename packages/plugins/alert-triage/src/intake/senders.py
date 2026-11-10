@@ -32,6 +32,8 @@ class Sender:
     issue_pattern: str | None = None
     #: Whether a merged pull request ends the issue, or a later alert is a new problem.
     merged_is_handled: bool = True
+    #: The hosts triage may read for this source's alerts (each with its subdomains).
+    sites: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,7 @@ def senders_from_rows(rows: Iterable[Mapping[str, Any]]) -> dict[str, Sender]:
             tuple(row.get("ignored_subjects", ())),
             row.get("issue_pattern") or None,
             row.get("merged_is_handled", True),
+            tuple(row.get("sites", ())),
         )
         for row in rows
     }

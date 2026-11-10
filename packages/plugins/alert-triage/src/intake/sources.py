@@ -32,8 +32,18 @@ STATE_KEY = "mail-sources"
 #: The Pub/Sub topic Gmail publishes to, in the plugin's project (`plugin_trigger.tf`).
 WATCH_TOPIC = "alert-triage-gmail"
 #: The fields a stored row may carry; anything else an admin sends is dropped.
-FIELDS = ("address", "label", "source", "issue_pattern", "ref_pattern", "ignored_subjects", "merged_is_handled")
+FIELDS = (
+    "address",
+    "label",
+    "source",
+    "issue_pattern",
+    "ref_pattern",
+    "ignored_subjects",
+    "merged_is_handled",
+    "sites",
+)
 _SOURCE_NAME = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
+_HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}$")
 
 
 def stored_rows(state: Mapping[str, StateEntry]) -> list[dict[str, Any]]:
@@ -77,6 +87,13 @@ def _clean(row: Mapping[str, Any]) -> dict[str, Any]:
         ignored = [part for part in ignored.split(",")]
     clean["ignored_subjects"] = [str(part).strip() for part in ignored if str(part).strip()]
     clean["merged_is_handled"] = bool(row.get("merged_is_handled", True))
+    sites = row.get("sites") or []
+    if isinstance(sites, str):
+        sites = sites.split(",")
+    clean["sites"] = [str(site).strip().lower() for site in sites if str(site).strip()]
+    bad = next((site for site in clean["sites"] if not _HOST.fullmatch(site)), None)
+    if bad is not None:
+        raise SourceError("sites", f"{bad!r} is not a host like standardenvs.com (no scheme or path)")
     return clean
 
 
@@ -214,7 +231,13 @@ def _suggestions(gmail: GmailClient, query: str, known: set[str]) -> list[Source
             continue
         label = name.strip() or domain
         source = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "source"
-        # The whole subject is only the form's starting value: the admin edits it before saving, and
-        # a Search Console subject names the reason and the site, which is the issue it repeats.
-        values = {"address": address, "label": label, "source": source, "issue_pattern": "^(.+)$"}
+        # The whole subject is only the form's starting value, so a repeat is a new problem after
+        # the retry window (as Google Cloud's row), never silenced by a handled first notice.
+        values = {
+            "address": address,
+            "label": label,
+            "source": source,
+            "issue_pattern": "^(.+)$",
+            "merged_is_handled": False,
+        }
         found.append(SourceSuggestion(values, f"{received_at:%Y-%m-%d} · {headers.get('subject', '')}"))

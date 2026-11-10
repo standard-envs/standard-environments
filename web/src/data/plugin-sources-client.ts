@@ -68,6 +68,8 @@ export async function fetchSourceSuggestions(plugin: string, signal?: AbortSigna
 }
 
 /** Save the whole list; the plugin makes what each source needs and returns the new view. */
+// No revision check: one admin edits this list, so two tabs saving at once is not a case
+// this page has; the last save wins and its view is what the page then shows.
 export async function saveSources(plugin: string, rows: readonly SourceValues[]): Promise<SourcesView> {
   const response = await fetch(sourcesUrl(plugin), {
     method: "PUT",

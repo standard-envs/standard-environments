@@ -236,7 +236,9 @@ def test_url_status_keeps_each_answer_as_evidence(run_dir):
         page = '<link rel="canonical" href="https://standardenvs.com/">'
         return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
 
-    web = WebClient(transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.0.1"])
+    web = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.0.1"]
+    )
     unused = httpx.MockTransport(lambda request: httpx.Response(404))
     tools = {
         t.name: t

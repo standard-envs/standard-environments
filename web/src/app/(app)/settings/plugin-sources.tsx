@@ -58,8 +58,10 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
       setDraft(null);
     },
   });
-  // Every save sends the whole list, so nothing may change until the saved one has loaded.
+  // Every save sends the whole list, so nothing may change until the saved one has loaded,
+  // and no new draft starts while a save is in flight (its success clears the draft).
   const loaded = view.data !== undefined;
+  const busy = !loaded || save.isPending;
   const rows = view.data?.rows.map((row) => row.values) ?? [];
   const refusal = save.error instanceof SourceRefusal ? save.error : null;
 
@@ -74,7 +76,7 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
     <section aria-label={spec.title} className="space-y-2 border-t border-border pt-3">
       <div className="flex items-center gap-3">
         <h3 className="font-mono text-[10.5px] text-faint">{spec.title.toLowerCase()}</h3>
-        <Button type="button" variant="ghost" disabled={!loaded} onClick={() => setDraft({ index: null, values: blank(spec.fields) })}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index: null, values: blank(spec.fields) })}>
           Add a source
         </Button>
         <Button type="button" variant="ghost" disabled={suggestions.isFetching} onClick={() => void suggestions.refetch()}>
@@ -104,7 +106,7 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
               </span>
             ))}
             <span className="ml-auto flex gap-2">
-              <Button type="button" variant="ghost" onClick={() => setDraft({ index, values: blank(spec.fields, row.values) })}>
+              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft({ index, values: blank(spec.fields, row.values) })}>
                 Edit
               </Button>
               <Button type="button" variant="ghost" disabled={save.isPending} onClick={() => commit(index, null)}>
@@ -122,7 +124,7 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
             <li key={String(item.values[spec.key])} className="flex items-center gap-3 text-[12px]">
               <span className="font-mono">{String(item.values[spec.key])}</span>
               <span className="truncate text-muted">{item.detail}</span>
-              <Button type="button" variant="ghost" className="ml-auto" disabled={!loaded} onClick={() => setDraft({ index: null, values: blank(spec.fields, item.values) })}>
+              <Button type="button" variant="ghost" className="ml-auto" disabled={busy} onClick={() => setDraft({ index: null, values: blank(spec.fields, item.values) })}>
                 Add
               </Button>
             </li>

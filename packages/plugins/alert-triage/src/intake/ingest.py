@@ -112,6 +112,7 @@ def ingest(context: TriggerContext, messages: Sequence[TriggerMessage]) -> Trigg
                         "received_at": message.received_at.isoformat(),
                         "text": message.text,
                         "links": message.links,
+                        "sites": list(verdict.sender.sites),
                     },
                     issue,
                 )

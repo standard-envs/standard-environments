@@ -6,7 +6,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import socket
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from typing import Any
 from urllib.parse import urljoin, urlsplit
 from urllib.robotparser import RobotFileParser
@@ -31,41 +31,54 @@ def _attribute(tag: re.Pattern[str], value: re.Pattern[str], html: str) -> str |
 
 
 class WebClient:
-    """Reads public pages only: a host that resolves to a private, loopback or link-local
-    address (the metadata server among them) is refused, since URLs come from email text."""
+    """Reads public pages of the alert source's sites only: any other host, or one that resolves to a
+    private, loopback or link-local address (the metadata server among them), is refused."""
 
     def __init__(
         self,
         *,
+        sites: Sequence[str],
         transport: httpx.BaseTransport | None = None,
         resolve: Callable[[str], list[str]] | None = None,
     ) -> None:
-        """Bind the HTTP transport and the resolver the address check uses."""
+        """Bind the hosts it may read (each site and its subdomains), the transport and the resolver."""
+        self._sites = tuple(site.lower() for site in sites)
         self._http = httpx.Client(transport=transport, timeout=20.0, follow_redirects=False)
         self._resolve = resolve or (lambda host: [str(info[4][0]) for info in socket.getaddrinfo(host, None)])
 
-    def _public(self, url: str) -> None:
-        """Refuse anything but http(s) to a host whose every address is public."""
+    def _get(self, url: str, headers: dict[str, str] | None = None) -> httpx.Response:
+        """GET an http(s) URL whose host's every address is public, connecting to the address
+        checked (with the original Host and TLS name) so a second lookup cannot rebind it."""
         parts = urlsplit(url)
         if parts.scheme not in ("http", "https") or not parts.hostname:
             raise WebError(f"only http and https URLs are read, not {url!r}")
+        if not any(parts.hostname == site or parts.hostname.endswith(f".{site}") for site in self._sites):
+            raise WebError(f"{parts.hostname} is not one of this source's sites (Settings › Plugins)")
         try:
             addresses = self._resolve(parts.hostname)
         except OSError as error:
             raise WebError(f"{parts.hostname} does not resolve: {error}") from error
-        # httpx resolves again, so a host rebinding between the two lookups is not pinned: the
-        # URLs come from DMARC-verified Google and Aikido mail, and the metadata server refuses a
-        # request without its Metadata-Flavor header, which this client never sends.
         if not addresses or not all(ipaddress.ip_address(a).is_global for a in addresses):
             raise WebError(f"{parts.hostname} is not a public host")
+        address = addresses[0] if ipaddress.ip_address(addresses[0]).version == 4 else f"[{addresses[0]}]"
+        port = f":{parts.port}" if parts.port else ""
+        pinned = parts._replace(netloc=f"{address}{port}").geturl()
+        sent = {**(headers or {}), "Host": f"{parts.hostname}{port}"}
+        tls = {"sni_hostname": parts.hostname} if parts.scheme == "https" else {}
+        return self._http.get(pinned, headers=sent, extensions=tls)
 
     def _googlebot_allowed(self, url: str) -> bool | None:
-        """What the host's live robots.txt says for Googlebot: no file (4xx) allows all, and
-        any other answer that is not a 200 is unknown."""
+        """What the host's live robots.txt says for Googlebot, following its redirects as Googlebot does
+        (five hops, public hosts only): no file (4xx) allows all, and any other non-200 is unknown."""
         parts = urlsplit(url)
+        where = f"{parts.scheme}://{parts.netloc}/robots.txt"
         try:
-            answer = self._http.get(f"{parts.scheme}://{parts.netloc}/robots.txt")
-        except httpx.HTTPError:
+            for _ in range(5):
+                answer = self._get(where)
+                if answer.status_code not in (301, 302, 307, 308) or "location" not in answer.headers:
+                    break
+                where = urljoin(where, answer.headers["location"])
+        except (httpx.HTTPError, WebError):
             return None
         if 400 <= answer.status_code < 500:
             return True
@@ -78,9 +91,8 @@ class WebClient:
     def status(self, url: str) -> dict[str, Any]:
         """The page's status and, without following it, where a redirect points; for HTML,
         the canonical link and robots rules from the page and its headers."""
-        self._public(url)
         try:
-            response = self._http.get(url, headers={"User-Agent": "alert-triage-url-check"})
+            response = self._get(url, headers={"User-Agent": "alert-triage-url-check"})
         except httpx.HTTPError as error:
             raise WebError(f"{url} did not answer: {type(error).__name__}") from error
         location = response.headers.get("location")

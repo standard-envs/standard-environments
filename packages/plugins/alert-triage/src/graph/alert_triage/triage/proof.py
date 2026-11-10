@@ -16,6 +16,7 @@ from .decision import TriageDecision
 from .gate import DECISION_FILE, LOCKED_COPIES_FILE, URL_CHECKS_FILE
 
 PULL_TOOL = "pull_request_read"
+_URL = re.compile(r"https?://[^\s<>\"')\]]+")
 #: Goes at the top of the plan, which was written to justify changing nothing.
 UNPROVEN = (
     "Triage judged this alert already handled, but there was no proof of that. Treat it as a live "
@@ -77,23 +78,28 @@ async def _pull_proves(decision: TriageDecision, tools: Sequence[BaseTool], repo
 
 def _indexable(row: dict[str, Any]) -> bool:
     """A 200 page whose canonical is itself (or unset) and that no robots rule keeps out of the index."""
-    rules = f"{row.get('robots') or ''} {row.get('x_robots_tag') or ''}".lower()
-    crawlable = row.get("googlebot_allowed") is not False
-    return row["status"] == 200 and row.get("canonical") in (None, row["url"]) and "noindex" not in rules and crawlable
+    rules = set(re.split(r"[\s,;:]+", f"{row.get('robots') or ''} {row.get('x_robots_tag') or ''}".lower()))
+    kept_out = bool(rules & {"noindex", "none"})  # Google reads `none` as `noindex, nofollow`
+    return row["status"] == 200 and row.get("canonical") in (None, row["url"]) and not kept_out
 
 
 def _site_is_as_intended(out: Path, urls: Sequence[str], alert_text: str) -> bool:
     """Whether every URL, on a host the alert names, was checked live and is indexable or redirects or
     points its canonical to a checked URL that is, so the notice describes the site as designed."""
     path = out / URL_CHECKS_FILE
-    text = alert_text.lower()
+    # The From line names the sender's own domain, which is not the site the notice is about.
+    text = "\n".join(line for line in alert_text.lower().splitlines() if not line.startswith("from:"))
     hosts = [(urlsplit(url).hostname or "").removeprefix("www.") for url in urls]
     if not urls or not path.exists() or not all(host and _stands_alone(host, text, r"\w-") for host in hosts):
         return False
+    named = {found.rstrip(".,;:") for found in _URL.findall(alert_text)}
+    on_site = {found for found in named if (urlsplit(found).hostname or "").removeprefix("www.") in hosts}
+    if not on_site <= set(urls):
+        return False  # every page of the site the alert names must itself be among those checked
     checks = json.loads(path.read_text())
     rows = [checks.get(url) for url in urls]
-    if any(row is None for row in rows):
-        return False
+    if any(row is None or row.get("googlebot_allowed") is not True for row in rows):
+        return False  # a page Googlebot was not shown to read cannot show anything is as intended
     landing = {row["url"] for row in rows if row and _indexable(row)}
     return bool(landing) and all(row["url"] in landing or _points_to(row) in landing for row in rows if row)
 
@@ -109,7 +115,10 @@ async def settle(
     """Return the decision to act on; an "already handled" verdict without proof becomes `real`."""
     if decision is None or decision.verdict == "real" or await _pull_proves(decision, tools, repo, ref):
         return decision
-    proved = _scan_is_clean(out, decision.packages, alert_text) or _site_is_as_intended(out, decision.urls, alert_text)
+    site = not decision.packages and _site_is_as_intended(
+        out, decision.urls, alert_text
+    )  # a package alert needs its scan
+    proved = _scan_is_clean(out, decision.packages, alert_text) or site
     if decision.verdict == "already_fixed" and proved:
         kept = decision.model_copy(update={"covered_by": None})
         (out / DECISION_FILE).write_text(kept.model_dump_json(indent=1))

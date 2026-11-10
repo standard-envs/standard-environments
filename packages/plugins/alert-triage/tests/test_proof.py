@@ -176,7 +176,7 @@ def checked(tmp_path, *answers: dict) -> None:
 
 def answer(url: str, status: int, location: str | None = None, canonical: str | None = None, robots=None) -> dict:
     """One `WebClient.status` answer, with the keys it returns for an HTML page."""
-    found = {"url": url, "status": status, "location": location, "x_robots_tag": None}
+    found = {"url": url, "status": status, "location": location, "x_robots_tag": None, "googlebot_allowed": True}
     return {**found, "canonical": canonical, "robots": robots} if status == 200 else found
 
 
@@ -213,3 +213,47 @@ def test_a_url_not_checked_or_on_a_host_the_alert_does_not_name_proves_nothing(t
     other = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=["https://other.test/"])
     unchecked = decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME])
     assert (other.verdict, unchecked.verdict) == ("real", "real")
+
+
+def test_a_landing_page_whose_robots_txt_did_not_answer_proves_nothing(tmp_path) -> None:
+    """An unknown robots.txt result (a timeout or a 503) is not a page Googlebot was shown to read."""
+    checked(tmp_path, {**answer(HOME, 200, canonical=HOME), "googlebot_allowed": None})
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+def test_a_blocked_page_with_a_good_canonical_proves_nothing(tmp_path) -> None:
+    """Googlebot cannot read a blocked page's canonical tag, so pointing elsewhere does not excuse it."""
+    blocked = {**answer("https://standardenvs.com/b", 200, canonical=HOME), "googlebot_allowed": False}
+    checked(tmp_path, answer(HOME, 200, canonical=HOME), blocked)
+    urls = [HOME, blocked["url"]]
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=urls).verdict == "real"
+
+
+def test_checked_pages_never_close_a_package_alert(tmp_path) -> None:
+    """A dependency alert is proved by its scan alone; a vulnerable copy stays a real alert whatever pages say."""
+    scan(tmp_path, {"undici": [{"path": "a", "version": "1", "vulnerable": True}]})
+    alert = f"{ALERT_TEXT} See standardenvs.com."
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    settled = decide(tmp_path, None, alert, verdict="already_fixed", packages=["undici"], urls=[HOME])
+    assert settled.verdict == "real"
+
+
+def test_the_senders_own_domain_is_not_the_site(tmp_path) -> None:
+    """The From line names google.com; a healthy google.com page says nothing about the site the notice is about."""
+    google = "https://google.com/"
+    checked(tmp_path, answer(google, 200, canonical=google))
+    alert = "From: sc-noreply@google.com\nSubject: New reasons on site standardenvs.com\n\nPage with redirect."
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[google]).verdict == "real"
+
+
+def test_a_robots_none_directive_is_noindex(tmp_path) -> None:
+    """Google reads `none` as `noindex, nofollow`."""
+    checked(tmp_path, answer(HOME, 200, canonical=HOME, robots="none"))
+    assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
+def test_every_site_url_the_alert_names_must_be_checked(tmp_path) -> None:
+    """A healthy home page says nothing about the broken example page the notice names."""
+    alert = f"{SITE_ALERT} Example: https://standardenvs.com/docs/old"
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[HOME]).verdict == "real"

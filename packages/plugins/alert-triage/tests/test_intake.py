@@ -159,6 +159,7 @@ def test_a_recorded_aikido_alert_that_passed_dmarc_is_one_event(ingest, mailbox)
     assert verdict["source_ref"] == "52083655"
     assert verdict["subject"] == "davidbzyk: Aikido detected a new critical issue"
     assert "undici" in verdict["text"]
+    assert verdict["sites"] == []  # the shipped Aikido row lists no site, so triage reads no page
     assert batch.state == {CURSOR_KEY: "3864281"}
 
 

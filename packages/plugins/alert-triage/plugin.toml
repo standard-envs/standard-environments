@@ -79,6 +79,12 @@ kind = "list"
 help = "Mail whose subject contains one of these starts no run."
 
 [[sources.fields]]
+name = "sites"
+label = "Sites its mail is about"
+kind = "list"
+help = "Hosts triage may read for this source's alerts, such as standardenvs.com; none means no page is read."
+
+[[sources.fields]]
 name = "merged_is_handled"
 label = "A merged pull request ends the issue"
 kind = "flag"

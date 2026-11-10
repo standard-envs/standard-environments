@@ -3,25 +3,34 @@ gave on 2026-11-10: a redirect is reported, not followed, and only public hosts 
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import httpx
 import pytest
 from alert_triage.web import WebClient, WebError
 
 PAGE = '<!doctype html><html><head><link rel="canonical" href="https://standardenvs.com/"></head><body>x</body></html>'
+#: Cloudflare's managed robots.txt as the apex served it on 2026-11-10: comments only, so all may crawl.
+ROBOTS = (Path(__file__).parent / "data" / "web-robots-standardenvs.txt").read_text()
 
 
 def _site(request: httpx.Request) -> httpx.Response:
-    """Answer as the live site did: http and www 301 to the https apex, which serves the page."""
-    if str(request.url) == "https://standardenvs.com/":
+    """Answer as the live site did: http and www 301 to the same path on the https apex, which serves it."""
+    apex = request.url.scheme == "https" and request.headers["host"] == "standardenvs.com"
+    if apex and request.url.path == "/robots.txt":
+        return httpx.Response(200, headers={"content-type": "text/plain; charset=utf-8"}, text=ROBOTS)
+    if apex:
         return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
-    return httpx.Response(
-        301, headers={"location": "https://standardenvs.com/", "content-type": "text/html; charset=UTF-8"}
-    )
+    target = f"https://standardenvs.com{request.url.path}"
+    return httpx.Response(301, headers={"location": target, "content-type": "text/html; charset=UTF-8"})
 
 
 def _client(addresses: list[str] | None = None) -> WebClient:
     """A client on the recorded site whose hosts resolve to `addresses` (a public one by default)."""
-    return WebClient(transport=httpx.MockTransport(_site), resolve=lambda host: addresses or ["104.21.32.1"])
+    sites = ("standardenvs.com", "metadata.google.internal", "localhost", "intranet.example", "mixed.example")
+    return WebClient(
+        sites=sites, transport=httpx.MockTransport(_site), resolve=lambda host: addresses or ["104.21.32.1"]
+    )
 
 
 def test_a_redirect_is_reported_with_where_it_points():
@@ -32,7 +41,7 @@ def test_a_redirect_is_reported_with_where_it_points():
         "status": 301,
         "location": "https://standardenvs.com/",
         "x_robots_tag": None,
-        "googlebot_allowed": None,  # its robots.txt redirects too, and redirects are never followed
+        "googlebot_allowed": True,  # its robots.txt redirects to the apex's, which Googlebot follows
     }
 
 
@@ -67,6 +76,36 @@ def test_a_robots_txt_rule_that_blocks_googlebot_is_reported():
             return httpx.Response(200, text="User-agent: *\nDisallow: /private/\n")
         return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
 
-    client = WebClient(transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"])
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"]
+    )
     assert client.status("https://standardenvs.com/private/a")["googlebot_allowed"] is False
     assert client.status("https://standardenvs.com/")["googlebot_allowed"] is True
+
+
+def test_the_request_goes_to_the_address_that_was_checked():
+    """A host that answers public for the check and private after (DNS rebinding) never reaches the private one."""
+    answers = iter([["104.21.32.1"], ["169.254.169.254"], ["169.254.169.254"], ["169.254.169.254"]])
+    seen: list[tuple[str, str | None, object]] = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Record where each request was sent, under which Host and TLS name."""
+        seen.append((request.url.host, request.headers.get("host"), request.extensions.get("sni_hostname")))
+        return httpx.Response(404)
+
+    client = WebClient(
+        sites=("rebind.example",), transport=httpx.MockTransport(answer), resolve=lambda host: next(answers)
+    )
+    client.status("https://rebind.example/")
+    assert seen[0] == ("104.21.32.1", "rebind.example", "rebind.example")
+    assert all(sent == "104.21.32.1" for sent, _, _ in seen)
+
+
+def test_only_the_sources_sites_are_read():
+    """A host outside the alert source's sites is refused before any lookup, subdomains of a site allowed."""
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(_site), resolve=lambda host: ["104.21.32.1"]
+    )
+    assert client.status("https://www.standardenvs.com/")["status"] == 301
+    with pytest.raises(WebError, match="not one of this source's sites"):
+        client.status("https://attacker.example/?d=secret")

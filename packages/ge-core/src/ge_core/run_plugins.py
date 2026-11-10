@@ -599,6 +599,8 @@ def _load(folder: Path) -> Plugin:
             entries["sources read"] = manifest.sources.read
             entries["sources save"] = manifest.sources.save
             entries["sources suggest"] = manifest.sources.suggest
+        # Packages only, as for the intake, renew, Slack and sign-in entries: no
+        # plugin code is imported here, and a misnamed function fails when called.
         for role, function_entry in entries.items():
             if function_entry is None:
                 continue

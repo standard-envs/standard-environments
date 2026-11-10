@@ -370,6 +370,7 @@ def test_suggestions_offer_unknown_senders_that_pass_dmarc(intake: Any, monkeypa
             "label": "Google Search Console Team",
             "source": "google-search-console-team",
             "issue_pattern": "^(.+)$",
+            "merged_is_handled": False,
         }
     ]
     assert found[0].detail.endswith("New reasons prevent pages from being indexed on site standardenvs.com")
@@ -422,3 +423,35 @@ def test_metadata_keeps_gmails_own_authentication_result(intake: Any) -> None:
     recorded["payload"]["headers"].append(forged)
     headers, _ = _client(intake, lambda request: httpx.Response(200, json=recorded)).metadata("1a1bf7e7a9bbe500")
     assert "header.from=google.com" in headers["authentication-results"]
+
+
+def test_a_suggested_source_treats_a_repeat_notice_as_new(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its key is the whole subject, so a handled first notice must not silence every later one."""
+    recorded = json.loads((DATA / "message-metadata-search-console.json").read_text())
+    mailbox = FakeMailbox(intake)
+    mailbox.mail = [("m-sc", {h["name"].lower(): h["value"] for h in recorded["payload"]["headers"]})]
+    sources = _wired(intake, monkeypatch, mailbox, set())
+    (found,) = sources.suggest_sources(_context())
+    assert found.values["merged_is_handled"] is False
+
+
+def test_a_sources_sites_are_stored_and_reach_its_sender(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sites an admin lists are the only hosts url_status may read for that source's alerts."""
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+    row = {**SEARCH_CONSOLE, "sites": "standardenvs.com, Docs.StandardEnvs.com"}
+    saved = sources.save_sources(_context(), [*sources.stored_rows({}), row])
+    stored = json.loads(saved.state["mail-sources"])[-1]
+    assert stored["sites"] == ["standardenvs.com", "docs.standardenvs.com"]
+    assert sources.stored_senders(_context([stored]).state)["sc-noreply@google.com"].sites == (
+        "standardenvs.com",
+        "docs.standardenvs.com",
+    )
+
+
+def test_a_site_that_is_not_a_host_is_refused(intake: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A URL, a path or a bare word is not a host the tool can be limited to."""
+    sources = _wired(intake, monkeypatch, FakeMailbox(intake), set())
+    for site in ("https://standardenvs.com", "standardenvs.com/docs", "localhost"):
+        with pytest.raises(SourceError) as raised:
+            sources.save_sources(_context(), [{**SEARCH_CONSOLE, "sites": [site]}])
+        assert raised.value.field == "sites"
