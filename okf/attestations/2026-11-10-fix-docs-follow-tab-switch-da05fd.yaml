@@ -1,0 +1,34 @@
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:04:31Z"
+  kind: reread
+  status: pass
+  method: "Read the Following app context section (Scroll to selection, opening context, reveal and follow rules) against select, restore(), followTarget and showInApp in web/src/lib/docs-context.tsx and the follow effect in web/src/components/docs/docs-reader.tsx; the rest of the note was not re-read."
+  details: "Following app context: while an in-app link click is still navigating, the provider writes no history and does not reread the guide from the old URL, then writes the selected guide once the app moves, because Next 16 discards a pending navigation when history is replaced."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:04:32Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because docs-rendering.md changed; the change holds the docs provider's history writes in web/src/lib/docs-context.tsx while an in-app link navigation is pending. Searched docs-authoring.md for follow, Scroll to selection, replaceState and docs-context: no matches. The rest of the note was not read."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:44:39Z"
+  kind: reread
+  status: pass
+  method: "Re-read the frontmatter covers list and the Following app context section against writeDocsUrl, restore(), the router-transition subscription and followTarget in web/src/lib/docs-context.tsx, web/src/lib/router-transitions.ts, web/src/instrumentation-client.ts, and Next 16.4.3's navigator, sequential-router-queue and router-transition modules plus its instrumentation-client doc; the rest of the note was not re-read."
+  details: "Following app context now says the provider skips docs history writes while any App Router navigation away from the current location is pending (link, router.push or router.replace), learned from onRouterTransitionStart through instrumentation-client.ts and router-transitions.ts; covers gains both new files."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:55:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Following app context section against writeDocsUrl, endHold, restore() and the router-transition subscription in web/src/lib/docs-context.tsx and the drill-down's go() in web/src/app/(app)/settings/compute-usage.tsx; the rest of the note was not re-read."
+  details: "Following app context: docs writes made during a pending navigation now wait, and the last one moves onto the landed URL even when it copied the old docs parameters; Back or Forward keeps the traversed entry's guide."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T17:17:23Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Following app context section and the manual-selection history sentence against writeDocsUrl and endHold in web/src/lib/docs-context.tsx, plus a live history log of a tab click and guide pick on worktree servers; the rest of the note was not re-read."
+  details: "Following app context: a guide picked while an app navigation is pending lands in that navigation's history entry instead of adding one."

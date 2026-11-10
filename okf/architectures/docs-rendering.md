@@ -20,6 +20,8 @@ covers:
   - "web/src/lib/docs-context.tsx"
   - "web/src/lib/docs-context.test.tsx"
   - "web/src/lib/docs-targets.ts"
+  - "web/src/lib/router-transitions.ts"
+  - "web/src/instrumentation-client.ts"
   - "web/src/components/account-scoped-shell.tsx"
 ---
 
@@ -118,6 +120,16 @@ With Follow enabled, reopening after focusing a different contextual control sel
 its bound guide. Follow disabled preserves the selected guide; explicit guide links
 and manual selections take precedence over captured context. Programmatic reveal
 focus does not count as a new user context when the dock is reopened.
+While an App Router navigation away from the current location is pending, whether a link
+(such as a Settings tab), `router.push` or `router.replace` started it, the provider writes
+no docs history and does not reread the guide from the old URL. Once the app moves, the last
+docs change made meanwhile (a follow, a pick or closing the dock) is moved onto the URL it
+reached, even when that URL copied the old `docs` parameters, as the Compute usage drill-down
+does; Back or Forward keeps the traversed entry's own guide. A guide picked during the wait
+lands in the navigation's own history entry instead of adding one. Next reports each start to `onRouterTransitionStart`,
+which `web/src/instrumentation-client.ts` passes to `web/src/lib/router-transitions.ts`. Next
+discards a pending navigation when history is pushed or replaced, which is what kept Settings
+on its old tab when Follow was on.
 Followed controls are retained until the reader resolves a published binding; an
 unbound control leaves the selected guide alone. A renamed guide can resolve
 its target after the page loads, and Task QA reveals are offered only to admins.
