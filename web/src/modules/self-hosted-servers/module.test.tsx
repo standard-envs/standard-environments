@@ -745,16 +745,18 @@ describe("studio load/unload (ticket 144, studio-load layer 2)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Models" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(0); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(loadProgress).not.toHaveBeenCalled();
     const [subject] = streamSubjects();
     expect(subject).toMatch(/^endpoints:/);
-    // One change's read fails, and its retries after 1, 2 and 4 s fail too.
+    // A change lands before the form's 2 s sample (#1600); its read and retries after 1, 2 and 4 s fail.
     await act(async () => { emitChange([subject!]); await vi.advanceTimersByTimeAsync(7_000); });
     expect(load).toHaveBeenCalledTimes(1);
     expect(loadProgress).toHaveBeenCalledTimes(4);
     expect(refresh).not.toHaveBeenCalled();
     expect(screen.getAllByText("network blip").length).toBeGreaterThan(0);
+    // The failed load stops sampling, so no read follows without another change.
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(loadProgress).toHaveBeenCalledTimes(4);
   });
 
   it("Unload only renders once the model is loaded", async () => {
