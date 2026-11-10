@@ -69,7 +69,7 @@ class WebClient:
 
     def _googlebot_allowed(self, url: str) -> bool | None:
         """What the host's live robots.txt says for Googlebot, following its redirects as Googlebot does
-        (five hops, public hosts only): no file (4xx) allows all, and any other non-200 is unknown."""
+        (five hops, public hosts only): no file (4xx but 429) allows all, and any other non-200 is unknown."""
         parts = urlsplit(url)
         where = f"{parts.scheme}://{parts.netloc}/robots.txt"
         try:
@@ -80,7 +80,7 @@ class WebClient:
                 where = urljoin(where, answer.headers["location"])
         except (httpx.HTTPError, WebError):
             return None
-        if 400 <= answer.status_code < 500:
+        if 400 <= answer.status_code < 500 and answer.status_code != 429:  # Google reads 429 as a 5xx
             return True
         if answer.status_code != 200:
             return None

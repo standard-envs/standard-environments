@@ -83,6 +83,22 @@ def test_a_robots_txt_rule_that_blocks_googlebot_is_reported():
     assert client.status("https://standardenvs.com/")["googlebot_allowed"] is True
 
 
+@pytest.mark.parametrize(("code", "allowed"), [(404, True), (429, None), (503, None)])
+def test_a_robots_txt_error_is_read_as_google_reads_it(code: int, allowed: bool | None):
+    """Google reads a 4xx robots.txt as no rules, except 429, which like a 5xx is unknown."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """robots.txt answers `code`; the page answers 200."""
+        if request.url.path == "/robots.txt":
+            return httpx.Response(code)
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
+
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"]
+    )
+    assert client.status("https://standardenvs.com/")["googlebot_allowed"] is allowed
+
+
 @pytest.mark.parametrize(("hops", "allowed"), [(5, False), (6, None)])
 def test_robots_txt_is_read_through_five_redirects(hops: int, allowed: bool | None):
     """Googlebot follows five robots.txt redirects, so a file five hops away is read and a sixth is unknown."""
