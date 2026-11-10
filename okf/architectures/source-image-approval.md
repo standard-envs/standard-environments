@@ -95,7 +95,9 @@ Use a fully qualified registry/repository and an OCI digest. A tag beside the di
 `approved_source_images` returns the tagless `<repo>@sha256:<hex>`, which every build path
 and BuildKit's source policy then use (2026-10-28). It parses every source recipe's
 Dockerfile, so each async caller, `TaskImageBuilder`'s construction included, runs it in a
-worker thread (2026-11-10). An approved OCI
+worker thread (2026-11-10). Async code makes a builder through `make_task_image_builder`,
+which discards one finished after its caller was cancelled, since the constructor already
+wrote a journal under the build state root. An approved OCI
 index binds all its architecture manifests; a recipe's platform still selects
 the platform from that index. A regional mirror may change repository and host
 only when it preserves the approved digest; foreign targets or unavailable digests

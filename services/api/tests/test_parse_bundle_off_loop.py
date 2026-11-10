@@ -139,3 +139,29 @@ def test_no_async_function_parses_a_dockerfile_on_the_loop():
     1712), so async code reaches the Dockerfile parser only through a worker thread."""
     seeds = {"_dockerfile_instructions", "read_build_network_policy"}
     assert _reached_on_loop(_functions(), seeds) == []
+
+
+def _reads_into_a_thread(function: ast.AST) -> list[int]:
+    """Lines where *function* reads a file in `to_thread`'s arguments, which run on
+    the loop before the hop; the callable itself (the first argument) is skipped."""
+    return [
+        inner.lineno
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and _called_name(node) == "to_thread"
+        for arg in [*node.args[1:], *(keyword.value for keyword in node.keywords)]
+        for inner in ast.walk(arg)
+        if isinstance(inner, ast.Call)
+        and _called_name(inner) in {"read_text", "read_bytes"}
+    ]
+
+
+def test_no_async_function_reads_a_thread_input_on_the_loop():
+    """A task.toml read passed to `to_thread` ran on the loop (review, PR 1721), so the
+    worker callable reads the file itself."""
+    inline = [
+        f"{where}:{line} {fn.name}"
+        for where, fn in _functions()
+        if isinstance(fn, ast.AsyncFunctionDef)
+        for line in _reads_into_a_thread(fn)
+    ]
+    assert inline == []

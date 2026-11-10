@@ -50,8 +50,8 @@ async def facts_from_storage(
 
 
 def _view_facts(root: ManifestPath) -> tuple[TaskRuntimeRequirements, str | None]:
-    """Runtime facts and the case key, both parsed from task.toml, which dataset
-    import lets grow with its step list, so the backfill runs this in a thread."""
+    """Runtime facts (task.toml plus the Dockerfiles and Compose files it names) and the
+    case key; both grow with the step list, so the backfill runs this in a thread."""
     return inspect_task_runtime(root), _case_key(root)
 
 

@@ -500,7 +500,7 @@ async def _resolve_sandbox(
                 reasons.append("task bundle has no task.toml")
             else:
                 toml_reasons, toml_kwargs = await asyncio.to_thread(
-                    _gcpbatch_toml_admission, toml_path.read_text()
+                    _gcpbatch_toml_admission, toml_path
                 )
                 reasons.extend(toml_reasons)
                 kwargs.update(toml_kwargs)
@@ -589,9 +589,10 @@ async def _retain_runtime(
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
 
 
-def _gcpbatch_toml_admission(task_toml: str) -> tuple[list[str], dict[str, Any]]:
+def _gcpbatch_toml_admission(toml_path: TaskPath) -> tuple[list[str], dict[str, Any]]:
     """Refusals and sandbox kwargs a gcpbatch submit takes from its task.toml; Harbor
     validates every declared step here, so async callers run it in a worker thread."""
+    task_toml = toml_path.read_text()
     reasons: list[str] = []
     kwargs: dict[str, Any] = {}
     try:
@@ -607,9 +608,10 @@ def _gcpbatch_toml_admission(task_toml: str) -> tuple[list[str], dict[str, Any]]
     return reasons, kwargs
 
 
-def _task_step_facts(task_toml: str) -> tuple[dict[str, Any], list[str]]:
+def _task_step_facts(toml_path: TaskPath) -> tuple[dict[str, Any], list[str]]:
     """A task's `gpus` kwarg and step-verifier refusals, both of which validate every
     declared step, so async callers run this in a worker thread."""
+    task_toml = toml_path.read_text()
     return _task_gpus(task_toml), _step_verifier_reasons(task_toml)
 
 
@@ -1289,7 +1291,7 @@ async def _group_facts_with_budget(
             runtime = await _retain_runtime(task, root, references=runtime_refs)
         toml_path = root / "task.toml"
         gpus, steps = (
-            await asyncio.to_thread(_task_step_facts, toml_path.read_text())
+            await asyncio.to_thread(_task_step_facts, toml_path)
             if toml_path.is_file()
             else ({}, [])
         )

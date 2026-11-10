@@ -59,6 +59,7 @@ from ge_core.plugins.skill2env.contracts import (
     validate_regular_tree,
 )
 from ge_core.plugins.skill2env.project import (
+    read_task_config,
     snapshot_digest,
     verify_project_world,
     verify_task_project,
@@ -494,9 +495,7 @@ async def validate_candidates(
                 work_dir / "audit" / str(variant),
                 comparison_commit=project.get("comparison_commit"),
             )
-            config = await asyncio.to_thread(
-                TaskConfig.model_validate_toml, (root / "task.toml").read_text()
-            )
+            config = await asyncio.to_thread(read_task_config, root)
             config.agent.user = agent_user
             await asyncio.to_thread(_write_config, root, config)
             world_probe: dict[str, str | None] = {"agent_user": agent_user}

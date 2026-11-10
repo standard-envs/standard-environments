@@ -10,7 +10,7 @@ from pathlib import Path
 
 from harbor.models.task.config import TaskConfig
 
-from ge_core.harbor.image_build import TaskImageBuilder
+from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.layer_manifest import digest_bytes, encode_layer_manifest, tree_entries
 from ge_core.plugins.skill2env._upstream.models import AGENT_USER_PATTERN
@@ -173,6 +173,12 @@ def _probe_value(output: str, prefix: str) -> str:
     return values[0]
 
 
+def read_task_config(task: Path) -> TaskConfig:
+    """Harbor's validated config for the task at *task*; reading and validating in one
+    call lets async callers move the file read into the worker thread too."""
+    return TaskConfig.model_validate_toml((task / "task.toml").read_text())
+
+
 async def verify_project_world(
     task: Path, commit: str | None, audit: Path, *, comparison_commit: str | None = None
 ) -> str:
@@ -180,10 +186,8 @@ async def verify_project_world(
     sources = await asyncio.to_thread(inspect_image_sources, task)
     if sources is None:
         raise ValueError("supplied project requires an authored world Dockerfile")
-    config = await asyncio.to_thread(
-        TaskConfig.model_validate_toml, (task / "task.toml").read_text()
-    )
-    builder = await asyncio.to_thread(
+    config = await asyncio.to_thread(read_task_config, task)
+    builder = await make_task_image_builder(
         TaskImageBuilder,
         sources,
         "environment",

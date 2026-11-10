@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -7,6 +8,7 @@ import pytest
 from test_image_sources import source_task
 from test_task_image_build import network_command_result
 
+from ge_core.harbor import image_build
 from ge_core.harbor.attempt_outcome import (
     classify_agent_record,
     classify_verifier_phase,
@@ -16,6 +18,7 @@ from ge_core.harbor.image_build import (
     TaskImageBuildError,
     TaskImageBuildSetupError,
     cleanup_image_builds,
+    make_task_image_builder,
 )
 from ge_core.harbor.image_sources import inspect_image_sources
 
@@ -26,6 +29,46 @@ def amd64_daemon(monkeypatch):
     monkeypatch.setattr(
         "ge_core.harbor.image_build.host_platform", lambda: "linux/amd64"
     )
+
+
+async def test_a_builder_made_for_a_cancelled_caller_leaves_no_journal(
+    tmp_path, monkeypatch
+):
+    """A caller cancelled while its builder is made in a thread (review, PR 1721) left
+    that builder's journal in a state root no cleanup scan reaches."""
+    approving, release, discarded = (threading.Event() for _ in range(3))
+    approve, discard = image_build.approved_source_images, TaskImageBuilder.discard
+
+    def slow_approval(*args, **kwargs):
+        """Hold the constructor in source approval until the caller is cancelled."""
+        approving.set()
+        release.wait(5)
+        return approve(*args, **kwargs)
+
+    def observed_discard(builder):
+        """Discard as usual and say so to the waiting test."""
+        discard(builder)
+        discarded.set()
+
+    monkeypatch.setattr(image_build, "approved_source_images", slow_approval)
+    monkeypatch.setattr(TaskImageBuilder, "discard", observed_discard)
+    state = tmp_path / "state"
+    making = asyncio.create_task(
+        make_task_image_builder(
+            TaskImageBuilder,
+            inspect_image_sources(source_task(tmp_path / "task")),
+            "environment",
+            tmp_path / "log",
+            state=state,
+        )
+    )
+    assert await asyncio.to_thread(approving.wait, 5)
+    making.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await making
+    release.set()
+    assert await asyncio.to_thread(discarded.wait, 5)
+    assert list(state.glob("ge-task-build-*")) == []
 
 
 @pytest.mark.parametrize("role", ["environment", "tests"])
