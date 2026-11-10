@@ -20,14 +20,16 @@ COMPANIONS: Mapping[str, tuple[str, ...]] = MappingProxyType(
         "astral.sh": ("releases.astral.sh",),
         "download.pytorch.org": ("download-r2.pytorch.org",),
         # An archive or tarball goes to the first host, a release to the second, `/raw/`
-        # to the third (each seen with curl -sIL).
+        # to the third (each seen with curl -sIL). They serve files github.com itself
+        # serves, so listing it already admits that content; gists use another host.
         "github.com": (
             "codeload.github.com",
             "release-assets.githubusercontent.com",
             "raw.githubusercontent.com",
         ),
         # An LFS or Xet `resolve` goes to the caller's cloud CDN: aws seen with curl,
-        # gcp by A/B on GCP Batch (job 22e7f745 built where a3e8c76c did not).
+        # gcp by A/B on GCP Batch (job 22e7f745 built where a3e8c76c did not). The eu
+        # names did not resolve on 2026-11-10; a host joins when a build is seen on it.
         "huggingface.co": ("us.aws.cdn.hf.co", "us.gcp.cdn.hf.co"),
         # cargo's registry: 105 x CONNECT 403 on index.crates.io in job 83ae9856.
         "sh.rustup.rs": ("static.rust-lang.org", "index.crates.io", "static.crates.io"),

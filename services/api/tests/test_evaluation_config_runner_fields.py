@@ -570,6 +570,35 @@ def test_a_setup_list_with_or_without_a_companion_host_is_the_same_run(
     assert actual == (None if unrelated else expected)
 
 
+@pytest.mark.parametrize(
+    "companion",
+    [
+        "codeload.github.com",
+        "release-assets.githubusercontent.com",
+        "raw.githubusercontent.com",
+    ],
+)
+def test_a_setup_list_without_a_github_companion_is_the_same_run(companion):
+    """The runner lists github.com's hosts itself, and each compares out beside it."""
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    assert "github.com" in setup and companion in setup
+    expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert expected is not None
+    setup.remove(companion)
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) == expected
+
+
+def test_a_setup_list_in_another_order_is_the_same_run():
+    """A list recorded before a companion row reordered the runner's hosts resolves."""
+    payload = _payload("claude_code_byo_oauth")
+    setup = payload["config"]["environment"]["extra_allowed_hosts"]
+    expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
+    assert expected is not None
+    setup.reverse()
+    assert _own_sign_in(payload, CredentialProvider.ANTHROPIC) == expected
+
+
 def test_a_companion_the_runner_needs_itself_still_counts(monkeypatch) -> None:
     """claude-code's own nodejs.org resolves beside its parent deb.nodesource.com."""
     from importlib import import_module
