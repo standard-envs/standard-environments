@@ -144,3 +144,41 @@ def test_only_the_sources_sites_are_read():
     assert client.status("https://www.standardenvs.com/")["status"] == 301
     with pytest.raises(WebError, match="not one of this source's sites"):
         client.status("https://attacker.example/?d=secret")
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        '<meta name="googlebot" content="noindex">',
+        '<meta name="robots" content="max-snippet:50"><meta name="robots" content="noindex">',
+    ],
+)
+def test_every_robots_and_googlebot_meta_tag_is_read(head: str):
+    """Google combines every robots and googlebot tag, so a noindex in any of them is reported."""
+    page = f"<!doctype html><html><head>{head}</head><body>x</body></html>"
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """No robots.txt; the page carries `head`."""
+        if request.url.path == "/robots.txt":
+            return httpx.Response(404)
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=page)
+
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"]
+    )
+    assert "noindex" in client.status("https://standardenvs.com/")["robots"]
+
+
+def test_a_robots_txt_wildcard_rule_is_unknown():
+    """Python's parser reads `*` literally where Google matches any path, so such a file proves nothing."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """robots.txt keeps Googlebot off every query URL with a wildcard; pages answer 200."""
+        if request.url.path == "/robots.txt":
+            return httpx.Response(200, text="User-agent: *\nDisallow: /*?\n")
+        return httpx.Response(200, headers={"content-type": "text/html"}, text=PAGE)
+
+    client = WebClient(
+        sites=("standardenvs.com",), transport=httpx.MockTransport(answer), resolve=lambda host: ["104.21.32.1"]
+    )
+    assert client.status("https://standardenvs.com/search?q=a")["googlebot_allowed"] is None

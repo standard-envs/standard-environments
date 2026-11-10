@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 
@@ -49,6 +49,24 @@ it("offers Add once the list has loaded", async () => {
 
   await screen.findByText("hello@aikido.dev");
   await waitFor(() => expect(screen.getByRole("button", { name: "Add a source" })).toBeEnabled());
+});
+
+it("stops suggesting a sender once it is saved, so it cannot be added twice", async () => {
+  const saved = { values: { address: "sc-noreply@google.com" }, checks: [] };
+  vi.spyOn(sourcesApi, "fetchSources").mockResolvedValue({ rows: [], needs_sign_in: false, sign_in: false });
+  vi.spyOn(sourcesApi, "fetchSourceSuggestions").mockResolvedValue([
+    { values: { address: "sc-noreply@google.com" }, detail: "New reasons prevent pages from being indexed" },
+  ]);
+  vi.spyOn(sourcesApi, "saveSources").mockResolvedValue({ rows: [saved], needs_sign_in: false, sign_in: false });
+  renderSection();
+  const user = userEvent.setup();
+
+  await user.click(await screen.findByRole("button", { name: "Find senders" }));
+  const offered = await screen.findByRole("list", { name: "Suggested senders" });
+  await user.click(within(offered).getByRole("button", { name: "Add" }));
+  await user.click(screen.getByRole("button", { name: "Save source" }));
+
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Suggested senders" })).toBeNull());
 });
 
 it("offers no new draft while a save is in flight, so its success cannot discard one", async () => {

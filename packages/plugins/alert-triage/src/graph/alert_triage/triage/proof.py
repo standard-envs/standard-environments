@@ -83,17 +83,27 @@ def _indexable(row: dict[str, Any]) -> bool:
     return row["status"] == 200 and row.get("canonical") in (None, row["url"]) and not kept_out
 
 
+def _host(url: str) -> str:
+    """A URL's host without a leading `www.`."""
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def _holds(found: str, host: str) -> bool:
+    """Whether `found` is `host` or carries it as whole labels: a subdomain, or a lookalike that extends it."""
+    return found == host or found.endswith(f".{host}") or found.startswith(f"{host}.")
+
+
 def _site_is_as_intended(out: Path, urls: Sequence[str], alert_text: str) -> bool:
     """Whether every URL, on a host the alert names, was checked live and is indexable or redirects or
     points its canonical to a checked URL that is, so the notice describes the site as designed."""
     path = out / URL_CHECKS_FILE
     # The From line names the sender's own domain, which is not the site the notice is about.
     text = "\n".join(line for line in alert_text.lower().splitlines() if not line.startswith("from:"))
-    hosts = [(urlsplit(url).hostname or "").removeprefix("www.") for url in urls]
+    hosts = [_host(url) for url in urls]
     if not urls or not path.exists() or not all(host and _stands_alone(host, text, r"\w-") for host in hosts):
         return False
     named = {found.rstrip(".,;:") for found in _URL.findall(alert_text)}
-    on_site = {found for found in named if (urlsplit(found).hostname or "").removeprefix("www.") in hosts}
+    on_site = {found for found in named if any(_holds(_host(found), host) for host in hosts)}
     if not on_site <= set(urls):
         return False  # every page of the site the alert names must itself be among those checked
     checks = json.loads(path.read_text())

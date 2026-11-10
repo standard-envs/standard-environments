@@ -63,6 +63,8 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
   const loaded = view.data !== undefined;
   const busy = !loaded || save.isPending;
   const rows = view.data?.rows.map((row) => row.values) ?? [];
+  const savedKeys = new Set(rows.map((row) => String(row[spec.key])));
+  const offered = suggestions.data?.filter((item) => !savedKeys.has(String(item.values[spec.key])));
   const refusal = save.error instanceof SourceRefusal ? save.error : null;
 
   /** Save the list with the draft put in place, or with one row removed. */
@@ -117,10 +119,10 @@ export function PluginSourcesSection({ plugin, spec }: { plugin: string; spec: P
         ))}
       </ul>
       {suggestions.isError ? <p role="alert" className="text-[12px] text-err">Could not read recent mail: {suggestions.error.message}</p> : null}
-      {suggestions.data?.length === 0 ? <p className="text-[12px] text-muted">No new senders in recent mail.</p> : null}
-      {suggestions.data?.length ? (
+      {offered?.length === 0 ? <p className="text-[12px] text-muted">No new senders in recent mail.</p> : null}
+      {offered?.length ? (
         <ul aria-label="Suggested senders" className="flex flex-col gap-1">
-          {suggestions.data.map((item) => (
+          {offered.map((item) => (
             <li key={String(item.values[spec.key])} className="flex items-center gap-3 text-[12px]">
               <span className="font-mono">{String(item.values[spec.key])}</span>
               <span className="truncate text-muted">{item.detail}</span>

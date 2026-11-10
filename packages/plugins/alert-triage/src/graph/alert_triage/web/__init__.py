@@ -14,7 +14,9 @@ from urllib.robotparser import RobotFileParser
 import httpx
 
 _CANONICAL = re.compile(r"""<link\b[^>]*\brel=["']?canonical["']?[^>]*>""", re.I)
-_ROBOTS = re.compile(r"""<meta\b[^>]*\bname=["']?robots["']?[^>]*>""", re.I)
+_ROBOTS = re.compile(r"""<meta\b[^>]*\bname=["']?(?:robots|googlebot)["']?[^>]*>""", re.I)
+#: A robots.txt path rule with a wildcard, which RobotFileParser reads literally and Google does not.
+_WILDCARD = re.compile(r"^\s*(?:dis)?allow\s*:[^#\n]*[*$]", re.I | re.M)
 _HREF = re.compile(r"""\bhref=["']([^"'>]+)""", re.I)
 _CONTENT = re.compile(r"""\bcontent=["']([^"'>]+)""", re.I)
 
@@ -84,9 +86,8 @@ class WebClient:
             return True
         if answer.status_code != 200:
             return None
-        # RobotFileParser lacks Google's `*`/`$` wildcards and longest-match rule. That is enough
-        # here: our sites' robots.txt is Cloudflare's managed file with no rules (read live
-        # 2026-11-10), and url_status reads only our sites. A wildcard rule needs Google's matcher.
+        if _WILDCARD.search(answer.text):
+            return None  # Google matches `*` and `$` and this parser does not, so say nothing
         rules = RobotFileParser()
         rules.parse(answer.text.splitlines())
         return rules.can_fetch("Googlebot", url)
@@ -112,7 +113,7 @@ class WebClient:
             html = response.text
             canonical = _attribute(_CANONICAL, _HREF, html)
             found["canonical"] = urljoin(url, canonical) if canonical else None
-            # The first robots meta tag only: no page on our sites emits a robots or googlebot tag
-            # (live pages and web/src read 2026-11-10). A page that adds one needs them all combined.
-            found["robots"] = _attribute(_ROBOTS, _CONTENT, html)
+            # Google combines every robots and googlebot tag, so a noindex in any one of them counts.
+            rules = [hit.group(1) for tag in _ROBOTS.finditer(html) if (hit := _CONTENT.search(tag.group(0)))]
+            found["robots"] = ", ".join(rules) or None
         return found

@@ -252,6 +252,14 @@ def test_a_robots_none_directive_is_noindex(tmp_path) -> None:
     assert decide(tmp_path, None, SITE_ALERT, verdict="already_fixed", urls=[HOME]).verdict == "real"
 
 
+@pytest.mark.parametrize("other", ["https://standardenvs.com.evil/x", "https://docs.standardenvs.com/old"])
+def test_a_url_on_a_host_holding_the_site_name_must_be_checked_too(tmp_path, other: str) -> None:
+    """A lookalike or a subdomain the notice names is not proved by the checked home page."""
+    alert = f"{SITE_ALERT} Example: {other}"
+    checked(tmp_path, answer(HOME, 200, canonical=HOME))
+    assert decide(tmp_path, None, alert, verdict="already_fixed", urls=[HOME]).verdict == "real"
+
+
 def test_every_site_url_the_alert_names_must_be_checked(tmp_path) -> None:
     """A healthy home page says nothing about the broken example page the notice names."""
     alert = f"{SITE_ALERT} Example: https://standardenvs.com/docs/old"

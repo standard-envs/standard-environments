@@ -230,7 +230,9 @@ def _suggestions(gmail: GmailClient, query: str, known: set[str]) -> list[Source
         if not _passes(_dmarc(headers.get("authentication-results", "")), domain):
             continue
         label = name.strip() or domain
-        source = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40] or "source"
+        source = re.sub(r"[^a-z0-9]+", "-", label.lower()).strip("-")[:40]
+        if not _SOURCE_NAME.match(source):  # "A" or "1Password": give it the letter-first shape save asks
+            source = f"source-{source}".strip("-")[:41]
         # The whole subject is only the form's starting value, so a repeat is a new problem after
         # the retry window (as Google Cloud's row), never silenced by a handled first notice.
         values = {

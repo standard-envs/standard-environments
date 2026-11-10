@@ -376,6 +376,19 @@ def test_suggestions_offer_unknown_senders_that_pass_dmarc(intake: Any, monkeypa
     assert found[0].detail.endswith("New reasons prevent pages from being indexed on site standardenvs.com")
 
 
+@pytest.mark.parametrize("sender", ["A <a@a.example>", "1Password <hello@1password.example>"])
+def test_a_suggested_source_name_is_one_save_accepts(intake: Any, monkeypatch: pytest.MonkeyPatch, sender: str) -> None:
+    """A one-letter or digit-first display name still gives a source name, so saving the suggestion works."""
+    mailbox = FakeMailbox(intake)
+    domain = sender.rpartition("@")[2].rstrip(">")
+    mailbox.mail = [
+        ("m", {"from": sender, "authentication-results": f"mx.google.com; dmarc=pass header.from={domain}"})
+    ]
+    sources = _wired(intake, monkeypatch, mailbox, set())
+    (found,) = sources._suggestions(mailbox, "in:inbox", set())
+    sources.save_sources(_context(), [*sources.stored_rows({}), dict(found.values)])
+
+
 def test_an_optional_group_that_matched_nothing_gives_no_key(intake: Any) -> None:
     """`(INCIDENT-)?` matches every subject with the group unset; that is no issue key, not a crash."""
     from intake.gmail import Message
