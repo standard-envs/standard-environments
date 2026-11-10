@@ -50,6 +50,8 @@ The drawing's source is [`alert-triage.excalidraw`](../diagrams/alert-triage.exc
 - **`executor`** (role, Claude Code, no tokens): runs only if triage wrote `executor-prompt.md` (the `prompt_file` rule in `run-analysis-plugin.md`, "Roles"). It carries out the plan in its own copy of the clone and writes `validation.json`, `outcome.json` and `patch.diff`.
 - **`after`** (trusted): re-derives the route from `decision.json`, applies the patch to its own clone, pushes it, opens the pull request, labels the email and updates Slack.
 
+A clone in `before` and the push in `after` each use a token minted moments earlier, and GitHub once answered such a clone "Repository not found" while runs either side cloned (2026-11-09). So `step/git.py` tries a command that gets that answer again after 2 and then 5 seconds; any other git error, or a third not-found, fails the step as before.
+
 The graph is the `src/graph` include folder (`langgraph.json` names `make_graph`), so the `langgraph` harness is offered for `triage` only. `executor` allows `claude-code` only. The library under `src/graph/alert_triage/` uses relative imports so the same files load in the sandbox and, through `ge_core.plugin_trigger.load_plugin_function`, in the job.
 
 ## Who holds what
