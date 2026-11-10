@@ -144,7 +144,11 @@ async def _se_key(client, user: str = OWNER) -> dict:
 async def _sweep(session, gateway: _Gateway, api_app) -> int:
     """One bounded repair pass, as the worker runs it."""
     return await sweep_se_key_access(
-        session, gateway, api_app.state.services.secrets, limit=50
+        session,
+        gateway,
+        api_app.state.services.secrets,
+        limit=50,
+        byok_enabled=True,
     )
 
 
@@ -208,7 +212,7 @@ async def test_each_live_saved_api_key_lists_its_own_gateway_lines(
     )
     gone = await _saved_id(client, label="gone", secret=SECOND_KEY)
     revoked = await client.delete(f"{SAVED}/{gone}", headers=as_user(OWNER))
-    assert revoked.status_code == 204, revoked.text
+    assert revoked.status_code == 200, revoked.text
 
     listed = await client.get(
         SAVED, params={"include_revoked": True}, headers=as_user(OWNER)
@@ -386,7 +390,7 @@ async def test_the_own_key_switch_stops_new_custody_and_keeps_cleanup(
     assert gateway.calls == []
 
     revoked = await client.delete(f"{SAVED}/{saved}", headers=as_user(OWNER))
-    assert revoked.status_code == 204, revoked.text
+    assert revoked.status_code == 200, revoked.text
     assert [call[0] for call in gateway.calls] == ["retire", "close"]
 
 
