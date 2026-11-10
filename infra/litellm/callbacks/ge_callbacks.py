@@ -146,6 +146,8 @@ async def _serve_from_saved_key(data: dict, owner: str, headers) -> None:
         raise HTTPException(403, "an SE key call must name a saved key: /k/<name>/...")
     credential = saved_key_credential_name(owner, name)
     held = await read_saved_key(credential)
+    # No per-call expiry check (review 2026-11-10): no UI or CLI sets an expiry on a
+    # saved API key and production holds none; first use refuses an expired one.
     if not _live(held):
         # Missing, or blanked by a revoke: a key saved since under this name is held
         # by the API the same way a first use is.
