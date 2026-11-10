@@ -4,15 +4,19 @@ import json
 
 import httpx
 import pytest
-from alert_triage.monitoring.iam import IamClient, IamError
 from at_support import DATA
+from step_world import step_module
+
+iam = step_module("graph.alert_triage.monitoring.iam")
 
 POLICY = json.loads((DATA / "iam/project-policy.json").read_text())
 
 
-def _client(handler) -> IamClient:  # noqa: ANN001
+def _client(handler):  # noqa: ANN001, ANN202
     """A reader for project `proj` answering through `handler`."""
-    return IamClient("proj", token=lambda: "tok", base_url="https://iam.test", transport=httpx.MockTransport(handler))
+    return iam.IamClient(
+        "proj", token=lambda: "tok", base_url="https://iam.test", transport=httpx.MockTransport(handler)
+    )
 
 
 def test_bindings_asks_for_policy_version_3_and_returns_every_binding() -> None:
@@ -45,5 +49,5 @@ def test_a_refusal_raises_the_apis_own_message() -> None:
         }
     }
     client = _client(lambda request: httpx.Response(403, json=refused))
-    with pytest.raises(IamError, match="does not have permission"):
+    with pytest.raises(iam.IamError, match="does not have permission"):
         client.bindings()
