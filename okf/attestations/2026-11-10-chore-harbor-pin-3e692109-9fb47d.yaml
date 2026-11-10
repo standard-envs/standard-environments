@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched the body for harbor, rewardkit, harbor-patches, litellm, judge and both pin shas. This is a dated record of that day's findings and names no pin revision; the pin move changes only Reward Kit judges.py, and no lock line outside harbor-patches moved. The rest was not read."
   details: "Harbor pin move to 3e692109 (2026-11-10): the impact check names this note because uv.lock changed; no statement in it depends on the Harbor revision."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/harbor-pin-3e692109"
+  at: "2026-11-10T18:59:34Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence about test_the_pinned_rewardkit_refuses_an_image_for_a_mapped_text_only_model against harbor-patches 3e692109 rewardkit judges.py: _validate_media_support returns early only when _mapped_model_info is None, so a mapped model without vision still raises. Ran the test: it passes at 3e692109 and fails with DID NOT RAISE when the guard is removed or when every model is treated as unmapped. The rest of the note was not re-read."
+  details: "Review round 1 (2026-11-10): the section now names the third test and says it passes at both pins."

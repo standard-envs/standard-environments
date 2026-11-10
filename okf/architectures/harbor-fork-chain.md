@@ -275,7 +275,9 @@ trajectory budget of an unmapped model is now that of a mapped model that declar
 `test_the_pinned_rewardkit_sends_an_image_to_a_gateway_judge` and
 `test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge` in
 `packages/ge-core/tests/test_harbor_pin.py` run the installed Reward Kit, and both fail at
-`36ead1fd`.
+`36ead1fd`. `test_the_pinned_rewardkit_refuses_an_image_for_a_mapped_text_only_model` holds the
+other side of the rule, a mapped model without vision is still refused, so it passes at both pins
+and fails a replay that skips the check for every model.
 
 ## 2026-11-09 pin move for offline verifiers
 

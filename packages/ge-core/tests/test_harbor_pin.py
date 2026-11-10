@@ -837,6 +837,31 @@ async def test_the_pinned_rewardkit_sends_an_image_to_a_gateway_judge(
     assert [block["type"] for block in blocks] == ["text", "image_url"]
 
 
+async def test_the_pinned_rewardkit_refuses_an_image_for_a_mapped_text_only_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only an unmapped model skips the media check; a replay that skips it for every
+    model would send an image to a judge LiteLLM says cannot read one."""
+    import litellm
+    from rewardkit import judges
+    from rewardkit.models import Criterion, LLMJudge
+
+    sent = _gateway_judge_call(monkeypatch)
+    shot = tmp_path / "shot.png"
+    shot.write_bytes(b"image")
+    model = "gpt-3.5-turbo"
+    assert litellm.get_model_info(model=model)
+    assert not litellm.supports_vision(model=model)
+
+    with pytest.raises(ValueError, match="does not support image input"):
+        await judges.arun_llm(
+            LLMJudge(model=model, files=(str(shot),)),
+            [Criterion(description="the shot shows a form", name="c")],
+        )
+
+    assert sent == []
+
+
 async def test_the_pinned_rewardkit_budgets_a_trajectory_for_a_gateway_judge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
