@@ -9,7 +9,10 @@ from harbor.models.task.config import EnvironmentConfig
 from harbor.models.trial.paths import TrialPaths
 from test_task_resources import BASE
 
-from ge_core.harbor.compose_networks import egress_controlled_phases
+from ge_core.harbor.compose_networks import (
+    egress_controlled_phases,
+    validate_compose_networks,
+)
 from ge_core.harbor.guarded_environment import GuardedDockerEnvironment
 from ge_core.harbor.image_build import TaskImageBuilder
 from ge_core.harbor.pinned_environment import PinnedDockerEnvironment
@@ -149,7 +152,7 @@ def test_a_malformed_opt_in_is_refused(tmp_path, value):
         "userns_mode: host",
     ],
 )
-def test_the_opt_in_unlocks_nothing_but_the_privileged_flag(tmp_path, service):
+def test_the_opt_in_unlocks_only_privileged_and_the_sysbox_runtime(tmp_path, service):
     """Only the boolean privileged flag and runtime: sysbox-runc open; host paths,
     devices, cgroup, stack limits and capabilities stay refused."""
     task(
@@ -159,6 +162,36 @@ def test_the_opt_in_unlocks_nothing_but_the_privileged_flag(tmp_path, service):
     )
     with pytest.raises(ValueError):
         validate_task_compose(tmp_path)
+
+
+def test_sysbox_replaces_privileged_rather_than_joining_it(tmp_path):
+    """A service setting both cannot start on Sysbox, so the pair is refused."""
+    task(
+        tmp_path,
+        OPT_IN,
+        DIND.replace(
+            "    privileged: true\n", "    privileged: true\n    runtime: sysbox-runc\n"
+        ),
+    )
+    with pytest.raises(ValueError, match="in place of privileged: true"):
+        validate_task_compose(tmp_path)
+
+
+@pytest.mark.parametrize("opted", [False, True])
+def test_a_dedicated_verifier_never_gets_the_sysbox_runtime(tmp_path, opted):
+    """Verifier services keep their own key set, whatever the agent opt-in says."""
+    directory = task(
+        tmp_path,
+        OPT_IN,
+        "services:\n  judge:\n    runtime: sysbox-runc\n",
+        role="tests",
+    )
+    with pytest.raises(ValueError, match="key 'runtime' on service 'judge'"):
+        validate_compose_networks(
+            directory / "docker-compose.yaml",
+            dedicated_verifier=True,
+            privileged_environment=opted,
+        )
 
 
 def test_a_separate_verifier_starting_from_the_environment_counts_as_its_network(

@@ -5,9 +5,8 @@ task image from Artifact Registry (apex env: 5.57 GB, ~5.5 min). Repeatable:
 boot batch-debian in the private subnet, pull by digest, snapshot to an image
 family the instance template selects. Rerun after every `push_task_image.py`.
 
-With --sysbox the image also carries the Sysbox runtime, pinned by version and
-digest, for tasks whose compose sets `runtime: sysbox-runc` (Docker inside a task
-without `privileged`). Debian 12 ships FUSE 2; sysbox-fs needs fuse3's fusermount3.
+With --sysbox it also installs fuse3 and Sysbox, pinned, for `runtime: sysbox-runc`
+tasks (Debian 12 ships FUSE 2; sysbox-fs needs fuse3's fusermount3).
 """
 
 from __future__ import annotations
@@ -22,19 +21,18 @@ from datetime import UTC, datetime
 SOURCE_IMAGE_FAMILY = "batch-debian-12-official"
 SOURCE_IMAGE_PROJECT = "batch-custom-image"
 SYSBOX_VERSION = "0.7.1"
+FUSE3_VERSION = "3.14.0-4"  # Debian 12's fuse3 and libfuse3-3
 SYSBOX_DEB_SHA256 = "9d6d5484f980d0a17f86c492c1262015c2afb66280bdb97215b79fde6a0261c5"
 SYSBOX_URL = (
     "https://github.com/nestybox/sysbox/releases/download/"
     f"v{SYSBOX_VERSION}/sysbox-ce_{SYSBOX_VERSION}.linux_amd64.deb"
 )
 
-# Installs before any pull: the package restarts dockerd. The checks fail the bake
-# (no "ok" status) unless both Sysbox services run and dockerd lists the runtime;
-# `systemctl start` returns once a unit is up, so the check never races its start,
-# and grep reads to the end so pipefail cannot see a SIGPIPE from docker.
+# Before any pull (the package restarts dockerd). Any failed check stops the script
+# before "ok": each unit checked alone; grep reads all of docker's output (pipefail).
 SYSBOX_INSTALL = f"""export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq fuse3
+apt-get install -y -qq fuse3={FUSE3_VERSION} libfuse3-3={FUSE3_VERSION}
 DEB=/root/sysbox-ce.deb
 curl -fsSL -o "$DEB" {SYSBOX_URL}
 echo "{SYSBOX_DEB_SHA256}  $DEB" | sha256sum -c -
@@ -42,7 +40,8 @@ apt-get install -y -qq "$DEB"
 rm -f "$DEB"
 command -v fusermount3
 systemctl start sysbox-mgr sysbox-fs
-systemctl is-active sysbox-mgr sysbox-fs
+systemctl is-active sysbox-mgr
+systemctl is-active sysbox-fs
 docker info --format '{{{{json .Runtimes}}}}' | grep '"sysbox-runc"' >/dev/null
 """
 

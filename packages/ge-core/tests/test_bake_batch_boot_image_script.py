@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 REF = "us-east1-docker.pkg.dev/p/r/env@sha256:" + "a" * 64
 
@@ -67,9 +69,11 @@ def test_sysbox_bake_fails_unless_the_services_run_and_docker_lists_the_runtime(
     script = _startup_script(monkeypatch, ["--sysbox"])
     install = script.index("sysbox-ce_0.7.1")
     start = script.index("systemctl start sysbox-mgr sysbox-fs")
-    active = script.index("systemctl is-active sysbox-mgr sysbox-fs")
+    mgr = script.index("systemctl is-active sysbox-mgr\n")
+    fs = script.index("systemctl is-active sysbox-fs\n")
     runtime = script.index("""grep '"sysbox-runc"' >/dev/null""")
-    assert install < start < active < runtime < script.index("docker login")
+    assert install < start < mgr < fs < runtime < script.index("docker login")
+    assert "fuse3=3.14.0-4 libfuse3-3=3.14.0-4" in script
     assert "set -euo pipefail" in script
     assert "grep -q" not in script
 
@@ -80,3 +84,52 @@ def test_without_sysbox_the_image_carries_no_runtime(monkeypatch):
     assert "sysbox" not in script
     assert "fuse3" not in script
     assert "docker login" in script
+
+
+STUB = "#!/bin/sh\ncat >/dev/null 2>&1\nexit 0\n"
+SYSTEMCTL = (
+    '#!/bin/sh\n[ "$1" = is-active ] && [ "$2" = "$FAIL_UNIT" ] && exit 3\nexit 0\n'
+)
+DOCKER = (
+    '#!/bin/sh\n[ -n "$NO_RUNTIME" ] && echo \'{"runc":{}}\' && exit 0\n'
+    'echo \'{"runc":{},"sysbox-runc":{}}\'\n'
+)
+
+
+@pytest.mark.parametrize(
+    ("env", "reached"),
+    [
+        ({}, True),
+        ({"FAIL_UNIT": "sysbox-mgr"}, False),
+        ({"FAIL_UNIT": "sysbox-fs"}, False),
+        ({"NO_RUNTIME": "1"}, False),
+    ],
+    ids=["all-up", "mgr-down", "fs-down", "no-runtime"],
+)
+def test_the_install_block_stops_on_any_failed_gate(
+    monkeypatch, tmp_path, env, reached
+):
+    """Run the block with stand-in commands: one failed gate stops it before the end."""
+    module = _load(monkeypatch)
+    stubs = tmp_path / "bin"
+    stubs.mkdir()
+    for name, body in {"systemctl": SYSTEMCTL, "docker": DOCKER}.items():
+        (stubs / name).write_text(body)
+    for name in ("apt-get", "curl", "sha256sum", "fusermount3", "rm"):
+        (stubs / name).write_text(STUB)
+    for stub in stubs.iterdir():
+        stub.chmod(0o755)
+    done = subprocess.run(
+        [
+            "bash",
+            "-c",
+            "set -euo pipefail\n" + module.SYSBOX_INSTALL + "echo REACHED\n",
+        ],
+        env={"PATH": f"{stubs}:/usr/bin:/bin", **env},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ("REACHED" in done.stdout) is reached, done.stderr
+    assert (done.returncode == 0) is reached

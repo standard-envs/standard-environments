@@ -182,9 +182,8 @@ _TASK_CAPABILITIES = frozenset(
 )  # fmt: skip
 #: Privileged verifier host and shared-cloud authority are documented in TM-27.
 _VERIFIER_SERVICE_KEYS = frozenset({"privileged", "cgroup", "ulimits"})
-#: What a task's own `[metadata.ge] privileged_environment = true` unlocks in its agent
-#: environment: the boolean `privileged` flag or `runtime: sysbox-runc`, never cgroup,
-#: stack limits, devices or paths.
+#: What `[metadata.ge] privileged_environment = true` opens in its agent environment:
+#: boolean `privileged` or `runtime: sysbox-runc`; never cgroup, limits, devices, paths.
 _PRIVILEGED_ENVIRONMENT_KEYS = frozenset({"privileged", "runtime"})
 _AGENT_ENVIRONMENT = "environment"
 _NO_NEW_PRIVILEGES = frozenset(
@@ -300,6 +299,10 @@ def _check_service_shape(
         raise _refuse(f"privileged on service {name!r} must be boolean")
     if "runtime" in service and service["runtime"] != "sysbox-runc":
         raise _refuse(f"runtime on service {name!r} may only be sysbox-runc")
+    if "runtime" in service and service.get("privileged") is True:
+        raise _refuse(
+            f"service {name!r} sets runtime: sysbox-runc in place of privileged: true"
+        )
     if dedicated_verifier:
         _check_verifier_settings(name, service)
     build = service.get("build")
