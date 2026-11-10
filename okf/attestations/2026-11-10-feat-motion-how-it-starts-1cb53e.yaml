@@ -54,3 +54,10 @@
   status: pass
   method: "Read every sentence against motion/remotion.config.ts, src/style.css, src/fixture.ts, fixtures/screens.json, package.json, .npmrc, pnpm-workspace.yaml, docs_seed/benchmarks.json and the render and ffmpeg commands as run on 2026-11-10."
   details: "New runbook: how motion/ renders videos from web's components and recorded API data, and the steps to re-render and replace the Benchmarks guide's video."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/feat-motion-how-it-starts"
+  at: "2026-11-10T21:39:18Z"
+  kind: reread
+  status: pass
+  method: "Read the lockfile table and the override bullet against motion/package.json, motion/pnpm-lock.yaml and the zod rows in cli/tests/test_aikido_dependency_floors.py. The rest of the runbook was not re-read."
+  details: "motion/pnpm-lock.yaml joins the pnpm lockfiles to search, and motion joins the pnpm roots that keep overrides under pnpm.overrides (its zod override for GHSA-mrhx-c7xc-m3w5)."
