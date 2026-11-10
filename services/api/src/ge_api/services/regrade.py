@@ -114,24 +114,26 @@ def recorded_version_refusal(
     return None
 
 
-def task_toml_regrade_reasons(
+async def task_toml_regrade_reasons(
     task: Task,
     task_toml: str | None,
     trial: Trial | None = None,
     regrades: Sequence[Trial] = (),
 ) -> list[str]:
-    """Harbor's regrade rule for *task* given its stored task.toml, over *trial*'s
-    record when given, which Harbor's recorded refusals bind per version."""
+    """Harbor's regrade rule for *task*'s stored task.toml, over *trial*'s record when
+    given, which Harbor's recorded refusals bind per version; checked in a thread."""
     if task.archive_digest is None:
         return ["task has no stored bundle"]
     if task_toml is None:
         return ["task bundle has no task.toml"]
     if trial is None:
-        refusal = harbor_regrade_refusal(task_toml)
+        refusal = await asyncio.to_thread(harbor_regrade_refusal, task_toml)
         return [refusal] if refusal is not None else []
+    recorded = trial.harbor_payload
+    version = recorded_version_refusal(task.task_id, trial, regrades)
     reasons = [
-        harbor_regrade_refusal(task_toml, trial.harbor_payload),
-        recorded_version_refusal(task.task_id, trial, regrades),
+        await asyncio.to_thread(harbor_regrade_refusal, task_toml, recorded),
+        version,
     ]
     return [reason for reason in reasons if reason is not None]
 
@@ -145,7 +147,7 @@ async def stored_task_regrade_reasons(
 ) -> list[str]:
     """Read the immutable task's task.toml and apply Harbor's regrade rule to *trial*'s
     record when given."""
-    return task_toml_regrade_reasons(
+    return await task_toml_regrade_reasons(
         task, await stored_task_toml(task, storage=storage), trial, regrades
     )
 

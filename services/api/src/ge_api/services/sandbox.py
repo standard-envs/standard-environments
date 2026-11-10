@@ -46,7 +46,6 @@ from ge_api.services.sandbox_image_admission import (
     GroupFacts as _GroupFacts,
 )
 from ge_api.services.task_runtime import (
-    TaskRuntimeRequirements,
     inspect_image_references,
     inspect_task_runtime,
     registry_digest_reference,
@@ -500,16 +499,11 @@ async def _resolve_sandbox(
             if not toml_path.is_file():
                 reasons.append("task bundle has no task.toml")
             else:
-                try:
-                    config = tomllib.loads(toml_path.read_text())
-                except tomllib.TOMLDecodeError as exc:
-                    reasons.append(f"task.toml is not valid TOML: {exc}")
-                else:
-                    if config_regrade_reasons(config):
-                        # Harbor cannot regrade it, so its one phase grades in place.
-                        kwargs[GRADED_IN_PLACE] = True
-                        reasons.extend(_step_verifier_reasons(toml_path.read_text()))
-                kwargs.update(_task_gpus(toml_path.read_text()))
+                toml_reasons, toml_kwargs = await asyncio.to_thread(
+                    _gcpbatch_toml_admission, toml_path.read_text()
+                )
+                reasons.extend(toml_reasons)
+                kwargs.update(toml_kwargs)
                 reasons.extend(gpu_reasons(settings.gcpbatch, kwargs))
             sources, local_refs = await asyncio.to_thread(
                 _admission_images,
@@ -560,22 +554,15 @@ async def _resolve_sandbox(
     return GCPBATCH, kwargs
 
 
-def _runtime_requirements(
-    root: TaskPath, references: tuple[str, ...] | None
-) -> TaskRuntimeRequirements:
-    """The task's runtime requirements, against *references* when already found."""
-    if references is None:
-        return inspect_task_runtime(root)
-    return inspect_task_runtime(root, references=references)
-
-
 async def _retain_runtime(
     task: StoredRunSubject, root: TaskPath, *, references: tuple[str, ...] | None = None
 ) -> tuple[str | None, bool | None, list[str] | None]:
     """Index one task's runtime facts and retain them: the parse runs in a worker
     thread, and the task row, which may be session-bound, is written on the loop."""
     try:
-        requirements = await asyncio.to_thread(_runtime_requirements, root, references)
+        requirements = await asyncio.to_thread(
+            inspect_task_runtime, root, references=references
+        )
     except ImageReferenceBudgetError:
         raise
     except UnresolvedComposeBuildArgument as exc:
@@ -595,6 +582,30 @@ async def _retain_runtime(
         if hasattr(task, attribute):
             setattr(task, attribute, value)
     return requirements.verifier_environment_mode, requirements.has_explicit_steps, refs
+
+
+def _gcpbatch_toml_admission(task_toml: str) -> tuple[list[str], dict[str, Any]]:
+    """Refusals and sandbox kwargs a gcpbatch submit takes from its task.toml; Harbor
+    validates every declared step here, so async callers run it in a worker thread."""
+    reasons: list[str] = []
+    kwargs: dict[str, Any] = {}
+    try:
+        config = tomllib.loads(task_toml)
+    except tomllib.TOMLDecodeError as exc:
+        reasons.append(f"task.toml is not valid TOML: {exc}")
+    else:
+        if config_regrade_reasons(config):
+            # Harbor cannot regrade it, so its one phase grades in place.
+            kwargs[GRADED_IN_PLACE] = True
+            reasons.extend(_step_verifier_reasons(task_toml))
+    kwargs.update(_task_gpus(task_toml))
+    return reasons, kwargs
+
+
+def _task_step_facts(task_toml: str) -> tuple[dict[str, Any], list[str]]:
+    """A task's `gpus` kwarg and step-verifier refusals, both of which validate every
+    declared step, so async callers run this in a worker thread."""
+    return _task_gpus(task_toml), _step_verifier_reasons(task_toml)
 
 
 def _task_gpus(task_toml: str) -> dict[str, Any]:
@@ -1265,9 +1276,11 @@ async def _group_facts_with_budget(
         if not indexed:
             runtime = await _retain_runtime(task, root, references=runtime_refs)
         toml_path = root / "task.toml"
-        toml = toml_path.read_text() if toml_path.is_file() else None
-        gpus = _task_gpus(toml) if toml is not None else {}
-        steps = _step_verifier_reasons(toml) if toml is not None else []
+        gpus, steps = (
+            await asyncio.to_thread(_task_step_facts, toml_path.read_text())
+            if toml_path.is_file()
+            else ({}, [])
+        )
     return _GroupFacts(
         sources is not None,
         approved,

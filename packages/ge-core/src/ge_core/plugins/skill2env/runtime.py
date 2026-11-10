@@ -371,8 +371,8 @@ async def run_phase(job_id: UUID, phase: str) -> None:
                 shutil.copytree(task, candidate_root / "task")
                 from harbor.models.task.config import TaskConfig
 
-                config = TaskConfig.model_validate_toml(
-                    (task / "task.toml").read_text()
+                config = await asyncio.to_thread(
+                    TaskConfig.model_validate_toml, (task / "task.toml").read_text()
                 )
                 task_name = str(config.task.name)
                 inventory = {

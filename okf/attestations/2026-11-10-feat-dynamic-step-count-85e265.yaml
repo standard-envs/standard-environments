@@ -147,3 +147,23 @@
   status: pass
   method: "Re-read the edited sentences (conversion-import-boundary line 89, run-submission lines 1585-1600) against task_layout.declared_step_names, which now refuses a list longer than MAX_BUNDLE_ENTRIES; test_a_step_list_longer_than_a_bundle_can_hold_is_malformed red without the bound, green with it. The rest of each note was not re-read."
   details: "The step count is bounded only by MAX_BUNDLE_ENTRIES, enforced in declared_step_names before any per-step work."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T19:45:39Z"
+  kind: reread
+  status: pass
+  method: "Read the Complete-this-round regrades paragraph (lines 618-630) against round_completion._regradable and regrade.task_toml_regrade_reasons, which is now async and runs Harbor's step validation in a worker thread; the reasons it returns and their order are unchanged. test_no_async_function_validates_a_task_config_on_the_loop was red on e0193b15f and passes here. The rest of the note was not re-read."
+  details: "No text change: the regrade check validates the task config off the event loop."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T19:45:40Z"
+  kind: reread
+  status: pass
+  method: "Read the task-workspace paragraph (lines 32-41) against task_display.store_task_display, which now builds the same document with task_display_document in a worker thread before the upsert; the stored fields are unchanged. The rest of the note was not re-read."
+  details: "No text change: the stored workspace document is built off the event loop."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/feat-dynamic-step-count"
+  at: "2026-11-10T19:45:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because round_completion.py changed, only to await task_toml_regrade_reasons. Searched the body for regrade, _regradable, task_toml_regrade_reasons, event loop, thread and TaskConfig; the hits describe which trials a regrade scores and who may request one, not the check that moved off the loop. Not otherwise re-read."

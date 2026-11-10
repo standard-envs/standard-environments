@@ -434,7 +434,9 @@ async def validate_candidates(
                 sources = await asyncio.to_thread(inspect_image_sources, root)
                 if sources is None:
                     raise ValueError("revalidation requires an approved source build")
-                config = validate_harbor_task_toml(original_config.decode())
+                config = await asyncio.to_thread(
+                    validate_harbor_task_toml, original_config.decode()
+                )
                 if any(
                     role.network_mode != "no-network" or role.allowed_hosts
                     for role in (
@@ -490,9 +492,11 @@ async def validate_candidates(
                 work_dir / "audit" / str(variant),
                 comparison_commit=project.get("comparison_commit"),
             )
-            config = TaskConfig.model_validate_toml((root / "task.toml").read_text())
+            config = await asyncio.to_thread(
+                TaskConfig.model_validate_toml, (root / "task.toml").read_text()
+            )
             config.agent.user = agent_user
-            _write_config(root, config)
+            await asyncio.to_thread(_write_config, root, config)
             world_probe: dict[str, str | None] = {"agent_user": agent_user}
             if project_evidence is not None:
                 world_probe.update(

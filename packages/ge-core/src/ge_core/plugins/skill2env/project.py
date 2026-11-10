@@ -180,7 +180,9 @@ async def verify_project_world(
     sources = await asyncio.to_thread(inspect_image_sources, task)
     if sources is None:
         raise ValueError("supplied project requires an authored world Dockerfile")
-    config = TaskConfig.model_validate_toml((task / "task.toml").read_text())
+    config = await asyncio.to_thread(
+        TaskConfig.model_validate_toml, (task / "task.toml").read_text()
+    )
     builder = TaskImageBuilder(
         sources,
         "environment",

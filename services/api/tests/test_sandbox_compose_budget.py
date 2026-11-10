@@ -181,7 +181,7 @@ async def test_runtime_index_propagates_unresolved_compose_argument(
     from ge_api.services.jobs import JobSubmissionRefused
     from ge_core.harbor.image_sources import UnresolvedComposeBuildArgument
 
-    def refuse(_root):
+    def refuse(_root, *, references=None):
         """Simulate the dependency parser's unresolved interpolation."""
         raise UnresolvedComposeBuildArgument("interpolated Compose build arg")
 

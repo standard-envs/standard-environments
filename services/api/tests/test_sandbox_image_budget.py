@@ -585,7 +585,7 @@ async def test_runtime_index_does_not_swallow_reference_budget(monkeypatch, tmp_
     from ge_api.services.sandbox import _retain_runtime
     from ge_core.harbor.image_sources import ImageReferenceBudgetError
 
-    def refuse(_root):
+    def refuse(_root, *, references=None):
         """Simulate an image dependency budget refusal."""
         raise ImageReferenceBudgetError("image dependency work budget exceeded")
 
