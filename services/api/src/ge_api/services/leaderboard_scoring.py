@@ -3,7 +3,7 @@ and public dataset pools alike."""
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from math import fsum
 from typing import Any
 from uuid import UUID
@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import BenchmarkLeaderboardEvidence, BenchmarkLeaderboardRow
 from ge_api.services.board_follow import narrowed
+from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.leaderboard_usage import aggregate_usage
 from ge_api.services.run_groups import canonical_run_group_digest
 
@@ -57,6 +58,9 @@ class ScoredConfiguration:
     successes: dict[str, int]
     judges: list[tuple[Any, int]]
     samples: list[dict[str, Any]]
+    #: The levels its sampled digests ran at (for a default request), and per digest.
+    levels: tuple[str, ...] = ()
+    observed: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 async def score_samples(
@@ -185,7 +189,46 @@ async def score_samples(
         scored[key].attempts[data["task_key"]] = int(data["task_samples"])
         scored[key].successes[data["task_key"]] = int(data["task_successes"])
         scored[key].samples.append(data)
-    return scored
+    return await _with_levels(session, scored)
+
+
+async def _with_levels(
+    session: AsyncSession, scored: dict[str, ScoredConfiguration]
+) -> dict[str, ScoredConfiguration]:
+    """Give each configuration the levels its sampled digests ran at, found under the
+    digest its trials were stored with: one batched read, the union across a row's."""
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for key, row in scored.items():
+        for sample in row.samples:
+            digest = sample["config_digest"]
+            if digest:
+                found.setdefault(key, {})[digest] = sample["config"]
+    # A digest is one model, CLI version and default request, so its runs share a level;
+    # a row takes its digest's levels because reading each row's own trials would scan
+    # trial payloads on every board read.
+    observed = await observed_efforts(
+        session, {digest for documents in found.values() for digest in documents}
+    )
+    return {
+        key: replace(
+            row,
+            levels=tuple(
+                sorted(
+                    {
+                        level
+                        for digest, document in found.get(key, {}).items()
+                        for level in logged_levels(
+                            document.get("harness"),
+                            document.get("model_name"),
+                            observed.get(digest, ()),
+                        )
+                    }
+                )
+            ),
+            observed={d: observed[d] for d in found.get(key, {}) if d in observed},
+        )
+        for key, row in scored.items()
+    }
 
 
 def leaderboard_row(
@@ -214,6 +257,7 @@ def leaderboard_row(
                 {"judge": documents[key], "trial_count": count}
                 for key, count in sorted(counts.items())
             ],
+            levels=scored.levels,
         ),
         mean_score=scored.mean_score,
         completed_rounds=rounds,

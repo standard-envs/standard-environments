@@ -20,6 +20,8 @@ export const modelGroupPageSchema = pageSchema.extend({
 export type ModelGroupPage = z.infer<typeof modelGroupPageSchema>;
 
 const identitySchema = z.object({ model_provider: z.string(), model_name: z.string(), reasoning_effort: z.string().nullable() });
+// An observed identity as the editor offers it, with the level its runs ran at; a choice never reaches a write.
+const modelChoiceSchema = identitySchema.extend({ effective_reasoning_effort: z.string().nullable().optional() });
 export const modelGroupSchema = identitySchema.extend({
   group_id: z.string().uuid(), name: z.string(), task_version_from: z.number(), task_version_to: z.number(),
   harness_versions: z.record(z.string(), z.array(z.string())),
@@ -32,7 +34,7 @@ export const modelGroupSummarySchema = z.object({
 });
 export const modelGroupSettingsSchema = modelGroupSummarySchema.extend({
   tasks: z.array(z.object({ task_id: z.string().uuid(), task_name: z.string(), org: z.string(), versions: z.array(z.number()) })),
-  task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())), models: z.array(identitySchema),
+  task_versions: z.array(z.number()), harness_versions: z.record(z.string(), z.array(z.string())), models: z.array(modelChoiceSchema),
 });
 export type ModelGroup = z.infer<typeof modelGroupSchema>;
 export type ModelGroupSummary = z.infer<typeof modelGroupSummarySchema>;

@@ -14,6 +14,8 @@ from ge_api.schemas import (
     RunTrialSummaryRead,
     SelfHostedReasoningRead,
 )
+from ge_api.services.effective_effort import DEFAULT_EFFORT_LABEL
+from ge_api.services.evaluation_config import PROVIDER_DEFAULT
 
 DASH = "—"
 NOT_RECORDED = "Not recorded"
@@ -24,7 +26,6 @@ SELF_HOSTED = "self-hosted"
 _SELF_HOSTED_PREFIX = f"{SELF_HOSTED}/"
 _SELF_HOSTED_ROUTE = re.compile(rf"^openai/(?={_SELF_HOSTED_PREFIX})")
 _REASONING = "reasoning"
-_PROVIDER_DEFAULT = "provider_default"
 
 #: What a row's Tokens and Cost cells read: its best trial's evidence, or the run's own.
 Usage = RunRead | RunTrialSummaryRead
@@ -125,12 +126,14 @@ def _model_default(reasoning: SelfHostedReasoningRead) -> str:
 
 def _effort(value: str, run: RunRead) -> str:
     """A run's effort; one not recorded yet shows the reasoning its route froze."""
-    if value != _PROVIDER_DEFAULT:
+    if value != PROVIDER_DEFAULT:
         return value
     frozen = (run.model_sampling or {}).get(_REASONING)
     if isinstance(frozen, str):
         return frozen
-    return _model_default(run.model_reasoning) if run.model_reasoning else NOT_RECORDED
+    if run.model_reasoning:
+        return _model_default(run.model_reasoning)
+    return DEFAULT_EFFORT_LABEL
 
 
 def reasoning_label(run: RunRead) -> str:

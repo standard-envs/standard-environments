@@ -71,6 +71,7 @@ from ge_api.services.dataset_leaderboard import (
     progress_configuration,
     shown_judge,
 )
+from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.evaluation_config import (
     PROVIDER_DEFAULT,
     launch_options,
@@ -474,6 +475,11 @@ async def _launch_configuration(
         digest,
         gap.judges,
         gap.credential_sources,
+        levels=logged_levels(
+            document["harness"],
+            document["model_name"],
+            (await observed_efforts(session, [digest])).get(digest, ()),
+        ),
     )
     return configuration, choices
 
@@ -948,7 +954,15 @@ async def _row_gap(
     stats = await _round_trials(session, [e.trial_id for e in in_round])
     progress = DatasetLeaderboardProgressRead(
         configuration=progress_configuration(
-            stats.document, stats.digest, stats.judges, stats.credential_sources
+            stats.document,
+            stats.digest,
+            stats.judges,
+            stats.credential_sources,
+            levels=logged_levels(
+                stats.document["harness"],
+                stats.document["model_name"],
+                (await observed_efforts(session, [stats.digest])).get(stats.digest, ()),
+            ),
         ),
         contributors=stats.contributors,
         round_number=round_number,

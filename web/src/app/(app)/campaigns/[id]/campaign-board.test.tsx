@@ -222,6 +222,14 @@ describe("campaign standings", () => {
 
     expect(await screen.findByText("1st of 2 on these 2 tasks")).toHaveTextContent("up 1");
   });
+
+  it("names a rival run group by the level it ran at, not its stored request", async () => {
+    const rival = { ...run("above", 3, 0.5), reasoningEffort: "provider_default", effectiveReasoningEffort: "medium" };
+    renderBoard(campaign(), [finished(0, 0.1), finished(1, 0.1)], [rival]);
+    const standings = await screen.findByRole("region", { name: "Standings" });
+    await waitFor(() => expect(standings).toHaveTextContent("openai/above · codex 0.150.0 · medium"));
+    expect(standings).not.toHaveTextContent("provider_default");
+  });
 });
 
 describe("the task grid", () => {

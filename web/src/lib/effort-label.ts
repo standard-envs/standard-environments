@@ -1,0 +1,25 @@
+/** The request a run group stores when it left the effort to the CLI (`PROVIDER_DEFAULT` in evaluation_config.py). */
+export const PROVIDER_DEFAULT = "provider_default";
+
+/** What a page shows for a default whose own log named no level (`DEFAULT_EFFORT_LABEL` in effective_effort.py). */
+export const DEFAULT_EFFORT_LABEL = "default effort";
+
+/** The effort to print for a run group: the API's label, else the request with the sentinel named plainly.
+ *  A page stored before the label existed carries only the request, so the sentinel never reaches a reader. */
+export function effortLabel(configuration: {
+  readonly reasoningEffort: string | null;
+  readonly effectiveReasoningEffort?: string | null;
+}): string {
+  if (configuration.effectiveReasoningEffort) return configuration.effectiveReasoningEffort;
+  if (configuration.reasoningEffort === PROVIDER_DEFAULT) return DEFAULT_EFFORT_LABEL;
+  return configuration.reasoningEffort ?? "";
+}
+
+/** Whether the label names a level the run was not asked for: a default that ran at one. */
+export function levelNotRequested(configuration: {
+  readonly reasoningEffort: string | null;
+  readonly effectiveReasoningEffort?: string | null;
+}): boolean {
+  const label = effortLabel(configuration);
+  return configuration.reasoningEffort === PROVIDER_DEFAULT && label !== DEFAULT_EFFORT_LABEL;
+}

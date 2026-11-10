@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { LeaderboardTable } from "./leaderboard-table";
 import { type BenchmarkLeaderboardPage } from "@/data/custom-benchmark-leaderboard";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+import { effortLabel, levelNotRequested } from "@/lib/effort-label";
 import { previewModelGroups, saveModelGroupSettings, type ModelGroup, type ModelGroupAudience, type ModelGroupSettings, type ModelGroupSummary, type ModelGroupWrite } from "@/data/leaderboard-model-groups";
 
 const BUTTON = "inline-flex min-h-8 items-center justify-center whitespace-nowrap rounded-[var(--radius)] border px-3 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent disabled:cursor-not-allowed disabled:opacity-45";
@@ -14,6 +15,13 @@ const DANGER = `${BUTTON} border-err/50 bg-err-dim text-text enabled:hover:borde
 const INPUT = "input w-full text-sm font-normal text-text";
 const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
 const SECTION = "text-xs font-semibold uppercase tracking-wide text-faint";
+
+/** An identity's effort as an option names it: the level its runs ran at, marked when the group did not request it. */
+function optionEffort(item: { reasoning_effort: string | null; effective_reasoning_effort?: string | null }): string {
+  if (item.reasoning_effort == null) return "No reasoning setting";
+  const shown = { reasoningEffort: item.reasoning_effort, effectiveReasoningEffort: item.effective_reasoning_effort };
+  return levelNotRequested(shown) ? `${effortLabel(shown)} (not requested)` : effortLabel(shown);
+}
 
 /** Default to visible families only for an available setup that has never been saved. */
 export function isNewModelGroupSettings(settings: ModelGroupSummary): boolean {
@@ -129,7 +137,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
         <div className="space-y-3 border-t border-border-soft pt-5">
           <h4 className={SECTION}>Model</h4>
           <label className={FIELD}>Group name <input aria-label="Group name" className={INPUT} value={group.name} onChange={/** Rename this dedicated group. */ (event) => update({ name: event.target.value })} /></label>
-          <label className={FIELD}>Model and reasoning <select aria-label="Model and reasoning" className={INPUT} value={identityIndex} onChange={/** Choose exactly one provider, model and reasoning tuple. */ (event) => update(identities[Number(event.target.value)])}><option value={-1} disabled>Enter an exact identity below</option>{identities.map(/** Display all parts of the exact identity, including absent reasoning. */ (item, index) => <option key={index} value={index}>{item.model_provider} / {item.model_name} · {item.reasoning_effort ?? "No reasoning setting"}</option>)}</select></label>
+          <label className={FIELD}>Model and reasoning <select aria-label="Model and reasoning" className={INPUT} value={identityIndex} onChange={/** Choose exactly one provider, model and reasoning tuple. */ (event) => { const { model_provider, model_name, reasoning_effort } = identities[Number(event.target.value)]; update({ model_provider, model_name, reasoning_effort }); }}><option value={-1} disabled>Enter an exact identity below</option>{identities.map(/** Display all parts of the exact identity, including absent reasoning. */ (item, index) => <option key={index} value={index}>{item.model_provider} / {item.model_name} · {optionEffort(item)}</option>)}</select></label>
           <p className="text-xs text-faint">Choose an observed model above or enter an exact identity below. Leave reasoning blank for no reasoning setting.</p>
           <div className="grid gap-3 sm:grid-cols-3">
             <label className={FIELD}>Model provider <input aria-label="Model provider" className={INPUT} value={group.model_provider} onChange={/** Set the exact provider, including providers without observed runs. */ (event) => update({ model_provider: event.target.value })} /></label>

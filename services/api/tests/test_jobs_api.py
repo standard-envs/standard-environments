@@ -3184,6 +3184,7 @@ async def test_route_less_agent_retry_rejects_override_incompatible_with_harness
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "credential_id": anthropic.json()["credential_id"],
         },
         headers=as_user("dev-contributor"),
@@ -3238,6 +3239,7 @@ async def test_route_less_agent_retry_refuses_ambiguous_stored_credentials(
         json={
             "task_id": str(task.task_id),
             "agents": ["claude-code"],
+            "agent_options": {"reasoning_effort": "high"},
             "credential_id": original.json()["credential_id"],
         },
         headers=as_user("dev-contributor"),
@@ -7778,6 +7780,81 @@ async def test_an_exact_single_target_carries_agent_options(
     ]
 
 
+async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
+    client, api_app, session, task, tmp_path
+) -> None:
+    """A direct OpenRouter target follows the launch rule; it says the route cannot
+    carry a level, and a model listing no tiers still runs."""
+
+    class TieredGateway(_PreparedOpenRouterGateway):
+        """Reports the tiers the key's catalog lists for one model."""
+
+        async def prepare_run(
+            self, selection, credential, ceiling, *, spent_usd: float = 0.0
+        ):
+            """The prepared route, with that model's tiers on its target."""
+            route = await super().prepare_run(
+                selection, credential, ceiling, spent_usd=spent_usd
+            )
+            tiered = "openai/gpt-5.4"
+            return replace(
+                route,
+                targets=tuple(
+                    replace(
+                        target,
+                        efforts=(
+                            ("low", "high")
+                            if target.provider_model_id == tiered
+                            else ()
+                        ),
+                    )
+                    for target in route.targets
+                ),
+            )
+
+    _with_meter(api_app, tmp_path, max_job_usd=10)
+    gateway = TieredGateway()
+    api_app.state.services = replace(api_app.state.services, model_gateway=gateway)
+    created = await client.post(
+        "/settings/credentials",
+        json={
+            "provider": "openrouter",
+            "kind": "api_key",
+            "label": "route key",
+            "secret": "sk-or-v1-production-shaped-B7y_Ld4Rx9Fy3nRx9Fy3n",
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert created.status_code == 201, created.text
+    body = {
+        "task_id": str(task.task_id),
+        "credential_id": created.json()["credential_id"],
+        "n_attempts": 1,
+    }
+
+    refused = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4"}],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert refused.status_code == 409, refused.text
+    assert "a direct OpenRouter target cannot carry one" in refused.text
+    assert len(gateway.finished) == 1
+
+    tierless = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-4.1"}],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert tierless.status_code == 202, tierless.text
+
+
 @pytest.mark.parametrize("own_key_routing", [True, False])
 async def test_an_openrouter_key_keeps_deepseek_ids_on_its_own_route(
     client, api_app, session, task, tmp_path, own_key_routing
@@ -7857,7 +7934,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
             "task_id": str(task.task_id),
             "targets": [
                 {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
-                {"harness": "goose", "provider_model_id": "openai/gpt-4.1"},
+                {"harness": "hermes", "provider_model_id": "openai/gpt-4.1"},
             ],
             "credential_id": created.json()["credential_id"],
             "n_attempts": 1,
@@ -7876,7 +7953,7 @@ async def test_openrouter_submission_records_ordered_normalized_route(
     assert route.credential_source is CredentialSource.BYO_API_KEY
     assert route.total_estimated_usd == Decimal("0.600000000000000000")
     assert [target.ordinal for target in route.targets] == [0, 1]
-    assert [target.harness_name for target in route.targets] == ["aider", "goose"]
+    assert [target.harness_name for target in route.targets] == ["aider", "hermes"]
     assert {target.provider_model_id for target in route.targets} == {"openai/gpt-4.1"}
     assert {target.harbor_model_name for target in route.targets} == {
         "openrouter/openai/gpt-4.1"
@@ -8699,7 +8776,7 @@ async def test_openrouter_matrix_refusal_is_atomic_and_zero_row(
             "task_id": str(task.task_id),
             "targets": [
                 {"harness": "aider", "provider_model_id": "openai/gpt-4.1"},
-                {"harness": "goose", "provider_model_id": second_model},
+                {"harness": "hermes", "provider_model_id": second_model},
             ],
             "credential_id": created.json()["credential_id"],
         },
@@ -10613,6 +10690,11 @@ async def _launch(client, task, credential_id, *, agent: str, model: str):
             "agents": [agent],
             "credential_id": str(credential_id),
             "models": [model],
+            **(
+                {"agent_options": {"reasoning_effort": "high"}}
+                if agent == "claude-code"
+                else {}
+            ),
         },
         headers=as_user("dev-contributor"),
     )

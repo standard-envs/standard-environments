@@ -22,6 +22,12 @@ class ModelIdentity(BaseModel):
     reasoning_effort: str | None = None
 
 
+class ModelChoice(ModelIdentity):
+    """An observed identity as the editor offers it, with the level to show for it."""
+
+    effective_reasoning_effort: str | None = None
+
+
 class LeaderboardModelGroupDefinition(ModelIdentity):
     """One ordered named row and the inclusive evidence boundaries it accepts."""
 
@@ -59,7 +65,7 @@ class LeaderboardModelSettingsRead(LeaderboardModelSummary):
     tasks: list[LeaderboardGroupTaskChoice]
     task_versions: list[int]
     harness_versions: dict[str, list[str]]
-    models: list[ModelIdentity]
+    models: list[ModelChoice]
 
 
 class LeaderboardModelRow(BenchmarkLeaderboardRow):

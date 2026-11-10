@@ -130,7 +130,7 @@ describe("Campaigns tab", () => {
     const fields = await screen.findByLabelText("What this campaign tests");
     expect(within(fields).getByText("openai/gpt-6-luna")).toBeInTheDocument();
     expect(within(fields).getByText("codex 0.156.1")).toBeInTheDocument();
-    expect(within(fields).getByText("default")).toBeInTheDocument();
+    expect(within(fields).getByText("default effort")).toBeInTheDocument();
   });
 
   it("calls an ended campaign's score so far while its started tasks finish", async () => {

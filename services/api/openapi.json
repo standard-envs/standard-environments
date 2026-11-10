@@ -4145,6 +4145,10 @@
             "title": "Config Digest",
             "type": "string"
           },
+          "effective_reasoning_effort": {
+            "title": "Effective Reasoning Effort",
+            "type": "string"
+          },
           "harness": {
             "title": "Harness",
             "type": "string"
@@ -4180,6 +4184,7 @@
           "model_provider",
           "model_name",
           "reasoning_effort",
+          "effective_reasoning_effort",
           "task_means"
         ],
         "title": "CampaignComparisonRow",
@@ -8624,6 +8629,11 @@
             "title": "Digest",
             "type": "string"
           },
+          "effective_reasoning_effort": {
+            "default": "",
+            "title": "Effective Reasoning Effort",
+            "type": "string"
+          },
           "harness": {
             "title": "Harness",
             "type": "string"
@@ -9143,6 +9153,11 @@
           "digest": {
             "pattern": "^sha256:[0-9a-f]{64}$",
             "title": "Digest",
+            "type": "string"
+          },
+          "effective_reasoning_effort": {
+            "default": "",
+            "title": "Effective Reasoning Effort",
             "type": "string"
           },
           "harness": {
@@ -16712,7 +16727,7 @@
           },
           "models": {
             "items": {
-              "$ref": "#/components/schemas/ModelIdentity"
+              "$ref": "#/components/schemas/ModelChoice"
             },
             "title": "Models",
             "type": "array"
@@ -17202,10 +17217,21 @@
         "title": "ModelCatalogState",
         "type": "string"
       },
-      "ModelIdentity": {
+      "ModelChoice": {
         "additionalProperties": false,
-        "description": "One exact provider, model and reasoning tuple.",
+        "description": "An observed identity as the editor offers it, with the level to show for it.",
         "properties": {
+          "effective_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reasoning Effort"
+          },
           "model_name": {
             "minLength": 1,
             "title": "Model Name",
@@ -17232,7 +17258,7 @@
           "model_provider",
           "model_name"
         ],
-        "title": "ModelIdentity",
+        "title": "ModelChoice",
         "type": "object"
       },
       "ModelPageSelection": {
@@ -31469,6 +31495,17 @@
             ],
             "title": "Dataset Source"
           },
+          "effective_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reasoning Effort"
+          },
           "exception_type": {
             "anyOf": [
               {
@@ -32409,6 +32446,17 @@
               }
             ],
             "title": "Dataset Source"
+          },
+          "effective_reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Reasoning Effort"
           },
           "exception_type": {
             "anyOf": [

@@ -860,8 +860,8 @@ async def start_campaign(
         shown = converting.progress.configuration
         raise CampaignRefused(
             f"this round ran {shown.model_name} on {shown.harness}"
-            f" {shown.harness_version} at {shown.reasoning_effort}; its campaign runs"
-            " the same setup"
+            f" {shown.harness_version} at {shown.effective_reasoning_effort};"
+            " its campaign runs the same setup"
         )
     launched = body.run.model_dump(mode="json", exclude_none=True)
     if converting is not None and not converting.launches(launched):

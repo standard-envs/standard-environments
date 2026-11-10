@@ -1,6 +1,7 @@
 "use client";
 
 import { configurationModelLabel } from "@/lib/self-hosted";
+import { effortLabel } from "@/lib/effort-label";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
 import { RowLink } from "@/components/ui/row-link";
@@ -182,7 +183,7 @@ function RoundRow({
       <td className="px-2 py-2">
         {configuration.harness} {configuration.harnessVersion}
       </td>
-      <td className="px-2 py-2">{configuration.reasoningEffort}</td>
+      <td className="px-2 py-2">{effortLabel(configuration)}</td>
       <td className="px-2 py-2">{judgesText(configuration.judges)}</td>
       <td className="px-2 py-2">{optionsText(configuration.agentOptions)}</td>
       <td className="px-2 py-2">#{round.roundNumber}</td>

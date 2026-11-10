@@ -7,6 +7,7 @@ import { useLeaderboardGrouping } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
 import { groupChangedAt, pageReadResult, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { type GroupOwnerKind } from "@/data/leaderboard-group-owners";
+import { effortLabel } from "@/lib/effort-label";
 import { BUILDING_PAGE } from "@/data/custom-benchmark-leaderboard";
 import { useBuildingWake } from "@/lib/live-events";
 import { duplicateGroupName, fetchModelGroupDefault, fetchModelGroupPage, fetchModelGroupSettings, fetchModelGroupSummary, modelGroupAudienceSchema, modelGroupKey, type ModelGroupAudience } from "@/data/leaderboard-model-groups";
@@ -156,6 +157,9 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   useRestFollowsStoredRow(restKey, live);
   useBuildingWake(restQuery.data, benchmarkId, restKey);
   const query = pageReadResult(restQuery, live.page, live.freshAfter, live.updatedAt);
+  // The rules list names each group's effort as its row does, the level its runs ran at rather than the request.
+  // A page holds 50 groups and the largest setup has 7 (2026-11-09), so every saved group is on it.
+  const shownEfforts = useMemo(() => new Map((query.data?.items ?? []).flatMap((row) => ("model_group_id" in row ? [[String(row.model_group_id), effortLabel(row.configuration)] as const] : []))), [query.data]);
   // Another editor's save reaches the panel as Standard's group bar re-reads its summary: on each change of the shown page.
   // A first answer for this owner is the page itself arriving, not a change to it (leaderboard-group-bar.tsx);
   // a refused answer counts, since a hidden saved task reaches the panel as a 409 once Zero drops the row.
@@ -228,7 +232,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {summary && <>
       {summary.unavailable && <p role="alert" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">The saved task selection includes unavailable tasks. Edit shared tasks to choose visible replacements.</p>}
       {summary.task_count === 0 && <p role="status" className="rounded-lg border border-warn/40 bg-warn-dim px-3 py-2 text-sm text-text">No visible task families are available. Restore task source access before saving this setup.</p>}
-      <ModelGroupManager key={audience} settings={summary} writable={!!writable} editorOpen={!!editing}
+      <ModelGroupManager key={audience} settings={summary} writable={!!writable} editorOpen={!!editing} shown={shownEfforts}
         onCreate={/** Open a new exact model tuple draft once its choices arrive. */ () => openDraft({ create: true })}
         onEditTasks={/** Edit membership shared by every model group. */ () => openDraft({})}
         onEditGroup={/** Edit this saved group using the current setup token. */ (group) => openDraft({ groupId: group.group_id })}

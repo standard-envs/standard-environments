@@ -3390,6 +3390,7 @@ describe("AgentSelector launch options (layer 3)", () => {
         choices: ["low", "medium", "high", "xhigh"],
         source: "cli_flag",
         catalogField: "efforts",
+        required: true,
       },
       {
         name: "web_search",
@@ -3451,7 +3452,7 @@ describe("AgentSelector launch options (layer 3)", () => {
     expect(selected.options).toBeUndefined();
   });
 
-  it("offers the picked model's effort tiers with the model default first", async () => {
+  it("offers the picked model's effort tiers with no model default among them", async () => {
     const user = userEvent.setup();
     const onTargetsChange = vi.fn();
     render(
@@ -3466,9 +3467,8 @@ describe("AgentSelector launch options (layer 3)", () => {
     const select = effort();
     expect(select).not.toBeNull();
     expect(select).toHaveValue("");
-    expect(
-      within(select!).getByRole("option", { name: "model default (high)" }),
-    ).toBeVisible();
+    expect(within(select!).queryByRole("option", { name: /model default/ })).toBeNull();
+    expect(within(select!).getByRole("option", { name: "select reasoning effort" })).toBeDisabled();
     await user.selectOptions(select!, "xhigh");
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       {
@@ -3516,9 +3516,14 @@ describe("AgentSelector launch options (layer 3)", () => {
     expect(onTargetsChange).toHaveBeenLastCalledWith([
       expect.objectContaining({ options: { reasoning_effort: "xhigh", max_turns: 12 } }),
     ]);
-    await user.selectOptions(effort()!, "");
+    await user.selectOptions(webSearch()!, "");
     expect(onTargetsChange).toHaveBeenLastCalledWith([
-      { harness: "codex", providerModelId: "gpt-6-astra", credentialId: CREDENTIAL_ID },
+      {
+        harness: "codex",
+        providerModelId: "gpt-6-astra",
+        credentialId: CREDENTIAL_ID,
+        options: { reasoning_effort: "xhigh" },
+      },
     ]);
   });
 
@@ -4917,8 +4922,8 @@ describe("stored CLI lists (main VM)", () => {
     expect(screen.getByText("models listed at codex 0.159.3")).toBeVisible();
   });
 
-  it("sets a tier for a model that lists tiers and no default, offering no model default", async () => {
-    // agy's folded base (2026-10-02): `--effort` is required, so nothing is the default.
+  it("leaves a required tier unset until one is picked", async () => {
+    const user = userEvent.setup();
     const effort = {
       name: "reasoning_effort",
       kind: "enum" as const,
@@ -4939,11 +4944,14 @@ describe("stored CLI lists (main VM)", () => {
 
     const select = await screen.findByRole("combobox", { name: "codex reasoning effort" });
     expect(within(select).queryByRole("option", { name: /model default/ })).toBeNull();
-    await waitFor(() =>
-      expect(onTargetsChange).toHaveBeenCalledWith([
-        expect.objectContaining({ options: { reasoning_effort: "high" } }),
-      ]),
-    );
+    expect(select).toHaveValue("");
+    expect(onTargetsChange).not.toHaveBeenCalledWith([
+      expect.objectContaining({ options: expect.anything() }),
+    ]);
+    await user.selectOptions(select, "low");
+    expect(onTargetsChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ options: { reasoning_effort: "low" } }),
+    ]);
   });
 
   it("names no release when the list is the pick's own", () => {

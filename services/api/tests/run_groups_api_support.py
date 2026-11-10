@@ -413,6 +413,7 @@ async def _versioned_codex_launch(
             "run": {
                 "agents": ["codex"],
                 "models": ["openai/gpt-5.4-mini"],
+                "agent_options": {"reasoning_effort": "high"},
                 "sandbox": {"provider": "docker"},
                 **run,
             },

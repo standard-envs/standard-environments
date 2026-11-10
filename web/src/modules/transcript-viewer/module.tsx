@@ -22,6 +22,7 @@ import { cn, formatDuration } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
 import type { TranscriptViewerConfig } from "./manifest";
+import { effortLabel } from "@/lib/effort-label";
 
 type Props = ModuleProps<TranscriptViewerConfig, "transcript", never>;
 
@@ -385,7 +386,7 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             <span title="Judge backend, model, and effort">
               judge: {transcript.judge.backend}
               {transcript.judge.model ? ` · ${transcript.judge.model}` : ""}
-              {transcript.judge.effort ? ` · ${transcript.judge.effort}` : ""}
+              {transcript.judge.effort ? ` · ${effortLabel({ reasoningEffort: transcript.judge.effort })}` : ""}
             </span>
           </>
         ) : null}

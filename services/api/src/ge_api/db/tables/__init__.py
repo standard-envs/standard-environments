@@ -98,6 +98,7 @@ from ge_api.db.tables.compute_usage import (
     ComputeUsageClose,
     ComputeUsageMeasurement,
 )
+from ge_api.db.tables.configuration_efforts import ConfigurationObservedEfforts
 from ge_api.db.tables.content_scans import ContentScan
 from ge_api.db.tables.credentials import UserCredential
 from ge_api.db.tables.custom_benchmarks import CustomBenchmark, CustomBenchmarkTask
@@ -338,6 +339,7 @@ __all__ = [
     "ComparisonOrigin",
     "ComparisonVerdict",
     "CompletedRound",
+    "ConfigurationObservedEfforts",
     "ContentScan",
     "BlogPostComment",
     "BlogCommentRate",

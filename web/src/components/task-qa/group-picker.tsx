@@ -20,6 +20,7 @@ import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 const MODELS = GROUPING_ROWS.models.choiceId;
 
 import { MAX_SELECTED_RUNS, emptyFilter, executionContext, clearRunEvidence, filterExecutions, type EvidenceChoices } from "./evidence-selection";
+import { effortLabel } from "@/lib/effort-label";
 
 /** Show shared named groups first, with optional model, harness and run choices. */
 export function GroupPicker({
@@ -149,7 +150,7 @@ export function GroupPicker({
   });
   const modelRows = filterExecutions(data, { ...filter, harness: "", version: "", run_id: "" });
   const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()].map(([key, row]) => {
-    const name = `${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${row.reasoning_effort}` : ""}`;
+    const name = `${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${effortLabel({ reasoningEffort: row.reasoning_effort })}` : ""}`;
     return { key, name, provider: row.model_provider, label: `Evidence model ${name}${row.model_provider ? ` · ${row.model_provider}` : ""}`, model: row.model };
   });
   // Model groups lists its saved groups where other groups list the models their executions ran.

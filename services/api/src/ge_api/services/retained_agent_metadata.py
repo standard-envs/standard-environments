@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, TextIO, cast
 
 from ge_api.services.evaluation_config import explicit_reasoning_effort
+from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
@@ -22,6 +23,7 @@ from ge_core.harbor.trajectory_metrics import (
     summarize_trajectories,
     trajectory_metrics,
 )
+from ge_core.models.model_providers import effort_log_field
 from ge_core.scrubber import scrub as shape_scrub
 from ge_core.task_tree import ManifestPath, TaskPath
 
@@ -56,6 +58,43 @@ class _RetainedSessionBudget:
     def create(cls) -> _RetainedSessionBudget:
         """Start one shared ingestion budget from the current reader limits."""
         return cls(_MAX_RETAINED_SESSION_FILES, _MAX_ATIF_BYTES)
+
+
+class _EffortScan:
+    """The levels a harness's session log states, one set per registry field."""
+
+    def __init__(self, harness: str, fields: tuple[tuple[str, tuple[str, ...]], ...]):
+        """Hold one value set per registry field for this harness."""
+        self.harness = harness
+        self.fields = fields
+        self.values: list[set[str]] = [set() for _ in fields]
+
+    def read(self, event: Mapping[str, Any]) -> None:
+        """Take each field this session line states, if it is a known level."""
+        kind = event.get("type")
+        for index, (entry_type, path) in enumerate(self.fields):
+            if kind != entry_type:
+                continue
+            value: Any = event
+            for key in path:
+                value = value.get(key) if isinstance(value, Mapping) else None
+            accepted = explicit_reasoning_effort(harness=self.harness, value=value)
+            if accepted is not None:
+                self.values[index].add(accepted)
+
+    def decided(self) -> set[str]:
+        """The first field that states any level decides the trial; its values."""
+        return next((values for values in self.values if values), set())
+
+
+def _effort_scan(harness: object) -> _EffortScan | None:
+    """A scan for a harness whose registry row names session-log effort fields."""
+    row = provider_row_for_harness(harness) if isinstance(harness, str) else None
+    if row is None or not row.effort_log_fields:
+        return None
+    return _EffortScan(
+        str(harness), tuple(effort_log_field(spec) for spec in row.effort_log_fields)
+    )
 
 
 def _step_entries(trial_dir: TaskPath) -> Iterator[TaskPath]:
@@ -195,9 +234,9 @@ def _session_metrics(
     paths: list[TaskPath] | None = None,
     *,
     session_budget: _RetainedSessionBudget | None = None,
-    efforts: set[str] | None = None,
+    scan: _EffortScan | None = None,
 ) -> dict[str, Any]:
-    """Read cumulative usage and explicit effort within the shared budget."""
+    """Read cumulative usage and the logged effort within the shared budget."""
     budget = (
         session_budget
         if session_budget is not None
@@ -234,6 +273,8 @@ def _session_metrics(
                     except (ValueError, RecursionError):
                         invalid_usage = True
                         continue
+                    if scan is not None and isinstance(event, Mapping):
+                        scan.read(event)
                     payload = (
                         event.get("payload") if isinstance(event, Mapping) else None
                     )
@@ -243,13 +284,6 @@ def _session_metrics(
                         payload.get("id"), str
                     ):
                         session_id = payload["id"]
-                    if efforts is not None and event.get("type") == "turn_context":
-                        value = payload.get("effort")
-                        accepted = explicit_reasoning_effort(
-                            harness="codex", value=value
-                        )
-                        if accepted is not None:
-                            efforts.add(accepted)
                     info = (
                         payload.get("info")
                         if payload.get("type") == "token_count"
@@ -308,6 +342,7 @@ def _collect_agent_metadata(
         else _RetainedSessionBudget.create()
     )
     efforts: set[str] = set()
+    scans: dict[str, _EffortScan] = {}
     projections: list[Mapping[str, Any] | None] = []
     metrics: list[dict[str, Any]] = []
     for path, document in zip(agents, documents, strict=True):
@@ -341,8 +376,15 @@ def _collect_agent_metadata(
             )
             if accepted is not None:
                 efforts.add(accepted)
-            if agent.get("name") == "codex":
-                usage = _session_metrics(path, session_budget=budget, efforts=efforts)
+            name = agent.get("name")
+            if isinstance(name, str) and name not in scans:
+                scan = _effort_scan(name)
+                if scan is not None:
+                    scans[name] = scan
+            if isinstance(name, str) and name in scans:
+                # Only Codex's session lines carry token totals; the rest add effort.
+                # A Harbor trial runs one agent, so no other CLI spends this budget.
+                usage = _session_metrics(path, session_budget=budget, scan=scans[name])
                 for field, value in usage.items():
                     if field == "extra":
                         measured["extra"] = {
@@ -358,6 +400,8 @@ def _collect_agent_metadata(
         metrics.append(measured)
     if not agents:
         return None, (), None
+    for scan in scans.values():
+        efforts |= scan.decided()
     summary = summarize_trajectories(projections, metrics)
     summary["trajectories"] = [
         {

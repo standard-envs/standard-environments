@@ -628,6 +628,7 @@ class DirectOpenRouterGateway(ModelGateway):
                     provider_model_id=model.provider_model_id,
                     harbor_model_name=model.harbor_model_name,
                     price=model.price,
+                    efforts=model.efforts,
                 )
             )
         estimate = Decimal(selection.attempts) * sum(

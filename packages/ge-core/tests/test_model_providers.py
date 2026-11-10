@@ -21,6 +21,7 @@ from ge_core.models.model_providers import (
     ModelSurface,
     ProviderModel,
     ProviderPrice,
+    effort_log_field,
 )
 from ge_core.ports.model_gateway import CatalogFreshness
 
@@ -390,3 +391,23 @@ def test_a_tier_suffixed_codex_slug_owes_no_agy_effort() -> None:
     env = {"REWARDKIT_JUDGE": "codex", "REWARDKIT_MODEL": "gpt-5.2-high"}
 
     assert "AGY_MODEL_EFFORT" not in job_env.refused_job_env_selector_names(env)
+
+
+def test_effort_log_fields_are_entry_type_and_dotted_path() -> None:
+    """Every row's session-log effort fields parse, and only a run harness has any."""
+    for row in MODEL_PROVIDERS.values():
+        for spec in row.effort_log_fields:
+            entry_type, path = effort_log_field(spec)
+            assert entry_type and path
+        assert not row.effort_log_fields or row.harness is not None
+    assert effort_log_field("api-request:params.output_config.effort") == (
+        "api-request",
+        ("params", "output_config", "effort"),
+    )
+
+
+@pytest.mark.parametrize("spec", ["effort", "assistant:", ":effort", "a:b..c", "a b:c"])
+def test_a_malformed_effort_log_field_is_refused(spec: str) -> None:
+    """A row cannot declare a field the reader would silently skip."""
+    with pytest.raises(ValueError, match="effort log field"):
+        effort_log_field(spec)

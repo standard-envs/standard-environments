@@ -52,7 +52,7 @@ COLUMNS: dict[str, Callable[[BenchmarkLeaderboardRow], Any]] = {
     "harness": lambda row: _text(
         f"{row.configuration.harness} / {row.configuration.harness_version}"
     ),
-    "reasoning": lambda row: _text(row.configuration.reasoning_effort),
+    "reasoning": lambda row: _text(row.configuration.effective_reasoning_effort),
     "mean_score": lambda row: row.mean_score,
     "rounds": lambda row: row.completed_rounds,
     "tasks": lambda row: row.covered_tasks / row.task_count if row.task_count else None,

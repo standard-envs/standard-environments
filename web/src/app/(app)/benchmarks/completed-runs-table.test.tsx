@@ -116,8 +116,8 @@ describe("runReasoningLabel", () => {
       "model default (reasoning)",
     );
     expect(label({ supports: null, defaultEffort: null })).toBe("model default");
-    // An absent effort is unknown, not evidence of a provider default.
-    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("Not recorded");
+    // A default whose own log named no level reads the shared label, never the raw request.
+    expect(runReasoningLabel(run({ model: "gpt-5.4" }))).toBe("default effort");
   });
 
   it("labels a resolved configuration's effort the same way as the run's", () => {

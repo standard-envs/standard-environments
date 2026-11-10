@@ -411,6 +411,42 @@ it("edits saved closed version rules and previews without changing Standard sett
   expect(fetch.mock.calls.some(/** Identify settings writes. */ ([, init]) => init?.method === "PUT")).toBe(false);
 });
 
+it("offers a default identity by the level it ran at and writes only the request", /** The label is for reading; a draft keeps the three identity fields. */ async () => {
+  modelUrl();
+  const asked = { ...model, reasoning_effort: "provider_default", effective_reasoning_effort: "medium" };
+  const { fetch } = mount(/** Offer the identity a default run group saved with its observed level. */ (url) => url.includes("/settings") ? settings({ models: [model, asked] }) : page());
+  await openEditor("Edit Reliable model");
+  const picker = screen.getByLabelText("Model and reasoning");
+  expect(within(picker).getByText("openai / gpt-test · medium (not requested)")).toBeInTheDocument();
+  fireEvent.change(picker, { target: { value: "1" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+  await screen.findByRole("heading", { name: "Preview" });
+  const previewCall = fetch.mock.calls.find(/** Identify the preview request. */ ([url]) => url.includes("/preview"))!;
+  const [group] = JSON.parse(previewCall[1]!.body as string).groups;
+  expect(group.reasoning_effort).toBe("provider_default");
+  expect(group).not.toHaveProperty("effective_reasoning_effort");
+});
+
+it.each([["a level the run group ran at", { effective_reasoning_effort: "medium" }, "medium"], ["a page stored before the label", {}, "default effort"]])("shows %s in the table, never the stored request", /** The table prints the label; an older row falls back to the shared default. */ async (_name, label, shown) => {
+  modelUrl();
+  const configuration = { ...roundWire().configuration, reasoning_effort: "provider_default", ...label };
+  mount(/** Serve one default row. */ (url) => url.includes("/settings") ? settings() : page({ items: [row({ configuration })] }));
+  const table = await screen.findByRole("table", { name: "Ranked configurations" });
+  await waitFor(/** The row arrives after the setup. */ () => expect(within(table).getAllByRole("cell").map((cell) => cell.textContent)).toContain(shown));
+  expect(table).not.toHaveTextContent("provider_default");
+});
+
+it("lists a default group's effort as its row shows it", /** The rules list reads the level the group's runs ran at. */ async () => {
+  modelUrl();
+  const defaults = { ...saved, reasoning_effort: "provider_default" };
+  const configuration = { ...roundWire().configuration, reasoning_effort: "provider_default", effective_reasoning_effort: "medium" };
+  mount(/** Save a default group whose page row names the level. */ (url) => url.includes("/settings") ? settings({ groups: [defaults] }) : page({ items: [row({ configuration })] }));
+  await findManaged("Edit Reliable model");
+  const line = within(screen.getByRole("region", { name: "Manage model groups" })).getByText("Reliable model").closest("p")!;
+  await waitFor(/** The page row arrives after the summary. */ () => expect(line).toHaveTextContent("openai / gpt-test · medium"));
+  expect(line).not.toHaveTextContent("provider_default");
+});
+
 it.each([null, "adaptive"] as const)("creates and previews an unobserved exact identity with reasoning %s before the first model run", /** Submit a manually entered future identity with the first setup's captured rules. */ async (reasoning) => {
   modelUrl();
   const { fetch } = mount(/** Return the empty model and harness catalogs before the first run. */ (url) => url.includes("/settings") ? settings({ settings_id: null, groups: [], task_ids: [], models: [], harness_versions: {} }) : page({ items: [], total: 0 }));

@@ -79,6 +79,7 @@ from ge_api.db.tables import (
     TrialReward,
     UserCredential,
 )
+from ge_api.services.effective_effort import record_default_efforts
 from ge_api.services.evaluation_config import (
     JUDGE_ENV_NAMES,
     RETAINED_REASONING_EFFORTS_KEY,
@@ -1044,9 +1045,17 @@ async def _backfill_replayed_usage(
             provider=trial.model_provider,
         )
         payload = {**trial.harbor_payload, RETAINED_METRICS_KEY: summary}
+        # A trial that already has metrics skips this; the effort backfill reads its
+        # logs, since it selects on the missing levels alone.
         if candidate.evidence.reasoning_efforts:
             payload[RETAINED_REASONING_EFFORTS_KEY] = list(
                 candidate.evidence.reasoning_efforts
+            )
+            await record_default_efforts(
+                session,
+                trial.evaluation_config,
+                trial.evaluation_config_digest,
+                candidate.evidence.reasoning_efforts,
             )
         trial.harbor_payload = payload
         attribution = await session.get(CostAttribution, trial.trial_id)
@@ -2482,6 +2491,10 @@ async def ingest_trial_result(
                     evaluated[1] if evaluated is not None else None
                 ),
             )
+        )
+    if evaluated is not None:
+        await record_default_efforts(
+            session, evaluated[0], evaluated[1], evidence.reasoning_efforts
         )
 
     # Reward dimensions need their raw identity until collision detection has

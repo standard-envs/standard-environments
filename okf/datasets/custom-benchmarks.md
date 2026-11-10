@@ -991,6 +991,22 @@ score refresh errors retain the last result with its timestamp and a retry actio
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19).
 
+The effort column shows the level that ran (2026-11-09). A configuration stored with
+`provider_default` reads the level its run group's own session logs state
+(`effective_reasoning_effort`, decided by `effective_effort`; see
+[run outcome classification](../architectures/run-outcome-classification.md)), `Mixed (a, b)` when
+the digests one row pools differ, and `default effort` when none is known; an explicit request shows
+as sent. The Reasoning column sorts by that label, and no published configuration digest includes it
+(`public_evaluation_configuration_digest` drops it), so a level landing moves no digest. Rows still
+match on `reasoning_effort`, never on the label: a model group saved with
+`provider_default` pools the same trials, its editor option reads `medium (not requested)`, its line
+in the rules list reads the level its row shows, and saving writes only the three identity fields.
+The rounds table, round completion, the public listing's Reasoning column and the judge lines
+(`default effort` for a judge that sent none) follow. This relabels Claude Code and Grok Build runs
+(level from the log) and Antigravity runs (level from the slug); Codex, OpenCode and Pi default
+runs read `default effort`. A page stored before the field parses and shows `default effort` until
+the effort backfill rebuilds it.
+
 When Zero is enabled, Leaderboard and Analyze draw a saved group's stored page from the
 `leaderboards.page` row (the page `stored_leaderboard_page` also serves over REST, with
 the order of every sortable column), cut in the browser for one sort key and an offset,
