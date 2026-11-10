@@ -23,8 +23,9 @@ from ge_api.db.tables import (
     RunGroupAttemptExecution,
     Task,
 )
+from ge_api.services.bundles import archive_dir
 from ge_api.services.campaign_reconcile import reconcile_campaigns
-from ge_api.testing import as_user
+from ge_api.testing import as_user, write_bundle
 from ge_core.models.task import TaskVisibility
 from ge_core.ports.runner import RunStatus
 
@@ -251,6 +252,35 @@ async def test_a_join_runs_the_pinned_tasks_after_an_admin_edits_the_benchmark(
     assert groups[0].dataset_manifest_digest == groups[1].dataset_manifest_digest
     removed = await client.get(f"/tasks/{tasks[5]}", headers=as_user(OTHER))
     assert removed.status_code == 404, removed.text
+
+
+async def test_a_new_version_moves_open_tiles_and_leaves_claimed_ones(
+    client, session, users, fake_catalogs, tmp_path
+) -> None:
+    """An admin's pushed fix of two members moves the campaign's unclaimed tile to the
+    new version; the tile a start already claimed keeps the version it launched on."""
+    benchmark_id, run, tasks = await _community(client, session, fake_catalogs)
+    started = await _start(client, benchmark_id, run)
+    pushed = {}
+    for ordinal in (0, 3):
+        old = await session.get(Task, tasks[ordinal])
+        assert old is not None
+        root = write_bundle(tmp_path / f"fix-{ordinal}", name=f"{old.org}/{old.name}")
+        (root / "instruction.md").write_text(f"A fixed version of {old.name}.\n")
+        response = await client.post(
+            "/bundles",
+            files={"bundle": ("b.tar.gz", archive_dir(root), "application/gzip")},
+            headers=as_user(ADMIN),
+        )
+        assert response.status_code == 201, response.text
+        pushed[ordinal] = UUID(response.json()["task"]["task_id"])
+
+    cells = {c.ordinal: c for c in await _cells(session, started["campaign_id"])}
+    assert (cells[0].state, cells[0].task_id) == ("claimed", tasks[0])
+    assert (cells[3].state, cells[3].task_id) == ("open", pushed[3])
+    assert [c.task_id for o, c in sorted(cells.items()) if o not in (0, 3)] == [
+        task_id for o, task_id in enumerate(tasks) if o not in (0, 3)
+    ]
 
 
 async def test_a_pinned_task_an_admin_removed_still_retries_in_its_campaign(

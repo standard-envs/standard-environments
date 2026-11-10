@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.custom_benchmark_limits import CUSTOM_BENCHMARK_MEMBER_LIMIT
 from ge_api.db.tables import (
+    Campaign,
+    CampaignTask,
     CustomBenchmark,
     CustomBenchmarkTask,
     PublicBenchmark,
@@ -723,8 +725,8 @@ async def _mark_member_boards(
 async def repoint_members(
     session: AsyncSession, principal: Principal, old: Task, new: Task
 ) -> None:
-    """Move the owner's live benchmarks where the caller may edit. Archived and deleting
-    ones keep their pinned versions, and published ones do unless an admin saves."""
+    """Move the owner's editable live benchmarks and their campaigns' unclaimed tiles;
+    archived, deleting and (unless an admin saves) published ones keep their tasks."""
     moved = (
         await session.scalars(
             sa.select(CustomBenchmark.benchmark_id)
@@ -760,6 +762,22 @@ async def repoint_members(
         sa.update(CustomBenchmark)
         .where(CustomBenchmark.benchmark_id.in_(moved))
         .values(updated_at=datetime.now(UTC))
+    )
+    # An open campaign's unclaimed tiles run the new version; a claimed, running or
+    # finished tile keeps the version its run was launched on.
+    await session.execute(
+        sa.update(CampaignTask)
+        .where(
+            CampaignTask.task_id == old.task_id,
+            CampaignTask.state == "open",
+            CampaignTask.campaign_id.in_(
+                sa.select(Campaign.campaign_id).where(
+                    Campaign.custom_benchmark_id.in_(moved),
+                    Campaign.status.in_(("open", "filling")),
+                )
+            ),
+        )
+        .values(task_id=new.task_id, updated_at=sa.func.now())
     )
     # Review (PR 1529, batch the per-benchmark marking) does not hold: the loop covers
     # only the saver's own benchmarks pinning the old version, a few reads each, and a

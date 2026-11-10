@@ -50,6 +50,7 @@ from ge_api.services.custom_benchmarks import (
 )
 from ge_api.services.human_review_bindings import review_binding
 from ge_api.services.owner_trust import TrustRefused, trust_task
+from ge_api.services.private_versions import follow_pushed_version
 from ge_api.services.repo_blobs import CopiedBlob, copy_blob, kept_blobs, record_blob
 from ge_api.services.repo_sources import (
     ManifestReport,
@@ -843,6 +844,9 @@ async def index_folder(
     if result.created and result.task.visibility is not TaskVisibility.PRIVATE:
         # Dev-header deployments default new versions to public; imports are My tasks.
         await set_visibility(session, result.task, principal, TaskVisibility.PRIVATE)
+    if result.created:
+        # As `POST /bundles` does: the owner's other benchmarks follow the new version.
+        await follow_pushed_version(session, principal, result.task)
     task_id = result.task.task_id
     binding = review_binding(
         read.prepared.metadata.review_metadata, result.task.digest, imported

@@ -30,7 +30,7 @@ from test_repo_sources_api import (
     recorded,
 )
 
-from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask
+from ge_api.db.tables import RepoBenchmark, RepoImport, RepoImportTask, Task
 from ge_api.services.repo_imports import (
     finish_import,
 )
@@ -439,6 +439,38 @@ async def test_the_benchmark_holds_the_newest_import_and_can_back_out(
     assert await _members(client, benchmark_id) == [
         row["task_id"] for row in first["tasks"]
     ]
+
+
+async def test_an_import_moves_the_owners_other_benchmarks_to_its_new_version(
+    client, session, users, repo
+) -> None:
+    """A changed folder's new version moves a benchmark the owner built by hand, not
+    only the repository's own, as a push of that version would."""
+    source_id = await _source(client)
+    assert (await _import(client, source_id)).status_code == 202
+    [first] = await _imports(client, source_id)
+    alpha = await session.get(Task, UUID(first["tasks"][0]["task_id"]))
+    assert alpha is not None
+    created = await client.post(
+        "/custom-benchmarks",
+        json={
+            **BENCHMARK,
+            "name": "Hand built",
+            "tasks": [{"task_id": str(alpha.task_id), "digest": alpha.digest}],
+        },
+        headers=as_user(OWNER),
+    )
+    assert created.status_code == 201, created.text
+    hand_built = created.json()["benchmark_id"]
+
+    instruction = repo.folders["evals/tasks/alpha"] / "instruction.md"
+    instruction.write_text(instruction.read_text() + "\nA fixed instruction.\n")
+    repo.install()
+    assert (await _import(client, source_id)).status_code == 202
+    second, _ = await _imports(client, source_id)
+
+    assert second["tasks"][0]["task_id"] != str(alpha.task_id)
+    assert await _members(client, hand_built) == [second["tasks"][0]["task_id"]]
 
 
 async def test_a_failed_import_leaves_the_benchmark_where_it_was(

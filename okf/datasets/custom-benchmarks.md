@@ -541,9 +541,11 @@ A push of the owner's next version (`se push`: an upload session's
 `POST /uploads/{id}/finalize`, or `POST /bundles` for a packed bundle) is followed
 the same way (`private_versions.follow_pushed_version`, which the save shares): after
 indexing, in the same transaction and so under ingest's identity lock, once the old version
-is superseded, whatever that version's visibility. The pushed version copies the old version's taxonomy labels whoever pushed it, even when no benchmark moves. Only those two push routes call it: repository
-imports and dataset publication index without following, and an import replaces its own
-benchmark whole. A version superseded by another org member's push moves nothing: only the
+is superseded, whatever that version's visibility. The pushed version copies the old version's taxonomy labels whoever pushed it, even when no benchmark moves. Those two push routes and a repository import's folder read call it (the import since 2026-11-10, as the
+owner in the contributor role, so a published benchmark keeps the old version until an admin saves);
+dataset publication indexes without following, and a whole import still replaces its own
+benchmark's members when it finishes. `repoint_members` also moves the old version's open tiles in each
+open or filling campaign on a moved benchmark; claimed, running and finished tiles keep theirs. A version superseded by another org member's push moves nothing: only the
 pusher's benchmarks are repointed, and they hold only the pusher's own tasks. Like a save,
 the push first binds the new version to the superseded one's images it still names
 (`inherit_image_bindings`), so a repointed benchmark runs the digests it ran before.
