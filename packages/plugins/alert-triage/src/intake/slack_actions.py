@@ -6,7 +6,7 @@ from __future__ import annotations
 from ge_core.plugin_trigger import IssueRecord, SlackAnswer, SlackPress, TriggerContext, TriggerEvent
 
 from .gmail.mailbox import gmail_client
-from .labels import NEEDS_YOU, NO_ACTION
+from .labels import NO_ACTION, replaced_by
 from .record import past_attempts
 from .secret_store import SecretStore
 
@@ -19,7 +19,7 @@ def on_slack(context: TriggerContext, press: SlackPress) -> SlackAnswer:
     message_id = str(press.verdict["gmail_message_id"])
     if press.action == CLOSE:
         with SecretStore(context.project, token=context.token) as secrets, gmail_client(secrets) as gmail:
-            gmail.label(message_id, NO_ACTION, remove=NEEDS_YOU)
+            gmail.label(message_id, NO_ACTION, remove=replaced_by(NO_ACTION))
         why = f"closed as no action from Slack by {press.user}"
         return SlackAnswer(
             f"Closed as no action by <@{press.user}>.", outcome={"label": NO_ACTION, "why": why, "handled": True}

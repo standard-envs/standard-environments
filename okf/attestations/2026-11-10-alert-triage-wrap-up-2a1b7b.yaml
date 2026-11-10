@@ -207,3 +207,35 @@
   status: pass
   method: "Re-read the endings, One issue one run table and Slack buttons sections against ending.py (handled=False on reject and no change), record.no_run_reason, slack_actions.on_slack and plugin_slack (presses wait for ended_at; reply logs omit the URL)."
   details: "Review round 3: model-chosen no-change is not handled; presses wait for the run to end; response_url kept out of logs."
+- note: "okf/architectures/alert-triage.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:53:22Z"
+  kind: reread
+  status: pass
+  method: "Read the new one-ending sentence and the Close bullet against intake/labels.replaced_by, step/closing.label_email, intake/slack_actions and GmailClient.label (remove takes a sequence); test_an_ending_label_takes_any_earlier_ending_off_the_email red then green, plugin suite 379 passed. The rest of the note was not re-read for this round."
+  details: "An ending label now takes the other two endings off the email, so Run again no longer leaves triage/needs-you behind."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:54:17Z"
+  kind: reread
+  status: pass
+  method: "Read the plugin trigger paragraph against infra/control-plane/dev/plugin_trigger.tf (var.plugin_triggers secrets and writes, worker_reads_plugin_trigger_secrets, worker_writes_plugin_sign_in_secrets, member local.batch_worker) and tests/plugin_trigger.tftest.hcl (3 passed with the write grant's member pinned). The rest of the note was not re-read."
+  details: "The paragraph now names the Slack token and Web client reads and the sign-in write grant, which it had left out."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:54:18Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because plugin_trigger.tftest.hcl changed (the sign-in write grant's member is now pinned). Searched the runbook for plugin_trigger, secretVersionAdder and sign_in_secrets: no match. Not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:55:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md's plugin trigger paragraph changed (two more read secrets and the sign-in write grant). Searched both notes for plugin_trigger, secretVersionAdder and alert-triage: no match. Not re-read."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/alert-triage-wrap-up"
+  at: "2026-11-10T17:55:07Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcp-control-plane.md's plugin trigger paragraph changed (two more read secrets and the sign-in write grant). Searched both notes for plugin_trigger, secretVersionAdder and alert-triage: no match. Not re-read."

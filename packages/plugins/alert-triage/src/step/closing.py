@@ -15,7 +15,7 @@ from ..graph.alert_triage.triage.gate import section
 from ..intake.gmail.mailbox import gmail_client
 from ..intake.secret_store import SecretStore
 from .ending import end, read_text
-from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published
+from .labels import NEEDS_YOU, NO_ACTION, OPENED, Published, replaced_by
 from .settings import GRAPH, Settings, load_settings
 from .slack import conclude, escape
 
@@ -36,7 +36,7 @@ def closing_text(ctx: StepContext, settings: Settings, done: Published, alert: A
 def label_email(ctx: StepContext, message_id: str, label: str) -> None:
     """Label the alert email with how the run ended."""
     with SecretStore(ctx.project, token=ctx.token) as secrets, gmail_client(secrets) as gmail:
-        gmail.label(message_id, label)
+        gmail.label(message_id, label, remove=replaced_by(label))
 
 
 def after(ctx: StepContext, outcome: StepOutcome) -> dict[str, str | bool | None]:

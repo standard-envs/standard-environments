@@ -85,6 +85,8 @@ Nothing an agent wrote is run, and nothing from the target repository is run.
 
 Until 2026-11-10 an actor that changed nothing and an executor `reject` ended `triage/needs-you`; in the 16 Google Cloud runs read that day, 9 ended that way, mostly after correctly finding no repository defect. `step/ending.py` now ends both `NO_ACTION`.
 
+An email carries one ending: labeling it with one takes the other two off (`intake/labels.replaced_by`), so a Run again that opens a pull request does not leave the old `triage/needs-you` on the email.
+
 A crash in `after` still labels the email and updates Slack, then fails the run.
 
 `before` posts one message per run to the channel in `src/config/settings.toml`; `after` updates it with the verdict, level, summary, the pull request or reason, and a link to the run. Text is masked and escaped so an alert's words cannot mention or link. A Slack failure is logged masked and never fails the run or loses the pull request (`src/step/slack.py`, with the bot token read from `alert-triage-slack-bot-token`; the client itself is `src/intake/slack.py`, so the intake can post from the worker too).
@@ -94,7 +96,7 @@ A crash in `after` still labels the email and updates Slack, then fails the run.
 A `triage/needs-you` ending carries two buttons, **Run again** and **Close as no action**, each valued `{"plugin", "analysis_id"}`. Slack posts a press to `https://dev.standardenvs.com/api/slack/interactions`, which the web app relays unsigned-in (`web/src/proxy.ts` exempts that one path) to `POST /plugin-events/slack`. The API checks Slack's `v0` signature against `GE_API_SLACK_SIGNING_SECRET` (unset: 404) within a five-minute window, then hands the press to the function the manifest's `[slack] action` names (`src/intake:on_slack`), run in a thread as the Batch worker account:
 
 - Only the Slack user ids in `[slack] allowed_users` may press; anyone else gets a reply only they see, and the buttons stay.
-- **Close as no action** labels the email `triage/no-action`, takes `triage/needs-you` off it, and merges `{"label": "triage/no-action", "why": ..., "handled": true}` into the run's stored outcome (a person decided), so "One issue, one run" treats the issue as handled.
+- **Close as no action** labels the email `triage/no-action`, takes the other endings off it, and merges `{"label": "triage/no-action", "why": ..., "handled": true}` into the run's stored outcome (a person decided), so "One issue, one run" treats the issue as handled.
 - **Run again** returns a new event keyed `<message id>~again~<analysis id>` whose `history` says how the pressed run ended; the API launches it like a trigger's.
 - The API answers Slack's 200 before the plugin acts, since Slack shows the presser an error after 3 seconds; the plugin then runs on its own database session.
 - Every press is appended to the outcome's `slack_presses`, and the message is replaced through Slack's `response_url` with its text plus who did what. A reply Slack will not take is logged, not raised.

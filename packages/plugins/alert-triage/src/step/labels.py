@@ -2,9 +2,9 @@
 
 from dataclasses import dataclass
 
-from ..intake.labels import NEEDS_YOU, NO_ACTION, OPENED
+from ..intake.labels import NEEDS_YOU, NO_ACTION, OPENED, replaced_by
 
-__all__ = ["NEEDS_YOU", "NO_ACTION", "OPENED", "Published"]
+__all__ = ["NEEDS_YOU", "NO_ACTION", "OPENED", "Published", "replaced_by"]
 
 
 @dataclass(frozen=True)

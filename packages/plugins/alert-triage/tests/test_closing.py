@@ -377,3 +377,53 @@ def test_only_a_needs_you_ending_asks_for_the_slack_buttons(world, seen):
         world, world.outcome(triage=good_triage(world, verdict="already_fixed", level="L0", signals=["package absent"]))
     )
     assert seen.asked == [True, False]
+
+
+def test_an_ending_label_takes_any_earlier_ending_off_the_email(monkeypatch) -> None:
+    """A rerun that opens a pull request leaves the email saying only that, not also Needs you."""
+    from types import SimpleNamespace
+
+    import httpx
+    from at_support import DATA
+
+    closing = step_module("step.closing")
+    recorded = json.loads((DATA / "gmail/labels.json").read_text())
+    endings = [
+        {"id": "Label_pr", "name": "triage/pr", "type": "user"},
+        {"id": "Label_no", "name": "triage/no-action", "type": "user"},
+        {"id": "Label_you", "name": "triage/needs-you", "type": "user"},
+    ]
+    sent: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Answer the label list as recorded plus the triage labels; keep each modify."""
+        if request.url.path.endswith("/labels"):
+            return httpx.Response(200, json={**recorded, "labels": [*recorded["labels"], *endings]})
+        sent.append(json.loads(request.content))
+        return httpx.Response(200, json={})
+
+    client = closing.gmail_client.__globals__["GmailClient"]
+
+    class Secrets:
+        """Holds nothing: the Gmail sign-in is replaced below."""
+
+        def __init__(self, project: str, *, token) -> None:  # noqa: ANN001
+            """Accept the project and token."""
+
+        def __enter__(self):  # noqa: ANN204
+            """Use as a context manager."""
+            return self
+
+        def __exit__(self, *exc) -> None:  # noqa: ANN002
+            """Nothing to release."""
+
+    monkeypatch.setattr(closing, "SecretStore", Secrets)
+    monkeypatch.setattr(
+        closing,
+        "gmail_client",
+        lambda secrets: client(token=lambda: "t", base_url="https://gmail.test", transport=httpx.MockTransport(handle)),
+    )
+
+    closing.label_email(SimpleNamespace(project="p", token=lambda: "t"), "m-1", "triage/pr")
+
+    assert sent == [{"addLabelIds": ["Label_pr"], "removeLabelIds": ["Label_no", "Label_you"]}]

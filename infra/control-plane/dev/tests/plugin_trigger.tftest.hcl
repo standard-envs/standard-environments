@@ -98,8 +98,9 @@ run "the_worker_account_consumes_the_subscriptions_and_reads_only_the_intakes_se
       && alltrue([
         for grant in google_secret_manager_secret_iam_member.worker_writes_plugin_sign_in_secrets :
         grant.role == "roles/secretmanager.secretVersionAdder"
+        && grant.member == "serviceAccount:ge-batch-worker@general-envs-poc-20260824.iam.gserviceaccount.com"
       ])
     )
-    error_message = "A sign-in adds versions only to the Gmail client and refresh token, and reads nothing through that grant."
+    error_message = "Only ge-batch-worker adds versions, only to the Gmail client and refresh token, and reads nothing through that grant."
   }
 }

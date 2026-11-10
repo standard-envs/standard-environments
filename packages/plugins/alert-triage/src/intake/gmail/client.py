@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import base64
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from html.parser import HTMLParser
@@ -183,11 +183,12 @@ class GmailClient:
             raise GmailError(body.get("error", {}).get("message", response.text))
         return str(body["id"])
 
-    def label(self, message_id: str, label: str, *, remove: str | None = None) -> None:
-        """Add the label called `label` to one message, and take `remove` off it if given."""
+    def label(self, message_id: str, label: str, *, remove: Sequence[str] = ()) -> None:
+        """Add the label called `label` to one message, and take the `remove` labels off it."""
         change: dict[str, list[str]] = {"addLabelIds": [self.ensure_label(label)]}
-        if remove is not None and (removed := self.label_id(remove)) is not None:
-            change["removeLabelIds"] = [removed]
+        ids = {item.name: item.id for item in self.labels()} if remove else {}
+        if removed := [ids[name] for name in remove if name in ids]:
+            change["removeLabelIds"] = removed
         self._checked("POST", f"/messages/{message_id}/modify", json=change)
 
     def added_since(self, start_history_id: int, label_id: str) -> History:
