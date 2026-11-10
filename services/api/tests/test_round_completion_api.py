@@ -76,6 +76,7 @@ async def _round_source(
     *,
     count: int = 2,
     credential_id: str | None = None,
+    effort: str | None = "high",
 ) -> tuple[UUID, list, object]:
     """A two-task codex launch pinned to 0.155.0 whose first task scored, so the
     round misses one task while the newest cataloged release is 0.156.1."""
@@ -88,7 +89,7 @@ async def _round_source(
             "round-source",
             run={
                 "harness_versions": {"codex": "0.155.0"},
-                "agent_options": {"reasoning_effort": "high"},
+                "agent_options": {"reasoning_effort": effort} if effort else {},
                 **({"credential_id": credential_id} if credential_id else {}),
             },
         ),
@@ -97,7 +98,7 @@ async def _round_source(
     assert created.status_code == 202, created.text
     children = await _children(session, created)
     source = children[0]
-    await _score(session, source, harness_version="0.155.0")
+    await _score(session, source, harness_version="0.155.0", effort=effort)
     return UUID(request("unused")["dataset_id"]), children, request
 
 
@@ -108,6 +109,7 @@ async def _score(
     harness_version: str,
     credential_source: CredentialSource = CredentialSource.BYO_API_KEY,
     digest: str = ROUND_DIGEST,
+    effort: str | None = "high",
 ) -> None:
     """Score `job` as the production ingest does, under `digest`."""
     job.status = RunStatus.SUCCEEDED
@@ -135,8 +137,8 @@ async def _score(
             "model_name": "gpt-5.4-mini",
             "harness": "codex",
             "harness_version": harness_version,
-            "reasoning_effort": "high",
-            "agent_options": {"reasoning_effort": "high"},
+            "reasoning_effort": effort or "provider_default",
+            "agent_options": {"reasoning_effort": effort} if effort else {},
             "credential_source": credential_source.value,
             "environment": {"type": "docker", "source_build": False},
             "judge": {
@@ -251,10 +253,7 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
         session,
         str(launcher),
         version="0.155.0",
-        slugs=[
-            ("gpt-5.4-mini", ["low", "medium", "high", "xhigh"]),
-            ("gpt-5.5", ["low", "medium", "high", "xhigh"]),
-        ],
+        slugs=["gpt-5.4-mini", "gpt-5.5"],
     )
     created = await client.post(
         "/run-groups",
@@ -262,6 +261,7 @@ async def test_completion_launches_only_the_rounds_own_model_from_a_matrix_job(
             "matrix-source",
             run={
                 "models": ["openai/gpt-5.4-mini", "openai/gpt-5.5"],
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),
@@ -937,6 +937,7 @@ async def test_completion_replays_a_gateway_round_as_the_launcher_states_it(
                     {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
                 ],
                 "gateway": "litellm",
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),
@@ -1000,6 +1001,7 @@ async def test_completion_replays_compaction_as_the_rounds_run_applied_it(
                     {"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}
                 ],
                 "gateway": "litellm",
+                "agent_options": {},
                 "harness_versions": {"codex": "0.155.0"},
             },
         ),

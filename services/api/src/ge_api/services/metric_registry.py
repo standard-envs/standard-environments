@@ -20,6 +20,7 @@ from ge_api.services.trace_tool_metrics import (
     reports_skills,
     tool_class,
 )
+from ge_core.harbor.step_agents import steps_with_agent
 
 Direction = Literal["higher", "lower", "neutral"]
 Needs = Literal["stored", "trajectory", "k"]
@@ -186,11 +187,13 @@ def _phase_total(whole: Any, steps: Sequence[Any]) -> Measured | None:
 
 
 def _payload_steps(source: TrialMetricInput, phase: str) -> list[Any]:
-    """The named phase of each of the payload's `step_results`."""
+    """The named phase of each of the payload's `step_results`; a step that started
+    no agent has no agent phase to count."""
     steps = _mapping(source.harbor_payload).get("step_results")
-    return (
-        [_mapping(step).get(phase) for step in steps] if isinstance(steps, list) else []
-    )
+    if not isinstance(steps, list):
+        return []
+    recorded = steps_with_agent(steps) if phase == "agent_execution" else steps
+    return [_mapping(step).get(phase) for step in recorded]
 
 
 def _environment_setup(source: TrialMetricInput) -> Measured | None:

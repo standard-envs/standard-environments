@@ -21,6 +21,7 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -51,6 +52,12 @@ from ge_api.schemas import (
     VisibilityUpdate,
 )
 from ge_api.services.authored_runs import authored_task_run_status
+from ge_api.services.catalog_search import (
+    CatalogQuery,
+    SearchScope,
+    matching_task_ids,
+    split_words,
+)
 from ge_api.services.credentials import (
     CredentialForbidden,
     CredentialNotFound,
@@ -165,12 +172,31 @@ async def list_tasks(
         # query a contributor actually types.
         conditions.append(Task.visibility == visibility)
 
-    if q:
-        # Case-insensitive substring over the two things a human types. Good
-        # enough for a POC catalog; when it stops being, the replacement is a
-        # tsvector column here, not a search service.
-        pattern = f"%{q}%"
-        conditions.append(sa.or_(Task.title.ilike(pattern), Task.name.ilike(pattern)))
+    if words := split_words(q or ""):
+        # Public tasks come from the index; the few private ones stay here. No index
+        # is a 503 by design (private rows alone would look like the whole answer), and
+        # a task published since the last build appears with the next. A one-letter word
+        # sends every public ID: 788 ms for the count, was 335 (production, 2026-11-09).
+        public = sa.bindparam(
+            "text_task_ids",
+            await matching_task_ids(CatalogQuery(words, SearchScope.TASK_LIST)),
+            type_=ARRAY(sa.Uuid),
+        )
+        conditions.append(
+            sa.or_(
+                Task.task_id == sa.any_(public),
+                sa.and_(
+                    Task.visibility != TaskVisibility.BENCHMARK,
+                    *[
+                        sa.or_(
+                            Task.title.icontains(word, autoescape=True),
+                            Task.name.icontains(word, autoescape=True),
+                        )
+                        for word in words
+                    ],
+                ),
+            )
+        )
     if domain:
         conditions.append(Task.domain == domain)
     if category:

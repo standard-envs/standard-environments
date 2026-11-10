@@ -67,3 +67,37 @@ async def test_null_step_results_support_cold_warm_and_snapshot_reads(
         "step_results": []
     }
     assert snapshot.json()["projections"][str(trial_id)] == cold.json()["projection"]
+
+
+async def test_the_snapshot_keeps_which_steps_started_no_agent(
+    client, session, users, tmp_path
+):
+    """The page leaves a skipped step out of agent time, so the snapshot must say so."""
+    dataset, _ = await _benchmark(session, count=1)
+    task = await _task(session, name="skipped-step", visibility=TaskVisibility.PRIVATE)
+    trial = await _run(session, tmp_path, task=task)
+    step = {"step_name": "report", "agent_result": None, "agent_skipped": True}
+    trial.harbor_payload = {"step_results": [step]}
+    trial.finished_at = datetime.now(UTC)
+    trial_id = trial.trial_id
+    round_id = uuid4()
+    session.add(
+        CompletedRound(
+            round_id=round_id,
+            dataset_id=dataset,
+            config_digest="skipped-step",
+            round_pool="community",
+            round_number=1,
+            member_trial_ids=[trial_id],
+            membership_digest="sha256:" + "b" * 64,
+            completed_at=datetime.now(UTC),
+        )
+    )
+    await session.flush()
+
+    snapshot = await client.get(
+        f"/observability/round/{round_id}", headers=as_user(RUNNER)
+    )
+    assert snapshot.status_code == 200, snapshot.text
+    payload = snapshot.json()["trials"][str(trial_id)]["harbor_payload"]
+    assert payload["step_results"] == [step]

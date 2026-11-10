@@ -3935,7 +3935,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     codex = {o["name"]: o for o in by_name["codex"]["launch_options"]}
     assert codex["reasoning_effort"]["kind"] == "enum"
     assert codex["reasoning_effort"]["catalog_field"] == "efforts"
-    assert codex["reasoning_effort"]["required"] is False
+    assert codex["reasoning_effort"]["required"] is True
     assert codex["reasoning_effort"]["gateway_providers"] == ["openrouter"]
     assert {"low", "xhigh"} <= set(codex["reasoning_effort"]["choices"])
     assert codex["web_search"] == {
@@ -3950,6 +3950,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
     }
     claude = {o["name"]: o for o in by_name["claude-code"]["launch_options"]}
     assert claude["reasoning_effort"]["catalog_field"] is None
+    assert claude["reasoning_effort"]["required"] is True
     assert claude["reasoning_effort"]["gateway_providers"] == ["openrouter"]
     # Upstream #3073 dropped "ultracode": Claude Code never accepted it.
     assert "max" in claude["reasoning_effort"]["choices"]
@@ -3963,7 +3964,7 @@ async def test_roster_publishes_launch_options_from_harbor_declarations(
         "default": None,
         "source": "agent_option",
         "catalog_field": "efforts",
-        "required": False,
+        "required": True,
         "gateway_providers": ["openrouter"],
     }
     cline = {o["name"] for o in by_name["cline-cli"]["launch_options"]}

@@ -471,6 +471,7 @@ def _project_trial(
                 for key in (
                     "step_name",
                     "agent_execution",
+                    "agent_skipped",
                     "verifier",
                     "agent_result",
                     "verifier_result",

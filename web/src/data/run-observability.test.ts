@@ -200,6 +200,15 @@ it("names failed launch slots from their task read, and reads every recorded rew
     .toEqual({ dimension: "validator/recall", criterion_id: "vo-t01-k01", name: "vo-t01-k01", score: 0, description: "Known bug 1" });
 });
 
+it("leaves a step that started no agent out of agent time's coverage", async () => {
+  const payload = { ...teamTrial.harbor_payload, step_results: [...teamTrial.harbor_payload.step_results,
+    { step_name: "report", agent_execution: null, agent_skipped: true }] };
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")
+    ? { trial_ids: [TRIAL], status: "succeeded" } : { ...teamTrial, harbor_payload: payload }), { status: 200 })));
+  const [execution] = (await fetchRunObservability("group", new AbortController().signal)).executions;
+  expect(execution.metrics.agent_execution_seconds).toMatchObject({ value: 320 + 269, covered: 2, eligible: 2 });
+});
+
 it("prefers the whole-run agent phase over the step sum when both are recorded, as the extractor does", async () => {
   const payload = { ...teamTrial.harbor_payload, agent_execution: { started_at: "2026-10-13T17:45:00Z", finished_at: "2026-10-13T17:55:00Z" } };
   vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/")

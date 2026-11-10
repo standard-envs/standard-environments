@@ -2757,11 +2757,13 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     assert len(listed) == 1
     assert listed[0]["configuration"]["model_parameters"] == parameters
     assert listed[0]["configuration"]["digest"] != plain[0]["configuration"]["digest"]
-    # The plain round's digest is over a document without the key, as before it existed.
+    # The plain round's digest is over a document without the key, as before it existed;
+    # the level shown for the request is a label beside it, outside the digest.
+    outside = ("digest", "model_parameters", "model_load_settings", "judges")
     without_key = {
         key: value
         for key, value in plain[0]["configuration"].items()
-        if key not in ("digest", "model_parameters", "model_load_settings", "judges")
+        if key not in (*outside, "effective_reasoning_effort")
     }
     assert plain[0]["configuration"]["digest"] == (
         public_evaluation_configuration_digest(without_key)
@@ -2798,12 +2800,9 @@ async def test_leaderboard_lists_a_round_with_frozen_model_parameters(
     # Nor by a digest over their text: a guessed list could be checked against it.
     assert incomplete["configuration"]["digest"] != trials[0].evaluation_config_digest
     # Its digest is over the model fields the response publishes and the run's
-    # environment; the judges and route are listed but are not the round's identity.
-    shown = {
-        k: v
-        for k, v in incomplete["configuration"].items()
-        if k not in ("digest", "judges", "credential_source")
-    }
+    # environment; the judges, route and the level shown are not the round's identity.
+    label = ("digest", "judges", "credential_source", "effective_reasoning_effort")
+    shown = {k: v for k, v in incomplete["configuration"].items() if k not in label}
     shown["environment"] = trials[0].evaluation_config["environment"]
     assert incomplete["configuration"]["digest"] == (
         public_evaluation_configuration_digest(shown)
@@ -2841,8 +2840,12 @@ def test_rounds_differing_only_in_environment_publish_distinct_digests() -> None
     }
     routes = ["byo_api_key"]
 
-    first = progress_configuration(document, "sha256:" + "1" * 64, judges, routes)
-    second = progress_configuration(other_lane, "sha256:" + "2" * 64, judges, routes)
+    first = progress_configuration(
+        document, "sha256:" + "1" * 64, judges, routes, levels=()
+    )
+    second = progress_configuration(
+        other_lane, "sha256:" + "2" * 64, judges, routes, levels=()
+    )
 
     assert first.digest != second.digest
     assert "sk-SECRET-1" not in first.model_dump_json()
@@ -2875,8 +2878,10 @@ def test_a_second_route_does_not_move_a_rounds_published_digest() -> None:
     ]
     stored = "sha256:" + "1" * 64
 
-    one = progress_configuration(document, stored, judges, ["platform"])
-    two = progress_configuration(document, stored, judges, ["byo_oauth", "platform"])
+    one = progress_configuration(document, stored, judges, ["platform"], levels=())
+    two = progress_configuration(
+        document, stored, judges, ["byo_oauth", "platform"], levels=()
+    )
 
     assert (one.credential_source, two.credential_source) == ("platform", None)
     assert one.digest == two.digest != stored
@@ -3745,13 +3750,17 @@ async def test_dataset_filter_narrows_rather_than_widens(
 
 
 async def test_dataset_filter_composes_with_the_other_filters(
-    client, two_publications, session
+    client,
+    two_publications,
+    session,
+    index_catalog,
 ) -> None:
     """`?dataset_id=` plus `?q=` narrows twice, not once.
 
     A filter that replaced the `WHERE` instead of extending it would pass every
     test above and fail here.
     """
+    await index_catalog(session)
     body = (
         await client.get(
             f"/tasks?dataset_id={two_publications['alpha']}&q=task-a-1",
@@ -3760,6 +3769,45 @@ async def test_dataset_filter_composes_with_the_other_filters(
     ).json()
     assert body["total"] == 1
     assert body["items"][0]["name"] == "task-a-1"
+
+
+async def test_the_task_list_finds_a_private_task_for_its_owner_only(
+    client, session, users, two_publications, index_catalog
+) -> None:
+    """R8: public tasks come from the index; private ones stay with who may see them."""
+    tasks = list(
+        await session.scalars(
+            sa.select(Task).where(Task.name.like("task-a-%")).order_by(Task.name)
+        )
+    )
+    public, private = tasks[0], tasks[1]
+    public.title = "zebrafish atlas"
+    private.title = "atlas of the zebrafish"
+    private.visibility = TaskVisibility.PRIVATE
+    private.contributor_id = READER
+    await session.commit()
+    await index_catalog(session)
+
+    async def names(user: str) -> set[str]:
+        """The tasks *user* finds with words in either order."""
+        body = (
+            await client.get("/tasks?q=atlas zebrafish", headers=as_user(user))
+        ).json()
+        return {row["name"] for row in body["items"]}
+
+    assert await names(READER) == {public.name, private.name}
+    assert await names(STRANGER) == {public.name}
+
+
+async def test_a_task_search_with_no_index_says_it_is_unavailable(client) -> None:
+    """R13: every path that reads the index answers 503 rather than scanning."""
+    for path in (
+        "/datasets?q=word&search_tasks=true",
+        "/datasets/facets?q=word&search_tasks=true",
+        "/tasks?q=word",
+    ):
+        response = await client.get(path, headers=as_user(READER))
+        assert response.status_code == 503, path
 
 
 async def test_unknown_dataset_filter_returns_an_empty_page(client) -> None:
@@ -4481,12 +4529,16 @@ async def test_dataset_filter_openapi_accepts_scalar_and_repeated_values(client)
 
 
 async def test_benchmark_keywords_are_metadata_only_until_opted_in(
-    client, filter_corpus
+    client,
+    filter_corpus,
+    index_catalog,
+    session,
 ):
     alpha, beta = filter_corpus
     base = (await client.get("/datasets?q= HeALth ", headers=as_user(READER))).json()
     assert [row["dataset_id"] for row in base["items"]] == [str(beta)]
     assert base["items"][0]["matching_task_count"] is None
+    await index_catalog(session)
     expanded = (
         await client.get(
             "/datasets?q=health&search_tasks=true", headers=as_user(READER)
@@ -4512,8 +4564,24 @@ async def test_benchmark_keywords_are_metadata_only_until_opted_in(
     assert literal["items"][0]["matching_task_count"] == 1
 
 
+async def test_benchmark_keywords_need_every_word_in_any_order(client, filter_corpus):
+    """R3 holds for a benchmark's own text too, which needs no index."""
+    _, beta = filter_corpus
+    found = (
+        await client.get("/datasets?q=corpus beta", headers=as_user(READER))
+    ).json()
+    assert [row["dataset_id"] for row in found["items"]] == [str(beta)]
+    missing = (
+        await client.get("/datasets?q=corpus nowhere", headers=as_user(READER))
+    ).json()
+    assert missing["items"] == []
+
+
 async def test_benchmark_filters_require_same_member_and_count_without_duplicates(
-    client, filter_corpus
+    client,
+    filter_corpus,
+    index_catalog,
+    session,
 ):
     alpha, _ = filter_corpus
     page = (
@@ -4526,6 +4594,7 @@ async def test_benchmark_filters_require_same_member_and_count_without_duplicate
     assert page["items"][0]["dataset_id"] == str(alpha)
     assert page["items"][0]["task_count"] == 3
     assert page["items"][0]["matching_task_count"] == 2
+    await index_catalog(session)
     for query in (
         "domain=finance_accounting&capability=coding_software_maintenance",
         "domain=finance_accounting&q=clinical&search_tasks=true",
@@ -4688,7 +4757,10 @@ async def test_mixed_rollout_facets_expose_legacy_values_only_for_pending_tasks(
 
 
 async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
-    client, filter_corpus
+    client,
+    filter_corpus,
+    index_catalog,
+    session,
 ):
     all_facets = (await client.get("/datasets/facets", headers=as_user(READER))).json()
     assert all_facets["domains"] == [
@@ -4780,6 +4852,7 @@ async def test_benchmark_facets_count_benchmarks_and_exclude_own_selection(
         )["benchmark_count"]
         == 0
     )
+    await index_catalog(session)
     searched = (
         await client.get(
             "/datasets/facets?q=clinical&search_tasks=true", headers=as_user(READER)
@@ -4895,7 +4968,10 @@ async def test_filtered_pagination_digest_and_empty_queries(client, filter_corpu
 
 
 async def test_filters_and_facets_exclude_old_publications_and_private_members(
-    client, session, users
+    client,
+    session,
+    users,
+    index_catalog,
 ):
     old = await _publication(session, name="editions", seed="old-filter", task_count=1)
     task = await _member(session, old, ordinal=0, seed="old-filter")
@@ -4930,6 +5006,7 @@ async def test_filters_and_facets_exclude_old_publications_and_private_members(
         capability="research_information_retrieval",
     )
     await session.commit()
+    await index_catalog(session)
     for query in (
         "domain=finance_accounting",
         "domain=health_medicine",

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from base64 import b64encode
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,6 +15,23 @@ from ..graph.alert_triage.targets import Target
 #: Git reads no system or user config and runs no hook of the repository it works in.
 ISOLATED = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0"}
 NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+#: A clone half a second after its token was minted got "Repository not found" (2026-11-09,
+#: analysis 97dfaf36) while runs either side cloned; these seconds are waited before each retry.
+FRESH_TOKEN_WAITS = (2.0, 5.0)
+# polling-allowed: retry _with_github failure-only backoff, two waits after GitHub's not-found answer
+#: The words are GitHub's own `remote:` line, so the local locale does not change them. REST calls
+#: are not wrapped: 50 runs called `find_open` on a write token minted the same second, none got a 404.
+
+
+def _with_github(argv: list[str], env: dict[str, str], *, text: bool = False) -> subprocess.CompletedProcess:
+    """Run one git command that reaches GitHub, retrying while GitHub does not yet know the token's repository."""
+    for wait in (*FRESH_TOKEN_WAITS, None):
+        done = subprocess.run(argv, capture_output=True, env=env, text=text)
+        stderr = done.stderr if text else done.stderr.decode(errors="replace")
+        if done.returncode == 0 or wait is None or "Repository not found" not in stderr:
+            return done
+        time.sleep(wait)
+    raise AssertionError("unreachable")  # the last pass always returns
 
 
 def child_env() -> dict[str, str]:
@@ -44,7 +62,7 @@ def run(repo: Path, *args: str, env: dict[str, str] | None = None, stdin: bytes 
 def clone(target: Target, token: str, dest: Path) -> None:
     """Clone the target whole, so a copy of it needs no network; the token stays out of its config."""
     argv = ["git", *NO_HOOKS, "clone", "-q", "--no-tags", target.remote, str(dest)]
-    done = subprocess.run(argv, capture_output=True, env=child_env() | git_auth(target, token))
+    done = _with_github(argv, child_env() | git_auth(target, token))
     if done.returncode != 0:
         raise RuntimeError(f"git clone failed: {done.stderr.decode(errors='replace').strip()}")
 
@@ -55,13 +73,14 @@ def push(clone_dir: Path, head: str, branch: str, target: Target, token: str, sc
     ref = f"refs/heads/{branch}"
     with TemporaryDirectory(dir=scratch, prefix="push-") as fresh:
         clean = Path(fresh) / "push.git"
-        steps = (
-            (["git", "init", "-q", "--bare", "--template=", str(clean)], child_env()),
-            (["git", "-C", str(clean), "fetch", "-q", "--no-tags", str(clone_dir), f"{head}:{ref}"], child_env()),
-            (["git", "-C", str(clean), "push", "-q", target.remote, ref], child_env() | git_auth(target, token)),
+        local = (
+            ["git", "init", "-q", "--bare", "--template=", str(clean)],
+            ["git", "-C", str(clean), "fetch", "-q", "--no-tags", str(clone_dir), f"{head}:{ref}"],
         )
-        for argv, env in steps:
-            done = subprocess.run(argv, env=env, capture_output=True, text=True)
+        for argv in local:
+            done = subprocess.run(argv, capture_output=True, env=child_env(), text=True)
             if done.returncode != 0:
                 return done.stderr.strip()
-    return None
+        argv = ["git", "-C", str(clean), "push", "-q", target.remote, ref]
+        done = _with_github(argv, child_env() | git_auth(target, token), text=True)
+    return done.stderr.strip() if done.returncode != 0 else None

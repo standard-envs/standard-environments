@@ -45,8 +45,8 @@ function measured(value: number | null, source: string) {
 
 // execution_lane retains the submitted runner separately from the Harbor environment type.
 // Only fields exposed by the job API participate; this is not its full internal fingerprint.
-const configurationFields = ["agent_name", "reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
-const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
+const configurationFields = ["agent_name", "reasoning_effort", "effective_reasoning_effort", "agent_version", "reported_agent_version", "model_provider", "resolved_model_name", "judge", "verifier_environment_mode", "task_digest"] as const;
+const configurationSchema = trialWireSchema.pick({ agent_name: true, reasoning_effort: true, effective_reasoning_effort: true, agent_version: true, reported_agent_version: true, model_provider: true, resolved_model_name: true, judge: true, verifier_environment_mode: true, task_digest: true }).partial();
 const jobSchema = z.object({ trial_ids: z.array(z.string()), status: z.string(), draft_revision_id: z.string().nullable().optional(),
   started_at: z.string().nullish(), finished_at: z.string().nullish(),
   failure_kind: z.string().nullish(), failure_class: z.enum(["system", "agent"]).nullish(), graded_trial_of: z.string().nullish(),
@@ -78,7 +78,7 @@ const num = z.number().finite().nullish().catch(null);
 const stepSchema = z.object({
   // Admission refuses blank or repeated declared step names (declared_step_names, is_step_name), so the
   // ingest's `step[1]` / `@step[1]` fallback namespaces never name a step of an admitted task.
-  step_name: z.string().catch(""), agent_execution: phaseSchema, verifier: phaseSchema,
+  step_name: z.string().catch(""), agent_execution: phaseSchema, agent_skipped: z.boolean().nullish().catch(null), verifier: phaseSchema,
   agent_result: z.object({ n_input_tokens: num, n_cache_tokens: num, n_output_tokens: num, cost_usd: num }).nullish().catch(null),
   verifier_result: z.object({ rewards: z.record(z.string(), z.number()).nullish().catch(null) }).nullish().catch(null),
   exception_info: z.object({ exception_type: z.string().nullish().catch(null) }).nullish().catch(null),
@@ -107,7 +107,10 @@ function phaseTotal(whole: z.infer<typeof phaseSchema>, steps: readonly z.infer<
 function agentSeconds(payload: unknown) {
   const parsed = payloadSchema.safeParse(payload);
   if (!parsed.success) return measured(null, "result.agent_execution");
-  const steps = parsed.data.step_results ?? [];
+  // A step Harbor skipped started no agent, so it has no agent time to miss. With every step skipped
+  // `phaseTotal` reports 0 of 1 covered, which shows nothing wrong: the value is null, and `completeValue`,
+  // the only reader of this metric's coverage, returns null for it however `eligible` reads.
+  const steps = (parsed.data.step_results ?? []).filter((step) => step.agent_skipped !== true);
   const total = phaseTotal(parsed.data.agent_execution, steps.map((step) => step.agent_execution));
   return { ...total, source: phaseSeconds(parsed.data.agent_execution) != null || !steps.length ? "result.agent_execution" : "result.step_results.agent_execution" };
 }

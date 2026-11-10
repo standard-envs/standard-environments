@@ -3,9 +3,12 @@
 import { useId, useState, type ReactNode } from "react";
 import { type ModelGroup, type ModelGroupSummary } from "@/data/leaderboard-model-groups";
 import { isNewModelGroupSettings, PRIMARY, SECONDARY } from "./leaderboard-model-group-editor";
+import { effortLabel } from "@/lib/effort-label";
 
 type Props = {
   settings: ModelGroupSummary; writable: boolean; editorOpen: boolean; children?: ReactNode;
+  /** The effort each group's row shows on the page, by group id; a group not on it reads its request. */
+  shown?: ReadonlyMap<string, string>;
   onCreate: () => void; onEditTasks: () => void; onEditGroup: (group: ModelGroup) => void; onDuplicate: (group: ModelGroup) => void;
 };
 
@@ -16,7 +19,7 @@ function harnessSummary(group: ModelGroup): string {
 
 /** Hold setup, task selection and group rules behind one explicit control; open by default
  *  only while no group exists or the saved tasks are unavailable and need replacing. */
-export function ModelGroupManager({ settings, writable, editorOpen, children, onCreate, onEditTasks, onEditGroup, onDuplicate }: Props) {
+export function ModelGroupManager({ settings, writable, editorOpen, children, shown, onCreate, onEditTasks, onEditGroup, onDuplicate }: Props) {
   const panelId = useId();
   const empty = settings.groups.length === 0;
   // A click holds only while both reasons for the default are unchanged; a first group saved or tasks lost resets it.
@@ -45,7 +48,7 @@ export function ModelGroupManager({ settings, writable, editorOpen, children, on
         <h3 className="text-xs font-semibold uppercase tracking-wide text-faint">Model group rules ({settings.groups.length})</h3>
         {settings.groups.length > 0 && <ul className="divide-y divide-border-soft overflow-hidden rounded-lg border border-border-soft">{settings.groups.map(/** Show every group's saved identity and closed allowed-value choices. */ (group) => <li key={group.group_id} className="flex flex-wrap items-center justify-between gap-3 bg-elev px-3 py-2.5">
           <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
-            <p className="text-sm text-text"><strong className="font-semibold">{group.name}</strong> · <span className="font-mono text-[13px] text-muted">{group.model_provider} / {group.model_name}</span> · <span className="text-muted">{group.reasoning_effort ?? "No reasoning setting"}</span></p>
+            <p className="text-sm text-text"><strong className="font-semibold">{group.name}</strong> · <span className="font-mono text-[13px] text-muted">{group.model_provider} / {group.model_name}</span> · <span className="text-muted">{group.reasoning_effort == null ? "No reasoning setting" : shown?.get(group.group_id) ?? effortLabel({ reasoningEffort: group.reasoning_effort })}</span></p>
             <p className="text-xs text-faint">Task versions v{group.task_version_from}–v{group.task_version_to} inclusive · {harnessSummary(group)}</p>
           </div>
           <div className="flex gap-2">

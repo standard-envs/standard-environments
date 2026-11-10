@@ -42,6 +42,7 @@ async def lifecycle(monkeypatch, tmp_path):
             identity=SimpleNamespace(api_key_prefix="test"),
             deployment="test",
             cli_model_listing_enabled=False,
+            data_dir=tmp_path,
         ),
     )
     service = SimpleNamespace(

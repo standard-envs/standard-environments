@@ -312,6 +312,17 @@ def test_step_phases_sum_and_a_short_step_makes_agent_time_incomplete():
     assert "verifier_seconds" not in values
 
 
+def test_a_step_that_started_no_agent_leaves_agent_time_complete():
+    """A step Harbor skipped has no agent phase to miss."""
+    payload = _payload(
+        step_results=[
+            {"agent_execution": _phase("2026-10-20T10:00:00Z", "2026-10-20T10:00:30Z")},
+            {"agent_execution": None, "agent_skipped": True},
+        ]
+    )
+    assert _values(harbor_payload=payload)["agent_execution_seconds"] == (30.0, True)
+
+
 def test_unordered_or_malformed_timings_stay_unrecorded():
     """A finish before its start, or a non-timing value, records nothing."""
     payload = _payload(

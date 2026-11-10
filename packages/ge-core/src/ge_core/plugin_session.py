@@ -83,6 +83,10 @@ class SessionOrder(BaseModel):
 AWAY_STATUSES = frozenset({502, 503, 504})
 
 
+#: The API took the request and did not answer in time; it is slow, not away.
+_ANSWER_TIMEOUTS = (httpx.ReadTimeout, httpx.WriteTimeout)
+
+
 def _api_is_away(exc: httpx.TransportError | httpx.HTTPStatusError) -> bool:
     """Treat transport and non-JSON gateway/listener errors as temporary outages.
     JSON application errors retain their short retry budget."""
@@ -104,7 +108,13 @@ class Broker:
             timeout=120,
         )
 
-    async def post(self, path: str, body: dict[str, Any] | None = None) -> Any:
+    async def post(
+        self,
+        path: str,
+        body: dict[str, Any] | None = None,
+        *,
+        retry_timeouts: bool = True,
+    ) -> Any:
         """Retry a server error four times, and an API that is away for as long as this
         runtime would sit idle, so a deploy does not end a live conversation."""
         started, attempt, server_errors = time.monotonic(), 0, 0
@@ -120,6 +130,8 @@ class Broker:
                     isinstance(exc, httpx.HTTPStatusError)
                     and exc.response.status_code < 500
                 ):
+                    raise
+                if not retry_timeouts and isinstance(exc, _ANSWER_TIMEOUTS):
                     raise
                 if _api_is_away(exc):
                     # Review (PR 1321), edge case: this outlasts the 6600-second loop
@@ -194,9 +206,15 @@ class Broker:
             return None
 
     async def tool(self, body: dict[str, Any]) -> Any:
-        """Return actionable tool refusals without retrying invalid model arguments."""
+        """Return actionable tool refusals without retrying invalid model arguments; a
+        call the API took too long to answer is reported once, and never sent again."""
         try:
-            return await self.post("tools", body)
+            return await self.post("tools", body, retry_timeouts=False)
+        except _ANSWER_TIMEOUTS:
+            return {
+                "error": "The tool call timed out and was not retried.",
+                "status": 504,
+            }
         except httpx.HTTPStatusError as exc:
             if exc.response.status_code >= 500:
                 raise

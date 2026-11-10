@@ -49,7 +49,8 @@ structural protocol, and imports no storage, execution or SQLAlchemy code.
 ## Final boundary and provenance
 
 The native sealed `result.json` supplies execution order. The final recorded step must
-have executed an agent; a later invalid or unexecuted boundary refuses preparation
+have executed an agent, or be one Harbor recorded as `agent_skipped`, whose artifacts are
+still collected; a later invalid or unexecuted boundary refuses preparation
 instead of recovering an earlier cumulative snapshot. Single-step results use the trial
 root. Container artifact directories resolve only through successful main-service
 Harbor collection manifest `source` and `destination` records, and missing or

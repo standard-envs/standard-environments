@@ -264,6 +264,7 @@ class ModelRouteTarget:
     provider_model_id: str
     harbor_model_name: str
     price: ModelPrice
+    efforts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

@@ -903,6 +903,36 @@ def test_openrouter_efforts_require_an_advertised_effort_parameter(parameters) -
     assert model.default_effort is None
 
 
+async def test_a_prepared_target_carries_its_models_tiers() -> None:
+    """A direct launch is checked against the levels this key's own catalog lists."""
+    module = _gateway_module()
+    from ge_core.adapters.direct_openrouter_gateway import DirectOpenRouterGateway
+    from ge_core.ports.meter import SpendCeiling
+
+    row = _minimal_row("openai/gpt-4.1")
+    row["supported_parameters"] = ["reasoning_effort"]
+    row["reasoning"] = {"supported_efforts": ["high", "low", "max"]}
+    gateway = DirectOpenRouterGateway(
+        secret_store=_SecretStore(),
+        base_url="https://openrouter.example/api/v1",
+        transport=_BodyTransport(json.dumps({"data": [row]}).encode()),
+        resolver=_Resolver(),
+        clock=lambda: datetime(2026, 8, 23, tzinfo=UTC),
+    )
+
+    route = await gateway.prepare_run(
+        module.ModelSelection(
+            targets=(module.ModelTarget("grok-build", "openai/gpt-4.1"),),
+            attempts=1,
+            token_bound=100_000,
+        ),
+        _credential_ref(),
+        SpendCeiling(user_id="contributor", max_job_usd=10),
+    )
+
+    assert route.targets[0].efforts == ("high", "low")
+
+
 @pytest.mark.parametrize("reasoning", [None, {}, {"supported_efforts": []}])
 def test_openrouter_missing_effort_list_does_not_invent_choices(reasoning):
     """An advertised parameter alone does not prove which effort values work."""

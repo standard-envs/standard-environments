@@ -33,6 +33,7 @@ from ge_api.services.dataset_leaderboard import (
     eligible_round_trials,
     round_score_columns,
 )
+from ge_api.services.effective_effort import logged_levels, observed_efforts
 from ge_api.services.retained_metrics import retained_metrics_from_row
 from ge_api.services.run_group_membership import group_job_membership
 from ge_api.services.run_visibility import pinned_version_of
@@ -293,6 +294,7 @@ async def custom_benchmark_rounds(
     judges = await _round_judges(
         session, eligible, [r["round_pool"] for r in page_rows]
     )
+    observed = await observed_efforts(session, {r["config_digest"] for r in page_rows})
     rows = []
     for row in page_rows:
         key = (row["round_pool"], row["config_digest"])
@@ -307,6 +309,11 @@ async def custom_benchmark_rounds(
                 configuration=public_configuration(
                     row["config"],
                     judges.get(key + (int(row["round_number"]),), []),
+                    levels=logged_levels(
+                        row["config"]["harness"],
+                        row["config"]["model_name"],
+                        observed.get(row["config_digest"], ()),
+                    ),
                 ),
                 round_number=row["round_number"],
                 score=float(row["score"]),

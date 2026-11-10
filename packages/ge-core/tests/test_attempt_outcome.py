@@ -1484,3 +1484,25 @@ def test_an_unscored_regrade_names_the_graders_reason() -> None:
 
     assert failure is not None
     assert "API-key authentication is disabled" in (failure.message or "")
+
+
+def test_a_trial_whose_every_step_skipped_its_agent_names_no_agent_failure() -> None:
+    """With no agent started there is no usage to read, so no agent is blamed."""
+    skipped = {"step_name": "report", "agent_result": None, "agent_skipped": True}
+    assert classify_agent_phase({"step_results": [skipped]}, graded_error=True) is None
+
+
+def test_a_step_whose_agent_was_skipped_does_not_hide_a_no_call_failure() -> None:
+    """A skipped step ran no agent, so it adds no usage and blocks no verdict."""
+    ran = {
+        "step_name": "call_01",
+        "agent_result": {
+            "n_input_tokens": 0,
+            "n_cache_tokens": 0,
+            "n_output_tokens": 0,
+        },
+        "agent_execution": {"finished_at": "2026-11-09T00:00:00Z"},
+    }
+    skipped = {"step_name": "report", "agent_result": None, "agent_skipped": True}
+    failure = classify_agent_phase({"step_results": [ran, skipped]}, graded_error=True)
+    assert failure is not None and failure.code == AGENT_NO_MODEL_CALLS

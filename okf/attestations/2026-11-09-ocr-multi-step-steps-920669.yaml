@@ -1,0 +1,131 @@
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:36Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole note and diagram against open-code-review-evals 407d157, the generated ge-d07 task, the fork at 6b070c1, Harbor c85b1c7d and a real nop trial's result.json. Not re-read: the code-review grader internals, which this change copies unchanged."
+  details: "The note and diagram now describe one Harbor step and one fresh agent per OCR model call in place of the launch wrapper."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:37Z"
+  kind: reread
+  status: pass
+  method: "Read the new pin section against packages/ge-core/pyproject.toml at c85b1c7d and the diff of harbor-patches PR 81. The rest of the note was not re-read."
+  details: "Adds the 2026-11-09 pin move for steps with no agent work."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:38Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Rules that keep it honest' list against classify_agent_phase, agent_outputs_recorded and trial_policy.agent_output. The rest of the note was not re-read."
+  details: "Adds the rule that a step with agent_skipped is not a missing agent."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:39Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because trial_policy.py is a listed source. Searched the body for agent_output, trial_policy and agent_result; only the source list names the file, and the changed rule is not described here. The note was not read."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T21:54:40Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because uv.lock changed. The lock's only change is the harbor and harbor-rewardkit commit, a60b4927 to c85b1c7d. Searched these notes for harbor-patches and a60b4927; none states that pin. The notes were not read."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:12Z"
+  kind: reread
+  status: pass
+  method: "Read the Final boundary section against _final_boundary in human_review_artifacts.py. The rest of the note was not re-read."
+  details: "The final boundary may be a step Harbor recorded as agent_skipped."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:13Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentence against leaderboard_usage.agent_seconds and its query. The rest of the note was not re-read."
+  details: "Agent time leaves out steps Harbor recorded as agent_skipped."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:14Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentences against web/src/data/run-observability.ts and metric_registry._payload_steps. The rest of each note was not re-read."
+  details: "Agent time sums only the steps that started an agent."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:14Z"
+  kind: reread
+  status: pass
+  method: "Read the agent-time sentences against web/src/data/run-observability.ts and metric_registry._payload_steps. The rest of each note was not re-read."
+  details: "Agent time sums only the steps that started an agent."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:15Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because human_review_artifacts.py changed. Searched the body for final boundary and execute an agent; its one match for boundary is about hidden elements. The note was not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against ge_core.harbor.step_agents and each named reader. The rest of each note was not re-read."
+  details: "One shared rule now covers every reader of a skipped step."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:05:16Z"
+  kind: reread
+  status: pass
+  method: "Re-read the changed paragraphs against ge_core.harbor.step_agents and each named reader. The rest of each note was not re-read."
+  details: "One shared rule now covers every reader of a skipped step."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:06:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md, which they depend on, changed one sentence about agent time. Searched each body for agent time, agent_execution, agent_seconds and step_results; neither states the rule that changed. The notes were not read."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:06:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because custom-benchmarks.md or ge-analyze-implementation.md, which they depend on, changed one sentence about agent time. Searched each body for agent time, agent_execution, agent_seconds and step_results; neither states the rule that changed. The notes were not read."
+- note: "okf/architectures/open-code-review-eval.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:33:58Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Grouping paragraph, the phase table row and the diagram's groupDiffs box against GroupingPlan and groupWithoutLLM in the fork at 6b070c1 (internal/config/template/template.go, internal/agent/grouping.go). The rest of the note was not re-read in this pass."
+  details: "Grouping now states the two decisions separately: file count alone decides the model call, and churn only picks the shape below that count."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/ocr-multi-step-steps"
+  at: "2026-11-09T22:48:15Z"
+  kind: reread
+  status: pass
+  method: "Read the usage-table paragraph against ra_metrics.agent_steps, extract, step_records and execution, and against the step_names filter in trace_metrics.py. The rest of the note was not re-read in this pass."
+  details: "States that a step Harbor marked agent_skipped owes no usage, agent time or transcript in metrics.json and in the app's trace reader."

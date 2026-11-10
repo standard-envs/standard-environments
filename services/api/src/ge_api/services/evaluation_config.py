@@ -153,12 +153,18 @@ _CONFIG_METADATA_KEYS = {
 _REDACTED_VALUE = re.compile(r"\[redacted:[a-z0-9-]+\]")
 _MISSING = object()
 _PUBLIC_CONFIGURATION_DIGEST_DOMAIN = b"ge.public-evaluation-configuration.v1\0"
+#: Shown beside a configuration, not part of its identity: a level moves as runs land.
+_DISPLAY_ONLY_FIELDS = frozenset({"effective_reasoning_effort"})
 
 
 def public_evaluation_configuration_digest(document: Mapping[str, object]) -> str:
     """Domain-separated identity over one response's public configuration fields."""
     encoded = json.dumps(
-        dict(document),
+        {
+            field: value
+            for field, value in document.items()
+            if field not in _DISPLAY_ONLY_FIELDS
+        },
         ensure_ascii=False,
         allow_nan=False,
         sort_keys=True,

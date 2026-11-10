@@ -50,7 +50,11 @@ from ge_api.schemas import (
     TrialRead,
     TrialRewardRead,
 )
-from ge_api.services.evaluation_config import retained_reasoning_effort
+from ge_api.services.effective_effort import effective_effort, logged_levels
+from ge_api.services.evaluation_config import (
+    RETAINED_REASONING_EFFORTS_KEY,
+    retained_reasoning_effort,
+)
 from ge_api.services.human_review_results import trial_preference
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
@@ -115,6 +119,16 @@ def trial_read(trial: Trial, principal: Principal) -> TrialRead:
     _attach_attempt_outcome(read, trial)
     payload = trial.harbor_payload if isinstance(trial.harbor_payload, dict) else {}
     read.reasoning_effort = retained_reasoning_effort(payload)
+    if read.reasoning_effort is not None:
+        logged = payload.get(RETAINED_REASONING_EFFORTS_KEY)
+        read.effective_reasoning_effort = effective_effort(
+            read.reasoning_effort,
+            logged_levels(
+                trial.agent_name,
+                trial.model_name,
+                logged if isinstance(logged, list) else (),
+            ),
+        )
     if viewer_owns(trial, principal):
         return read
     for field in REDACTED_FIELDS:

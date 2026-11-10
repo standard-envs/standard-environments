@@ -2,7 +2,7 @@
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Literal, overload
@@ -49,6 +49,7 @@ from ge_api.services.dataset_leaderboard import (
     RoundScope,
     eligible_round_trials,
 )
+from ge_api.services.effective_effort import logged_levels, mixed_label
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.group_owners import benchmark_owner
 from ge_api.services.leaderboard_scoring import (
@@ -451,7 +452,7 @@ async def read_groups(
 async def observed_configurations(
     session: AsyncSession, evidence: sa.CTE
 ) -> Sequence[sa.Row[Any]]:
-    """Each distinct harness, version, model and effort *evidence* ran, in one read."""
+    """Each distinct harness, version, model, effort and digest *evidence* ran."""
     config = evidence.c.config
     rows = await session.execute(
         sa.select(
@@ -460,6 +461,7 @@ async def observed_configurations(
             config["model_provider"].astext.label("model_provider"),
             config["model_name"].astext.label("model_name"),
             config["reasoning_effort"].astext.label("reasoning_effort"),
+            evidence.c.config_digest.label("config_digest"),
         ).distinct()
     )
     return rows.all()
@@ -481,7 +483,7 @@ def harness_choices(
     models: dict[str, dict[str, set[tuple[str, str]]]] = defaultdict(
         lambda: defaultdict(set)
     )
-    for harness, version, provider, model, _effort in configurations:
+    for harness, version, provider, model, *_ in configurations:
         versions[harness].add(version)
         if provider is not None and model is not None:
             models[harness][version].add((provider, model))
@@ -857,20 +859,25 @@ def projected_configuration_id(config_key: str) -> str:
     )
 
 
-def mixed_label(values: Iterable[str]) -> str:
-    """Name every value a row spans, the way the leaderboard marks a mixed column."""
-    return f"Mixed ({', '.join(sorted(values))})"
-
-
 def merge_original_configurations(
-    row: BenchmarkLeaderboardRow, configs: list[Any]
+    row: BenchmarkLeaderboardRow,
+    configs: list[Any],
+    observed: Mapping[str, Sequence[str]],
 ) -> None:
-    """Show the originals one projected identity merges, and mark what differs."""
+    """Show the originals one projected identity merges, and mark what differs; each
+    shows the level its own digest ran at (`observed`, by digest)."""
     originals = {digest: config for digest, config in configs}
     row.original_configurations = [
         {
             "configuration_id": key,
-            **public_configuration(value, []).model_dump(mode="json"),
+            **public_configuration(
+                value,
+                [],
+                levels=logged_levels(
+                    value.get("harness"), value.get("model_name"), observed.get(key, ())
+                ),
+                # Display only: the digest below drops it (`_DISPLAY_ONLY_FIELDS`).
+            ).model_dump(mode="json"),
         }
         for key, value in sorted(originals.items())
     ]
@@ -1102,7 +1109,7 @@ async def group_page(
         # Review finding (PR 1140, a vanished provenance key indexes an empty list) is
         # invalid: with no rows both lists are empty, so neither `[0]` is evaluated and
         # the row keeps its own configuration; the status read first marks it updating.
-        merge_original_configurations(row, merged[key])
+        merge_original_configurations(row, merged[key], configuration.observed)
         aggregated.append(row)
     ranked = rank_rows(aggregated)
     progress = incomplete_rows(aggregated)

@@ -47,6 +47,7 @@ from ge_api.services.trial_artifacts import (
     trajectory_structure_budget,
     trial_traces_visible_to,
 )
+from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
     WRITE_TOTAL_KEYS,
     metric_number,
@@ -895,7 +896,9 @@ async def _project_metrics(
     revision = source_revision(trial, job)
     step_names = [
         s["step_name"]
-        for s in objects((trial.harbor_payload or {}).get("step_results"))
+        for s in steps_with_agent(
+            objects((trial.harbor_payload or {}).get("step_results"))
+        )
         if isinstance(s.get("step_name"), str)
     ]
     cached = await session.scalar(

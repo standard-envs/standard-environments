@@ -15,18 +15,13 @@ export function launchOptionChoices(
   return option.choices;
 }
 
-/** A required option whose picked model lists tiers but names no default: the CLI
- *  needs one (agy's base takes `--effort`), so "model default" is no choice. */
+/** A required option the picked model has choices for: a run names its level,
+ *  so a model's default is no choice and a launch that leaves it unset is refused. */
 export function launchOptionRequired(
   option: LaunchOption,
   model?: AgentCatalogModel,
 ): boolean {
-  return (
-    option.required === true &&
-    option.catalogField === "efforts" &&
-    (model?.efforts.length ?? 0) > 0 &&
-    model?.defaultEffort === undefined
-  );
+  return option.required === true && launchOptionChoices(option, model).length > 0;
 }
 
 /** Use the model default for catalog-bound native options. */
@@ -52,7 +47,7 @@ export function offeredLaunchOptions(
       const choices = option.choices.length
         ? model.efforts.filter((value) => option.choices.includes(value))
         : [...model.efforts];
-      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: false }] : [];
+      return choices.length ? [{ ...option, choices, catalogField: undefined, default: undefined, required: true }] : [];
     });
   }
   return (agent.launchOptions ?? []).filter(
@@ -146,14 +141,13 @@ export function launchOptionRefusal(
   gatewayRouted: boolean = Boolean(target.gateway),
 ): string | null {
   const entries = Object.entries(target.options ?? {});
-  const missing = gatewayRouted
-    ? undefined
-    : (agent.launchOptions ?? []).find(
-        (option) =>
-          launchOptionRequired(option, model) && target.options?.[option.name] === undefined,
-      );
-  if (missing && model) {
-    return `${model.providerModelId} needs a ${missing.name.replaceAll("_", " ")}; pick one of its tiers.`;
+  const missing = offeredLaunchOptions(
+    agent,
+    gatewayRouted ? { ...target, gateway: "litellm" } : target,
+    model,
+  ).find((option) => launchOptionRequired(option, model) && target.options?.[option.name] === undefined);
+  if (missing) {
+    return `${model?.providerModelId ?? target.providerModelId ?? agent.name} needs a ${missing.name.replaceAll("_", " ")}; pick one of its tiers.`;
   }
   if (entries.length === 0) return null;
   if (gatewayRouted) {

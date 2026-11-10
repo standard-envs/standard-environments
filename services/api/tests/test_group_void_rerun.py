@@ -689,8 +689,19 @@ async def test_void_rerun_runs_the_void_trials_own_target(
             },
             False,
         ),
+        # Harbor's `agent_skipped`: setup.sh said no agent work, no result is missing.
+        (
+            {
+                "agent_result": None,
+                "step_results": [
+                    {"agent_result": {"n_input_tokens": 9}, "agent_skipped": False},
+                    {"agent_result": None, "agent_skipped": True},
+                ],
+            },
+            True,
+        ),
     ],
-    ids=["multi-step", "single-step", "partial-steps"],
+    ids=["multi-step", "single-step", "partial-steps", "skipped-step"],
 )
 async def test_void_trial_with_agent_output_is_regraded_not_rerun(
     client, session, users, output, regraded

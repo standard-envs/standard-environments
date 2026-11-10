@@ -25,6 +25,7 @@ import { RunDeleteMenu } from "@/components/run-delete";
 import { useRunTrialSummaries } from "@/data/runs-hooks";
 import { useIdentity } from "@/lib/identity";
 import { Button } from "@/components/ui/button";
+import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 /** The registry's name for the reasoning a self-hosted run froze. */
 const REASONING = "reasoning";
@@ -56,10 +57,10 @@ function modelDefaultLabel(reasoning: SelfHostedReasoning): string {
 
 /** A run's effort; one not recorded yet shows the reasoning its route froze. */
 function effortLabel(value: string, run: Run): string {
-  if (value !== "provider_default") return value;
+  if (value !== PROVIDER_DEFAULT) return value;
   const frozen = run.modelSampling?.[REASONING];
   if (typeof frozen === "string") return frozen;
-  return run.modelReasoning ? modelDefaultLabel(run.modelReasoning) : "Not recorded";
+  return run.modelReasoning ? modelDefaultLabel(run.modelReasoning) : DEFAULT_EFFORT_LABEL;
 }
 
 /** Old self-hosted aliases end in a digest; the frozen quant names the build. */

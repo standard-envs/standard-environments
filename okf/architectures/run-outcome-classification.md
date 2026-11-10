@@ -366,6 +366,14 @@ Rules that keep it honest:
   only when every counter is present and zero, or when the gateway's own
   count of *answered* requests for the job is zero. A request the provider
   refused (`failed_requests`) reached no model and is not evidence.
+- **A step that started no agent is not a missing agent.** Harbor sets
+  `agent_skipped` on a step whose `setup.sh` exits 78, and
+  `ge_core.harbor.step_agents` states that rule once. `classify_agent_phase`
+  leaves those steps out of its usage counters and names no agent failure when
+  every step skipped. `agent_outputs_recorded` and its SQL twin
+  `trial_policy.agent_output` require no `agent_result` on them, so such a trial
+  can still be regraded. Retained tokens, cost, trajectory inventory, agent time
+  and the human-review boundary read the same rule.
 - **Typed subscription-CLI model steps can prove execution.** Some subscription
   harnesses retain zero usage counters even after real model work. When no
   gateway count or separate batch agent record is authoritative, a retained
@@ -784,6 +792,28 @@ SELECT
   ) AS malformed
 FROM trials;
 ```
+
+A run that sent no effort stores `provider_default`, and since 2026-11-09 no page prints
+that word. The level that ran comes from the CLI's own session log, read at ingestion
+through the provider row's ordered `effort_log_fields` (`<entry type>:<dotted path>`): Claude
+Code's request `output_config.effort`, then its assistant lines' `perTurnEffort` and `effort`;
+Codex's `turn_context.payload.effort`; Grok Build's assistant `reasoning_effort`. The first field
+that states a value decides a trial, so two fields cannot make a false `Mixed`. The levels go on
+the trial as `_ge_reasoning_efforts` and, for a default request, under its digest in
+`configuration_observed_efforts` (written only when a level is new). Antigravity states its level
+in the model slug (`-high`), which `effort_for_slug` reads, so it needs no log. One function,
+`effective_effort` (`services/effective_effort.py`), decides what shows: an explicit request as
+sent; a default as the level its run group ran at, `Mixed (a, b)` when the digests one row pools
+differ, else `default effort`. `reasoning_effort` keeps meaning the request, and every match
+(rounds, campaigns, model-group matching, round completion) still reads it; the digest, stored
+configuration and `completed_rounds` do not move. A default Codex run states no level in its log,
+and OpenCode, Pi and trials whose retained files were purged have none to read, so they show
+`default effort`; the completed-runs view's old "Not recorded" for an unresolved default now
+reads the same. `ge-ingest backfill-reasoning-efforts` reads the existing default trials a few at
+a time (`--dry-run`, `--limit`, `--after`, `--concurrency`), stores each trial's levels, fills the
+digest rows, then marks every stored page that shows a default effort for a rebuild. A trial that
+already holds levels is not read again; they are copied to its digest. A replay records a trial's
+levels under its digest the same way.
 
 The run list (`list_runs`, `GET /runs`) leaves out a run whose files an admin
 purged (`job_submissions.purged_at`, ticket 455) unless `include_purged=true`.

@@ -22,7 +22,7 @@ export interface QaContext {
   analyze_selection?: QaAnalyzeSelection | null;
   analyze_snapshot?: {
     group_name: string;
-    rows: { id: string; model_group?: string; configuration: { model_name: string; model_provider: string; reasoning_effort: string | null; harness: string; harness_version: string | null }; run_ids: string[]; trial_ids: string[] }[];
+    rows: { id: string; model_group?: string; configuration: { model_name: string; model_provider: string; reasoning_effort: string | null; effective_reasoning_effort?: string | null; harness: string; harness_version: string | null }; run_ids: string[]; trial_ids: string[] }[];
   };
   selected_jobs?: Record<string, string[]> | null;
   trial_ids?: string[] | null;

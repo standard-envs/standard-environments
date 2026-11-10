@@ -724,7 +724,7 @@ uv run ge-ingest dataset-pipeline-start <definition_id>
 
 # 6. Trials
 # <task_id> is the stored task's UUID (job-submit loads Task by UUID), not a slug or path
-uv run ge-ingest job-submit <task_id> --agent <agent> --model <model> --sandbox docker|gcpbatch [--project P --region R]
+uv run ge-ingest job-submit <task_id> --agent <agent> --model <model> [--reasoning-effort <level>] --sandbox docker|gcpbatch [--project P --region R]
 ```
 
 Rules that fall out of the code:

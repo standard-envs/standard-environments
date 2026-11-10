@@ -75,6 +75,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import SandboxSelection
 from ge_api.services.analysis_findings import backfill_findings
 from ge_api.services.analyze_rebuild import rebuild_owner, set_rebuild_starter
+from ge_api.services.analyze_stats import mark_default_effort_pages
 from ge_api.services.api_keys import ApiKeyRefused, ApiKeyRepository
 from ge_api.services.attempt_outcome_backfill import backfill_attempt_outcomes
 from ge_api.services.bundle_restore import restore_layered_bundles
@@ -232,6 +233,10 @@ from ge_api.services.job_deployment import retag_job_deployment
 from ge_api.services.job_logs import lane_output_storage_for
 from ge_api.services.jobs import JobSubmissionRefused, submit_task_job
 from ge_api.services.public_benchmarks import refresh_listed
+from ge_api.services.reasoning_effort_backfill import (
+    READ_CONCURRENCY,
+    backfill_reasoning_efforts,
+)
 from ge_api.services.run_group_lanes import EXECUTION_LANES, lane_providers
 from ge_api.services.sandbox import resolve_sandbox
 from ge_api.services.skill_overlays import (
@@ -281,6 +286,7 @@ from ge_core.adapters.openrouter_taxonomy import (
     OpenRouterJevTaxonomyClassifier,
 )
 from ge_core.config import IdentityBackend, SecretsBackend, Settings, get_settings
+from ge_core.harbor.launch_options import EFFORT_OPTION
 from ge_core.models.catalog import ImageOrigin
 from ge_core.models.job_env import JOB_ENV_SELECTOR_HELP, safe_job_env_selectors
 from ge_core.models.task import GateRung, TaskProvenance
@@ -839,6 +845,24 @@ def build_parser() -> argparse.ArgumentParser:
         help="Resume after this trial id (see 'next page' from a prior run).",
     )
 
+    effort_backfill = sub.add_parser(
+        "backfill-reasoning-efforts",
+        help="Store the level each default trial's own session log states.",
+    )
+    effort_backfill.add_argument("--limit", type=int, default=None)
+    effort_backfill.add_argument(
+        "--concurrency", type=int, default=READ_CONCURRENCY, help="Trials read at once."
+    )
+    effort_backfill.add_argument(
+        "--dry-run", action="store_true", help="Read and report, change nothing."
+    )
+    effort_backfill.add_argument(
+        "--after",
+        type=UUID,
+        default=None,
+        help="Resume after this trial id (see 'next page' from a prior run).",
+    )
+
     docker_output_backfill = sub.add_parser(
         "docker-output-backfill",
         help="Ship a finished docker job's on-disk folder to the CAS bucket.",
@@ -1252,6 +1276,14 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Exact ordered OpenRouter target; repeat for a non-Cartesian matrix. "
             "Cannot be combined with --agent or --model."
+        ),
+    )
+    submit.add_argument(
+        "--reasoning-effort",
+        default=None,
+        help=(
+            "Level to run at, one launch target per job. Required by a CLI that "
+            "lists its own levels and by a model listed with tiers."
         ),
     )
     submit.add_argument(
@@ -4273,6 +4305,38 @@ async def _run_verifier_details_backfill(args: argparse.Namespace) -> int:
     return 1 if report.failed_trial_ids else 0
 
 
+async def _run_reasoning_effort_backfill(args: argparse.Namespace) -> int:
+    """Read each default trial's session logs as the files route serves them, store the
+    levels, then mark the pages that show a default effort once every trial is read."""
+    if (args.limit is not None and args.limit <= 0) or args.concurrency <= 0:
+        print("error: --limit and --concurrency must be positive", file=sys.stderr)
+        return 2
+    resolve = _admin_trial_resolver("backfill-reasoning-efforts")
+    async with session_scope() as session:
+        report = await backfill_reasoning_efforts(
+            session,
+            resolve,
+            limit=args.limit,
+            after=args.after,
+            dry_run=args.dry_run,
+            concurrency=args.concurrency,
+        )
+    verb = "would store" if args.dry_run else "stored"
+    print(
+        f"reasoning efforts: considered={report.considered} "
+        f"{verb}={len(report.found)} none_stated={len(report.none_stated)} "
+        f"unreadable={len(report.unreadable)} failed={len(report.failed)}"
+    )
+    for trial_id in report.failed[:50]:
+        print(f"  failed: {trial_id}")
+    if not report.page_exhausted:
+        print(f"next page: --after {report.last_trial_id}")
+    elif not args.dry_run:
+        marked = await mark_default_effort_pages(get_sessionmaker())
+        print(f"pages marked for rebuild: {marked}")
+    return 1 if report.failed else 0
+
+
 async def _run_docker_output_backfill(args: argparse.Namespace) -> int:
     """457: a docker job whose worker never shipped its folder to the bucket,
     or (`--remove-shipped`) one whose shipped folder is safe to free."""
@@ -4853,6 +4917,11 @@ async def _run_job_submit(args: argparse.Namespace) -> int:
                 ),
                 env=_parse_env(args.env),
                 models=args.models,
+                agent_options=(
+                    {EFFORT_OPTION: args.reasoning_effort}
+                    if args.reasoning_effort
+                    else None
+                ),
                 n_attempts=args.n_attempts,
                 submitted_by=principal.user_id,
                 estimated_usd=args.estimated_usd,
@@ -5441,6 +5510,8 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_evaluation_config_backfill(args)
         if args.command == "verifier-details-backfill":
             return await _run_verifier_details_backfill(args)
+        if args.command == "backfill-reasoning-efforts":
+            return await _run_reasoning_effort_backfill(args)
         if args.command == "docker-output-backfill":
             return await _run_docker_output_backfill(args)
         if args.command == "content-store-sweep":

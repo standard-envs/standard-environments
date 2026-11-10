@@ -1,0 +1,60 @@
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:47Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for reasoning effort, effort_required, model default, launch option, provider_default and not requested: no hits. The change reaches these notes only through run-submission.md, results.py or a test file. The notes were not re-read."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for the same terms: the hits describe how a stored default is labelled, which this change leaves alone. leaderboard_scoring.py gained only a comment and benchmark-analyze.tsx only its row-name parts. The rest of each note was not re-read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for the same terms: the hits describe how a stored default is labelled, which this change leaves alone. leaderboard_scoring.py gained only a comment and benchmark-analyze.tsx only its row-name parts. The rest of each note was not re-read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for the same terms: the hits describe how a stored default is labelled, which this change leaves alone. leaderboard_scoring.py gained only a comment and benchmark-analyze.tsx only its row-name parts. The rest of each note was not re-read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/effort-from-trace"
+  at: "2026-11-09T22:20:48Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note's body for the same terms: the hits describe how a stored default is labelled, which this change leaves alone. leaderboard_scoring.py gained only a comment and benchmark-analyze.tsx only its row-name parts. The rest of each note was not re-read."

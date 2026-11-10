@@ -70,7 +70,7 @@ cached) from cached input only when every such execution reports cached tokens a
 cached ≤ input, otherwise it shows input whole. Cache hit rate pools Σcached ÷ Σinput
 over executions recording both, so an execution with more input weighs more. Box plots
 use linearly interpolated p25/median/p75 (`fiveNumber`). Agent time is
-`agent_execution` finished − started, or the sum over `step_results` with per-step
+`agent_execution` finished − started, or the sum over the `step_results` that started an agent, with per-step
 coverage; on run `2e58999a` it averages 1,700.52 s against a 2,015.15 s median trial
 time. Turns are model steps per readable trace. `tool_calls` counts recorded ATIF
 call objects (the version-1 unit); the unwrapped Codex `exec` count is `inner_tools`.
@@ -111,7 +111,9 @@ panel. Formulas:
   judge's grading of an output (`grading_purpose = "additional"`, `report.gradings`) is one
   more judging of it here and nowhere else; it never enters a rate, mean or count.
 - A judge is named by `judgeName` as "backend · model · effort", the same name the trial
-  page shows, so two efforts of one model are two judges in every table below.
+  page shows, so two efforts of one model are two judges in every table below. A judge that sent no effort
+  (`provider_default`) reads `default effort`, one name for one setting, so no table prints the raw
+  word (2026-11-09).
 - A grading of a replaced slot attempt is left out, like the attempt itself; a grading of
   a job whose slots span several targets names no target (`additionalGradingRows`). A slot
   an operator Regrade now holds still takes gradings of its root trial, since the Regrade

@@ -17,7 +17,6 @@ from ge_api.db.tables import (
     TaskTaxonomyAssignment,
 )
 from ge_api.db.tables.task_metadata import SEARCH_LINES
-from ge_api.services.dataset_filters import metadata_text_set
 from ge_api.services.run_admission import admitted_by_columns, run_readiness
 from ge_api.services.task_catalog_search import (
     LIMIT_COLUMNS,
@@ -43,9 +42,23 @@ def _admit(task: Task, **declared: object) -> Task:
     return task
 
 
+class _Index:
+    """Holds this test's way of building the search index."""
+
+    build = None
+
+
+@pytest.fixture(autouse=True)
+def _index_for_text_searches(index_catalog) -> None:
+    """A text search reads the index, so each test can build one from its catalog."""
+    _Index.build = index_catalog
+
+
 async def _search(session, filters=None, seed="s", limit=50, offset=0):
-    """Run one search after pending fixtures reach the database."""
+    """Run one search after pending fixtures reach the database and the index."""
     await session.flush()
+    if filters is not None and filters.q:
+        await _Index.build(session)
     return await search_catalog(
         session, filters or CatalogFilters(), seed=seed, limit=limit, offset=offset
     )
@@ -607,13 +620,10 @@ async def test_the_search_text_is_one_named_line_per_field(session, users) -> No
     "reads",
     [
         pytest.param(lambda: pattern_match_set([r"^mcp_servers:.*slack"]), id="grep"),
-        pytest.param(lambda: metadata_text_set("slack"), id="keyword"),
     ],
 )
-async def test_both_metadata_reads_can_use_the_trigram_index(
-    session, users, reads
-) -> None:
-    """Each read renders an operator the index serves, so neither scans every row."""
+async def test_a_grep_can_use_the_trigram_index(session, users, reads) -> None:
+    """A grep renders an operator the index serves, so it does not scan every row."""
     await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
     sql = reads().compile(
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
@@ -622,28 +632,6 @@ async def test_both_metadata_reads_can_use_the_trigram_index(
     plan = await session.scalar(sa.text(f"EXPLAIN (FORMAT JSON) {sql}"))
 
     assert "ix_task_metadata_documents_search_text" in str(plan)
-
-
-async def test_the_index_narrows_a_keyword_to_documents_holding_it(
-    session, users
-) -> None:
-    """The index returns only documents holding the word; no others are rechecked."""
-    holder, *others = await _catalog(session, 3)
-    describe(session, holder, summary="Restore a zebrafish dump")
-    for task in others:
-        describe(session, task, summary="Page the on-call")
-    await session.flush()
-    await session.execute(sa.text("SET LOCAL enable_seqscan = off"))
-    sql = metadata_text_set("zebrafish").compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
-    )
-
-    plan = await session.scalar(sa.text(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}"))
-
-    heap = plan[0]["Plan"]
-    assert heap["Node Type"] == "Bitmap Heap Scan"
-    assert heap["Actual Rows"] == 1
-    assert heap.get("Rows Removed by Index Recheck", 0) == 0
 
 
 async def test_a_keyword_reaches_generated_metadata(session, users) -> None:

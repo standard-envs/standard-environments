@@ -1,6 +1,7 @@
 "use client";
 
 import { LeaderboardGrouping } from "@/components/leaderboard-model-groups";
+import { effortLabel } from "@/lib/effort-label";
 
 import { BenchmarkFreshness } from "@/components/benchmark-freshness";
 import { accessFailure } from "@/lib/benchmark-cache/provider";
@@ -345,7 +346,7 @@ function CompleteSnapshotLeaderboard({ datasetId }: { datasetId: string }) {
                       {frozenSuffix(row.configuration)}
                     </td>
                     <td className="px-2 py-2">{row.configuration.harness} {row.configuration.harnessVersion}</td>
-                    <td className="px-2 py-2">{row.configuration.reasoningEffort}</td>
+                    <td className="px-2 py-2">{effortLabel(row.configuration)}</td>
                     <td className="px-2 py-2">
                       {judgesText(row.configuration.judges)}
                     </td>

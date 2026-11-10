@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { JudgeControls, useJudgeSetup } from "@/components/run-setup";
+import { effortLabel } from "@/lib/effort-label";
 import { Button } from "@/components/ui/button";
 import { Chip } from "@/components/ui/chip";
 import { CAMPAIGN_LAUNCH_TASKS, CampaignHeldError, isConvertedRound, type ConvertedRound } from "@/data/campaigns-client";
@@ -300,7 +301,7 @@ function CompleteRoundAction({
           {converting
             ? `${CONVERT_NOTE} The campaign locks the round's model`
             : `Launches the ${tasks} this round is missing with its model locked`}
-          {` (${shown.harness} ${shown.harnessVersion}, ${shown.reasoningEffort})`}
+          {` (${shown.harness} ${shown.harnessVersion}, ${effortLabel(shown)})`}
           {converting ? "." : plan !== null && planOnPlatform(plan) ? " on platform funding." : " on your own credential."}
         </p>
         <dl aria-label="Round model (locked)" className="grid gap-1 text-faint">
@@ -309,7 +310,7 @@ function CompleteRoundAction({
             {configurationModelLabel(shown.modelProvider, shown.modelName)}
             {shown.modelQuantization ? ` · ${shown.modelQuantization}` : ""}
             {frozenSuffix(shown)}
-            {` · ${shown.harness} ${shown.harnessVersion} · ${shown.reasoningEffort}`}
+            {` · ${shown.harness} ${shown.harnessVersion} · ${effortLabel(shown)}`}
             {shown.credentialSource ? ` · ${shown.credentialSource}` : ""}
           </dd>
         </dl>
@@ -713,7 +714,7 @@ function setupLine(configuration: RoundConfiguration, roundNumber: number): stri
     + (configuration.modelQuantization ? ` · ${configuration.modelQuantization}` : "")
     + frozenSuffix(configuration)
     + ` · ${configuration.harness} ${configuration.harnessVersion}`
-    + ` · ${configuration.reasoningEffort} · round #${roundNumber}`;
+    + ` · ${effortLabel(configuration)} · round #${roundNumber}`;
 }
 
 /** One page of missing tasks with its pager. */

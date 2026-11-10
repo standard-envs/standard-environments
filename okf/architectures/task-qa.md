@@ -608,6 +608,12 @@ their intersection freezes exact execution identities. Model choices use canonic
 model, provider and reasoning identity, merging aliases while keeping reasoning
 efforts distinct. Checkbox accessible names include the provider. Unset subsets mean
 all; explicitly empty subsets match nothing.
+The pickers print the request through the shared label (2026-11-09): a choice stored with
+`provider_default` reads `default effort`, never the raw word, because identity here is the request
+and no level is looked up for it. A trial's own read carries `effective_reasoning_effort`, the
+level its session log states when it was not asked (Claude Code, Grok Build; Codex and others
+read `default effort`). An Analyze handoff freezes `effective_reasoning_effort` with each row, so
+its selection line reads the level the leaderboard shows; a handoff frozen earlier reads the request.
 Explicit trial authorization applies the same visibility predicate as inventory,
 including owner-only restrictions for admins, both on admission and retained reads.
 Implicit all-trial tool listings use that predicate before pagination, retaining visible
@@ -707,7 +713,10 @@ credential and registered evidence/proposal tools. The parent retries a server e
 four times, and an API that is away (no connection, or a gateway's 502, 503 or 504 that
 is not the API's own JSON) for the session's `idle_seconds`, so a deploy's API restart,
 measured at 49 seconds, leaves live runtimes running. An API that stays away longer fails
-the session; the next message restarts it from its last checkpoint. Shell, browser and web search
+the session; the next message restarts it from its last checkpoint. A tool call the API took too
+long to answer is the exception: the parent tells the model it timed out and never sends it again,
+because a call that stalled once would stall again and pile up. When the parent stops listening, the
+tool route cancels the call and any query it is running, and answers 499. Shell, browser and web search
 tools are disabled by the pinned session command. Evidence text remains untrusted
 model input.
 

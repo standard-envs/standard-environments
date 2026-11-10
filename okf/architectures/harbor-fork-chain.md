@@ -237,15 +237,27 @@ and fails until the pin moves to a commit that has them. When it moves, re-deriv
 rows of the harness registry and `okf/research/harbor-gateway-route-matrix.md`: the adapter now
 forwards a base URL.
 
+## 2026-11-09 pin move for steps with no agent work
+
+The pin moved from `a60b4927` to `c85b1c7d`, the head of `patched/v0.24.0` after harbor-patches PR
+81 merged. `step-setup-no-agent-work`: a step's `setup.sh` exiting 78 sets
+`StepResult.agent_skipped`, and no agent starts for that step. Its artifacts, container record and
+verifier still run, because a regrade needs every declared step on record. A task whose number of
+agents depends on an earlier agent's answer, like the
+[Open Code Review eval](open-code-review-eval.md), declares enough steps and skips the unused ones.
+The platform's readers of step results share one rule, `ge_core.harbor.step_agents`, so a skipped
+step is never a missing result: regrade (`agent_outputs_recorded`, `trial_policy.agent_output`), the
+no-model-calls classifier, retained tokens, cost and trajectories, agent time on the leaderboard and
+the observability page, the regrade cost check, and the human-review final boundary.
+
 ## 2026-11-09 pin move for verifier hosts
 
-The pin moved from `a60b4927` to `36ead1fd`, the head of `patched/v0.24.0` after harbor-patches PR
+The pin moved from `c85b1c7d` to `36ead1fd`, the head of `patched/v0.24.0` after harbor-patches PR
 82 merged. `verifier-extra-allowed-hosts`: a job's `verifier.extra_allowed_hosts` adds run hosts
 to a verifier allowlist, in the separate verifier's environment baseline and in the verifier phase.
 Public and offline verifiers keep their policy, and an empty list stays out of a stored trial
 config. `local_runner` writes the judge's gateway host there, since a task cannot name it. The move
-also carries `step-setup-no-agent-work`, `tool-error-extra` and `artifact-symlinks`, which merged
-to the fork after `a60b4927`.
+also carries `tool-error-extra` and `artifact-symlinks`, which merged to the fork after `c85b1c7d`.
 `test_the_pin_lets_a_run_add_a_host_to_a_verifier_allowlist` in
 `packages/ge-core/tests/test_harbor_pin.py` fails if a later replay loses the field.
 

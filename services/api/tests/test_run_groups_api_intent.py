@@ -2095,7 +2095,8 @@ async def test_a_launch_with_no_pick_freezes_the_newest_release_for_every_child(
     children = await _children(session, created)
     assert len(children) == 2
     assert all(
-        child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        child.harbor_job_config["agents"][0]["kwargs"]
+        == {"reasoning_effort": "high", "version": "0.156.1"}
         for child in children
     )
     target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
@@ -2121,7 +2122,10 @@ async def test_a_picked_version_runs_and_separates_the_cohort(
 
     assert older.status_code == 202, older.text
     (child, *_) = await _children(session, older)
-    assert child.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.155.0"}
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {
+        "reasoning_effort": "high",
+        "version": "0.155.0",
+    }
     assert (
         older.json()["comparison_fingerprint"]
         != newest.json()["comparison_fingerprint"]
@@ -2168,7 +2172,9 @@ async def test_while_versions_are_off_a_launch_is_unpinned(
 
     assert created.status_code == 202, created.text
     (child, *_) = await _children(session, created)
-    assert "kwargs" not in child.harbor_job_config["agents"][0]
+    assert child.harbor_job_config["agents"][0]["kwargs"] == {
+        "reasoning_effort": "high"
+    }
     target = await session.get(RunGroupTarget, (UUID(created.json()["group_id"]), 0))
     assert target is not None and target.harness_version is None
     assert picked.status_code == 409, picked.text
@@ -2757,7 +2763,7 @@ async def test_newest_resolves_once_across_target_and_agent_form_versions(
         "models": None,
         "targets": [{"harness": "codex", "provider_model_id": "openai/gpt-5.4-mini"}],
     }
-    both = {"agents": ["claude-code", "codex"]}
+    both = {"agents": ["claude-code", "codex"], "agent_options": {}}
 
     await client.post(
         "/run-groups/comparisons",
@@ -3219,7 +3225,8 @@ async def test_a_retry_runs_the_frozen_version_after_a_newer_release_lands(
     )
     assert replacements
     assert all(
-        job.harbor_job_config["agents"][0]["kwargs"] == {"version": "0.156.1"}
+        job.harbor_job_config["agents"][0]["kwargs"]
+        == {"reasoning_effort": "high", "version": "0.156.1"}
         for job in replacements
     )
 

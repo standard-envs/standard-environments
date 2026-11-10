@@ -98,6 +98,10 @@ async def test_handoff_keeps_model_reasoning_rows_and_every_attempt(session, sel
         row["configuration"]["reasoning_effort"]
         for row in context["analyze_snapshot"]["rows"]
     } == {"high", "medium"}
+    assert {
+        row["configuration"]["effective_reasoning_effort"]
+        for row in context["analyze_snapshot"]["rows"]
+    } == {"high", "medium"}
     assert "baseline_id" not in context["analyze_selection"]
     request = QaContext.model_validate(
         {key: value for key, value in context.items() if key != "analyze_snapshot"}

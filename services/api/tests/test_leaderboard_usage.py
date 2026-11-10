@@ -208,6 +208,26 @@ async def test_retained_metrics_project_with_trajectory_coverage(
     assert usage["retained_metrics"]["total_trajectories"] == 2
 
 
+async def test_a_step_that_started_no_agent_leaves_agent_seconds_known(
+    client, session, users
+):
+    """Agent time sums the steps that started an agent; a skipped step is no gap."""
+    benchmark, tasks = await _benchmark(session, 1)
+    group = await _launch(session, benchmark, tasks, tasks)
+    _, trial = await _trial(session, group, tasks[0], reward=0.5, seconds=120)
+    trial.harbor_payload = {
+        **trial.harbor_payload,
+        "agent_execution": None,
+        "step_results": [
+            {"step_name": "call_01", "agent_execution": _window(90)},
+            {"step_name": "report", "agent_execution": None, "agent_skipped": True},
+        ],
+    }
+    await session.flush()
+    usage = (await _read(client, benchmark)).json()["items"][0]["usage"]
+    assert usage["average_agent_seconds"] == 90
+
+
 @pytest.mark.parametrize("retained", [False, True])
 async def test_round_usage_counts_the_counted_attempt_not_its_retried_ones(
     client, session, users, retained

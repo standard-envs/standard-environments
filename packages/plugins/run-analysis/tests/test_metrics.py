@@ -525,3 +525,36 @@ def test_a_multi_step_trial_is_measured_from_each_steps_files(tmp_path):
         "scored",
     )
     assert found["steps"][-1]["rewards"] == {"reward": 0.0, "recall": 0.0, "format": 1.0, "findings": 8.0}
+
+
+def test_a_step_that_started_no_agent_owes_no_usage_time_or_transcript(tmp_path):
+    """Harbor's `agent_skipped` step leaves agent/ empty yet still grades: its usage is not missing,
+    and it must not void the transcripts of the steps that did run an agent."""
+    entry = multi_step_run(tmp_path / "out")
+    trial = next(p for p in (tmp_path / "out" / entry["files"]["dir"]).iterdir() if (p / "result.json").is_file())
+    result = json.loads((trial / "result.json").read_text())
+    result["step_results"].append(
+        {
+            "step_name": "report",
+            "agent_result": None,
+            "agent_execution": None,
+            "agent_skipped": True,
+            "exception_info": None,
+            "verifier": {"started_at": "2026-11-09T21:00:00Z", "finished_at": "2026-11-09T21:00:30Z"},
+            "verifier_result": {"rewards": {"reward": 0.5}},
+        }
+    )
+    (trial / "result.json").write_text(json.dumps(result))
+    (trial / "steps" / "report" / "agent").mkdir(parents=True)
+
+    found = ra_metrics.execution(tmp_path / "out", entry)
+
+    assert found["trace_status"] == "available"
+    assert found["metrics"]["tool_calls"]["eligible"] == 8
+    usage = ra_metrics.extract(result, None)["metrics"]["input_tokens"]
+    agent_time = found["metrics"]["agent_execution_seconds"]
+    assert (usage["covered"], usage["eligible"]) == (8, 8)
+    assert (agent_time["covered"], agent_time["eligible"]) == (8, 8)
+    assert found["metrics"]["verifier_seconds"]["eligible"] == 9
+    report = found["steps"][-1]
+    assert (report["step_name"], report["rewards"], report["turns"]) == ("report", {"reward": 0.5}, None)

@@ -427,7 +427,7 @@ def _public_row(row: BenchmarkLeaderboardRow) -> PublicLeaderboardRow:
         rank=row.rank,
         model=model_label(row),
         harness=f"{configuration.harness} / {configuration.harness_version}",
-        reasoning=configuration.reasoning_effort,
+        reasoning=configuration.effective_reasoning_effort,
         mean_score=row.mean_score,
         rounds=row.completed_rounds,
         covered_tasks=row.covered_tasks,

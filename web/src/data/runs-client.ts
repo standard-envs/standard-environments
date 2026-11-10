@@ -139,6 +139,8 @@ export const evaluationConfigurationWireSchema = z.object({
   harness: z.string(),
   harness_version: z.string(),
   reasoning_effort: z.string(),
+  // What to show for the request; absent from a page stored before the API sent it.
+  effective_reasoning_effort: z.string().optional(),
   agent_options: z.record(z.string(), z.unknown()),
   judge: z.object({
     backend: z.string(),
@@ -357,7 +359,10 @@ export interface EvaluationConfiguration {
   readonly modelLoadSettings?: LoadSettings | null;
   readonly harness: string;
   readonly harnessVersion: string;
+  /** The request; match on it, and print `effortLabel` of this configuration instead. */
   readonly reasoningEffort: string;
+  /** The level to show for the request: what the run group's logs say it ran at. */
+  readonly effectiveReasoningEffort?: string;
   readonly agentOptions: Readonly<Record<string, unknown>>;
   readonly judge: {
     readonly backend: string;
@@ -381,6 +386,7 @@ export function evaluationModelConfigurationFromWire(
     harness: wire.harness,
     harnessVersion: wire.harness_version,
     reasoningEffort: wire.reasoning_effort,
+    effectiveReasoningEffort: wire.effective_reasoning_effort,
     agentOptions: wire.agent_options,
   };
 }

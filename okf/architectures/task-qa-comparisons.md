@@ -40,6 +40,8 @@ edits. Code/grading edits refuse preparation. The existing
 launcher accepts one target version for QA and submits committed and edited arms
 with the same model, effort, judge,
 repetitions and lane; the API verifies that equality and the frozen references.
+The effort that equality compares is the request: two arms that both left it to the CLI match, and the
+pickers that name them print `default effort` for it (2026-11-09), not the level a run's log states.
 At least one selected task must be affected by the proposal. The proposal retains
 the comparison and run-group links. An approved edit is not evidence of improvement;
 inspect the completed evaluations before using the existing manual PR flow. The proposal

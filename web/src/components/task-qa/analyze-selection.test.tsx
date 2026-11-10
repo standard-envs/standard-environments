@@ -26,3 +26,21 @@ it("names a model group row by its saved group", () => {
   expect(screen.getByText("Model groups", { selector: "strong" })).toBeInTheDocument();
   expect(screen.getByText(/Early window · gpt-6-luna · high · 1 attempt$/)).toBeInTheDocument();
 });
+
+/** A default that logged its level prints that level, as the leaderboard row does. */
+it("prints the level a default row ran at", () => {
+  const ran = { ...configuration, reasoning_effort: "provider_default", effective_reasoning_effort: "medium" };
+  const context: QaContext = { ...base, analyze_selection: { group_id: "group", partition_id: null, revision: "r", candidate_ids: ["row:a"], evidence_digest: "d", analysis_ids: [] },
+    analyze_snapshot: { group_name: "Shared comparison", rows: [{ id: "row:a", configuration: ran, run_ids: ["run"], trial_ids: ["trial"] }] } };
+  render(<AnalyzeSelection context={context} />);
+  expect(screen.getByText(/gpt-6-luna · medium · 1 attempt$/)).toBeInTheDocument();
+});
+
+/** A snapshot frozen before the level was kept still reads in words. */
+it("names a default in a snapshot with no level", () => {
+  const old = { ...configuration, reasoning_effort: "provider_default" };
+  const context: QaContext = { ...base, analyze_selection: { group_id: "group", partition_id: null, revision: "r", candidate_ids: ["row:a"], evidence_digest: "d", analysis_ids: [] },
+    analyze_snapshot: { group_name: "Shared comparison", rows: [{ id: "row:a", configuration: old, run_ids: ["run"], trial_ids: ["trial"] }] } };
+  render(<AnalyzeSelection context={context} />);
+  expect(screen.getByText(/gpt-6-luna · default effort · 1 attempt$/)).toBeInTheDocument();
+});

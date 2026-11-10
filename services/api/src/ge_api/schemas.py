@@ -66,6 +66,7 @@ from ge_api.retry_spend import (
     RETRY_SPEND_DECIMAL_PLACES,
     RETRY_SPEND_MAX_DIGITS,
 )
+from ge_api.services.effective_effort import effective_effort
 from ge_api.services.orgs import org_name_problem
 from ge_api.services.sandbox_stage import SandboxPhase, SandboxStage
 from ge_api.services.trial_analysis import BlockedCode
@@ -1435,6 +1436,8 @@ class CampaignComparisonRow(BaseModel):
     model_provider: str
     model_name: str
     reasoning_effort: str
+    #: What the board shows for `reasoning_effort`, as the leaderboard rows do.
+    effective_reasoning_effort: str
     task_means: dict[int, float]
 
 
@@ -2809,6 +2812,8 @@ class TrialRead(ORMModel):
     resolved_model_name: str | None = None
     #: Public-safe effort from this trial's retained configuration, not its job.
     reasoning_effort: str | None = None
+    #: What to show for it: the level this trial's own log states when it was not asked.
+    effective_reasoning_effort: str | None = None
     #: The CLI's own version report; null where the trajectory only echoes a pin.
     reported_agent_version: str | None = None
     #: A pinned release checked against that report; null when unpinned.
@@ -3885,9 +3890,19 @@ class DatasetLeaderboardConfigurationRead(BaseModel):
     harness: str
     harness_version: str
     reasoning_effort: str
+    #: What a page shows for `reasoning_effort`: the level its run group ran at when the
+    #: request left it to the CLI. Empty in a page stored before this field existed.
+    effective_reasoning_effort: str = ""
     agent_options: dict[str, Any] = Field(default_factory=dict)
     #: Each judge that graded the round's tasks, most tasks first; not identity.
     judges: list[DatasetLeaderboardRoundJudgeRead]
+
+    @model_validator(mode="after")
+    def _label_a_page_stored_before_the_field(self) -> Self:
+        """An older stored page shows the shared default, never the raw sentinel."""
+        if not self.effective_reasoning_effort:
+            self.effective_reasoning_effort = effective_effort(self.reasoning_effort)
+        return self
 
 
 class DatasetLeaderboardRoundJudgeRead(DatasetLeaderboardJudgeConfigurationRead):

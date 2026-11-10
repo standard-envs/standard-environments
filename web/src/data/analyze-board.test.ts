@@ -1,12 +1,18 @@
 import { expect, it } from "vitest";
 import stored from "@/components/analyze-board/fixtures/stored-board.json";
 import parts from "@/components/analyze-board/fixtures/stored-board-parts.json";
-import { assembleBoard, boardFromParts, BOARD_MARK, isMarked } from "./analyze-board";
+import { assembleBoard, boardFromParts, BOARD_MARK, boardSchema, isMarked } from "./analyze-board";
 
 /** *document* with its split sections' rows in one order, to compare contents. */
 const sorted = (document: Record<string, unknown>) => ({ ...document,
   cells: [...(document.cells as unknown[])].map((r) => JSON.stringify(r)).sort(),
   task_field: [...(document.task_field as unknown[])].map((r) => JSON.stringify(r)).sort() });
+
+it("reads a board whose row has no effort label, as the API writes for a row with no level", () => {
+  const [first, ...rest] = stored.configurations;
+  const board = { ...stored, configurations: [{ ...first, effort: null, effort_label: null }, ...rest] };
+  expect(boardSchema.safeParse(board).success).toBe(true);
+});
 
 it("assembles the parts the API splits a board into back into that board", () => {
   // The parts fixture is pinned to `analyze_parts.split` by test_analyze_board.

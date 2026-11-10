@@ -143,6 +143,7 @@ from ge_core.harbor.image_sources import POLICY
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_EFFORTS,
+    LaunchOption,
     LaunchOptionRefused,
     admit_launch_options,
     user_facing_launch_options,
@@ -219,6 +220,7 @@ from ge_core.ports.model_gateway import (
     ModelCredentialRef,
     ModelGateway,
     ModelRoute,
+    ModelRouteTarget,
     ModelSelection,
     ModelTarget,
     ObservedModelUsage,
@@ -3005,6 +3007,29 @@ def _names_a_passthrough_option(agent: str, options: Mapping[str, Any]) -> bool:
     )
 
 
+def _effort_option(
+    agent: str, gateway_provider: str | None = None
+) -> LaunchOption | None:
+    """The launch option naming `agent`'s level on this route; None when its CLI
+    cannot be told one there, which leaves nothing to choose."""
+    try:
+        options = user_facing_launch_options(agent)
+    except (ImportError, ValueError):
+        return None
+    return next(
+        (
+            option
+            for option in options
+            if (
+                option.required
+                if gateway_provider is None
+                else gateway_provider in option.gateway_providers
+            )
+        ),
+        None,
+    )
+
+
 def _refuse_a_tiered_model_without_effort(
     catalogs: ModelCatalogService | None,
     served_by_provider: Mapping[str, ModelCatalog],
@@ -3012,31 +3037,85 @@ def _refuse_a_tiered_model_without_effort(
     models: Sequence[str],
     agent_kwargs: Mapping[str, object],
 ) -> None:
-    """A model listed with tiers on a row that requires one (agy's base) runs only
-    with `--effort`, so a launch without that kwarg is refused, not failed later."""
+    """A CLI that lists levels, or a model listed with tiers, runs only at a level the
+    launch names, whichever credential it uses; leaving it to the CLI is refused."""
     if catalogs is None:
         return
     for agent in agents:
         row = catalogs.provider_for_harness(agent)
         served = served_by_provider.get(row.id) if row is not None else None
-        if row is None or served is None or not row.effort_required:
-            continue
         needing = sorted(
             model.harbor_model_name
-            for model in served.models
+            for model in (served.models if served is not None else ())
             if model.efforts and model.harbor_model_name in models
         )
-        if needing and len(models) > 1:
+        if needing and row is not None and row.effort_required and len(models) > 1:
             # Launch options fit one model, so a matrix names each tier in its slug
             slugs = ", ".join(f"{name}-<tier>" for name in needing)
             raise JobSubmissionRefused(
                 f"{agent} takes a reasoning effort for one model per job; "
                 f"for several, name each tier in the slug ({slugs})"
             )
-        if needing and row.effort_agent_kwarg not in agent_kwargs:
+        option = _effort_option(agent)
+        if option is None or option.name in agent_kwargs:
+            continue
+        # A CLI's own list of levels fits any model; a bound one only a model's tiers.
+        if option.catalog_field is None or needing:
+            named = f" for {', '.join(needing)}" if needing else ""
             raise JobSubmissionRefused(
-                f"{agent} needs a reasoning effort for {', '.join(needing)}; "
-                "pick one of the tiers its list names"
+                f"{agent} needs a reasoning effort{named}; "
+                "pick one of the levels it lists"
+            )
+
+
+def _takes_a_tier(option: LaunchOption, efforts: Sequence[str]) -> bool:
+    """Whether a model's tiers include one this launch option can name."""
+    return bool(set(efforts) & set(option.choices) if option.choices else efforts)
+
+
+def _direct_target_without_effort(
+    route: ModelRoute, agent_kwargs: Mapping[str, object]
+) -> ModelRouteTarget | None:
+    """The first direct target whose CLI could take a tier its model lists, when the
+    launch named no level; the route's own fresh catalog supplied those tiers."""
+    for target in route.targets:
+        option = _effort_option(target.harness, "openrouter")
+        if option is None or option.name in agent_kwargs:
+            continue
+        if _takes_a_tier(option, target.efforts):
+            return target
+    return None
+
+
+async def _refuse_a_gateway_tier_without_effort(
+    catalogs: ModelCatalogService | None,
+    agents: Sequence[str],
+    gateway_model: str,
+    agent_kwargs: Mapping[str, object],
+) -> None:
+    """The same rule on a gateway route whose CLI can pass a level; the route's fresh
+    catalog says whether the model lists tiers the CLI can take."""
+    if catalogs is None:
+        return
+    provider, _, _ = gateway_model.partition("/")
+    for agent in agents:
+        option = _effort_option(agent, provider)
+        if option is None or option.name in agent_kwargs:
+            continue
+        catalog = await catalogs.catalog(
+            provider, freshness=FreshnessRequirement.ADMISSION_FRESH
+        )
+        # A stale catalog cannot say the model lists tiers, so it refuses nothing.
+        if catalog.freshness is not CatalogFreshness.FRESH:
+            continue
+        if any(
+            _takes_a_tier(option, model.efforts)
+            for model in catalog.models
+            if model.harbor_model_name == gateway_model and model.available
+        ):
+            raise JobSubmissionRefused(
+                f"{agent} needs a reasoning effort for {gateway_model}; "
+                "pick one of the levels it lists"
             )
 
 
@@ -3905,9 +3984,14 @@ async def submit_task_job(
             catalog_evidence=not normalized_targets,
         )
 
-    _refuse_a_tiered_model_without_effort(
-        catalogs, served_by_provider, effective_agents, models or (), agent_kwargs
-    )
+    if gateway_model is None:
+        _refuse_a_tiered_model_without_effort(
+            catalogs, served_by_provider, effective_agents, models or (), agent_kwargs
+        )
+    else:
+        await _refuse_a_gateway_tier_without_effort(
+            catalogs, effective_agents, gateway_model, agent_kwargs
+        )
 
     prepared_route: ModelRoute | None = None
     route_admission: tuple[UserCredential, str] | None = None
@@ -3948,6 +4032,14 @@ async def submit_task_job(
             await _abandon_prepared_route(model_gateway, prepared_route)
             raise JobSubmissionRefused(
                 "OpenRouter credential became unusable during route preparation"
+            )
+        missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
+        if missing_level is not None:
+            await _abandon_prepared_route(model_gateway, prepared_route)
+            raise JobSubmissionRefused(
+                f"{missing_level.harness} needs a reasoning effort for "
+                f"{missing_level.harbor_model_name}; a direct OpenRouter target "
+                "cannot carry one, so launch it through the gateway"
             )
         route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(
