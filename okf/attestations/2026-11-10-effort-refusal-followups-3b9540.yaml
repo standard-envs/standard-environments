@@ -40,3 +40,17 @@
   status: unknown
   method: "Dependency-only: Named only because services/api/tests/test_jobs_api.py changed; the change adds a two-target direct OpenRouter order to test_a_direct_target_on_a_model_with_tiers_needs_a_level and nothing about sign-in. Searched the note for 'direct OpenRouter', 'reasoning effort' and 'one target per' (no matches). Not re-read in full."
   details: "One test gained an assertion on the direct-route refusal text."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:28:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/tests/test_credentials.py changed: nine launch payloads now name a reasoning level (agent_options reasoning_effort high), which the 2026-11-09 level rule requires; no credential selection, retry or vaulting assertion changed. Searched both note bodies for 'reasoning effort', 'reasoning level', 'agent_options', 'reasoning_effort' and 'needs a reasoning' (no matches). Not re-read in full."
+  details: "Test payloads name a level; credential rules unchanged."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:28:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/tests/test_credentials.py changed: nine launch payloads now name a reasoning level (agent_options reasoning_effort high), which the 2026-11-09 level rule requires; no credential selection, retry or vaulting assertion changed. Searched both note bodies for 'reasoning effort', 'reasoning level', 'agent_options', 'reasoning_effort' and 'needs a reasoning' (no matches). Not re-read in full."
+  details: "Test payloads name a level; credential rules unchanged."
