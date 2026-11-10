@@ -3045,6 +3045,14 @@ def _effort_option(
     )
 
 
+def _how_to_name_a_level(alone: bool) -> str:
+    """What a refusal for a missing level tells the caller; launch options fit one agent
+    and one model, so a wider launch has to be split before it can name one."""
+    if alone:
+        return "pick one of the levels it lists"
+    return "a level applies to one agent and one model per job, so split the launch"
+
+
 def _refuse_a_tiered_model_without_effort(
     catalogs: ModelCatalogService | None,
     served_by_provider: Mapping[str, ModelCatalog],
@@ -3077,9 +3085,11 @@ def _refuse_a_tiered_model_without_effort(
         # A CLI's own list of levels fits any model; a bound one only a model's tiers.
         if option.catalog_field is None or needing:
             named = f" for {', '.join(needing)}" if needing else ""
+            # submit_task_job's options check takes a level only for one agent with at
+            # most one model (one exact target is one of each), whatever the CLI's list.
+            advice = _how_to_name_a_level(len(agents) == 1 and len(models) <= 1)
             raise JobSubmissionRefused(
-                f"{agent} needs a reasoning effort{named}; "
-                "pick one of the levels it lists"
+                f"{agent} needs a reasoning effort{named}; {advice}"
             )
 
 
@@ -3128,9 +3138,11 @@ async def _refuse_a_gateway_tier_without_effort(
             for model in catalog.models
             if model.harbor_model_name == gateway_model and model.available
         ):
+            # A gateway job names one exact model (its intent refuses more), so the
+            # options check turns on the agents alone.
             raise JobSubmissionRefused(
                 f"{agent} needs a reasoning effort for {gateway_model}; "
-                "pick one of the levels it lists"
+                f"{_how_to_name_a_level(len(agents) == 1)}"
             )
 
 
@@ -4053,10 +4065,11 @@ async def submit_task_job(
         missing_level = _direct_target_without_effort(prepared_route, agent_kwargs)
         if missing_level is not None:
             await _abandon_prepared_route(model_gateway, prepared_route)
+            several = "" if len(prepared_route.targets) == 1 else ", one target per job"
             raise JobSubmissionRefused(
                 f"{missing_level.harness} needs a reasoning effort for "
                 f"{missing_level.harbor_model_name}; a direct OpenRouter target "
-                "cannot carry one, so launch it through the gateway"
+                f"cannot carry one, so launch it through the gateway{several}"
             )
         route_admission = (route_credential, admitted_ref)
         normalized_targets = tuple(

@@ -444,6 +444,7 @@ export function runTargetRefusal(
         (candidate) => candidate.providerModelId === target.providerModelId,
       ),
       gatewayRouted,
+      chosenTargets.length === 1,
     );
     if (optionRefusal) return optionRefusal;
     if (agentOffersSelfHostedModel(agent, target.providerModelId)) continue;

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
@@ -31,6 +32,7 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.testing import WholeBundleGuard, write_bundle
 from ge_core.bundle import admission_view
+from ge_core.harbor import compose_networks
 from ge_core.harbor.image_sources import inspect_image_sources
 from ge_core.layer_manifest import (
     decode_layer_manifest,
@@ -390,7 +392,7 @@ async def test_a_team_tasks_validator_grader_is_a_source_recipe_at_admission(
 
 async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_storage):
     """Review (Codex, PR 659): a wildcard read every `steps/*/tests` Compose file an
-    upload carried; now only the task's declared steps are read, at most 32."""
+    upload carried; now only the task's declared steps are read, at most 256."""
     _task(tmp_path, DEALBENCH_NETWORKS)
     (tmp_path / "task.toml").write_text(STEP_TASK_TOML)
     for name in ("one", "stray-1", "stray-2", "stray-3"):
@@ -412,16 +414,51 @@ async def test_only_declared_steps_have_their_compose_read(tmp_path, bundle_stor
     assert read == {"one"}
 
 
-def test_a_task_with_too_many_steps_may_not_ship_step_compose(tmp_path):
-    """Past the step limit no step Compose is read, so shipping one is refused."""
+async def test_a_stored_upload_parses_its_compose_off_the_event_loop(
+    tmp_path, bundle_storage, monkeypatch
+):
+    """Review (PR 1700): 256 steps of 64 KiB Compose took 16-21 s to check, so the
+    stored upload's view expansion and its check parse Compose in worker threads."""
     _task(tmp_path, DEALBENCH_NETWORKS)
-    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(33))
+    stored = await bundle_storage.put_dir_layered(tmp_path)
+    parsed_on: list[int] = []
+    parse = compose_networks.parse_bounded_compose
+
+    def recording(text, *, name):
+        """Record the parsing thread, then parse as usual."""
+        parsed_on.append(threading.get_ident())
+        return parse(text, name=name)
+
+    monkeypatch.setattr(compose_networks, "parse_bounded_compose", recording)
+
+    await prepare_stored_bundle(bundle_storage, stored.digest, unpacked_bytes=1)
+
+    assert len(parsed_on) >= 2 and threading.get_ident() not in parsed_on
+
+
+def test_a_task_past_the_step_limit_is_told_the_limit(tmp_path):
+    """257 well-formed steps are refused by name, not called a malformed list."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(257))
     (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
-    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
     step = tmp_path / "steps" / "s0" / "tests"
     step.mkdir(parents=True)
     (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
-    with pytest.raises(TaskComposeRefused, match="more than 32 steps may not ship"):
+    with pytest.raises(TaskComposeRefused, match="more than 256 steps"):
+        parse_bundle(tmp_path)
+
+
+def test_a_task_past_32_steps_has_its_last_step_compose_checked(tmp_path):
+    """Every declared step's Compose is read, so the 33rd step's is held to policy."""
+    _task(tmp_path, DEALBENCH_NETWORKS)
+    steps = "".join(f"[[steps]]\nname = 's{i}'\n" for i in range(33))
+    (tmp_path / "task.toml").write_text('[task]\nname = "fixture/compose"\n' + steps)
+    step = tmp_path / "steps" / "s32" / "tests"
+    step.mkdir(parents=True)
+    (step / "docker-compose.yaml").write_text(DEALBENCH_NETWORKS)
+    assert parse_bundle(tmp_path).qualified_name == "fixture/compose"
+    (step / "docker-compose.yaml").write_text(PRIVILEGED_VERIFIER)
+    with pytest.raises(TaskComposeRefused, match="steps/s32/tests/docker-compose"):
         parse_bundle(tmp_path)
 
 

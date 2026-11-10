@@ -73,6 +73,31 @@ def test_a_cli_with_its_own_levels_needs_one_for_any_model(agent: str) -> None:
         _native(agent, efforts=(), kwargs={})
 
 
+@pytest.mark.parametrize(
+    ("agents", "models", "advice"),
+    [
+        (["claude-code"], ["model-a"], "pick one of the levels it lists"),
+        (["claude-code"], ["model-a", "model-b"], "split the launch"),
+        (["claude-code", "goose"], ["model-a"], "split the launch"),
+    ],
+)
+def test_a_launch_that_cannot_carry_a_level_is_told_to_split(
+    agents: list[str], models: list[str], advice: str
+) -> None:
+    """Launch options fit one agent and one model, so a wider launch cannot name one."""
+    served = SimpleNamespace(models=[_model(name, []) for name in models])
+    rows = [provider_row_for_harness(agent) for agent in agents]
+    by_row = {row.id: served for row in rows if row is not None}
+    with pytest.raises(jobs.JobSubmissionRefused, match=advice):
+        jobs._refuse_a_tiered_model_without_effort(
+            _Catalogs(),
+            by_row,
+            agents,
+            models,
+            {},
+        )
+
+
 def test_a_tier_bound_cli_with_a_tierless_model_has_nothing_to_choose() -> None:
     """A model listing no tiers offers no choice when the CLI's levels are its tiers."""
     _native("codex", efforts=(), kwargs={})
@@ -90,6 +115,18 @@ async def test_a_gateway_model_with_tiers_needs_a_level() -> None:
         await jobs._refuse_a_gateway_tier_without_effort(
             catalogs,  # type: ignore[arg-type]
             ["mini-swe-agent"],
+            ROUTED,
+            {},
+        )
+
+
+async def test_a_gateway_launch_of_several_clis_is_told_to_split() -> None:
+    """A gateway launch of several CLIs cannot carry a level either."""
+    catalogs = _Catalogs([_model(ROUTED, ["low", "high"])])
+    with pytest.raises(jobs.JobSubmissionRefused, match="split the launch"):
+        await jobs._refuse_a_gateway_tier_without_effort(
+            catalogs,
+            ["mini-swe-agent", "claude-code"],
             ROUTED,
             {},
         )

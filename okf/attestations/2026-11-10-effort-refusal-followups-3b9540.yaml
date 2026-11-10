@@ -1,0 +1,126 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for 'Harness default', 'pick one of the levels', 'pick one of its tiers', 'reasoning effort', 'reasoning level', 'split the launch', 'one target per', 'launchOptionRefusal', '_refuse_' effort functions and 'direct OpenRouter'; only campaigns.md:57-58 mention reasoning effort (locked on a campaign at start), which this change does not touch. The notes were not re-read in full."
+  details: "run-submission.md now says a launch of several agents, models or targets that needs a level is told to split, and that a gateway effort control is required."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for 'Harness default', 'pick one of the levels', 'pick one of its tiers', 'reasoning effort', 'reasoning level', 'split the launch', 'one target per', 'launchOptionRefusal', '_refuse_' effort functions and 'direct OpenRouter'; only campaigns.md:57-58 mention reasoning effort (locked on a campaign at start), which this change does not touch. The notes were not re-read in full."
+  details: "run-submission.md now says a launch of several agents, models or targets that needs a level is told to split, and that a gateway effort control is required."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for 'Harness default', 'pick one of the levels', 'pick one of its tiers', 'reasoning effort', 'reasoning level', 'split the launch', 'one target per', 'launchOptionRefusal', '_refuse_' effort functions and 'direct OpenRouter'; only campaigns.md:57-58 mention reasoning effort (locked on a campaign at start), which this change does not touch. The notes were not re-read in full."
+  details: "run-submission.md now says a launch of several agents, models or targets that needs a level is told to split, and that a gateway effort control is required."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for 'Harness default', 'pick one of the levels', 'pick one of its tiers', 'reasoning effort', 'reasoning level', 'split the launch', 'one target per', 'launchOptionRefusal', '_refuse_' effort functions and 'direct OpenRouter'; only campaigns.md:57-58 mention reasoning effort (locked on a campaign at start), which this change does not touch. The notes were not re-read in full."
+  details: "run-submission.md now says a launch of several agents, models or targets that needs a level is told to split, and that a gateway effort control is required."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:02Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because run-submission.md changed. Searched each note for 'Harness default', 'pick one of the levels', 'pick one of its tiers', 'reasoning effort', 'reasoning level', 'split the launch', 'one target per', 'launchOptionRefusal', '_refuse_' effort functions and 'direct OpenRouter'; only campaigns.md:57-58 mention reasoning effort (locked on a campaign at start), which this change does not touch. The notes were not re-read in full."
+  details: "run-submission.md now says a launch of several agents, models or targets that needs a level is told to split, and that a gateway effort control is required."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T14:59:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/tests/test_jobs_api.py changed; the change adds a two-target direct OpenRouter order to test_a_direct_target_on_a_model_with_tiers_needs_a_level and nothing about sign-in. Searched the note for 'direct OpenRouter', 'reasoning effort' and 'one target per' (no matches). Not re-read in full."
+  details: "One test gained an assertion on the direct-route refusal text."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:28:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/tests/test_credentials.py changed: nine launch payloads now name a reasoning level (agent_options reasoning_effort high), which the 2026-11-09 level rule requires; no credential selection, retry or vaulting assertion changed. Searched both note bodies for 'reasoning effort', 'reasoning level', 'agent_options', 'reasoning_effort' and 'needs a reasoning' (no matches). Not re-read in full."
+  details: "Test payloads name a level; credential rules unchanged."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:28:06Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because services/api/tests/test_credentials.py changed: nine launch payloads now name a reasoning level (agent_options reasoning_effort high), which the 2026-11-09 level rule requires; no credential selection, retry or vaulting assertion changed. Searched both note bodies for 'reasoning effort', 'reasoning level', 'agent_options', 'reasoning_effort' and 'needs a reasoning' (no matches). Not re-read in full."
+  details: "Test payloads name a level; credential rules unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:43:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:43:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:43:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:43:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:43:03Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md gained one sentence (the launcher sends a tier-bound CLI on a direct OpenRouter target to the gateway). Searched each note body for 'direct OpenRouter', 'launchOptionRefusal' and 'through the gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: the launcher's direct OpenRouter advice."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/effort-refusal-followups"
+  at: "2026-11-10T15:53:04Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named again because run-submission.md's 2026-09-14 effort paragraph now says a gateway launch that can pass a level and lists a tier must name one, and only one with nothing to choose freezes the catalog's reasoning. Searched each note body for '_with_catalog_reasoning', 'gateway launch', \"catalog row's reasoning\" and '_refuse_a_gateway' (0 matches). Not re-read in full."
+  details: "run-submission.md: which gateway launches fall back to the catalog's reasoning."

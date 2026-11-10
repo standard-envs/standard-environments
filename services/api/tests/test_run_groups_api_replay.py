@@ -2601,6 +2601,7 @@ async def test_run_group_target_read_projects_judge_selectors(
             "run": {
                 "agents": ["codex"],
                 "models": ["openai/gpt-5.4-mini"],
+                "agent_options": {"reasoning_effort": "high"},
                 "sandbox": {"provider": "docker"},
                 "env": {"REWARDKIT_JUDGE": "codex"},
                 "judge_credential_id": judge_credential.json()["credential_id"],

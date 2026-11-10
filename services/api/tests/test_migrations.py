@@ -3225,6 +3225,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
       whole to the next analysis; state, scope and tasks stay relational.
     * `analysis_events.verdict` is what a plugin's intake returned for one event, staged
       whole as the run's input; its shape is the plugin's, and the key stays relational.
+    * `analysis_events.outcome` is what a plugin's after step returned for the run, read
+      whole by the next intake; the issue it settles stays relational.
     """
     offenders = list(
         await session.execute(
@@ -3244,6 +3246,8 @@ async def test_category_b_tables_have_no_jsonb(session) -> None:
     # Studio options are a validated upstream request, stored and replayed whole;
     # SQL never queries its fields. Observed facts remain typed columns.
     assert sorted(offenders) == [
+        # A run's outcome is read whole by the next intake for its issue.
+        ("analysis_events", "outcome"),
         # An event's intake verdict is read whole as the run's input.
         ("analysis_events", "verdict"),
         # Derived Analyze board parts are read whole; SQL reads the relational board

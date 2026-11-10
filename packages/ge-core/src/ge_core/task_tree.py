@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -618,9 +619,10 @@ async def load_manifest_tree(
     )
     if expand is not None:
         requested = set(files)
-        # A named step Compose file can itself name a Dockerfile to fetch.
+        # A named step Compose file can itself name a Dockerfile to fetch. Expansion
+        # parses Compose (seconds for 256 steps), so it runs in a worker thread.
         for _ in range(2):
-            named = expand(files) - requested
+            named = await asyncio.to_thread(expand, files) - requested
             if not named:
                 break
             requested.update(named)

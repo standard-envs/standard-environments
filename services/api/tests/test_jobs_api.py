@@ -7922,7 +7922,22 @@ async def test_a_direct_target_on_a_model_with_tiers_needs_a_level(
     )
     assert refused.status_code == 409, refused.text
     assert "a direct OpenRouter target cannot carry one" in refused.text
+    assert "one target per job" not in refused.text
     assert len(gateway.finished) == 1
+
+    several = await client.post(
+        "/jobs",
+        json={
+            **body,
+            "targets": [
+                {"harness": "codex", "provider_model_id": "openai/gpt-5.4"},
+                {"harness": "codex", "provider_model_id": "openai/gpt-4.1"},
+            ],
+        },
+        headers=as_user("dev-contributor"),
+    )
+    assert several.status_code == 409, several.text
+    assert "through the gateway, one target per job" in several.text
 
     tierless = await client.post(
         "/jobs",
