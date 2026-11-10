@@ -11,8 +11,8 @@ import pytest
 from ge_gateway_runtime.main import (
     _ALLOWED_EXACT,
     _NAMED_ROUTE,
+    _REASONING_LEVELS,
     _SE_KEY_PREFIX,
-    _EntryNamer,
     _se_key_digest,
     _stream_and_close,
     create_app,
@@ -22,8 +22,8 @@ from ge_gateway_runtime.main import (
 from ge_core.models.saved_key_routes import (
     SAVED_KEY_NAME_PATTERN,
     SE_KEY_PREFIX,
+    URL_REASONING_LEVELS,
     se_key_bearer,
-    se_key_scope,
 )
 
 
@@ -723,7 +723,6 @@ async def test_compressed_upstream_response_is_decoded_when_encoding_is_filtered
 
 SE_KEY = "ge-sk-0123456789ab.secret-part-of-the-key"
 NAME = "anthro_4"
-ENTRY = f"ge-se-{se_key_scope(SE_KEY)}/{NAME}/"
 
 
 class _RecordingClient:
@@ -770,12 +769,17 @@ def _bearer(key: str = SE_KEY) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
+def _named(request: httpx.Request) -> dict[str, str]:
+    """The saved-key headers the facade added to one forwarded request."""
+    return {k: v for k, v in request.headers.items() if k.startswith("x-ge-")}
+
+
 def test_facade_and_core_derive_the_same_values() -> None:
     """The facade has its own copies so it needs no ge-core; this pins them together."""
     assert _SE_KEY_PREFIX == SE_KEY_PREFIX
-    assert _se_key_digest("scope", SE_KEY)[:32] == se_key_scope(SE_KEY)
     assert f"sk-ge-se-{_se_key_digest('bearer', SE_KEY)}" == se_key_bearer(SE_KEY)
     assert _NAMED_ROUTE.pattern == f"/k/({SAVED_KEY_NAME_PATTERN[1:-1]})(/.*)"
+    assert frozenset(URL_REASONING_LEVELS) == _REASONING_LEVELS
 
 
 @pytest.mark.asyncio
@@ -783,11 +787,12 @@ def test_facade_and_core_derive_the_same_values() -> None:
     "path",
     sorted(path for path, methods in _ALLOWED_EXACT.items() if "POST" in methods),
 )
-async def test_an_se_key_names_its_entry_on_every_model_carrying_route(
+async def test_an_se_key_names_its_saved_key_and_leaves_the_body_alone(
     path: str,
 ) -> None:
-    """The caller writes a real model name; the gateway sees the entry-qualified one."""
+    """The name rides a header on every route; the body reaches LiteLLM as sent."""
     seen: list[httpx.Request] = []
+    body = b'{"model": "claude-opus-5-5", "messages": [], "stream": true}'
 
     async def handler(request: httpx.Request) -> httpx.Response:
         """Keep the forwarded request."""
@@ -795,21 +800,122 @@ async def test_an_se_key_names_its_entry_on_every_model_carrying_route(
         return httpx.Response(200, stream=ByteStream(b"{}"))
 
     response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}{path}",
-        headers=_bearer(),
-        json={"model": "claude-opus-5-5", "messages": [], "stream": True},
+        handler, method="POST", url=f"/k/{NAME}{path}", headers=_bearer(), content=body
     )
 
     assert response.status_code == 200
-    assert json.loads(seen[0].content) == {
-        "model": f"{ENTRY}claude-opus-5-5",
-        "messages": [],
-        "stream": True,
-    }
+    assert seen[0].content == body
     assert seen[0].url.path == path
+    assert _named(seen[0]) == {"x-ge-saved-key": NAME}
     assert seen[0].headers["authorization"] == f"Bearer {se_key_bearer(SE_KEY)}"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "route", "model", "level"),
+    [
+        (
+            f"/k/{NAME}/claude-opus-5-5/high/v1/messages",
+            "/v1/messages",
+            "claude-opus-5-5",
+            "high",
+        ),
+        (
+            f"/k/{NAME}/anthropic/claude-opus-5-5/v1/chat/completions",
+            "/v1/chat/completions",
+            "anthropic/claude-opus-5-5",
+            None,
+        ),
+        (f"/k/{NAME}/xhigh/v1/responses", "/v1/responses", None, "xhigh"),
+        (
+            f"/k/{NAME}/gpt-6-luna/chat/completions",
+            "/chat/completions",
+            "gpt-6-luna",
+            None,
+        ),
+        (
+            f"/k/{NAME}/deepseek/deepseek-v4:free/max/v1/chat/completions",
+            "/v1/chat/completions",
+            "deepseek/deepseek-v4:free",
+            "max",
+        ),
+    ],
+)
+async def test_the_address_may_name_the_model_and_reasoning_level(
+    url: str, route: str, model: str | None, level: str | None
+) -> None:
+    """Q6 (2026-11-10): judges and agents that cannot set them pick both in the URL."""
+    seen: list[httpx.Request] = []
+    body = b'{"model": "from-the-body"}'
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        seen.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    await _facade(handler, method="POST", url=url, headers=_bearer(), content=body)
+
+    expected = {"x-ge-saved-key": NAME}
+    if model:
+        expected["x-ge-model"] = model
+    if level:
+        expected["x-ge-reasoning"] = level
+    assert seen[0].url.path == route
+    assert _named(seen[0]) == expected
+    assert seen[0].content == body
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "url",
+    [
+        f"/k/{NAME}/claude opus/v1/messages",
+        f"/k/{NAME}/-leading-dash/v1/messages",
+        f"/k/{NAME}/a//b/v1/messages",
+        f"/k/{NAME}/claude/v1/unknown",
+    ],
+)
+async def test_an_address_outside_the_rule_is_not_found(url: str) -> None:
+    """Only model names a provider could list, and only routes LiteLLM serves, pass."""
+    calls: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep any call that got through."""
+        calls.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    response = await _facade(
+        handler, method="POST", url=url, headers=_bearer(), json={"model": "m"}
+    )
+
+    assert response.status_code == 404
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_a_caller_cannot_name_a_saved_key_by_header() -> None:
+    """Only the facade writes these headers, from the address; a sent one is dropped."""
+    seen: list[httpx.Request] = []
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        """Keep the forwarded request."""
+        seen.append(request)
+        return httpx.Response(200, stream=ByteStream(b"{}"))
+
+    await _facade(
+        handler,
+        method="POST",
+        url="/v1/chat/completions",
+        headers={
+            **_bearer("job-virtual-key"),
+            "x-ge-saved-key": "someone_else",
+            "x-ge-model": "m",
+            "x-ge-reasoning": "max",
+        },
+        json={"model": "m"},
+    )
+
+    assert _named(seen[0]) == {}
 
 
 @pytest.mark.asyncio
@@ -830,7 +936,7 @@ async def test_an_se_key_in_x_api_key_is_read_too() -> None:
         json={"model": "anthropic/claude-opus-5-5", "messages": []},
     )
 
-    assert json.loads(seen[0].content)["model"] == f"{ENTRY}anthropic/claude-opus-5-5"
+    assert json.loads(seen[0].content)["model"] == "anthropic/claude-opus-5-5"
     assert seen[0].headers["x-api-key"] == se_key_bearer(SE_KEY)
     assert SE_KEY not in str(seen[0].headers)
 
@@ -843,7 +949,7 @@ async def test_other_keys_are_untouched_and_their_bodies_still_stream() -> None:
     async def handler(request: httpx.Request) -> httpx.Response:
         """Keep the forwarded request."""
         calls.append(request)
-        return httpx.Response(200, stream=ByteStream(f"{ENTRY}x".encode()))
+        return httpx.Response(200, stream=ByteStream(b"answer"))
 
     async def identity() -> str:
         """The Cloud Run identity token the facade attaches."""
@@ -866,7 +972,7 @@ async def test_other_keys_are_untouched_and_their_bodies_still_stream() -> None:
 
     assert not isinstance(upstream.content, bytes)
     assert calls[0].content == body
-    assert response.content == f"{ENTRY}x".encode()
+    assert response.content == b"answer"
 
 
 @pytest.mark.asyncio
@@ -913,190 +1019,50 @@ async def test_an_se_keys_body_goes_on_before_it_has_all_arrived() -> None:
 
     assert response.status_code == 200
     assert pulled_at_send is not None and pulled_at_send < len(pieces)
-    assert forwarded == b"".join(pieces).replace(b'"m"', f'"{ENTRY}m"'.encode())
-
-
-@pytest.mark.parametrize(
-    ("body", "named"),
-    [
-        (b'{"model":"m"}', b'{"model":"ENTRYm"}'),
-        (
-            b' \n{ "stream" : true ,\t"model" : "m" }',
-            b' \n{ "stream" : true ,\t"model" : "ENTRYm" }',
-        ),
-        (
-            b'{"a":{"model":"no"},"b":["model",":"],"model":"m"}',
-            b'{"a":{"model":"no"},"b":["model",":"],"model":"ENTRYm"}',
-        ),
-        (
-            b'{"a":"\\"model\\":\\"no\\"","model":"m"}',
-            b'{"a":"\\"model\\":\\"no\\"","model":"ENTRYm"}',
-        ),
-        (
-            b'{"modelx":"no","mod":"no","model":"m"}',
-            b'{"modelx":"no","mod":"no","model":"ENTRYm"}',
-        ),
-        (b'{"model":"m","model":"second"}', b'{"model":"ENTRYm","model":"second"}'),
-        (b'{"a":"model","b":"m"}', b'{"a":"model","b":"m"}'),
-        (b'{"mod\\u0065l":"no"}', b'{"mod\\u0065l":"no"}'),
-        (b'{"model":null,"b":"m"}', b'{"model":null,"b":"m"}'),
-        (b'{"a":{}}  {"model":"no"}', b'{"a":{}}  {"model":"no"}'),
-    ],
-)
-def test_the_top_level_model_is_named_wherever_the_body_is_cut(
-    body: bytes, named: bytes
-) -> None:
-    """Chunks end anywhere on the wire, so every cut must give the same bytes."""
-    expected = named.replace(b"ENTRY", ENTRY.encode())
-    for cut in range(len(body) + 1):
-        namer = _EntryNamer(ENTRY)
-        assert namer.feed(body[:cut]) + namer.feed(body[cut:]) == expected, cut
-    namer = _EntryNamer(ENTRY)
-    assert b"".join(namer.feed(body[i : i + 1]) for i in range(len(body))) == expected
+    assert forwarded == b"".join(pieces)
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "body",
-    [
-        b"not json at all",
-        b"\xff\xfe binary",
-        b'["model", "x"]',
-        b'{"messages": []}',
-        b'{"model": 7}',
-        gzip.compress(b'{"model": "x"}'),
-    ],
-)
-async def test_a_body_with_no_model_to_name_goes_as_sent(body: bytes) -> None:
-    """LiteLLM refuses it under the key's allowlist; the facade decides nothing."""
+async def test_an_se_keys_response_goes_back_as_sent() -> None:
+    """LiteLLM answers with the caller's own model name, so nothing is rewritten."""
+    answer = b'data: {"model":"claude-opus-5-5"}\n\n'
+
+    async def handler(_request: httpx.Request) -> httpx.Response:
+        """Stream the answer in two pieces."""
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            stream=ByteStream(answer[:9], answer[9:]),
+        )
+
+    response = await _facade(
+        handler,
+        method="POST",
+        url=f"/k/{NAME}/v1/responses",
+        headers=_bearer(),
+        json={"model": "claude-opus-5-5", "stream": True},
+    )
+
+    assert response.content == answer
+
+
+@pytest.mark.asyncio
+async def test_a_model_list_call_carries_the_name_too() -> None:
+    """`GET /v1/models` has no body; the hook still sees which saved key it is for."""
     seen: list[httpx.Request] = []
 
     async def handler(request: httpx.Request) -> httpx.Response:
         """Keep the forwarded request."""
         seen.append(request)
-        return httpx.Response(403, stream=ByteStream(b"{}"))
-
-    response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}/v1/chat/completions",
-        headers=_bearer(),
-        content=body,
-    )
-
-    assert response.status_code == 403
-    assert seen[0].content == body
-
-
-@pytest.mark.asyncio
-async def test_an_se_keys_response_shows_only_real_model_names() -> None:
-    """LiteLLM echoes the entry-qualified name; the caller never sees it."""
-
-    async def handler(_request: httpx.Request) -> httpx.Response:
-        """Echo the name as LiteLLM does."""
-        return httpx.Response(
-            200,
-            headers={"content-type": "application/json"},
-            stream=ByteStream(f'{{"model":"{ENTRY}claude-opus-5-5"}}'.encode()),
-        )
-
-    response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}/v1/chat/completions",
-        headers=_bearer(),
-        json={"model": "claude-opus-5-5"},
-    )
-
-    assert response.json() == {"model": "claude-opus-5-5"}
-
-
-@pytest.mark.asyncio
-async def test_a_refusal_shows_only_real_model_names_too() -> None:
-    """An allowlist refusal quotes the entry name, which means nothing to the caller."""
-
-    async def handler(_request: httpx.Request) -> httpx.Response:
-        """Refuse as LiteLLM does, quoting the key's allowed models."""
-        return httpx.Response(
-            403, stream=ByteStream(f"key may only call ['{ENTRY}*']".encode())
-        )
-
-    response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}/v1/chat/completions",
-        headers=_bearer(),
-        json={"model": "x"},
-    )
-
-    assert response.status_code == 403
-    assert ENTRY not in response.text
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("split", range(1, len(ENTRY)))
-async def test_a_name_split_across_stream_chunks_is_still_removed(split: int) -> None:
-    """Chunks fall anywhere, including inside the prefix."""
-    whole = f'data: {{"model":"{ENTRY}gpt-6"}}\n\n'.encode()
-    start = whole.index(ENTRY.encode()) + split
-
-    async def handler(_request: httpx.Request) -> httpx.Response:
-        """Stream the event in two pieces cut inside the prefix."""
-        return httpx.Response(
-            200,
-            headers={"content-type": "text/event-stream"},
-            stream=ByteStream(whole[:start], whole[start:]),
-        )
-
-    response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}/v1/responses",
-        headers=_bearer(),
-        json={"model": "gpt-6", "stream": True},
-    )
-
-    assert response.content == b'data: {"model":"gpt-6"}\n\n'
-
-
-@pytest.mark.asyncio
-async def test_a_stream_ending_on_a_partial_prefix_keeps_those_bytes() -> None:
-    """Text that only looks like the start of the prefix is not lost."""
-    tail = ENTRY[:5].encode()
-
-    async def handler(_request: httpx.Request) -> httpx.Response:
-        """End the stream on the first few bytes of the prefix."""
-        return httpx.Response(200, stream=ByteStream(b"answer ", tail))
-
-    response = await _facade(
-        handler,
-        method="POST",
-        url=f"/k/{NAME}/v1/responses",
-        headers=_bearer(),
-        json={"model": "gpt-6"},
-    )
-
-    assert response.content == b"answer " + tail
-
-
-@pytest.mark.asyncio
-async def test_a_model_list_call_is_not_read_but_its_names_are_cleaned() -> None:
-    """`GET /v1/models` has no body to name an entry in."""
-    seen: list[httpx.Request] = []
-
-    async def handler(request: httpx.Request) -> httpx.Response:
-        """List one model under the entry, as LiteLLM does."""
-        seen.append(request)
-        return httpx.Response(
-            200, stream=ByteStream(f'{{"data":[{{"id":"{ENTRY}gpt-6"}}]}}'.encode())
-        )
+        return httpx.Response(200, stream=ByteStream(b'{"data":[]}'))
 
     response = await _facade(
         handler, method="GET", url=f"/k/{NAME}/v1/models", headers=_bearer()
     )
 
     assert seen[0].content == b""
-    assert response.json() == {"data": [{"id": "gpt-6"}]}
+    assert _named(seen[0]) == {"x-ge-saved-key": NAME}
+    assert response.json() == {"data": []}
 
 
 @pytest.mark.asyncio

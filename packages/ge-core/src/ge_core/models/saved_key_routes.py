@@ -20,6 +20,7 @@ __all__ = [
     "SAVED_KEY_NAME_PATTERN",
     "SE_KEY_NAMESPACE",
     "SE_KEY_PREFIX",
+    "URL_REASONING_LEVELS",
     "SavedKeyRoute",
     "saved_key_name",
     "saved_key_providers",
@@ -40,6 +41,10 @@ SE_KEY_NAMESPACE = "ge-se-"
 
 #: What a saved key's name may hold, because the name is the `/k/<name>` URL part.
 SAVED_KEY_NAME_PATTERN = r"^[a-z0-9_]+$"
+
+#: Reasoning levels `/k/<name>/[<model>/]<level>/...` may name; LiteLLM maps the one
+#: `reasoning_effort` field to each provider's own (probe 2026-11-10).
+URL_REASONING_LEVELS = ("none", "minimal", "low", "medium", "high", "xhigh", "max")
 
 
 def saved_key_name(text: str) -> str:
