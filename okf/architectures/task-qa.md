@@ -227,9 +227,12 @@ collapsed, so opening it never inherits another tab's height, and its masthead b
 one slim line (`WorkspaceHeader compact`). Show details there stores natural height.
 Public benchmarks have no equivalent repository-details panel or Task QA tab, so this
 resize control is private-only.
-The conversation is one terminal-style screen in the mono family on the app's theme tokens,
-so it follows light and dark. A user message is a `>` prompt line and its answer is indented
-to the same column. Task QA and the Benchmark builder share this view.
+The conversation is one terminal window in the mono family on the app's theme tokens,
+so it follows light and dark. It has a 1px border with 12px corners, sits 12px inside its
+pane, has a screen one step darker than the page in dark mode, and has a title bar naming the
+plugin and the conversation (`TerminalTitle` in `conversation.tsx`). The start view before a conversation exists is the
+same window. A user message is a `>` prompt line and its answer is indented to the same
+column. Task QA and the Benchmark builder share this view.
 The transcript is one centered column between the header and the composer. Each answer
 keeps its sources in a collapsed `Sources · N` disclosure with its feedback buttons, so
 evidence reads per message rather than as a summary above the chat. Revision cards and

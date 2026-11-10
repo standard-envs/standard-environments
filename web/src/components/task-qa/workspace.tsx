@@ -6,7 +6,7 @@ import { qaRequest, qaContextRequest, type QaContext, type QaIssueStart, type Qa
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { useIdentity } from "@/lib/identity";
-import { Conversation, useConversationLayout } from "./conversation";
+import { Conversation, TerminalTitle, useConversationLayout } from "./conversation";
 import { conversationOptions } from "./conversation-title";
 import styles from "./conversation.module.css";
 import type { TaskQaProps } from "./types";
@@ -381,7 +381,9 @@ export function TaskQaWorkspace({
               plugin={plugin}
             />
           ) : (
-            <div className={`${styles.startView} mx-auto w-full max-w-3xl space-y-4 p-6`}>
+            <div className={`${styles.terminal} ${styles.window} ${styles.startWindow}`}>
+              <TerminalTitle title={title} />
+              <div className="space-y-4 p-6">
               <h2 className="font-semibold">
                 {plugin?.heading ?? "Understand a task. Test a better prompt."}
               </h2>
@@ -421,6 +423,7 @@ export function TaskQaWorkspace({
               >
                 Start conversation
               </button>
+              </div>
             </div>
           )}
         </aside>
