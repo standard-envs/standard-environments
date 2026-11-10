@@ -958,12 +958,14 @@ asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key w
 state (a rename blanks the old name and commits the new one before the value lands under it, so a
 rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
 it wrote; a revoke blanks it), then reads it again and writes again while it moved, up to three
-times, with no lock: a later edit has its own ask. A write that fails after another settle moved the
-name on blanks its own name, since no later settle knows it; a lock was tried and dropped, as its
-waiters held pool connections the holder needed.
+times, with no lock: a later edit has its own ask. A write that fails, and the last write of a settle
+that ran out of rounds, is left blank, since either may land after a newer settle that nothing
+repeats; the next call then asks the API again. A lock was tried and dropped, as its waiters held
+pool connections the holder needed.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
 the key no longer works; a revoke that lands while the key is being made may be settled before the
-key exists, so the grant's own re-check reopens the row and writes the ask.
+key exists, so the grant's own re-check reopens the row and writes the ask; a key deleted meanwhile
+took its row with it, so the re-check writes the ask alone.
 
 **Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
 among one person's live rows; two people can use the same name, and a revoked key's name can be used

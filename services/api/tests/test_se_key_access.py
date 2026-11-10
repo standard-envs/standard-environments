@@ -474,11 +474,52 @@ async def test_a_settle_overtaken_by_another_blanks_the_name_it_wrote(
     assert gateway.held() == {_name("third")}
 
 
-async def test_a_first_use_that_loses_its_reply_leaves_no_old_name_live(
-    engine, tmp_path
+async def test_a_settle_that_runs_out_of_rounds_leaves_no_stale_name_live(
+    client, session, users, gateway, api_app
 ):
-    """A first use's write lands after a rename's settle, loses its reply, and is
-    blanked by the first use itself, since no later settle knows the old name."""
+    """Every write is overtaken by a rename and the last by another settle too; the
+    settle blanks its last write, since nothing re-reads it."""
+    saved = await _saved_id(client, label="first")
+    await _first_use(client, "first")
+    await client.patch(
+        f"{SAVED}/{saved}", json={"label": "second"}, headers=as_user(OWNER)
+    )
+    secrets = api_app.state.services.secrets
+    renames = iter(["third", "fourth", "fifth"])
+
+    async def renamed_before_it_lands() -> None:
+        """Rename once more; before the last write, another settle also finishes."""
+        label = next(renames)
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == saved)
+            .values(label=label)
+        )
+        await session.commit()
+        if label == "fifth":
+            await settle_saved_key(session, gateway, secrets, saved, byok_enabled=True)
+        else:
+            gateway.before["hold"] = renamed_before_it_lands
+
+    gateway.before["hold"] = renamed_before_it_lands
+    finished = await settle_saved_key(
+        session, gateway, secrets, saved, byok_enabled=True
+    )
+
+    assert not finished
+    assert gateway.held() == {_name("fifth")}
+
+
+@pytest.mark.parametrize(
+    ("edit", "live_after"),
+    [({"label": "new"}, {"new"}), ({"revoked_at": datetime.now(UTC)}, set())],
+    ids=["rename", "revoke"],
+)
+async def test_a_first_use_that_loses_its_reply_leaves_no_stale_value_live(
+    engine, tmp_path, edit, live_after
+):
+    """A first use's write lands after an edit's settle and loses its reply; the
+    first use blanks it, since no later settle knows that write landed."""
     factory = async_sessionmaker(engine, expire_on_commit=False)
     gateway = _Gateway()
     user_id = f"settle-race-{uuid4()}"
@@ -503,13 +544,13 @@ async def test_a_first_use_that_loses_its_reply_leaves_no_old_name_live(
         """The first use's write has landed; its answer never comes back."""
         raise LiteLlmProxyError("the reply was lost")
 
-    async def renamed_and_settled_while_writing() -> None:
-        """A rename to new and the worker's settle finish before this write lands."""
+    async def edited_and_settled_while_writing() -> None:
+        """The edit and the worker's settle finish before this write lands."""
         async with factory() as editor:
             await editor.execute(
                 sa.update(UserCredential)
                 .where(UserCredential.credential_id == saved)
-                .values(label="new")
+                .values(**edit)
             )
             await editor.commit()
         async with factory() as worker:
@@ -517,14 +558,14 @@ async def test_a_first_use_that_loses_its_reply_leaves_no_old_name_live(
         gateway.during["hold"] = lost_reply
 
     try:
-        gateway.before["hold"] = renamed_and_settled_while_writing
+        gateway.before["hold"] = edited_and_settled_while_writing
         async with factory() as first_use:
             with pytest.raises(LiteLlmProxyError):
                 await hold_on_first_use(
                     first_use, gateway, store, user_id=user_id, name="old"
                 )
 
-        assert gateway.held() == {_name("new", user_id)}
+        assert gateway.held() == {_name(name, user_id) for name in live_after}
     finally:
         async with engine.begin() as connection:
             for table, column in (
@@ -555,7 +596,7 @@ async def test_revoking_a_held_key_blanks_it(client, session, users, gateway, ap
 async def test_a_failed_sync_keeps_its_ask_for_the_retry(
     client, session, users, gateway, api_app
 ):
-    """An unreachable gateway leaves the ask, and the next pass finishes it."""
+    """A failed write leaves its name blank and the ask, and the next pass finishes."""
     saved = await _saved_id(client)
     await _first_use(client, "anthro_4")
     gateway.calls.clear()
@@ -565,11 +606,15 @@ async def test_a_failed_sync_keeps_its_ask_for_the_retry(
     gateway.failing.add("hold")
 
     assert await _drain(session, gateway, api_app) == (True, True)
+    assert gateway.calls == [("retire", _name("anthro_4"))]
     assert await _asks(session) == [("saved_key", str(saved))]
 
     gateway.failing.clear()
     assert await _drain(session, gateway, api_app) == (True, False)
-    assert gateway.calls == [("hold", _name("anthro_4"), saved, NEW_KEY)]
+    assert gateway.calls == [
+        ("retire", _name("anthro_4")),
+        ("hold", _name("anthro_4"), saved, NEW_KEY),
+    ]
     assert await _asks(session) == []
 
 
@@ -716,6 +761,27 @@ async def test_a_revoke_during_the_mint_is_still_stopped(
     assert gateway.named("revoke_se_key") == [
         ("revoke_se_key", prefix, gateway.gateway_id)
     ]
+
+
+async def test_a_key_deleted_during_the_mint_is_still_stopped(
+    client, session, users, gateway, api_app
+):
+    """The worker may stop it before LiteLLM has it, and no row is left to reopen."""
+
+    async def deleted_and_stopped_first() -> None:
+        """Delete the just-issued key, and settle its stop, before the mint lands."""
+        await session.execute(sa.delete(ApiKey).where(ApiKey.user_id == OWNER))
+        await session.commit()
+        await _drain(session, gateway, api_app)
+
+    gateway.before["mint"] = deleted_and_stopped_first
+
+    made = await _se_key(client)
+    prefix = made["api_key"]["prefix"]
+    await _drain(session, gateway, api_app)
+
+    last = [call for call in gateway.calls if call[0] in {"mint", "revoke_se_key"}][-1]
+    assert last == ("revoke_se_key", prefix, gateway.gateway_id)
 
 
 async def test_a_mint_whose_answer_was_lost_is_still_stopped_on_revoke(

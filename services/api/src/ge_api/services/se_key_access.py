@@ -146,8 +146,10 @@ async def grant_se_key(
     # A revoke during the mint may be settled before the key exists, so ask again.
     try:
         access = await session.get(SeKeyAccess, prefix, populate_existing=True)
-        if access is not None and not await _still_works(session, access):
-            access.released_at = None
+        # A key deleted meanwhile took its row with it; its stop may predate the mint.
+        if access is None or not await _still_works(session, access):
+            if access is not None:
+                access.released_at = None
             session.add(
                 GatewaySyncAsk(
                     kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
@@ -209,18 +211,12 @@ async def _apply(
     try:
         await lifecycle.hold_saved_key(credential_name, route, SecretStr(secret))
     except Exception:
-        # A write whose reply was lost may land after another settle moved the name on
-        # and blanked it, so this settle blanks the name itself (review 2026-11-10); a
-        # lock would hold pool connections on the first-use path and still not order a
-        # write LiteLLM applies after a timeout.
-        recorded = await session.scalar(
-            sa.select(GatewayKeyCredential.synced_name).where(
-                GatewayKeyCredential.credential_id == credential.credential_id
-            )
-        )
-        if recorded != name:
-            with suppress(Exception):
-                await lifecycle.retire_saved_key(credential_name)
+        # A write that lost its reply may land after a newer edit's settle, with nothing
+        # left to blank it, so a failed write leaves its name blank for the next call to
+        # ask the API (review 2026-11-10); a lock held pool connections its holder
+        # needed, and no lock orders a write LiteLLM applies after a timeout.
+        with suppress(Exception):
+            await lifecycle.retire_saved_key(credential_name)
         raise
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
@@ -263,6 +259,11 @@ async def settle_saved_key(
         await _apply(session, lifecycle, store, credential, held, wrote)
         await session.commit()
         applied = state
+        last = saved_key_credential_name(credential.user_id, state[0])
+    # Edits kept landing, so the last write may have landed after a newer settle that
+    # nothing re-reads; it is left blank for the next call to ask the API.
+    with suppress(Exception):
+        await lifecycle.retire_saved_key(last)
     return False
 
 
