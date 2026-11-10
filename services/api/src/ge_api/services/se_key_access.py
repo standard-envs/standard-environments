@@ -87,16 +87,12 @@ async def _still_works(session: AsyncSession, access: SeKeyAccess) -> bool:
 async def stop_se_key(
     session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
-    token_id: str,
+    prefix: str,
     gateway_id: str | None,
 ) -> None:
-    """Revoke an SE key's LiteLLM key once the key no longer works, and commit; a
-    deleted row is stopped from the token its ask carried."""
-    access = await session.scalar(
-        sa.select(SeKeyAccess)
-        .where(SeKeyAccess.token_id == token_id)
-        .execution_options(populate_existing=True)
-    )
+    """Revoke an SE key's LiteLLM key by alias once the key no longer works, and
+    commit; a deleted row is stopped on the gateway its ask carried."""
+    access = await session.get(SeKeyAccess, prefix, populate_existing=True)
     if access is not None:
         if access.released_at is not None or await _still_works(session, access):
             return
@@ -104,7 +100,7 @@ async def stop_se_key(
     # A gateway dropped from the retired list has no client here, so only shutting that
     # gateway down stops its keys; an unreleased row would retry an ask nothing serves.
     if gateway_id is not None and gateway_id in lifecycle.gateway_ids:
-        await lifecycle.revoke_gateway_key(token_id, gateway_id=gateway_id)
+        await lifecycle.revoke_se_key(prefix, gateway_id=gateway_id)
     if access is not None:
         access.released_at = datetime.now(UTC)
     await session.commit()
@@ -120,46 +116,42 @@ async def grant_se_key(
     expires_in_days: int | None,
     byok_enabled: bool,
 ) -> bool:
-    """Mint a just-issued SE key's LiteLLM key while its text exists; False leaves it
-    API-only. A revoke that lands before its row commits is caught by the re-check."""
+    """Mint a just-issued SE key's LiteLLM key while its text exists; False when the
+    mint failed, though a key LiteLLM made unseen is still revoked with the SE key."""
     if lifecycle is None or not byok_enabled:
         return False
+    # The row commits before the mint, so a key whose answer was lost is on record.
+    session.add(
+        SeKeyAccess(prefix=prefix, user_id=user_id, gateway_id=lifecycle.gateway_id)
+    )
     try:
-        token_id = await lifecycle.mint_se_key(
+        await session.commit()
+    except Exception as exc:  # noqa: BLE001 -- nothing was minted; the key works for the API
+        _log_pending(prefix, exc)
+        await session.rollback()
+        return False
+    try:
+        await lifecycle.mint_se_key(
             prefix=prefix,
             bearer=se_key_bearer(key),
             user_id=user_id,
             days=expires_in_days,
         )
+        minted = True
     except Exception as exc:  # noqa: BLE001 -- the key still works for the API
         _log_pending(prefix, exc)
-        return False
-    session.add(
-        SeKeyAccess(
-            prefix=prefix,
-            user_id=user_id,
-            gateway_id=lifecycle.gateway_id,
-            token_id=token_id,
-        )
-    )
-    try:
-        await session.commit()
-    except Exception as exc:  # noqa: BLE001 -- an unrecorded LiteLLM key must not stay live
-        _log_pending(prefix, exc)
-        await session.rollback()
-        await lifecycle.revoke_gateway_key(token_id, gateway_id=lifecycle.gateway_id)
-        return False
-    # A revoke committing before this row found nothing to ask about; one after has
-    # its own ask. The worker does the revoke, so this request makes no second call.
+        minted = False
+    # A revoke during the mint may be settled before the key exists, so ask again.
     access = await session.get(SeKeyAccess, prefix, populate_existing=True)
     if access is not None and not await _still_works(session, access):
+        access.released_at = None
         session.add(
             GatewaySyncAsk(
-                kind="se_key", subject=token_id, gateway_id=lifecycle.gateway_id
+                kind="se_key", subject=prefix, gateway_id=lifecycle.gateway_id
             )
         )
     await session.commit()
-    return True
+    return minted
 
 
 def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
@@ -169,35 +161,45 @@ def _saved_key_state(credential: UserCredential) -> tuple[str, str, bool]:
 
 
 async def _apply(
+    session: AsyncSession,
     lifecycle: GatewayRouteLifecycle,
     store: SecretStore,
     credential: UserCredential,
     held: GatewayKeyCredential,
+    wrote: str | None,
 ) -> None:
-    """Write this saved key's current state to LiteLLM and record it on *held*."""
+    """Write this saved key's current state to LiteLLM and record it on *held*; a
+    name is recorded before a key lands under it, so a later settle can blank it."""
     name, fingerprint, revoked = _saved_key_state(credential)
     owner = credential.user_id
     old = held.synced_name
+    # Another settle may record a newer name before this one's last write lands, so
+    # this settle blanks the name it wrote last round unless that is still the name.
+    stale = {each for each in (old, wrote) if each is not None and each != name}
+    registered_at = held.registered_at
     now = datetime.now(UTC)
     route = saved_key_route(credential.credential_id, credential.provider)
     if revoked or route is None:
         # A key saved since under this name is held again on its next call, which costs
         # one extra first-use ask when it lands after the revoke commits, before this.
-        for stale in sorted({name} | ({old} if old is not None else set())):
-            await lifecycle.retire_saved_key(saved_key_credential_name(owner, stale))
+        for each in sorted(stale | {name}):
+            await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
         held.retired_at = now
         return
-    secret = await store.get(credential.secret_ref)
+    secret_ref = credential.secret_ref
+    # A key saved since under an old name is held again on its next call.
+    for each in sorted(stale):
+        await lifecycle.retire_saved_key(saved_key_credential_name(owner, each))
+    if old != name:
+        held.synced_name = name
+        await session.commit()
+    secret = await store.get(secret_ref)
     await lifecycle.hold_saved_key(
         saved_key_credential_name(owner, name), route, SecretStr(secret)
     )
-    if old is not None and old != name:
-        # A key saved since under the old name is held again on its next call.
-        await lifecycle.retire_saved_key(saved_key_credential_name(owner, old))
-    held.synced_name = name
     held.synced_fingerprint = fingerprint
     held.gateway_id = lifecycle.gateway_id
-    held.registered_at = held.registered_at or now
+    held.registered_at = registered_at or now
     held.retired_at = None
 
 
@@ -220,6 +222,8 @@ async def settle_saved_key(
             GatewayKeyCredential, credential_id, populate_existing=True
         )
         # Never used on this gateway: it never left the vault, and a first use reads it.
+        # Production lists no retired gateway (review 2026-11-10), so a held row is on
+        # this one; a gateway move must first blank its rows on the gateway it leaves.
         if (
             credential is None
             or held is None
@@ -230,7 +234,8 @@ async def settle_saved_key(
         # With own-key routing off only a revoke reaches the gateway.
         if state == applied or (not byok_enabled and not state[2]):
             return True
-        await _apply(lifecycle, store, credential, held)
+        wrote = applied[0] if applied is not None else None
+        await _apply(session, lifecycle, store, credential, held, wrote)
         await session.commit()
         applied = state
     return False

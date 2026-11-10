@@ -58,7 +58,7 @@ _WAKE = "PERFORM pg_notify('ge_worker_queues', 'queue:gateway-sync');"
 #: An unreleased SE key's LiteLLM key, as a stop ask; `{where}` picks the rows.
 _STOP = (
     "INSERT INTO gateway_sync_asks (kind, subject, gateway_id) "
-    "SELECT 'se_key', a.token_id, a.gateway_id FROM se_key_access a "
+    "SELECT 'se_key', a.prefix, a.gateway_id FROM se_key_access a "
     "WHERE a.released_at IS NULL AND {where};"
 )
 #: (trigger, table, timing and event, row filter, ask) for each write that changes
@@ -104,7 +104,7 @@ _ASKS: tuple[tuple[str, str, str, str, str], ...] = (
         "BEFORE DELETE",
         "OLD.released_at IS NULL",
         "INSERT INTO gateway_sync_asks (kind, subject, gateway_id) "
-        "VALUES ('se_key', OLD.token_id, OLD.gateway_id);",
+        "VALUES ('se_key', OLD.prefix, OLD.gateway_id);",
     ),
 )
 
@@ -166,7 +166,6 @@ def upgrade() -> None:
         sa.Column("prefix", sa.Text(), nullable=False),
         sa.Column("user_id", sa.Text(), nullable=False),
         sa.Column("gateway_id", sa.Text(), nullable=False),
-        sa.Column("token_id", sa.Text(), nullable=False),
         sa.Column("released_at", sa.DateTime(timezone=True), nullable=True),
         sa.ForeignKeyConstraint(
             ["prefix"],
@@ -181,7 +180,6 @@ def upgrade() -> None:
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("prefix", name=op.f("pk_se_key_access")),
-        sa.UniqueConstraint("token_id", name=op.f("uq_se_key_access_token_id")),
     )
     op.create_index(op.f("ix_se_key_access_user_id"), "se_key_access", ["user_id"])
     _rename_live_saved_keys()

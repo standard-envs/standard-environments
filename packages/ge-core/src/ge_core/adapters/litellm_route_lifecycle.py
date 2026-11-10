@@ -154,10 +154,10 @@ class LiteLlmRouteLifecycle:
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> str:
+    ) -> None:
         """Mint the SE key's LiteLLM key; it may name any model because LiteLLM's
         hook serves every call it makes from a saved key or refuses it."""
-        grant = await self._proxy.mint_scoped_key(
+        await self._proxy.mint_scoped_key(
             alias=se_key_alias(prefix),
             models=[],
             max_budget_usd=None,
@@ -165,11 +165,11 @@ class LiteLlmRouteLifecycle:
             metadata={"ge_user_id": user_id, "ge_se_key": prefix},
             key=bearer,
         )
-        return grant.token_id
 
-    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
-        """Revoke a key where it was minted; a missing key is already revoked."""
-        await self._proxy_for(gateway_id).revoke_virtual_key(token_id)
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Revoke an SE key's LiteLLM key by alias, as a job route with no token is
+        released; a missing key is already revoked."""
+        await self._proxy_for(gateway_id).revoke_virtual_key_alias(se_key_alias(prefix))
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime:
         self._validate_route_identity(route)

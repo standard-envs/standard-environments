@@ -20,7 +20,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.db.tables.identity import ApiKey, Identity, IdentityDeletion
-from ge_api.services.se_key_access import drain_sync_asks
+from ge_api.services.se_key_access import drain_sync_asks, settle_saved_key
 from ge_api.testing import as_user
 from ge_core.adapters.litellm_proxy import LiteLlmProxyError
 from ge_core.models.saved_key_routes import saved_key_credential_name, se_key_bearer
@@ -44,7 +44,7 @@ def _name(name: str, user: str = OWNER) -> str:
 
 class _Gateway:
     """Records what the gateway was told, fails on request, and can run a side
-    effect during a hold or mint, as a concurrent edit would land."""
+    effect before or during a hold or mint, as a concurrent edit would land."""
 
     gateway_id = "https://gateway.test"
 
@@ -53,6 +53,7 @@ class _Gateway:
         self.calls: list[tuple] = []
         self.failing: set[str] = set()
         self.during: dict[str, Callable[[], Awaitable[None]]] = {}
+        self.before: dict[str, Callable[[], Awaitable[None]]] = {}
 
     @property
     def gateway_ids(self) -> frozenset[str]:
@@ -61,6 +62,9 @@ class _Gateway:
 
     async def _say(self, *call: object) -> None:
         """Note one call, or fail as an unreachable gateway would."""
+        earlier = self.before.pop(str(call[0]), None)
+        if earlier is not None:
+            await earlier()
         if call[0] in self.failing:
             raise LiteLlmProxyError("LiteLLM was unreachable")
         self.calls.append(call)
@@ -82,14 +86,23 @@ class _Gateway:
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> str:
-        """Note the mint and answer a token id derived from the prefix."""
+    ) -> None:
+        """Note the mint."""
         await self._say("mint", prefix, bearer, user_id, days)
-        return f"token-{prefix}"
 
-    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
-        """Note the revoke and where it went."""
-        await self._say("revoke", token_id, gateway_id)
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Note the revoke by the SE key's alias and where it went."""
+        await self._say("revoke_se_key", prefix, gateway_id)
+
+    def held(self) -> set[str]:
+        """The credential names whose last call left a value in them."""
+        names: set[str] = set()
+        for call in self.calls:
+            if call[0] == "hold":
+                names.add(call[1])
+            elif call[0] == "retire":
+                names.discard(call[1])
+        return names
 
 
 @pytest.fixture
@@ -397,9 +410,57 @@ async def test_renaming_a_held_key_holds_the_new_name_and_blanks_the_old(
     await _drain(session, gateway, api_app)
 
     assert gateway.calls == [
-        ("hold", _name("new_name"), saved, ANTHROPIC_KEY),
         ("retire", _name("old_name")),
+        ("hold", _name("new_name"), saved, ANTHROPIC_KEY),
     ]
+
+
+async def test_a_rename_left_half_done_is_finished_by_the_next_one(
+    client, session, users, gateway, api_app
+):
+    """A name is recorded before a key lands under it, so no later rename forgets it."""
+    saved = await _saved_id(client, label="first")
+    await _first_use(client, "first")
+    await client.patch(
+        f"{SAVED}/{saved}", json={"label": "second"}, headers=as_user(OWNER)
+    )
+    gateway.failing.add("retire")
+    assert await _drain(session, gateway, api_app) == (True, True)
+    gateway.failing.clear()
+
+    await client.patch(
+        f"{SAVED}/{saved}", json={"label": "third"}, headers=as_user(OWNER)
+    )
+    await _drain(session, gateway, api_app)
+
+    assert gateway.held() == {_name("third")}
+
+
+async def test_a_settle_overtaken_by_another_blanks_the_name_it_wrote(
+    client, session, users, gateway, api_app
+):
+    """Its own late write lands after the other settle blanked that name."""
+    saved = await _saved_id(client, label="first")
+    await _first_use(client, "first")
+    await client.patch(
+        f"{SAVED}/{saved}", json={"label": "second"}, headers=as_user(OWNER)
+    )
+    secrets = api_app.state.services.secrets
+
+    async def renamed_and_settled_first() -> None:
+        """A rename to third and its settle both finish before this write lands."""
+        await session.execute(
+            sa.update(UserCredential)
+            .where(UserCredential.credential_id == saved)
+            .values(label="third")
+        )
+        await session.commit()
+        await settle_saved_key(session, gateway, secrets, saved, byok_enabled=True)
+
+    gateway.before["hold"] = renamed_and_settled_first
+    await settle_saved_key(session, gateway, secrets, saved, byok_enabled=True)
+
+    assert gateway.held() == {_name("third")}
 
 
 async def test_revoking_a_held_key_blanks_it(client, session, users, gateway, api_app):
@@ -459,8 +520,8 @@ async def test_a_rename_landing_during_a_first_use_still_reaches_the_gateway(
     assert response.status_code == 204, response.text
     assert gateway.calls == [
         ("hold", _name("before"), saved, ANTHROPIC_KEY),
-        ("hold", _name("after"), saved, ANTHROPIC_KEY),
         ("retire", _name("before")),
+        ("hold", _name("after"), saved, ANTHROPIC_KEY),
     ]
 
 
@@ -495,7 +556,7 @@ async def test_revoking_an_se_key_stops_its_litellm_key(
     assert response.status_code == 204, response.text
     await _drain(session, gateway, api_app)
 
-    assert gateway.calls == [("revoke", f"token-{prefix}", gateway.gateway_id)]
+    assert gateway.calls == [("revoke_se_key", prefix, gateway.gateway_id)]
     row = await session.get(SeKeyAccess, prefix, populate_existing=True)
     assert row.released_at is not None
 
@@ -514,7 +575,7 @@ async def test_deactivating_an_account_stops_its_se_keys(
     await _drain(session, gateway, api_app)
 
     prefix = made["api_key"]["prefix"]
-    assert gateway.calls == [("revoke", f"token-{prefix}", gateway.gateway_id)]
+    assert gateway.calls == [("revoke_se_key", prefix, gateway.gateway_id)]
 
 
 async def test_a_deleted_identity_stops_its_owners_se_keys(
@@ -538,13 +599,13 @@ async def test_a_deleted_identity_stops_its_owners_se_keys(
     await _drain(session, gateway, api_app)
 
     prefix = made["api_key"]["prefix"]
-    assert gateway.calls == [("revoke", f"token-{prefix}", gateway.gateway_id)]
+    assert gateway.calls == [("revoke_se_key", prefix, gateway.gateway_id)]
 
 
 async def test_a_deleted_se_key_row_is_still_stopped(
     client, session, users, gateway, api_app
 ):
-    """A cascade from its key or owner keeps the token in the ask it leaves."""
+    """A cascade from its key or owner leaves an ask naming its prefix and gateway."""
     made = await _se_key(client)
     prefix = made["api_key"]["prefix"]
     gateway.calls.clear()
@@ -553,13 +614,13 @@ async def test_a_deleted_se_key_row_is_still_stopped(
     await session.commit()
     await _drain(session, gateway, api_app)
 
-    assert gateway.calls == [("revoke", f"token-{prefix}", gateway.gateway_id)]
+    assert gateway.calls == [("revoke_se_key", prefix, gateway.gateway_id)]
 
 
-async def test_a_revoke_before_the_se_key_row_commits_is_still_stopped(
+async def test_a_revoke_during_the_mint_is_still_stopped(
     client, session, users, gateway, api_app
 ):
-    """Its trigger found no row to ask about, so the grant's re-check asks."""
+    """The worker may settle it before the key exists, so the grant asks again."""
 
     async def revoke_meanwhile() -> None:
         """Revoke the just-issued key while its LiteLLM key is being minted."""
@@ -574,11 +635,33 @@ async def test_a_revoke_before_the_se_key_row_commits_is_still_stopped(
 
     made = await _se_key(client)
     prefix = made["api_key"]["prefix"]
-    assert await _asks(session) == [("se_key", f"token-{prefix}")]
+    assert set(await _asks(session)) == {("se_key", prefix)}
     await _drain(session, gateway, api_app)
 
-    assert gateway.named("revoke") == [
-        ("revoke", f"token-{prefix}", gateway.gateway_id)
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
+    ]
+
+
+async def test_a_mint_whose_answer_was_lost_is_still_stopped_on_revoke(
+    client, session, users, gateway, api_app
+):
+    """The row lands before the mint, so a key LiteLLM made unseen is revoked too."""
+
+    async def answer_lost() -> None:
+        """LiteLLM made the key, and its answer never arrived."""
+        raise LiteLlmProxyError("LiteLLM's answer timed out")
+
+    gateway.during["mint"] = answer_lost
+    made = await _se_key(client)
+    prefix = made["api_key"]["prefix"]
+    assert made["reaches_models"] is False
+
+    await client.delete(f"{KEYS}/{prefix}", headers=as_user(OWNER))
+    await _drain(session, gateway, api_app)
+
+    assert gateway.named("revoke_se_key") == [
+        ("revoke_se_key", prefix, gateway.gateway_id)
     ]
 
 
@@ -589,9 +672,7 @@ async def test_a_live_se_key_is_not_stopped_by_a_stray_ask(
     made = await _se_key(client)
     prefix = made["api_key"]["prefix"]
     session.add(
-        GatewaySyncAsk(
-            kind="se_key", subject=f"token-{prefix}", gateway_id=gateway.gateway_id
-        )
+        GatewaySyncAsk(kind="se_key", subject=prefix, gateway_id=gateway.gateway_id)
     )
     await session.commit()
     gateway.calls.clear()
@@ -671,7 +752,8 @@ async def test_a_gateway_outage_still_gives_the_key_and_says_models_are_off(
 
     assert made["key"].startswith("ge-sk-")
     assert made["reaches_models"] is False
-    assert await session.get(SeKeyAccess, made["api_key"]["prefix"]) is None
+    row = await session.get(SeKeyAccess, made["api_key"]["prefix"])
+    assert row is not None and row.released_at is None
 
 
 @pytest.mark.parametrize("label", ["Anthropic 4", "has-dash", "UPPER", "a b"])

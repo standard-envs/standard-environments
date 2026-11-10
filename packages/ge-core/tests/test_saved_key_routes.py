@@ -237,11 +237,10 @@ async def test_minting_names_the_owner_and_never_sends_the_key(
         return httpx.Response(200, json={"key": bearer, "token_id": "hashed-token"})
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
-        token_id = await _lifecycle(http, tmp_path).mint_se_key(
+        await _lifecycle(http, tmp_path).mint_se_key(
             prefix="0123456789ab", bearer=bearer, user_id="user-a", days=days
         )
 
-    assert token_id == "hashed-token"
     body = seen[0][2]
     assert (seen[0][0], seen[0][1]) == ("POST", "/key/generate")
     assert body["key"] == bearer

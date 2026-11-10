@@ -348,12 +348,13 @@ class GatewayRouteLifecycle(Protocol):
 
     async def mint_se_key(
         self, *, prefix: str, bearer: str, user_id: str, days: int | None
-    ) -> str:
-        """Mint the LiteLLM key an SE key calls with; returns its token id."""
+    ) -> None:
+        """Mint the LiteLLM key an SE key calls with, under its prefix's alias."""
         ...
 
-    async def revoke_gateway_key(self, token_id: str, *, gateway_id: str) -> None:
-        """Revoke a key where it was minted; a missing key counts as revoked."""
+    async def revoke_se_key(self, prefix: str, *, gateway_id: str) -> None:
+        """Revoke an SE key's LiteLLM key by alias where it was minted; a missing key
+        counts as revoked."""
         ...
 
     async def runtime(self, route: GatewayRoute) -> GatewayRuntime: ...

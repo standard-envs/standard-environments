@@ -925,7 +925,9 @@ with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The bod
 pass unchanged. It holds no database and no secrets.
 
 **LiteLLM.** An SE key's LiteLLM key is minted when the SE key is made (`mint_se_key`), allowed every
-model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. For a call on such a key,
+model, alias `ge-se-<prefix>`, metadata `{ge_user_id, ge_se_key}`. Its `se_key_access` row commits
+before the mint, and a stop revokes by that alias (`revoke_se_key`), so a key LiteLLM made but never
+answered for is still revoked with the SE key; the creation then says it does not reach models. For a call on such a key,
 `ServingProviderStamp.async_pre_call_hook` names the credential `ge-sk-cred-<sha256(user/name)[:32]>`
 and reads that one row from LiteLLM's own database on every call, so an edit or revoke counts on the
 next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets the call's
@@ -949,15 +951,17 @@ called never leaves the vault.
 **Edits and stops** (`services/api/src/ge_api/services/se_key_access.py`). Triggers append a
 `gateway_sync_asks` row in the writing commit: a saved API key's secret, fingerprint, name or revoke
 (`saved_key`); an SE key's revoke, its owner's deactivation or identity deletion, or its
-`se_key_access` row being deleted (`se_key`, carrying the token so a cascade can still stop it). The
+`se_key_access` row being deleted (`se_key`, carrying the prefix and gateway so a cascade can still stop it). The
 worker's `run_gateway_sync` wakes on `queue:gateway-sync`, settles each subject once and deletes the
 asks it read; a failure keeps them and backs off from 1 s to 30 s. A saved key with no
 `gateway_key_credentials` row on this gateway needs nothing. Otherwise the settle writes its current
-state (the value under its name; a rename blanks the old name; a revoke blanks it), then reads it
-again and writes again while it moved, up to three times, with no lock: a later edit has its own ask.
+state (a rename blanks the old name and commits the new one before the value lands under it, so a
+rename that fails halfway is finished by the next, and a settle overtaken by another blanks the name
+it wrote; a revoke blanks it), then reads it again and writes
+again while it moved, up to three times, with no lock: a later edit has its own ask.
 With own-key routing off only revokes reach the gateway. An SE key is revoked on LiteLLM only once
-the key no longer works; a revoke that lands while the key is being made is caught by the grant's
-own re-check, which writes the ask.
+the key no longer works; a revoke that lands while the key is being made may be settled before the
+key exists, so the grant's own re-check reopens the row and writes the ask.
 
 **Rules this sets for users.** A saved key's name is lowercase letters, digits and underscores, unique
 among one person's live rows; two people can use the same name, and a revoked key's name can be used

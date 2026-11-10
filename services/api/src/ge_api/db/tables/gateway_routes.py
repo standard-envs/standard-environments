@@ -291,8 +291,8 @@ class GatewayKeyCredential(Base):
 
 
 class SeKeyAccess(Base):
-    """What the gateway holds for one SE key; never its text, only values derived
-    from it, so reading this table cannot produce the key LiteLLM accepts."""
+    """One SE key the gateway may hold, written before its mint so a lost answer is
+    still revoked; it stores no key text, only the prefix its alias derives from."""
 
     __tablename__ = "se_key_access"
 
@@ -309,7 +309,6 @@ class SeKeyAccess(Base):
     )
     #: The gateway that minted it, the only one a revoke can reach it on.
     gateway_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    token_id: Mapped[str] = mapped_column(sa.Text, nullable=False, unique=True)
     #: Set once its LiteLLM key is revoked.
     released_at: Mapped[datetime | None] = mapped_column(Timestamp)
 
