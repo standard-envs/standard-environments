@@ -98,13 +98,14 @@ def end(ctx: StepContext, outcome: StepOutcome, target: Target, event: dict[str,
     validation = read_model(role, VALIDATION, Validation) if actor == ROLE_EXECUTOR else None
     if actor == ROLE_EXECUTOR and validation is None:
         return done(NEEDS_YOU, "the executor recorded no verdict on the plan")
+    # A rejected plan or an empty change is the actor's answer that nothing is warranted, not a breakage.
     if validation is not None and validation.verdict == "reject":
-        return done(NEEDS_YOU, f"the executor rejected the plan: {redact(validation.reasons)}")
+        return done(NO_ACTION, f"the executor rejected the plan: {redact(validation.reasons)}")
     result = read_model(role, OUTCOME, Outcome)
     if result is None:
         return done(NEEDS_YOU, f"the {chosen.actor} wrote no outcome")
     if not result.changed:
-        return done(NEEDS_YOU, f"the {chosen.actor} changed nothing" + (f": {result.note}" if result.note else ""))
+        return done(NO_ACTION, f"the {chosen.actor} changed nothing" + (f": {redact(result.note)}" if result.note else ""))
     if result.gate_ran and not result.gate_passed:
         return done(NEEDS_YOU, "the pre-push gate failed")
     patch_file = role.report_file(PATCH)

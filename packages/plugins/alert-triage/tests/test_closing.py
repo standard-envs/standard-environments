@@ -142,15 +142,32 @@ def test_l5_goes_to_the_executor_and_ends_in_a_pull_request_to_approve(world, se
     assert len(seen.host.opened) == 1
 
 
-def test_the_executor_rejecting_the_plan_opens_nothing(world, seen):
-    """The executor rejecting the plan opens nothing."""
+def test_the_executor_rejecting_the_plan_ends_as_no_change_with_its_reasons(world, seen):
+    """A rejected plan is the executor deciding nothing is warranted, so it needs no one."""
     triage = good_triage(world, level="L3", signals=["major jump"])
     executor = world.report(
         "executor", {**actor_files(world), "validation.json": json.dumps({"verdict": "reject", "reasons": "unsafe"})}
     )
     run_after(world, world.outcome(triage=triage, executor=executor))
-    assert seen.labels == [("m-1", "triage/needs-you")]
-    assert seen.host.opened == [] and "the executor rejected the plan: unsafe" in seen.slack[0]
+    assert seen.labels == [("m-1", "triage/no-action")]
+    assert seen.host.opened == [] and "No change: the executor rejected the plan: unsafe" in seen.slack[0]
+
+
+@pytest.mark.parametrize("actor", ["triage", "executor"])
+def test_an_actor_that_changed_nothing_ends_as_no_change_with_its_note(world, seen, actor):
+    """An actor that found nothing to change in the repository has answered the alert, not failed it."""
+    files = actor_files(world, changed=False, note="the grants already match the repository")
+    level = {"triage": {}, "executor": {"level": "L3", "signals": ["major jump"]}}[actor]
+    triage = good_triage(world, **level) if actor == "executor" else None
+    if actor == "executor":
+        verdict = json.dumps({"verdict": "amend", "reasons": "narrower", "plan": "p"})
+        roles = {"triage": triage, "executor": world.report("executor", {**files, "validation.json": verdict})}
+    else:
+        report = {"decision.json": json.dumps(DECISION), "SUMMARY.md": REPORT, **files}
+        roles = {"triage": world.report("triage", report)}
+    run_after(world, world.outcome(**roles))
+    assert seen.labels == [("m-1", "triage/no-action")] and seen.host.opened == []
+    assert "No change: the" in seen.slack[0] and "the grants already match the repository" in seen.slack[0]
 
 
 def test_an_executor_that_left_no_verdict_on_the_plan_opens_nothing(world, seen):
