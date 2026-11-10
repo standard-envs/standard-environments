@@ -18,3 +18,10 @@
   status: pass
   method: "Re-read the frontmatter covers list and the Following app context section against writeDocsUrl, restore(), the router-transition subscription and followTarget in web/src/lib/docs-context.tsx, web/src/lib/router-transitions.ts, web/src/instrumentation-client.ts, and Next 16.4.3's navigator, sequential-router-queue and router-transition modules plus its instrumentation-client doc; the rest of the note was not re-read."
   details: "Following app context now says the provider skips docs history writes while any App Router navigation away from the current location is pending (link, router.push or router.replace), learned from onRouterTransitionStart through instrumentation-client.ts and router-transitions.ts; covers gains both new files."
+- note: "okf/architectures/docs-rendering.md"
+  by: "claude/docs-follow-tab-switch"
+  at: "2026-11-10T16:55:43Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Following app context section against writeDocsUrl, endHold, restore() and the router-transition subscription in web/src/lib/docs-context.tsx and the drill-down's go() in web/src/app/(app)/settings/compute-usage.tsx; the rest of the note was not re-read."
+  details: "Following app context: docs writes made during a pending navigation now wait, and the last one moves onto the landed URL even when it copied the old docs parameters; Back or Forward keeps the traversed entry's guide."

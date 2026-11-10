@@ -14,8 +14,9 @@ import { CampaignTaskGrid } from "@/components/campaign-board/task-grid";
 import { onRouterTransitionStart } from "@/instrumentation-client";
 
 const push = vi.fn();
+const replace = vi.fn();
 const navigation = vi.hoisted(/** Create the context test state. */ () => ({ pathname: "/benchmarks" }));
-vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), usePathname: /** Return the mocked pathname. */ () => navigation.pathname, useRouter: /** Return the mocked router. */ () => ({ push }) }));
+vi.mock("next/navigation", /** Provide the navigation test mock. */ () => ({ useSearchParams: /** Return the mocked search params. */ () => new URLSearchParams(window.location.search), usePathname: /** Return the mocked pathname. */ () => navigation.pathname, useRouter: /** Return the mocked router. */ () => ({ push, replace }) }));
 vi.mock("@/data/hooks", /** Stub the credentials vault hook for SettingsSurface integration tests. */ () => ({ useVault: /** Return a loading vault state. */ () => ({ resources: {}, actions: {}, isLoading: true, error: null }) }));
 vi.mock("@/data/profile-hooks", /** Stub profile hooks for SettingsSurface integration tests. */ () => ({ useProfile: /** Return a loading profile state. */ () => ({ data: undefined, isLoading: true, error: null }), useWriteProfile: /** Return an idle profile mutation state. */ () => ({ isPending: false, error: null, reset: vi.fn(), mutate: vi.fn() }) }));
 
@@ -25,7 +26,7 @@ function Workspace({ qaOpen = false, runOpen = false }: { qaOpen?: boolean; runO
   return <><output>{docs.open ? docs.slug : "closed"}</output><span data-testid="passage">{docs.blockId ?? "none"}</span><span data-testid="context-target">{docs.contextTarget ?? "none"}</span><span data-testid="app-notice">{docs.appNotice}</span><button onClick={/** Toggle the documentation dock. */ () => docs.setOpen(!docs.open)}>Docs</button><button onClick={/** Update the follow setting. */ () => docs.setFollow(!docs.follow)}>Follow</button><button data-docs-target="settings" onClick={/** Record the ordinary app action. */ () => push("normal-action")}>Settings action</button><button onClick={/** Select this documentation passage. */ () => docs.select("results", "score")}>Read score</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("run-agent")}>Show setup</button><button onClick={/** Follow a guide target automatically. */ () => docs.showInApp("run-agent", "automatic")}>Auto setup</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("settings")}>Reveal settings</button><button onClick={/** Reveal this documentation target in the app. */ () => docs.showInApp("task-qa")}>Show QA</button>{navigation.pathname === "/tasks" && <div data-docs-target="tasks" tabIndex={-1}>Task list</div>}{qaOpen && <div data-docs-target="task-qa" tabIndex={-1}>QA conversation</div>}{runOpen && <><fieldset data-docs-target="run-agent" tabIndex={-1}><legend>Agent</legend></fieldset><fieldset data-docs-target="run-grading" tabIndex={-1}><legend>Grading</legend><button>Judge setting</button></fieldset></>}</>;
 }
 
-beforeEach(/** Reset context fixtures before each test. */ () => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
+beforeEach(/** Reset context fixtures before each test. */ () => { vi.unstubAllGlobals(); localStorage.clear(); navigation.pathname = "/benchmarks"; window.history.replaceState(null, "", "/benchmarks"); push.mockReset(); replace.mockReset(); Element.prototype.scrollIntoView = vi.fn(); });
 
 it("follows declared targets only when opted in without cancelling their action", /** Follows declared targets only when opted in without cancelling their action. */ () => {
   render(<DocsProvider><Workspace /></DocsProvider>);
@@ -628,6 +629,65 @@ it("keeps writing history after a campaign grid drag, which starts no navigation
   expect(push).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Close docs"));
   expect(window.location.pathname + window.location.search).toBe("/campaigns/c1");
+});
+
+/** Filter the page the way Compute usage's drill-down does: the whole query, docs included, goes to router.replace. */
+function DrillWorkspace({ children }: { children?: ReactNode }) {
+  const docs = useDocs();
+  /** Copy the current query, set one filter and replace the URL. */
+  function drill() {
+    const next = new URLSearchParams(window.location.search);
+    next.set("month", "2026-10");
+    replace(`${window.location.pathname}?${next.toString()}`, { scroll: false });
+  }
+  return <FollowWorkspace><button onClick={drill}>Pick October</button><button onClick={/** Close the dock. */ () => docs.setOpen(false)}>Close docs</button>{children}</FollowWorkspace>;
+}
+
+/** Report each router.replace start the way Next does, then land on its URL. */
+function landOnReplace(): () => void {
+  replace.mockImplementation(/** Report the navigation start, as Next's router.replace does. */ (href: string) => onRouterTransitionStart(href, "replace"));
+  return /** Commit the replaced URL, as Next does once the page arrives. */ () => window.history.replaceState(null, "", replace.mock.calls.at(-1)?.[0] as string);
+}
+
+it("keeps the dock closed when a navigation that carries the docs parameters lands", /** A close during the drill-down must not come back with the copied query. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=compute&docs=credentials&docsBlock=");
+  const land = landOnReplace();
+  const view = render(<DocsProvider><DrillWorkspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Pick October"));
+  fireEvent.click(screen.getByText("Close docs"));
+  land();
+  view.rerender(<DocsProvider><DrillWorkspace /></DocsProvider>);
+  expect(window.location.pathname + window.location.search).toBe("/settings?section=compute&month=2026-10");
+  expect(screen.getByRole("status")).toHaveTextContent("closed");
+});
+
+it("keeps a followed guide when a navigation that carries the docs parameters lands", /** The copied query names the guide from before the follow. */ () => {
+  navigation.pathname = "/settings";
+  window.history.replaceState(null, "", "/settings?section=compute&docs=credentials&docsBlock=");
+  const land = landOnReplace();
+  const tree = () => <DocsProvider><DrillWorkspace><FocusFollow slug="settings-credentials" label="Follow credentials" /></DrillWorkspace></DocsProvider>;
+  const view = render(tree());
+  fireEvent.click(screen.getByText("Pick October"));
+  fireEvent.focusIn(screen.getByText("Follow credentials"));
+  land();
+  view.rerender(tree());
+  expect(window.location.pathname + window.location.search).toBe("/settings?section=compute&docs=settings-credentials&docsBlock=&month=2026-10");
+  expect(screen.getByRole("status")).toHaveTextContent("settings-credentials");
+});
+
+it("keeps the dock closed when a reveal's navigation, which carries the docs parameters, lands", /** showInApp copies docs and docsBlock into the route it opens. */ () => {
+  window.history.replaceState(null, "", "/benchmarks?docs=results&docsBlock=");
+  push.mockImplementation(/** Report the navigation start, as Next's router.push does. */ (href: string) => onRouterTransitionStart(href, "push"));
+  const view = render(<DocsProvider><Workspace /></DocsProvider>);
+  fireEvent.click(screen.getByText("Show setup"));
+  expect(push).toHaveBeenCalledWith("/tasks?docs=results&docsBlock=");
+  fireEvent.click(screen.getByText("Docs"));
+  navigation.pathname = "/tasks";
+  window.history.pushState(null, "", "/tasks?docs=results&docsBlock=");
+  view.rerender(<DocsProvider><Workspace /></DocsProvider>);
+  expect(window.location.pathname + window.location.search).toBe("/tasks");
+  expect(screen.getByRole("status")).toHaveTextContent("closed");
 });
 
 it("ends the hold when a later navigation returns to the current location", /** Clicking back to the open tab replaces the pending navigation, so nothing will land. */ () => {
