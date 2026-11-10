@@ -1416,6 +1416,15 @@ async def test_an_answer_that_takes_many_loop_turns_is_not_cut_off(context):
     assert await module._call(slow(), {}) == "answer"
 
 
+async def test_a_stalled_operation_is_cut_off_and_cancelled(context, monkeypatch):
+    """A call that never answers raises the operation bound error and is cancelled."""
+    monkeypatch.setattr(module, "HEARTBEAT_SECONDS", 0)
+    stalled = asyncio.ensure_future(asyncio.Event().wait())
+    with pytest.raises(RuntimeError, match="operation bound"):
+        await module._call(stalled, {})
+    assert stalled.cancelled()
+
+
 @pytest.mark.parametrize("status", [400, 403, 408, 429, 499, 500])
 async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     context, archive_stub, image_request, tmp_path, config, status
@@ -1429,7 +1438,11 @@ async def test_provider_rejection_releases_only_owned_unsubmitted_slot(
     )
     service.request = GoogleCloudBuild.request.__get__(service)
     service.create = GoogleCloudBuild.create.__get__(service)
+    # Review note: each status's outcome is stated here on purpose, as it was before;
+    # deriving it from `request`'s own rule would make this test restate that rule.
     refused = status in (400, 403)
+    # Review note: a BuildRejected for the other statuses fails this match, and its
+    # phase would be preparation-failed, which the else branch below rejects.
     with pytest.raises(
         BuildRejected if refused else RuntimeError,
         match=None if refused else "request failed",

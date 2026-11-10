@@ -3,5 +3,5 @@
   at: "2026-11-10T20:02:06Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named by the impact check only because services/orchestrator/tests/test_runner_build_executor.py, a source it lists, changed. Searched the note for heartbeat, zero, spin and bound wording about runner_build_executor and read the one paragraph that describes it (its _call heartbeat wait reads no application state) against _call; the change deletes a test fixture's HEARTBEAT_SECONDS = 0, tightens one test's expected errors and adds one test, and touches no production code. The rest of the note was not read."
+  method: "Dependency-only: Named by the impact check only because services/orchestrator/tests/test_runner_build_executor.py, a source it lists, changed. Searched the note for heartbeat, zero, spin and bound wording about runner_build_executor and read the one paragraph that describes it (its _call heartbeat wait reads no application state) against _call; the change deletes a test fixture's HEARTBEAT_SECONDS = 0, tightens one test's expected errors and adds two tests of `_call`'s bound, and touches no production code. The rest of the note was not read."
   details: "Test-only change: the executor test fixture keeps the real heartbeat; the note's description of the production wait is unchanged."
