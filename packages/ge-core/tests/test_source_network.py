@@ -488,6 +488,8 @@ async def test_real_run_steps_cannot_reach_the_daemons_registry_hosts(
 async def test_real_proxy_dns_and_redirect_cannot_reach_private_services(
     tmp_path, monkeypatch
 ):
+    """The real proxy refuses private, unapproved and redirected destinations, and
+    still serves an approved origin that holds its headers past gost's 15 s."""
     builder = DockerFixture(tmp_path)
     network = BuildNetwork(
         builder.name,
