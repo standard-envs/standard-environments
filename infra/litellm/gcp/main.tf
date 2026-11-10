@@ -315,6 +315,7 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_secret_manager_secret_version.cheaperinference_api_key,
     google_secret_manager_secret_version.config,
     google_secret_manager_secret_version.callbacks,
+    google_secret_manager_secret_version.gateway_hook_token,
     google_secret_manager_secret_iam_member.gateway_reads,
     google_project_iam_member.gateway_sql_client,
     google_sql_user.litellm,
